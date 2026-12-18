@@ -1373,19 +1373,19 @@ test("a formatter dash is always paired with a worded label", () => {
   assert.match(shared, /totalSeconds < 0\) return "unknown"/);
 });
 
-test("Supervisor's duration column distinguishes never-run from unmeasured", () => {
+test("Supervisor names an absent count instead of rendering a zero", () => {
   const code = stripComments(read(DASH_SURFACES.supervisor));
-  // `never` (last run) and `not measured` (no duration reported) are different
-  // claims and must not share a rendering.
-  assert.match(code, /if \(sec === null\) return "not measured"/);
-  assert.doesNotMatch(code, /fmtDuration[\s\S]{0,120}return "—"/);
-  // The trigger cell names the absence too.
-  assert.match(code, /entry\.trigger \?\? "not reported"/);
-  // …and a real zero-second pass is still rendered as a real, tiny duration.
+  // The status route sends counts, not durations. An absent count is
+  // "not reported"; a reported zero stays a real measurement.
   assert.match(
     code,
-    /if \(sec < 1\) return `\$\{Math\.round\(sec \* 1000\)\} ms`/,
+    /function fmtCount\(value: number \| null\): string \{\s*return value === null \? "not reported" : String\(value\);/,
   );
+  // No pass is its own sentence, never a zero-signal run.
+  assert.match(code, /No Sentinel pass has been recorded yet/);
+  // The history row reads the ledger record's body fields.
+  assert.match(code, /entry\.signals/);
+  assert.match(code, /entry\.finished_at/);
 });
 
 test("System monitor distinguishes a measured zero from an absent reading", () => {

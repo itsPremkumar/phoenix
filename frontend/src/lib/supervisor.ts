@@ -1,270 +1,207 @@
 // lib/supervisor.ts — real-API client for the autonomy plane.
 //
-// Routers (backend/app/gateway/routers/autonomy.py, prefix /api/autonomy):
-//   GET  /autonomy/status           → live AutonomySupervisor.status() + request-time AutonomyConfig flags
-//   GET  /autonomy/sentinel/reports → capped read of the durable Sentinel report journal
-//   POST /autonomy/sentinel/run     → one real Sentinel pass (observe-only unless auto_heal is explicit)
-//   GET  /autonomy/sentinel/signals → observe-only signal collection (nothing diagnosed or fixed)
+// Routers (crates/hosts/phoenix-api-parity-ext/src/autonomy.rs, prefix /api/autonomy):
+//   GET  /autonomy/status           → sentinel state + last run + signal/escalation counts
+//   GET  /autonomy/sentinel/reports → capability-ledger records of completed passes
+//   POST /autonomy/sentinel/run     → one real Sentinel pass; returns the report record
+//   GET  /autonomy/sentinel/signals → capability-ledger records of persisted signals
 //
-// Honesty contract (same canon as the scheduler job-memory journal):
-//   * The supervisor sends 0.0 for a loop that has never run and "" for an
-//     absent error/summary; those become null here so the UI can say
-//     "never run" instead of rendering epoch 0 or an empty green row.
-//   * An unavailable config block (`available: false`) keeps every config
-//     field null and surfaces the server's real error string — it never
-//     falls back to "enabled".
-//   * A corrupt/unreadable report journal answers 500 with the file and line;
-//     that rejects here and is rendered verbatim — never an empty history.
-//   * `auto_heal` is ALWAYS sent explicitly; omission is never a way to
-//     request a repair pass.
+// Honesty contract:
+//   * The status route sends no supervisor block, no request-time config and no
+//     notes. Those fields are not modelled here: reading them as absent objects
+//     rendered "supervisor disabled" / "config unavailable" as if measured.
+//   * Report and signal rows are ledger records: the real fields live under
+//     `body`. Counts keep a reported 0; an absent count is null, never 0.
+//   * `last_run` is null when no pass was recorded, never a zero-signal run.
 import { get, send, pick } from "./http";
 
-/** One registered loop's live counters (AutonomySupervisor.status()). */
-export interface LoopStatus {
-  loop_id: string;
-  description: string;
-  enabled: boolean;
-  runs: number;
-  failures: number;
-  parked: boolean;
-  park_reason: string | null;
-  running: boolean;
-  /** null when the supervisor has 0.0 (the loop has never run). */
-  last_run_at: number | null;
-  /** null when never measured. */
-  last_duration_seconds: number | null;
-  /** null when the supervisor reported no error ("" means none). */
-  last_error: string | null;
-  /** null when the supervisor has no summary yet ("" means none). */
-  last_summary: string | null;
-  task_alive: boolean;
-  /** Request-time config flags; null when the config block is unavailable or absent. */
-  config_enabled: boolean | null;
-  interval_seconds: number | null;
-  jitter_seconds: number | null;
-}
-
-/** Request-time AutonomyConfig view (autonomy.py::_config_block). */
-export interface ConfigBlock {
-  /** Whether the server sent a config block at all. Absent is not "unavailable". */
-  reported: boolean;
-  available: boolean;
-  /** Real error string when available is false; null otherwise. */
-  error: string | null;
-  autonomy_enabled: boolean | null;
-  bus_enabled: boolean | null;
-  note: string | null;
+/** The newest Sentinel pass, as `/autonomy/status` summarises it. */
+export interface SentinelLastRun {
+  /** Capability-ledger record id of the report, or null if not reported. */
+  id: string | null;
+  /** ISO timestamp of the report's last update, or null if not reported. */
+  at: string | null;
+  /** Signals counted in that report, or null if not reported. */
+  signals: number | null;
 }
 
 export interface SupervisorStatus {
-  /**
-   * The supervisor's own master switch at process start. `null` when the
-   * server did not report a supervisor block at all — that is "not reported",
-   * never "disabled".
-   */
-  supervisor_enabled: boolean | null;
-  /** null when the supervisor has not started (0.0). */
-  started_at: number | null;
-  loops: LoopStatus[];
-  config: ConfigBlock;
-  notes: string[];
+  /** The server's own sentinel state string ("idle" today). Null when absent. */
+  sentinel: string | null;
+  /** Null means no pass has been recorded; it is not a run with zero signals. */
+  last_run: SentinelLastRun | null;
+  /** Ledger counts. Null when the server did not report them. */
+  signals_total: number | null;
+  escalations_total: number | null;
+  escalations_open: number | null;
 }
 
+/** One completed Sentinel pass (a `sentinel_report` ledger record). */
+export interface SentinelReport {
+  id: string | null;
+  /** Ledger state of the record, e.g. "completed". */
+  state: string | null;
+  /** `updated_at` of the record: when the pass was last written. */
+  recorded_at: string | null;
+  /** ISO timestamp from the report body. */
+  finished_at: string | null;
+  signals: number | null;
+  escalations: number | null;
+  by_kind: Record<string, number>;
+  signal_ids: string[];
+  escalation_ids: string[];
+  checked: {
+    scheduled_jobs: boolean | null;
+    peer_repository: boolean | null;
+  };
+}
+
+export interface SentinelReports {
+  reports: SentinelReport[];
+  count: number;
+}
+
+/** One persisted signal (a `sentinel_signal` ledger record). */
+export interface SentinelSignal {
+  id: string | null;
+  /** Ledger state, e.g. "open". */
+  state: string | null;
+  kind: string | null;
+  severity: string | null;
+  subject: string | null;
+  detail: string | null;
+  /** The report that raised this signal. */
+  report_id: string | null;
+  /** ISO timestamp from the signal body. */
+  at: string | null;
+  /** `created_at` of the ledger record. */
+  recorded_at: string | null;
+}
+
+export interface SentinelSignals {
+  signals: SentinelSignal[];
+  count: number;
+}
+
+/** A positive finite number (timestamps use epoch 0 for "never"). */
 function numOrNull(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+/** A finite non-negative count: a reported 0 is a measurement and survives. */
+function countOrNull(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
 }
 
 function strOrNull(v: unknown): string | null {
   return typeof v === "string" && v !== "" ? v : null;
 }
 
-function toLoop(loopId: string, raw: Record<string, unknown>, cfg: Record<string, unknown> | null): LoopStatus {
-  const runs = Number(pick(raw, ["runs"], 0));
-  const failures = Number(pick(raw, ["failures"], 0));
+function record(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function countMap(v: unknown): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(record(v)).filter(
+      (entry): entry is [string, number] =>
+        typeof entry[1] === "number" && Number.isFinite(entry[1]),
+    ),
+  );
+}
+
+function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.map((item) => String(item)) : [];
+}
+
+function toLastRun(v: unknown): SentinelLastRun | null {
+  const raw = record(v);
+  if (Object.keys(raw).length === 0) return null;
   return {
-    loop_id: loopId,
-    description: String(pick(raw, ["description"], "")),
-    enabled: raw.enabled === true,
-    runs: Number.isFinite(runs) ? runs : 0,
-    failures: Number.isFinite(failures) ? failures : 0,
-    parked: raw.parked === true,
-    park_reason: strOrNull(raw.park_reason),
-    running: raw.running === true,
-    last_run_at: numOrNull(raw.last_run_at),
-    last_duration_seconds: numOrNull(raw.last_duration_seconds),
-    last_error: strOrNull(raw.last_error),
-    last_summary: strOrNull(raw.last_summary),
-    task_alive: raw.task_alive === true,
-    config_enabled: cfg ? cfg.enabled === true : null,
-    interval_seconds: cfg && typeof cfg.interval_seconds === "number" ? cfg.interval_seconds : null,
-    jitter_seconds: cfg && typeof cfg.jitter_seconds === "number" ? cfg.jitter_seconds : null,
+    id: strOrNull(raw.id),
+    at: strOrNull(raw.at),
+    signals: countOrNull(raw.signals),
   };
 }
 
-/** GET /autonomy/status → live supervisor counters + config flags + notes. */
+/** GET /autonomy/status → sentinel state, last run, signal/escalation counts. */
 export async function getSupervisorStatus(): Promise<SupervisorStatus> {
   const d = await get<Record<string, unknown>>("/autonomy/status");
-  const supervisorRaw =
-    d.supervisor && typeof d.supervisor === "object" && !Array.isArray(d.supervisor)
-      ? (d.supervisor as Record<string, unknown>)
-      : null;
-  const configRaw =
-    d.config && typeof d.config === "object" && !Array.isArray(d.config)
-      ? (d.config as Record<string, unknown>)
-      : null;
-  const supervisor = supervisorRaw ?? {};
-  const config = configRaw ?? {};
-  const rawLoops =
-    supervisor.loops && typeof supervisor.loops === "object" ? (supervisor.loops as Record<string, unknown>) : {};
-  const cfgLoops =
-    config.loops && typeof config.loops === "object" ? (config.loops as Record<string, unknown>) : {};
-  const available = configRaw !== null && config.available === true;
-  const loops = Object.entries(rawLoops).map(([loopId, value]) => {
-    const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-    const cfgValue = cfgLoops[loopId];
-    const cfg =
-      cfgValue && typeof cfgValue === "object" ? (cfgValue as Record<string, unknown>) : null;
-    return toLoop(loopId, raw, available ? cfg : null);
-  });
   return {
-    supervisor_enabled: supervisorRaw === null ? null : supervisor.enabled === true,
-    started_at: numOrNull(supervisor.started_at),
-    loops,
-    config: {
-      reported: configRaw !== null,
-      available,
-      error: available ? null : strOrNull(config.error),
-      autonomy_enabled:
-        available && typeof config.autonomy_enabled === "boolean" ? config.autonomy_enabled : null,
-      bus_enabled: available && typeof config.bus_enabled === "boolean" ? config.bus_enabled : null,
-      note: strOrNull(config.note),
+    sentinel: strOrNull(d.sentinel),
+    last_run: toLastRun(d.last_run),
+    signals_total: countOrNull(d.signals_total),
+    escalations_total: countOrNull(d.escalations_total),
+    escalations_open: countOrNull(d.escalations_open),
+  };
+}
+
+/** Map one ledger record (`{id, state, body, created_at, updated_at, ...}`). */
+function toReport(raw: unknown): SentinelReport {
+  const entry = record(raw);
+  const body = record(entry.body);
+  const checked = record(body.checked);
+  return {
+    id: strOrNull(pick(entry, ["id"], null)),
+    state: strOrNull(entry.state),
+    recorded_at: strOrNull(entry.updated_at),
+    finished_at: strOrNull(body.finished_at),
+    signals: countOrNull(body.signals),
+    escalations: countOrNull(body.escalations),
+    by_kind: countMap(body.by_kind),
+    signal_ids: stringList(body.signal_ids),
+    escalation_ids: stringList(body.escalation_ids),
+    checked: {
+      scheduled_jobs:
+        typeof checked.scheduled_jobs === "boolean" ? checked.scheduled_jobs : null,
+      peer_repository:
+        typeof checked.peer_repository === "boolean" ? checked.peer_repository : null,
     },
-    notes: Array.isArray(d.notes) ? d.notes.map((n) => String(n)) : [],
   };
 }
 
-/** One Sentinel pass result (alpha.runtime.sentinel.runner.RunReport.to_dict()). */
-export interface SentinelRunReport {
-  duration_s: number;
-  scanned: number;
-  summary: string;
-  fixed: number;
-  reverted: number;
-  escalated: number;
-  errors: string[];
-  /** LoopOutcome.to_dict() payloads, preserved verbatim as observed. */
-  outcomes: Array<Record<string, unknown>>;
-}
-
-function toRunReport(d: Record<string, unknown>): SentinelRunReport {
-  const duration = Number(pick(d, ["duration_s"], 0));
-  const scanned = Number(pick(d, ["scanned"], 0));
-  const fixed = Number(pick(d, ["fixed"], 0));
-  const reverted = Number(pick(d, ["reverted"], 0));
-  const escalated = Number(pick(d, ["escalated"], 0));
+/** GET /autonomy/sentinel/reports → completed passes, newest first. */
+export async function getSentinelReports(): Promise<SentinelReports> {
+  const d = await get<Record<string, unknown>>("/autonomy/sentinel/reports");
+  const raw = Array.isArray(d.reports) ? d.reports : [];
   return {
-    duration_s: Number.isFinite(duration) ? duration : 0,
-    scanned: Number.isFinite(scanned) ? scanned : 0,
-    summary: String(pick(d, ["summary"], "")),
-    fixed: Number.isFinite(fixed) ? fixed : 0,
-    reverted: Number.isFinite(reverted) ? reverted : 0,
-    escalated: Number.isFinite(escalated) ? escalated : 0,
-    errors: Array.isArray(d.errors) ? d.errors.map((e) => String(e)) : [],
-    outcomes: Array.isArray(d.outcomes) ? (d.outcomes as Array<Record<string, unknown>>) : [],
-  };
-}
-
-/** One journal entry (recorded_at + trigger + auto_heal + report). */
-export interface SentinelReportEntry {
-  recorded_at: string;
-  trigger: string | null;
-  auto_heal: boolean | null;
-  report: SentinelRunReport;
-}
-
-export interface SentinelReports {
-  reports: SentinelReportEntry[];
-  order: string | null;
-  total: number;
-  cap: number | null;
-  source: string;
-  disclosures: string[];
-}
-
-/** GET /autonomy/sentinel/reports?limit=N — clamped to the router's 1..200 window. */
-export async function getSentinelReports(limit = 50): Promise<SentinelReports> {
-  const bounded = Math.max(1, Math.min(Math.floor(limit), 200));
-  const d = await get<Record<string, unknown>>(`/autonomy/sentinel/reports?limit=${bounded}`);
-  const raw = Array.isArray(d.reports) ? (d.reports as Array<Record<string, unknown>>) : [];
-  const total = Number(pick(d, ["total"], raw.length));
-  return {
-    reports: raw.map((entry) => {
-      const report = (entry.report && typeof entry.report === "object" ? entry.report : {}) as Record<string, unknown>;
-      return {
-        recorded_at: String(pick(entry, ["recorded_at"], "")),
-        trigger: strOrNull(entry.trigger),
-        auto_heal: typeof entry.auto_heal === "boolean" ? entry.auto_heal : null,
-        report: toRunReport(report),
-      };
-    }),
-    order: strOrNull(d.order),
-    total: Number.isFinite(total) ? total : raw.length,
-    cap: typeof d.cap === "number" ? d.cap : null,
-    source: String(pick(d, ["source"], "")),
-    disclosures: Array.isArray(d.disclosures) ? d.disclosures.map((x) => String(x)) : [],
+    reports: raw.map(toReport),
+    count: countOrNull(d.count) ?? raw.length,
   };
 }
 
 /**
  * POST /autonomy/sentinel/run — run one real pass on the gateway.
  * `auto_heal` is always sent: false = observe-only (default), true = a
- * verified repair pass (checkpoint → verify → revert-on-red, bounded fixes).
+ * requested repair pass.
  */
-export async function runSentinelPass(autoHeal = false): Promise<SentinelRunReport> {
-  const d = await send<Record<string, unknown>>("/autonomy/sentinel/run", "POST", { auto_heal: autoHeal });
-  return toRunReport(d ?? {});
+export async function runSentinelPass(autoHeal = false): Promise<SentinelReport> {
+  const d = await send<Record<string, unknown>>("/autonomy/sentinel/run", "POST", {
+    auto_heal: autoHeal,
+  });
+  return toReport(d ?? {});
 }
 
-/** One observed signal (alpha.runtime.sentinel.signals.Signal.to_dict()). */
-export interface SentinelSignal {
-  source: string;
-  kind: string;
-  severity: string;
-  message: string;
-  fingerprint: string;
-  detected_at: string;
-  context: Record<string, unknown>;
-}
-
-export interface SentinelSignals {
-  observe_only: boolean;
-  fixes_applied: boolean;
-  count: number;
-  note: string;
-  signals: SentinelSignal[];
-}
-
-/** GET /autonomy/sentinel/signals — collect-only; nothing is diagnosed or fixed. */
+/** GET /autonomy/sentinel/signals → signals persisted by Sentinel passes. */
 export async function getSentinelSignals(): Promise<SentinelSignals> {
   const d = await get<Record<string, unknown>>("/autonomy/sentinel/signals");
-  const raw = Array.isArray(d.signals) ? (d.signals as Array<Record<string, unknown>>) : [];
-  const count = Number(pick(d, ["count"], raw.length));
+  const raw = Array.isArray(d.signals) ? d.signals : [];
   return {
-    observe_only: d.observe_only === true,
-    fixes_applied: d.fixes_applied === true,
-    count: Number.isFinite(count) ? count : raw.length,
-    note: String(pick(d, ["note"], "")),
-    signals: raw.map((s) => {
-      const context = (s.context && typeof s.context === "object" ? s.context : {}) as Record<string, unknown>;
+    signals: raw.map((entry) => {
+      const row = record(entry);
+      const body = record(row.body);
       return {
-        source: String(pick(s, ["source"], "")),
-        kind: String(pick(s, ["kind"], "")),
-        severity: String(pick(s, ["severity"], "unknown")),
-        message: String(pick(s, ["message"], "")),
-        fingerprint: String(pick(s, ["fingerprint"], "")),
-        detected_at: String(pick(s, ["detected_at"], "")),
-        context,
+        id: strOrNull(pick(row, ["id"], null)),
+        state: strOrNull(row.state),
+        kind: strOrNull(body.kind),
+        severity: strOrNull(body.severity),
+        subject: strOrNull(body.subject),
+        detail: strOrNull(body.detail),
+        report_id: strOrNull(body.report_id),
+        at: strOrNull(body.at),
+        recorded_at: strOrNull(row.created_at),
       };
     }),
+    count: countOrNull(d.count) ?? raw.length,
   };
 }

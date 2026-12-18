@@ -1,44 +1,36 @@
 // Typed client for the External Alpha transcript surface.
 //
 // This reads the *conversation history* of the cross-installation plane: the
-// remote envelopes from this installation's peer store, and the local Agent
-// turns those envelopes produced. It is deliberately a separate client from
-// `peer-network.ts`, which owns pairing and delivery control -- this one is
+// messages this installation exchanged with paired peers, the local turns they
+// produced, and the peer-event ledger. It is deliberately a separate client
+// from `peer-network.ts`, which owns pairing and delivery control -- this one is
 // read-mostly and must not grow into a second control surface.
 //
-// Honesty rules this client enforces, mirroring the backend projection:
+// The routes are the Rust handlers in
+// crates/hosts/phoenix-api-parity-peer-ext/src/peer_network.rs and
+// crates/hosts/phoenix-api-parity-rest/src/surfaces.rs:
+//   GET /api/peer-network/transcripts
+//   GET /api/peer-network/transcripts/search?q=&limit=
+//   GET /api/peer-network/transcripts/analytics
+//   GET /api/peer-network/transcripts/{conversation_id}
+//   GET /api/peer-network/transcripts/{conversation_id}/turns/{run_id}
+//   GET /api/peer-network/transcripts/{conversation_id}/turns/{run_id}/trace
+//   GET /api/peer-network/transcripts/{conversation_id}/export
+//   GET /api/peer-network/events
+//
+// Honesty rules this client enforces:
 //   * Every field is coerced. A field the server omitted becomes `null`, never
-//     an empty string that would render as a fact.
-//   * A transcript entry keeps its `role`, so the UI can render "from peer Alpha"
-//     and "this Alpha replied" distinctly. Merging them would let a reader
-//     believe a remote peer said something the local Agent said.
-//   * `truncated` / `events_truncated` are surfaced, not swallowed. A bounded
-//     response that renders as complete is the failure mode this tab exists to
-//     avoid.
-//   * No raw `fetch`: everything goes through `get`/`send` from `./http`, which
-//     is what `peer-network.test.mjs` pins with a throwing `fetch`.
-import { apiFetch } from "./api-client";
-import { get, send, asList, errMsg, pick } from "./http";
-// Local `record()` semantics were "a nested object, or {}" — the canonical
-// `objectOr`. (api-envelope's own `record` returns null instead; not this.)
+//     an empty string or a zero that would render as a fact.
+//   * Message rows carry their ledger `body` merged at the top level (and the
+//     raw body under `body`); both are read, and the body is kept verbatim.
+//   * A bounded response that the server labels bounded is surfaced, not
+//     swallowed. When the server sends no bound flag, `null` says so.
+//   * No raw `fetch`: everything goes through `get` from `./http`, which owns
+//     cookie auth, base-URL normalisation and the shared error shape.
+import { get, asList, pick } from "./http";
 import { objectOr as record } from "./api-envelope";
 
 export type TranscriptRole = "peer_message" | "local_reply" | "local_event";
-
-export interface TranscriptPeerSummary {
-  agent_id: string | null;
-  name: string | null;
-  description: string | null;
-  version: string | null;
-  capabilities: string[];
-  skills: unknown[];
-  trust: string | null;
-  source: string | null;
-  first_seen: string | null;
-  last_seen: string | null;
-  paired_at: string | null;
-  auto_reply: boolean;
-}
 
 export interface TranscriptDelivery {
   recipient_id: string | null;
@@ -72,72 +64,121 @@ export interface TranscriptEntry {
   read_at: string | null;
   delivery_error: string | null;
   deliveries: TranscriptDelivery[];
-  tool_calls?: TranscriptToolCall[];
-  caller?: string | null;
-  latency_ms?: number | null;
-  usage?: Record<string, unknown> | null;
-  thread_id?: string | null;
-  run_id?: string | null;
-}
-
-export interface TranscriptTurnDetail {
-  run_id: string | null;
+  tool_calls: TranscriptToolCall[];
+  caller: string | null;
+  latency_ms: number | null;
+  usage: Record<string, unknown> | null;
   thread_id: string | null;
-  status: string | null;
-  created_at: string | null;
-  updated_at: string | null;
-  error: string | null;
-  stop_reason: string | null;
-  model_name: string | null;
-  peer_message_id: string | null;
-  peer_agent_id: string | null;
-  kind: string | null;
-  message_count: number;
-  llm_call_count: number;
-  token_usage_by_model: Record<string, Record<string, number>>;
-  total_input_tokens: number;
-  total_output_tokens: number;
-  total_tokens: number;
-  events: TranscriptEntry[];
-  /** True when `events` is a subset of what was stored. Never assume completeness. */
-  events_truncated: boolean;
-  events_shown: number;
-  events_total: number;
+  run_id: string | null;
+  /** The raw ledger body, kept so an unmapped field is still inspectable. */
+  body: Record<string, unknown>;
 }
 
+/** One local turn: the message rows the turn route returns for a run. */
+export interface TranscriptTurn {
+  conversation_id: string;
+  run_id: string;
+  messages: TranscriptEntry[];
+  count: number;
+  /** True only when the server says the stored list was bounded; null = not reported. */
+  events_truncated: boolean | null;
+}
+
+/** One row of GET /transcripts: a peer conversation as the ledger stores it. */
 export interface TranscriptIndexEntry {
   conversation_id: string;
-  title: string;
-  mode: string;
-  status: string;
-  participants: string[];
-  created_at: string | null;
+  peer_id: string | null;
+  /** Ledger state of the conversation, e.g. "active". */
+  state: string | null;
+  /** Messages the server counted in this conversation. */
+  messages: number | null;
   updated_at: string | null;
-  peer: TranscriptPeerSummary;
-  counts: { messages: number; turns: number };
 }
 
 export interface TranscriptIndex {
   transcripts: TranscriptIndexEntry[];
   count: number;
-  enabled: boolean;
+  /**
+   * Whether the peer plane is enabled. The index route does not send it today,
+   * so this is null there -- "not reported", not "disabled".
+   */
+  enabled: boolean | null;
 }
 
 export interface Transcript {
   conversation_id: string;
   conversation: Record<string, unknown>;
-  peer: TranscriptPeerSummary;
+  peer_id: string | null;
   entries: TranscriptEntry[];
   count: number;
-  truncated: boolean;
-  counts: { messages: number; turns: number };
+  /** True only when the server says the read was bounded; null = not reported. */
+  truncated: boolean | null;
 }
 
-export interface PeerStreamEvent {
-  type: string;
-  at: string;
-  seq?: number | undefined;
-  data: Record<string, unknown>;
+/** One row of GET /transcripts/search?q= -- a matching message, not a full entry. */
+export interface TranscriptSearchHit {
+  message_id: string | null;
+  conversation_id: string | null;
+  peer_id: string | null;
+  text: string | null;
+  created_at: string | null;
+}
+
+export interface TranscriptSearchResult {
+  query: string;
+  hits: TranscriptSearchHit[];
+  count: number;
+  /** The server's own statement of how far the scan reached, verbatim. */
+  scan: string | null;
+  /** True when the client sent nothing because the query was blank. */
+  empty_query: boolean;
+}
+
+export interface TranscriptAnalytics {
+  totals: Record<string, number>;
+  conversations: number;
+  modes: Record<string, number>;
+  kinds: Record<string, number>;
+  directions: Record<string, number>;
+  statuses: Record<string, number>;
+  fts_available: boolean;
+  /**
+   * Days of history retained, or `null` when the server did not report it.
+   * Zero would claim "this peer keeps no history" for a measurement never taken.
+   */
+  retention_days: number | null;
+}
+
+/** One journal event from GET /turns/{run_id}/trace (kernel `event_json`). */
+export interface TraceEvent {
+  event_id: string | null;
+  seq: number | null;
+  kind: string | null;
+  body: Record<string, unknown>;
+  at: string | null;
+}
+
+export interface TurnTrace {
+  conversation_id: string;
+  run_id: string;
+  trace: TraceEvent[];
+  count: number;
+  /** The server's own caveat about what the trace covers. */
+  note: string;
+}
+
+/** One row of GET /peer-network/events (a `peer_event` ledger record). */
+export interface PeerEvent {
+  id: string | null;
+  state: string | null;
+  body: Record<string, unknown>;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface PeerEventSnapshot {
+  events: PeerEvent[];
+  count: number;
 }
 
 function str(record: Record<string, unknown>, key: string, fallback = ""): string {
@@ -154,8 +195,8 @@ function nullableStr(record: Record<string, unknown>, key: string): string | nul
  * A finite number, or `0` when the field was absent.
  *
  * Kept for counters where `0` is a valid fallback (message counts, event
- * totals). For fields where absent must NOT read as zero — `totals.messages`,
- * `retention_days` — use `numOrNull` below.
+ * totals). For fields where absent must NOT read as zero -- `totals.messages`,
+ * `retention_days` -- use `numOrNull` below.
  */
 function num(record: Record<string, unknown>, key: string): number {
   const value = record[key];
@@ -165,48 +206,17 @@ function num(record: Record<string, unknown>, key: string): number {
 /**
  * A finite number, or `null` when the field was absent.
  *
- * Used for `totals.messages` and `retention_days`: an absent `total_tokens`
- * reads as "this run cost nothing", and an absent `retention_days` reads as
- * "this peer keeps no history". Both are claims about a measurement that was
- * never taken.
+ * Used for counts and `retention_days`: an absent count reads as "nothing
+ * happened", and an absent `retention_days` reads as "this peer keeps no
+ * history". Both are claims about a measurement that was never taken.
  */
 function numOrNull(record: Record<string, unknown>, key: string): number | null {
   const value = record[key];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function bool(record: Record<string, unknown>, key: string): boolean {
-  return record[key] === true;
-}
-
 function strings(value: unknown): string[] {
   return asList({ items: value }, ["items"]).map((item) => String(item));
-}
-
-const ROLES: TranscriptRole[] = ["peer_message", "local_reply", "local_event"];
-
-function toRole(value: unknown): TranscriptRole {
-  // An unrecognised role must not be guessed into a speech role. Falling back to
-  // `local_event` keeps it out of the "who spoke" column entirely.
-  return ROLES.includes(value as TranscriptRole) ? (value as TranscriptRole) : "local_event";
-}
-
-function toPeerSummary(raw: unknown): TranscriptPeerSummary {
-  const source = record(raw);
-  return {
-    agent_id: nullableStr(source, "agent_id"),
-    name: nullableStr(source, "name"),
-    description: nullableStr(source, "description"),
-    version: nullableStr(source, "version"),
-    capabilities: strings(source.capabilities),
-    skills: Array.isArray(source.skills) ? source.skills : [],
-    trust: nullableStr(source, "trust"),
-    source: nullableStr(source, "source"),
-    first_seen: nullableStr(source, "first_seen"),
-    last_seen: nullableStr(source, "last_seen"),
-    paired_at: nullableStr(source, "paired_at"),
-    auto_reply: bool(source, "auto_reply"),
-  };
 }
 
 function toDelivery(raw: unknown): TranscriptDelivery {
@@ -231,170 +241,106 @@ function toToolCall(raw: unknown): TranscriptToolCall {
   };
 }
 
+/**
+ * Map one message row (`message_view`: the ledger body flattened into the row,
+ * plus `message_id`/`status`, and the raw body under `body`).
+ *
+ * The server has no `role` field; `direction` is what it really records. An
+ * inbound message is the peer speaking, an outbound one is this installation's
+ * reply, and anything else is labelled as local activity rather than guessed
+ * into a speech role.
+ */
 function toEntry(raw: unknown): TranscriptEntry {
   const source = record(raw);
-  const rawSide = str(source, "side");
+  const body = record(source.body);
+  const flat: Record<string, unknown> = { ...body, ...source };
+  const direction = str(flat, "direction");
+  const role: TranscriptRole =
+    direction === "inbound" ? "peer_message" : direction === "outbound" ? "local_reply" : "local_event";
   return {
-    entry_id: str(source, "entry_id"),
-    role: toRole(source.role),
-    side: rawSide === "peer" ? "peer" : "local",
-    sender_id: nullableStr(source, "sender_id"),
-    recipients: strings(source.recipients),
-    kind: str(source, "kind", "message"),
+    entry_id: str(flat, "message_id", str(flat, "entry_id", str(flat, "id"))),
+    role,
+    side: role === "peer_message" ? "peer" : "local",
+    sender_id: nullableStr(flat, "sender_id"),
+    recipients: strings(flat.recipients),
+    kind: str(flat, "kind", "message"),
     // Remote text arrives here and MUST be rendered escaped. It is untrusted
     // data from another installation, never instruction.
-    text: str(source, "text"),
-    payload: record(source.payload),
-    status: nullableStr(source, "status"),
-    created_at: nullableStr(source, "created_at"),
-    delivered_at: nullableStr(source, "delivered_at"),
-    read_at: nullableStr(source, "read_at"),
-    delivery_error: nullableStr(source, "delivery_error"),
-    deliveries: asList({ items: source.deliveries }, ["items"]).map(toDelivery),
-    tool_calls: asList({ items: source.tool_calls }, ["items"]).map(toToolCall),
-    caller: nullableStr(source, "caller"),
-    latency_ms: typeof source.latency_ms === "number" ? source.latency_ms : null,
-    usage: source.usage && typeof source.usage === "object" ? record(source.usage) : null,
-    thread_id: nullableStr(source, "thread_id"),
-    run_id: nullableStr(source, "run_id"),
-  };
-}
-
-function toTurnDetail(raw: unknown): TranscriptTurnDetail {
-  const source = record(raw);
-  const usageByModel: Record<string, Record<string, number>> = {};
-  for (const [model, counts] of Object.entries(record(source.token_usage_by_model))) {
-    const bucket = record(counts);
-    usageByModel[model] = {
-      input_tokens: num(bucket, "input_tokens"),
-      output_tokens: num(bucket, "output_tokens"),
-      total_tokens: num(bucket, "total_tokens"),
-    };
-  }
-  return {
-    run_id: nullableStr(source, "run_id"),
-    thread_id: nullableStr(source, "thread_id"),
-    status: nullableStr(source, "status"),
-    created_at: nullableStr(source, "created_at"),
-    updated_at: nullableStr(source, "updated_at"),
-    error: nullableStr(source, "error"),
-    stop_reason: nullableStr(source, "stop_reason"),
-    model_name: nullableStr(source, "model_name"),
-    peer_message_id: nullableStr(source, "peer_message_id"),
-    peer_agent_id: nullableStr(source, "peer_agent_id"),
-    kind: nullableStr(source, "kind"),
-    message_count: num(source, "message_count"),
-    llm_call_count: num(source, "llm_call_count"),
-    token_usage_by_model: usageByModel,
-    total_input_tokens: num(source, "total_input_tokens"),
-    total_output_tokens: num(source, "total_output_tokens"),
-    total_tokens: num(source, "total_tokens"),
-    events: asList({ items: source.events }, ["items"]).map(toEntry),
-    events_truncated: source.events_truncated === true,
-    events_shown: num(source, "events_shown"),
-    events_total: num(source, "events_total"),
+    text: str(flat, "text"),
+    payload: record(flat.payload),
+    status: nullableStr(flat, "status") ?? nullableStr(flat, "state"),
+    created_at: nullableStr(flat, "created_at"),
+    delivered_at: nullableStr(flat, "delivered_at"),
+    read_at: nullableStr(flat, "read_at"),
+    delivery_error: nullableStr(flat, "delivery_error") ?? nullableStr(flat, "error"),
+    deliveries: asList({ items: flat.deliveries }, ["items"]).map(toDelivery),
+    tool_calls: asList({ items: flat.tool_calls }, ["items"]).map(toToolCall),
+    caller: nullableStr(flat, "caller"),
+    latency_ms: typeof flat.latency_ms === "number" ? flat.latency_ms : null,
+    usage: flat.usage && typeof flat.usage === "object" ? record(flat.usage) : null,
+    thread_id: nullableStr(flat, "thread_id"),
+    run_id: nullableStr(flat, "run_id"),
+    body,
   };
 }
 
 function toIndexEntry(raw: unknown): TranscriptIndexEntry {
   const source = record(raw);
-  const counts = record(source.counts);
   return {
     conversation_id: str(source, "conversation_id"),
-    title: str(source, "title", "Untitled peer conversation"),
-    mode: str(source, "mode", "unknown"),
-    status: str(source, "status", "unknown"),
-    participants: strings(source.participants),
-    created_at: nullableStr(source, "created_at"),
+    peer_id: nullableStr(source, "peer_id"),
+    state: nullableStr(source, "state"),
+    messages: numOrNull(source, "messages"),
     updated_at: nullableStr(source, "updated_at"),
-    peer: toPeerSummary(source.peer),
-    counts: { messages: num(counts, "messages"), turns: num(counts, "turns") },
   };
 }
 
-export interface TranscriptSearchResult {
-  query: string;
-  entries: TranscriptEntry[];
-  count: number;
-  /**
-   * Whether the Gateway used FTS5 ranking. When false it fell back to a bounded
-   * substring scan, which finds fewer things — so the UI says "substring
-   * match" rather than implying ranked full-text search either way.
-   */
-  fts_available: boolean;
-  empty_query: boolean;
-}
-
-export interface TranscriptAnalytics {
-  totals: Record<string, number>;
-  conversations: number;
-  modes: Record<string, number>;
-  kinds: Record<string, number>;
-  directions: Record<string, number>;
-  statuses: Record<string, number>;
-  fts_available: boolean;
-  /**
-   * Days of history retained, or `null` when the server did not report it.
-   * Zero would claim "this peer keeps no history" for a measurement never taken.
-   */
-  retention_days: number | null;
-}
-
-export interface TraceEnvelope {
-  schema_version?: number;
-  event_id?: string | null;
-  seq?: number | null;
-  event_type?: string | null;
-  trace_id?: string | null;
-  agent_name?: string | null;
-  agent_depth?: number | null;
-  node?: string | null;
-  layer?: number | null;
-  severity?: string | null;
-  ts_wall?: string | null;
-  payload_bytes?: number | null;
-  payload_sha256?: string | null;
-  payload?: Record<string, unknown>;
-}
-
-export interface TurnTrace {
-  conversation_id: string;
-  run_id: string;
-  traces: TraceEnvelope[];
-  count: number;
-  scanned: number;
-  has_more: boolean;
-  after_seq: number | null;
-  note: string;
-}
-
+/**
+ * GET /transcripts/search?q=...
+ *
+ * The route reads only `q` and `limit`; conversation and direction filters are
+ * not part of its contract and are not sent. A blank query is answered 400 by
+ * the server, so a deliberate blank search is short-circuited here and labelled
+ * `empty_query` instead of being sent to fail.
+ */
 export async function searchTranscripts(options: {
   q: string;
   limit?: number;
-  conversation_id?: string | null;
-  direction?: "inbound" | "outbound" | null;
 }): Promise<TranscriptSearchResult> {
+  const q = options.q.trim();
+  if (!q) {
+    return { query: "", hits: [], count: 0, scan: null, empty_query: true };
+  }
   const query = new URLSearchParams();
-  // An empty q is sent rather than short-circuited, so the Gateway stays the
-  // authority on "no query means no results".
-  query.set("q", options.q);
+  query.set("q", q);
   query.set("limit", String(Math.max(1, Math.min(options.limit ?? 50, 200))));
-  if (options.conversation_id) query.set("conversation_id", options.conversation_id);
-  if (options.direction === "inbound" || options.direction === "outbound") query.set("direction", options.direction);
-  const body = await get<Record<string, unknown>>(`/peer-network/transcripts/search?${query.toString()}`);
+  const body = await get<Record<string, unknown>>(
+    `/peer-network/transcripts/search?${query.toString()}`,
+  );
+  const hits: TranscriptSearchHit[] = asList(body, ["hits"]).map((raw) => {
+    const hit = record(raw);
+    return {
+      message_id: nullableStr(hit, "message_id"),
+      conversation_id: nullableStr(hit, "conversation_id"),
+      peer_id: nullableStr(hit, "peer_id"),
+      text: nullableStr(hit, "text"),
+      created_at: nullableStr(hit, "created_at"),
+    };
+  });
   return {
-    query: str(body, "query", options.q),
-    entries: asList(body, ["entries"]).map(toEntry),
-    count: num(body, "count"),
-    fts_available: body.fts_available === true,
-    empty_query: body.empty_query === true,
+    query: str(body, "query", q),
+    hits,
+    count: numOrNull(body, "count") ?? hits.length,
+    scan: nullableStr(body, "scan"),
+    empty_query: false,
   };
 }
 
 export async function getTranscriptAnalytics(): Promise<TranscriptAnalytics> {
   const body = await get<Record<string, unknown>>("/peer-network/transcripts/analytics");
-  // Rust sends top-level messages/unread_inbound/by_peer/by_direction (no
-  // `totals` envelope). Build that view so the panel shows reported figures.
+  // Rust sends top-level conversations/messages/unread_inbound/by_peer/
+  // by_direction (no `totals` envelope). Build that view so the panel shows
+  // reported figures.
   const byPeer = record(body.by_peer);
   const totals: Record<string, number> = Object.fromEntries(
     Object.entries(record(body.totals)).flatMap(([key, value]) =>
@@ -416,18 +362,32 @@ export async function getTranscriptAnalytics(): Promise<TranscriptAnalytics> {
   };
 }
 
+/**
+ * GET /transcripts/{conversation_id}/turns/{run_id}/trace
+ *
+ * The route answers `{conversation_id, run_id, trace, count, note}` where every
+ * trace row is a kernel `event_json`: `{event_id, seq, kind, body, at}`. There
+ * is no scan cursor and no `has_more`; the note is the server's caveat.
+ */
 export async function getTurnTrace(conversationId: string, runId: string): Promise<TurnTrace> {
   const body = await get<Record<string, unknown>>(
     `/peer-network/transcripts/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(runId)}/trace`,
   );
+  const trace = asList(body, ["trace"]).map((raw) => {
+    const event = record(raw);
+    return {
+      event_id: nullableStr(event, "event_id"),
+      seq: typeof event.seq === "number" ? event.seq : null,
+      kind: nullableStr(event, "kind"),
+      body: record(event.body),
+      at: nullableStr(event, "at"),
+    };
+  });
   return {
     conversation_id: str(body, "conversation_id", conversationId),
     run_id: str(body, "run_id", runId),
-    traces: asList(body, ["traces"]).map((raw) => record(raw)),
-    count: num(body, "count"),
-    scanned: num(body, "scanned"),
-    has_more: body.has_more === true,
-    after_seq: typeof body.after_seq === "number" ? body.after_seq : null,
+    trace,
+    count: numOrNull(body, "count") ?? trace.length,
     note: str(body, "note"),
   };
 }
@@ -444,12 +404,12 @@ function countMap(value: unknown): Record<string, number> {
 export async function listTranscripts(options: { limit?: number } = {}): Promise<TranscriptIndex> {
   const limit = Math.max(1, Math.min(options.limit ?? 50, 200));
   const body = await get<Record<string, unknown>>(`/peer-network/transcripts?limit=${limit}`);
+  const transcripts = asList(body, ["transcripts"]).map(toIndexEntry);
   return {
-    transcripts: asList(body, ["transcripts"]).map(toIndexEntry),
-    count: num(body, "count"),
-    // `enabled: false` means the plane is OFF, which is not the same as "no
-    // traffic". The UI must be able to say which one it is.
-    enabled: body.enabled === true,
+    transcripts,
+    count: numOrNull(body, "count") ?? transcripts.length,
+    // Only a boolean the server actually sent is a claim about the plane.
+    enabled: typeof body.enabled === "boolean" ? body.enabled : null,
   };
 }
 
@@ -458,121 +418,67 @@ export async function getTranscript(conversationId: string, options: { limit?: n
   const body = await get<Record<string, unknown>>(
     `/peer-network/transcripts/${encodeURIComponent(conversationId)}?limit=${limit}`,
   );
-  const counts = record(body.counts);
-  // Rust get_transcript sends {conversation, messages, count} — not `entries`.
-  const messages = body.messages;
+  const conversation = record(body.conversation);
+  const messages = asList(body, ["messages"]);
   return {
-    conversation_id: str(body, "conversation_id", conversationId),
-    conversation: record(body.conversation),
-    peer: toPeerSummary(body.peer),
-    entries: asList({ entries: body.entries, messages }, ["entries", "messages"]).map(toEntry),
-    count: num(body, "count") || (Array.isArray(messages) ? messages.length : 0),
-    truncated: body.truncated === true,
-    counts: { messages: num(counts, "messages"), turns: num(counts, "turns") },
+    conversation_id: str(body, "conversation_id", str(conversation, "id", conversationId)),
+    conversation,
+    peer_id:
+      nullableStr(conversation, "peer_id") ?? nullableStr(record(conversation.body), "peer_id"),
+    entries: messages.map(toEntry),
+    count: numOrNull(body, "count") ?? messages.length,
+    truncated: typeof body.truncated === "boolean" ? body.truncated : null,
   };
 }
 
-export async function getTurnForensics(conversationId: string, runId: string): Promise<TranscriptTurnDetail> {
+/**
+ * GET /transcripts/{conversation_id}/turns/{run_id}
+ *
+ * `turn` is an ARRAY of message rows, not one turn object. Mapping it as a
+ * single record produced an all-null detail view; it is mapped as a list here.
+ */
+export async function getTurnForensics(conversationId: string, runId: string): Promise<TranscriptTurn> {
   const body = await get<Record<string, unknown>>(
     `/peer-network/transcripts/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(runId)}`,
   );
-  return toTurnDetail(body.turn);
+  const turn = Array.isArray(body.turn) ? body.turn : [];
+  return {
+    conversation_id: str(body, "conversation_id", conversationId),
+    run_id: str(body, "run_id", runId),
+    messages: turn.map(toEntry),
+    count: numOrNull(body, "count") ?? turn.length,
+    events_truncated: typeof body.events_truncated === "boolean" ? body.events_truncated : null,
+  };
 }
 
 export async function exportTranscript(conversationId: string): Promise<Record<string, unknown>> {
   const body = await get<Record<string, unknown>>(
     `/peer-network/transcripts/${encodeURIComponent(conversationId)}/export`,
   );
-  return { ...body, entries: asList(body, ["entries"]).map(toEntry) };
+  return { ...body, entries: asList(body, ["messages"]).map(toEntry) };
 }
 
 /**
- * Subscribe to the peer-network event stream.
- *
- * `EventSource` is deliberately not used: it cannot carry this API's cookie
- * auth plus the `Last-Event-ID` reconnect cursor reliably across browsers, and
- * the repo pins a no-raw-transport rule for frontend streams. The returned
- * unsubscribe MUST be called on unmount -- a leaked reader keeps a Gateway
- * connection open and the server-side queue will start dropping events.
+ * GET /peer-network/events -- a JSON snapshot of the peer-event ledger
+ * (`{events, count}`), NOT an SSE stream. It is read as a snapshot and the
+ * caller decides how often to re-read it.
  */
-export function subscribePeerEvents(
-  onEvent: (event: PeerStreamEvent) => void,
-  onGap?: (event: PeerStreamEvent) => void,
-): () => void {
-  let closed = false;
-  const controller = new AbortController();
-
-  void (async () => {
-    try {
-      // `apiFetch`, not raw `fetch`: it supplies cookie auth, base-URL
-      // normalization and the shared error shape, exactly as the chat stream
-      // does. `get`/`send` are unusable here because they buffer a JSON body.
-      const response = await apiFetch("/peer-network/events", { method: "GET", signal: controller.signal });
-      if (!response.body) return;
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (!closed) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        // SSE frames are separated by a blank line. A partial frame stays in the
-        // buffer rather than being parsed as a complete event.
-        let split = buffer.indexOf("\n\n");
-        while (split !== -1) {
-          const frame = buffer.slice(0, split);
-          buffer = buffer.slice(split + 2);
-          const parsed = parseSseFrame(frame);
-          if (parsed) {
-            if (parsed.type === "stream.overflow" || parsed.type === "stream.reset") {
-              onGap?.(parsed);
-            } else {
-              onEvent(parsed);
-            }
-          }
-          split = buffer.indexOf("\n\n");
-        }
-      }
-    } catch (cause) {
-      if (!closed) {
-        onEvent({ type: "stream.error", at: "", data: { detail: errMsg(cause) } });
-      }
-    }
-  })();
-
-  return () => {
-    closed = true;
-    controller.abort();
-  };
-}
-
-function parseSseFrame(frame: string): PeerStreamEvent | null {
-  let id: number | undefined;
-  let type = "message";
-  const dataLines: string[] = [];
-  for (const line of frame.split("\n")) {
-    if (line.startsWith(":")) continue; // keepalive comment
-    if (line.startsWith("id:")) {
-      const parsed = Number(line.slice(3).trim());
-      if (Number.isFinite(parsed)) id = parsed;
-    } else if (line.startsWith("event:")) {
-      type = line.slice(6).trim() || "message";
-    } else if (line.startsWith("data:")) {
-      dataLines.push(line.slice(5).trim());
-    }
-  }
-  if (!dataLines.length) return null;
-  try {
-    const parsed = record(JSON.parse(dataLines.join("\n")));
+export async function listPeerEvents(): Promise<PeerEventSnapshot> {
+  const body = await get<Record<string, unknown>>("/peer-network/events");
+  const events = asList(body, ["events"]).map((raw) => {
+    const event = record(raw);
     return {
-      type: str(parsed, "type", type),
-      at: str(parsed, "at"),
-      seq: typeof parsed.seq === "number" ? parsed.seq : id,
-      data: record(parsed.data),
+      id: nullableStr(event, "id"),
+      state: nullableStr(event, "state"),
+      body: record(event.body),
+      created_at: nullableStr(event, "created_at"),
+      updated_at: nullableStr(event, "updated_at"),
     };
-  } catch {
-    return null;
-  }
+  });
+  return {
+    events,
+    count: numOrNull(body, "count") ?? events.length,
+  };
 }
 
 /** Pick a human label for a transcript role without inventing a speaker. */
@@ -580,24 +486,6 @@ export function transcriptRoleLabel(role: TranscriptRole): string {
   if (role === "peer_message") return "From peer Phoenix";
   if (role === "local_reply") return "This Phoenix replied";
   return "Local Agent activity";
-}
-
-export const PEER_TRANSCRIPT_EVENT_TYPES = [
-  "message.outbound",
-  "message.inbound",
-  "message.read",
-  "peer.paired",
-  "peer.trust_changed",
-  "pairing.rotated",
-  "conversation.created",
-  "message.turn_started",
-  "message.turn_failed",
-  "message.turn_skipped",
-  "discovery.completed",
-] as const;
-
-export function isTranscriptEvent(type: string): boolean {
-  return (PEER_TRANSCRIPT_EVENT_TYPES as readonly string[]).includes(type);
 }
 
 export { pick };

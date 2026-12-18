@@ -1,15 +1,13 @@
-// supervisor-status-honesty.test.mjs — an absent supervisor block is "not
-// reported", never "disabled".
+// supervisor-status-honesty.test.mjs — map what the autonomy routes really
+// send, and never invent a field they do not.
 //
-// `GET /api/autonomy/status` in this runtime answers with the Sentinel counts
-// only (`sentinel`, `last_run`, `signals_total`, `escalations_total`,
-// `escalations_open`). The autonomy loop supervisor and its request-time
-// config block belong to a different runtime and are simply not in the
-// response. `getSupervisorStatus` used to read the absent objects as
-// `supervisor.enabled === true` → false and `config.available === true` →
-// false, so the panel said "supervisor disabled" and "config unavailable" as
-// if both had been measured. Absence must stay distinguishable from a real
-// disabled/unavailable answer.
+// `GET /api/autonomy/status` answers
+// `{sentinel, last_run, signals_total, escalations_total, escalations_open}`.
+// It carries no supervisor block, no request-time config and no notes; those
+// were read from a different runtime and rendered as "supervisor disabled" /
+// "config unavailable" as if either had been measured. The report and signal
+// routes answer capability-ledger records whose real fields live under
+// `body`; reading the flat wrapper left every count blank and every row empty.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
@@ -18,7 +16,7 @@ const httpUrl = controllableHttpStubUrl();
 const supervisor = await import(moduleUrl("supervisor", { stubs: { "./http": httpUrl } }));
 const { setHttpHandler } = await import(httpUrl);
 
-/** The payload the Rust handler really serves today. */
+/** The payload the Rust handler really serves when nothing has run yet. */
 const rustStatus = {
   sentinel: "idle",
   last_run: null,
@@ -27,82 +25,120 @@ const rustStatus = {
   escalations_open: 0,
 };
 
-test("a response without supervisor/config is 'not reported', never 'disabled'", async () => {
+test("the status route maps the fields it really sends", async () => {
+  setHttpHandler((path) => {
+    assert.equal(path, "/autonomy/status");
+    return {
+      sentinel: "idle",
+      last_run: { id: "report_1", at: "2026-12-18T01:02:03Z", signals: 3 },
+      signals_total: 7,
+      escalations_total: 2,
+      escalations_open: 1,
+    };
+  });
+  const status = await supervisor.getSupervisorStatus();
+  assert.equal(status.sentinel, "idle");
+  assert.deepEqual(status.last_run, {
+    id: "report_1",
+    at: "2026-12-18T01:02:03Z",
+    signals: 3,
+  });
+  assert.equal(status.signals_total, 7);
+  assert.equal(status.escalations_total, 2);
+  assert.equal(status.escalations_open, 1);
+});
+
+test("an absent last_run stays 'no pass recorded', never a zero-signal run", async () => {
   setHttpHandler(() => rustStatus);
   const status = await supervisor.getSupervisorStatus();
-  assert.equal(status.supervisor_enabled, null, "an absent supervisor block is not a disabled supervisor");
-  assert.equal(status.config.reported, false, "an absent config block is not a failed config read");
-  assert.equal(status.config.available, false);
-  assert.equal(status.config.autonomy_enabled, null);
-  assert.equal(status.config.bus_enabled, null);
-  assert.deepEqual(status.loops, [], "no loops were reported, so none are invented");
+  assert.equal(status.last_run, null);
+  assert.equal(status.signals_total, 0, "a reported zero is still a measurement");
 });
 
-test("a reported supervisor and config are read verbatim", async () => {
+test("absent counters are null, not zero", async () => {
+  setHttpHandler(() => ({}));
+  const status = await supervisor.getSupervisorStatus();
+  assert.equal(status.sentinel, null);
+  assert.equal(status.signals_total, null);
+  assert.equal(status.escalations_total, null);
+  assert.equal(status.escalations_open, null);
+});
+
+const reportRecord = {
+  id: "report_1",
+  collection: "sentinel_report",
+  state: "completed",
+  version: 1,
+  body: {
+    signals: 2,
+    escalations: 1,
+    by_kind: { record_failed: 2 },
+    signal_ids: ["signal_1", "signal_2"],
+    escalation_ids: ["escalation_1"],
+    checked: { scheduled_jobs: true, peer_repository: false },
+    finished_at: "2026-12-18T02:00:00Z",
+  },
+  created_at: "2026-12-18T01:59:00Z",
+  updated_at: "2026-12-18T02:00:00Z",
+};
+
+test("a report record is read from its body, not its flat wrapper", async () => {
+  setHttpHandler(() => ({ reports: [reportRecord], count: 1 }));
+  const result = await supervisor.getSentinelReports();
+  assert.equal(result.count, 1);
+  const [entry] = result.reports;
+  assert.equal(entry.id, "report_1");
+  assert.equal(entry.state, "completed");
+  assert.equal(entry.signals, 2);
+  assert.equal(entry.escalations, 1);
+  assert.deepEqual(entry.by_kind, { record_failed: 2 });
+  assert.deepEqual(entry.signal_ids, ["signal_1", "signal_2"]);
+  assert.deepEqual(entry.checked, { scheduled_jobs: true, peer_repository: false });
+  assert.equal(entry.finished_at, "2026-12-18T02:00:00Z");
+  assert.equal(entry.recorded_at, "2026-12-18T02:00:00Z");
+});
+
+test("a signal record is read from its body: kind, severity, subject, detail, report, at", async () => {
   setHttpHandler(() => ({
-    ...rustStatus,
-    supervisor: {
-      enabled: true,
-      started_at: 1700000000,
-      loops: {
-        sentinel: {
-          description: "the sentinel pass",
-          enabled: true,
-          runs: 4,
-          failures: 1,
-          running: false,
-          last_run_at: 1700000100,
-          last_duration_seconds: 1.5,
-          last_summary: "3 signals",
-          task_alive: true,
+    signals: [
+      {
+        id: "signal_1",
+        collection: "sentinel_signal",
+        state: "open",
+        version: 0,
+        body: {
+          kind: "record_failed",
+          severity: "high",
+          subject: "harness_run_control/x",
+          detail: "state is failed",
+          report_id: "report_1",
+          at: "2026-12-18T02:00:00Z",
         },
+        created_at: "2026-12-18T02:00:00Z",
+        updated_at: "2026-12-18T02:00:00Z",
       },
-    },
-    config: {
-      available: true,
-      autonomy_enabled: true,
-      bus_enabled: false,
-      loops: { sentinel: { enabled: true, interval_seconds: 60, jitter_seconds: 5 } },
-    },
-    notes: ["one note"],
+    ],
+    count: 1,
   }));
-  const status = await supervisor.getSupervisorStatus();
-  assert.equal(status.supervisor_enabled, true);
-  assert.equal(status.started_at, 1700000000);
-  assert.equal(status.loops.length, 1);
-  assert.equal(status.loops[0].loop_id, "sentinel");
-  assert.equal(status.loops[0].runs, 4);
-  assert.equal(status.loops[0].failures, 1);
-  assert.equal(status.loops[0].config_enabled, true);
-  assert.equal(status.loops[0].interval_seconds, 60);
-  assert.equal(status.config.reported, true);
-  assert.equal(status.config.available, true);
-  assert.equal(status.config.autonomy_enabled, true);
-  assert.equal(status.config.bus_enabled, false);
-  assert.deepEqual(status.notes, ["one note"]);
+  const result = await supervisor.getSentinelSignals();
+  assert.equal(result.count, 1);
+  const [signal] = result.signals;
+  assert.equal(signal.kind, "record_failed");
+  assert.equal(signal.severity, "high");
+  assert.equal(signal.subject, "harness_run_control/x");
+  assert.equal(signal.detail, "state is failed");
+  assert.equal(signal.report_id, "report_1");
+  assert.equal(signal.at, "2026-12-18T02:00:00Z");
 });
 
-test("an unavailable config keeps the server's real error", async () => {
-  setHttpHandler(() => ({
-    ...rustStatus,
-    config: { available: false, error: "OSError: autonomy.toml is corrupt at line 4" },
-  }));
-  const status = await supervisor.getSupervisorStatus();
-  assert.equal(status.config.reported, true);
-  assert.equal(status.config.available, false);
-  assert.match(status.config.error, /autonomy\.toml is corrupt/);
-  assert.equal(status.config.autonomy_enabled, null, "an unavailable config never becomes 'off'");
-});
-
-test("a loop that has never run keeps its counters null, not epoch zero", async () => {
-  setHttpHandler(() => ({
-    ...rustStatus,
-    supervisor: {
-      enabled: true,
-      loops: { sentinel: { enabled: true, runs: 0, failures: 0, last_run_at: 0, last_duration_seconds: 0 } },
-    },
-  }));
-  const [loop] = (await supervisor.getSupervisorStatus()).loops;
-  assert.equal(loop.last_run_at, null);
-  assert.equal(loop.last_duration_seconds, null);
+test("a run pass returns the report record it really created", async () => {
+  setHttpHandler((path, method) => {
+    assert.equal(path, "/autonomy/sentinel/run");
+    assert.equal(method, "POST");
+    return reportRecord;
+  });
+  const report = await supervisor.runSentinelPass(false);
+  assert.equal(report.id, "report_1");
+  assert.equal(report.signals, 2);
+  assert.equal(report.escalations, 1);
 });

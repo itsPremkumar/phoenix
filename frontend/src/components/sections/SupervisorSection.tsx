@@ -2,24 +2,21 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 import { stampOr } from "@/lib/time";
 
-// SupervisorSection — the AutonomySupervisor + Sentinel repair loop, finally visible.
+// SupervisorSection — the Sentinel autonomy plane as the gateway really reports it.
 //
-// Every number on this page comes from the real gateway endpoints in
-// backend/app/gateway/routers/autonomy.py:
-//   GET  /api/autonomy/status           — live per-loop counters + request-time config flags
-//   GET  /api/autonomy/sentinel/reports — durable report journal (fail-closed reads)
-//   POST /api/autonomy/sentinel/run     — one real pass; auto_heal defaults to OFF here
-//   GET  /api/autonomy/sentinel/signals — observe-only collection (nothing is fixed)
+// Every value on this page comes from the Rust routes in
+// crates/hosts/phoenix-api-parity-ext/src/autonomy.rs:
+//   GET  /api/autonomy/status           — sentinel state, last run, signal/escalation counts
+//   GET  /api/autonomy/sentinel/reports — sentinel_report ledger records
+//   POST /api/autonomy/sentinel/run     — one real pass; returns the report record
+//   GET  /api/autonomy/sentinel/signals — sentinel_signal ledger records
 //
 // Honesty rules enforced on this page:
-//   * A loop that has never run shows "never run" (never epoch 0 or a fake green).
-//   * A disabled loop says "disabled — enable in autonomy config"; the plan's
-//     default is disabled, so the common case is honest, not a fake "healthy".
-//   * An unavailable config block renders the server's real error, never "off".
-//   * A corrupt/unreadable report journal shows the gateway's 500 detail
-//     (file + line) instead of an empty history.
-//   * The repair pass is opt-in per click and labelled with its safety model
-//     (checkpoint → verify → revert-on-red, bounded fixes, unknown kinds escalate).
+//   * A count the server did not send reads "not reported", never 0.
+//   * No pass recorded reads "no pass recorded", never a zero-signal run.
+//   * Report and signal rows are read from each record's `body`; the flat
+//     wrapper carries no counts of its own.
+//   * Reading the signal list fixes nothing, and the page never says it did.
 import React, { useCallback, useEffect, useState } from "react";
 import {
   getSupervisorStatus,
@@ -28,34 +25,27 @@ import {
   getSentinelSignals,
 } from "@/lib/supervisor";
 import type {
-  LoopStatus,
+  SentinelReport,
   SentinelReports,
-  SentinelRunReport,
   SentinelSignals,
   SupervisorStatus,
 } from "@/lib/supervisor";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import {
-  DataTablePage,
   PageHeader,
   PageTabs,
   SettingsCard,
   SettingsRow,
   StateBoundary,
 } from "@/components/patterns";
-import type { DataColumn } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Play, ShieldAlert, Radar } from "lucide-react";
 
 type Tone = "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
 
-/** Tone per observed condition. Unknown values render neutral gray — never green. */
-function loopTone(loop: LoopStatus): Tone {
-  if (loop.parked) return "red";
-  if (loop.failures > 0) return "amber";
-  if (loop.running) return "blue";
-  if (!loop.enabled) return "gray";
-  return "green";
+/** A count the server did not report is unknown, never zero. */
+function fmtCount(value: number | null): string {
+  return value === null ? "not reported" : String(value);
 }
 
 function fmtEpoch(sec: number | null): string {
@@ -63,19 +53,29 @@ function fmtEpoch(sec: number | null): string {
   return stampOr(sec * 1000) ?? "never";
 }
 
-/**
- * A loop's last-pass duration.
- *
- * `null` means the server sent no `last_duration`, which is not a pass that
- * took zero seconds. The old `—` sat in a `Duration` column and read as both
- * at once. "not measured" is the honest cell, and it pairs with the
- * `never` / `no passes recorded yet` wording in the same row, so the three
- * readings stay distinguishable.
- */
-function fmtDuration(sec: number | null): string {
-  if (sec === null) return "not measured";
-  if (sec < 1) return `${Math.round(sec * 1000)} ms`;
-  return `${sec.toFixed(2)} s`;
+/** An ISO timestamp (the Rust routes) or epoch seconds (older payloads). */
+function fmtMoment(value: string | number | null): string {
+  if (value === null) return "not reported";
+  if (typeof value === "number") return fmtEpoch(value);
+  return stampOr(value) ?? value;
+}
+
+function severityTone(severity: string | null): Tone {
+  if (severity === "critical") return "red";
+  if (severity === "high") return "amber";
+  if (severity === "medium") return "blue";
+  return "gray";
+}
+
+/** One labelled figure. The child is the honesty note for an absent value. */
+function Metric({ label, value, children }: { label: string; value?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-agent-line-subtle bg-agent-surface px-3 py-2">
+      <div className="text-xs uppercase tracking-wide text-agent-ink-tertiary">{label}</div>
+      <div className="text-[15px] font-semibold tabular-nums">{value}</div>
+      {children}
+    </div>
+  );
 }
 
 /* ══ Page shell ═════════════════════════════════════════════════════════ */
@@ -84,7 +84,7 @@ function fmtDuration(sec: number | null): string {
 type SupervisorTab = "loops" | "sentinel" | "history" | "signals";
 
 const TAB_LABELS: Record<SupervisorTab, string> = {
-  loops: "Loops",
+  loops: "Status",
   sentinel: "Sentinel",
   history: "Pass history",
   signals: "Signals",
@@ -140,7 +140,7 @@ export function SupervisorSection() {
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
         <PageHeader
           title="Supervisor"
-          description="Live autonomy loop counters and the Sentinel repair loop — every value below is measured by the gateway, never simulated."
+          description="The Sentinel autonomy plane as the gateway measured it: sentinel state, signal and escalation counts, and the passes on disk."
           actions={
             <Btn variant="ghost" onClick={() => setRefreshKey((k) => k + 1)}>
               <RefreshCw className="size-3.5" /> Refresh
@@ -175,7 +175,7 @@ export function SupervisorSection() {
   );
 }
 
-/* ══ Supervisor status ═════════════════════════════════════════════ */
+/* ══ Sentinel status ═════════════════════════════════════════════ */
 
 function StatusPanel(props: { refreshKey: number }) {
   const [status, setStatus] = useState<SupervisorStatus | null>(null);
@@ -198,90 +198,12 @@ function StatusPanel(props: { refreshKey: number }) {
     void load();
   }, [load, props.refreshKey]);
 
-  const loopColumns: DataColumn<LoopStatus>[] = [
-    {
-      id: "loop",
-      header: "Loop",
-      cell: (loop) => (
-        <div>
-          <div className="font-semibold">{loop.loop_id}</div>
-          <div className="text-agent-ink-tertiary">{loop.description}</div>
-          {loop.config_enabled !== null && (
-            <div className="text-agent-ink-tertiary">
-              config: {loop.config_enabled ? "enabled" : "disabled"} · interval{" "}
-              {fmtDuration(loop.interval_seconds)}
-              {loop.jitter_seconds !== null ? ` + jitter ${loop.jitter_seconds}s` : ""}
-            </div>
-          )}
-        </div>
-      ),
-    },
-    {
-      id: "state",
-      header: "State",
-      cell: (loop) => (
-        <div className="flex flex-col gap-1">
-          <Badge tone={loopTone(loop)}>
-            {!loop.enabled
-              ? "disabled"
-              : loop.parked
-                ? "parked"
-                : loop.running
-                  ? "running"
-                  : "enabled"}
-          </Badge>
-          {!loop.enabled && (
-            <span className="text-agent-ink-tertiary">disabled — enable in autonomy config</span>
-          )}
-          {loop.enabled && !loop.task_alive && !loop.parked && (
-            <span className="text-agent-ink-tertiary">no supervisor task alive</span>
-          )}
-          {loop.parked && loop.park_reason && (
-            <span className="text-agent-ink-tertiary">parked: {loop.park_reason}</span>
-          )}
-        </div>
-      ),
-    },
-    {
-      id: "runs",
-      header: "Runs",
-      cell: (loop) => <span className="tabular-nums">{loop.runs}</span>,
-    },
-    {
-      id: "failures",
-      header: "Failures",
-      cell: (loop) => <span className="tabular-nums">{loop.failures}</span>,
-    },
-    {
-      id: "last-run",
-      header: "Last run",
-      cell: (loop) => fmtEpoch(loop.last_run_at),
-    },
-    {
-      id: "duration",
-      header: "Duration",
-      cell: (loop) => fmtDuration(loop.last_duration_seconds),
-    },
-    {
-      id: "last-result",
-      header: "Last result",
-      cell: (loop) =>
-        loop.last_error ? (
-          <span className="text-agent-status-error">{loop.last_error}</span>
-        ) : loop.last_summary ? (
-          <span>{loop.last_summary}</span>
-        ) : (
-          <span className="text-agent-ink-tertiary">no passes recorded yet</span>
-        ),
-    },
-  ];
-
   return (
     <StateBoundary
       loading={loading && !status}
       error={error && !status ? `Autonomy status unavailable: ${error}` : null}
       onRetry={load}
-      skeleton={<SkeletonList rows={4} />}
+      skeleton={<SkeletonList rows={3} />}
     >
       {status ? (
         <div className="space-y-4">
@@ -289,89 +211,30 @@ function StatusPanel(props: { refreshKey: number }) {
             <ErrorBox message={`Autonomy status could not be refreshed: ${error}`} onRetry={load} />
           )}
           <SettingsCard
-            title="Supervisor state"
-            description="GET /api/autonomy/status, exactly as the gateway reported it: the supervisor's own switch, the request-time autonomy config, and any notes attached to the answer."
+            title="Sentinel state"
+            description="GET /api/autonomy/status, exactly as the gateway reported it: the sentinel's own state, the newest recorded pass, and the ledger counts."
           >
-            <div className="space-y-3 py-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <Badge tone={status.supervisor_enabled === true ? "green" : "gray"}>
-                  {status.supervisor_enabled === null
-                    ? "supervisor not reported"
-                    : `supervisor ${status.supervisor_enabled ? "enabled" : "disabled"}`}
+            <div className="grid gap-2 py-3 md:grid-cols-4">
+              <Metric label="Sentinel">
+                <Badge tone={status.sentinel === null ? "gray" : "blue"}>
+                  {status.sentinel ?? "not reported"}
                 </Badge>
-                <Badge
-                  tone={
-                    !status.config.reported
-                      ? "gray"
-                      : status.config.available
-                        ? status.config.autonomy_enabled
-                          ? "blue"
-                          : "gray"
-                        : "amber"
-                  }
-                >
-                  {!status.config.reported
-                    ? "config not reported"
-                    : status.config.available
-                      ? `config autonomy ${
-                          status.config.autonomy_enabled === null
-                            ? "not reported"
-                            : status.config.autonomy_enabled
-                              ? "on"
-                              : "off"
-                        }`
-                      : "config unavailable"}
-                </Badge>
-                {status.config.available && status.config.bus_enabled !== null && (
-                  <Badge tone={status.config.bus_enabled ? "blue" : "gray"}>
-                    event bus {status.config.bus_enabled ? "on" : "off"}
-                  </Badge>
-                )}
-                <span className="text-agent-ink-secondary">
-                  {status.supervisor_enabled === null
-                    ? "start not reported"
-                    : `started ${fmtEpoch(status.started_at)}`}
-                </span>
-              </div>
-
-              {!status.config.reported ? (
-                <Notice message="The server did not report an autonomy config block; the badges above are not a measurement." />
+              </Metric>
+              <Metric label="Signals">{fmtCount(status.signals_total)}</Metric>
+              <Metric label="Escalations">{fmtCount(status.escalations_total)}</Metric>
+              <Metric label="Open escalations">{fmtCount(status.escalations_open)}</Metric>
+            </div>
+            <div className="pb-3 text-xs text-agent-ink-secondary">
+              {status.last_run === null ? (
+                <p>No Sentinel pass has been recorded yet.</p>
               ) : (
-                !status.config.available && (
-                  <Notice
-                    message={`Request-time config could not be read — ${
-                      status.config.error ?? "no reason given"
-                    }`}
-                  />
-                )
-              )}
-              {status.notes.map((n) => (
-                <p key={n} className="text-xs text-agent-ink-secondary">
-                  {n}
+                <p>
+                  Last pass <span className="font-mono">{status.last_run.id ?? "id not reported"}</span>{" "}
+                  at {fmtMoment(status.last_run.at)}: {fmtCount(status.last_run.signals)} signal(s).
                 </p>
-              ))}
+              )}
             </div>
           </SettingsCard>
-
-          <DataTablePage
-            caption={`Autonomy loops (${status.loops.length})`}
-            columns={loopColumns}
-            rows={status.loops}
-            rowKey={(loop) => loop.loop_id}
-            empty={
-              status.supervisor_enabled === null ? (
-                <EmptyState
-                  title="No loop status was reported"
-                  hint="The server did not send a supervisor block; this is not a claim that no loops exist."
-                />
-              ) : (
-                <EmptyState
-                  title="No loops registered"
-                  hint="The supervisor singleton registered no loops in this process."
-                />
-              )
-            }
-          />
         </div>
       ) : null}
     </StateBoundary>
@@ -389,10 +252,9 @@ function RunPanel(props: { onNotice: (m: string) => void; onRan: () => void }) {
     setRunning(true);
     setRunError(null);
     try {
-      const report: SentinelRunReport = await runSentinelPass(autoHeal);
+      const report: SentinelReport = await runSentinelPass(autoHeal);
       props.onNotice(
-        `Sentinel pass finished: ${report.summary || "no summary returned"}` +
-          (report.errors.length ? ` — ${report.errors.length} error(s)` : ""),
+        `Sentinel pass finished: ${fmtCount(report.signals)} signal(s), ${fmtCount(report.escalations)} escalation(s)`,
       );
       props.onRan();
     } catch (e) {
@@ -405,13 +267,13 @@ function RunPanel(props: { onNotice: (m: string) => void; onRan: () => void }) {
   return (
     <SettingsCard
       title="Sentinel pass"
-      description="One real pass on the gateway. Observing is the default; a repair pass is opt-in per click, and the button always names which one it will run."
+      description="One real pass on the gateway. The button names which mode it will request."
       footer={
         <div className="flex flex-wrap items-center gap-2">
           <Btn
             disabled={running}
             onClick={runPass}
-            ariaLabel="Run pass: POST /api/autonomy/sentinel/run (asyncio.to_thread; the pass is journaled at the same choke point the supervisor uses)"
+            ariaLabel="Run pass: POST /api/autonomy/sentinel/run"
           >
             <Play className="size-3.5" /> {running ? "Running…" : autoHeal ? "Run repair pass" : "Run observe pass"}
           </Btn>
@@ -452,8 +314,6 @@ function HistoryPanel(props: { refreshKey: number }) {
       setReports(await getSentinelReports());
       setHistoryError(null);
     } catch (e) {
-      // Fail closed: the gateway answers 500 with the journal path + line for a
-      // corrupt store. Show that reason — never an empty "no passes" view.
       setHistoryError(errMsg(e));
     }
   }, []);
@@ -464,178 +324,106 @@ function HistoryPanel(props: { refreshKey: number }) {
 
   return (
     <SettingsCard
-      title="Pass history (durable journal)"
-      description="GET /api/autonomy/sentinel/reports, newest first. Each entry keeps its counts, its summary and its per-outcome detail; an unreadable journal is an error with the server's reason, never an empty history."
+      title="Pass history (durable ledger)"
+      description="GET /api/autonomy/sentinel/reports. Each row is one sentinel_report record: its counts, the kinds it saw and which sources it checked. A failed read is an error with the server's reason, never an empty history."
     >
       <div className="space-y-3 py-3">
         <StateBoundary
           loading={!historyError && reports === null}
-          error={historyError ? `Sentinel report journal unreadable: ${historyError}` : null}
+          error={historyError ? `Sentinel report ledger unreadable: ${historyError}` : null}
           onRetry={loadHistory}
           skeleton={<SkeletonList rows={2} />}
-          empty={!historyError && reports !== null && reports.reports.length === 0}
+          empty={!historyError && reports !== null && reports.count === 0}
           emptyState={
             <EmptyState
               title="No passes recorded yet"
-              hint="The journal is empty. Run an observe pass from the Sentinel tab, or enable the sentinel loop in autonomy config — whatever the engine really records will appear here verbatim."
+              hint="The ledger holds no sentinel_report record. Run a pass from the Sentinel tab; whatever the engine really records will appear here verbatim."
             />
           }
         >
-          {reports !== null && reports.reports.length > 0 ? (
+          {reports !== null && reports.count > 0 ? (
             <div className="space-y-2">
               <p className="text-xs text-agent-ink-secondary">
-                {reports.total} pass(es) on disk
-                {reports.cap !== null ? ` · showing newest ${reports.reports.length}` : ""} ·{" "}
-                {reports.source}
+                {reports.count} report(s) on disk · showing {reports.reports.length}
               </p>
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-xs">
-                  <caption className="sr-only">Sentinel pass history, newest first</caption>
+                  <caption className="sr-only">Sentinel pass history</caption>
                   <thead className="text-agent-ink-tertiary">
                     <tr>
                       <th scope="col" className="py-1 pr-3">Recorded</th>
-                      <th scope="col" className="py-1 pr-3">Trigger</th>
-                      <th scope="col" className="py-1 pr-3">Scanned</th>
-                      <th scope="col" className="py-1 pr-3">Fixed</th>
-                      <th scope="col" className="py-1 pr-3">Reverted</th>
-                      <th scope="col" className="py-1 pr-3">Escalated</th>
-                      <th scope="col" className="py-1 pr-3">Duration</th>
-                      <th scope="col" className="py-1 pr-3">Errors</th>
+                      <th scope="col" className="py-1 pr-3">State</th>
+                      <th scope="col" className="py-1 pr-3">Finished</th>
+                      <th scope="col" className="py-1 pr-3">Signals</th>
+                      <th scope="col" className="py-1 pr-3">Escalations</th>
+                      <th scope="col" className="py-1 pr-3">By kind</th>
+                      <th scope="col" className="py-1 pr-3">Checked</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {[...reports.reports].reverse().map((entry, index) => (
-                      <React.Fragment key={`${entry.recorded_at || "report"}-${index}`}>
+                    {reports.reports.map((entry, index) => (
+                      <React.Fragment key={`${entry.id ?? "report"}-${index}`}>
                         <tr className="border-t border-agent-line-subtle align-top">
-                          <td className="py-1.5 pr-3">{entry.recorded_at}</td>
+                          <td className="py-1.5 pr-3">{fmtMoment(entry.recorded_at)}</td>
                           <td className="py-1.5 pr-3">
-                            {/* The server omitted the trigger. "not reported" says
-                                that; a bare dash claimed nothing and looked like a
-                                value the operator could sort on. */}
-                            {entry.trigger ?? "not reported"}
-                            {entry.auto_heal !== null && (
-                              <Badge tone={entry.auto_heal ? "amber" : "gray"}>
-                                {entry.auto_heal ? "repair" : "observe"}
-                              </Badge>
-                            )}
+                            <Badge tone={entry.state === "completed" ? "green" : "gray"}>
+                              {entry.state ?? "not reported"}
+                            </Badge>
                           </td>
-                          <td className="py-1.5 pr-3 tabular-nums">{entry.report.scanned}</td>
-                          <td className="py-1.5 pr-3 tabular-nums">{entry.report.fixed}</td>
-                          <td className="py-1.5 pr-3 tabular-nums">{entry.report.reverted}</td>
-                          <td className="py-1.5 pr-3 tabular-nums">{entry.report.escalated}</td>
-                          <td className="py-1.5 pr-3">{fmtDuration(entry.report.duration_s)}</td>
+                          <td className="py-1.5 pr-3">{fmtMoment(entry.finished_at)}</td>
+                          <td className="py-1.5 pr-3 tabular-nums">{fmtCount(entry.signals)}</td>
+                          <td className="py-1.5 pr-3 tabular-nums">{fmtCount(entry.escalations)}</td>
                           <td className="py-1.5 pr-3">
-                            {entry.report.errors.length === 0 ? (
-                              <span className="text-agent-ink-tertiary">none</span>
+                            {Object.keys(entry.by_kind).length === 0 ? (
+                              <span className="text-agent-ink-tertiary">none reported</span>
                             ) : (
                               <ul className="list-disc pl-4">
-                                {entry.report.errors.map((e, i) => (
-                                  <li key={i} className="text-agent-status-error">
-                                    {e}
+                                {Object.entries(entry.by_kind).map(([kind, count]) => (
+                                  <li key={kind}>
+                                    {kind}: {count}
                                   </li>
                                 ))}
                               </ul>
                             )}
                           </td>
-                        </tr>
-                        {/* Full detail: the pass summary plus one row per observed
-                            outcome. The counts above say how many; only the outcomes
-                            say what was seen and what happened to it. */}
-                        <tr className="border-t border-agent-line-subtle/60">
-                          <td colSpan={8} className="py-1.5 pr-3">
-                            {entry.report.summary ? (
-                              <p className="text-xs">{entry.report.summary}</p>
-                            ) : (
-                              <p className="text-xs text-agent-ink-tertiary">
-                                The pass recorded no summary.
-                              </p>
-                            )}
-                            {entry.report.outcomes.length === 0 ? (
-                              <p className="text-xs text-agent-ink-tertiary">
-                                No per-outcome detail recorded — the counts above are the whole record.
-                              </p>
-                            ) : (
-                              <details className="mt-1">
-                                <summary className="cursor-pointer text-xs text-agent-ink-tertiary">
-                                  {entry.report.outcomes.length} outcome(s): what was seen and what happened
-                                </summary>
-                                <ul className="mt-1 space-y-1">
-                                  {entry.report.outcomes.map((o, i) => {
-                                    const status = typeof o.status === "string" ? o.status : null;
-                                    const kind = typeof o.kind === "string" ? o.kind : null;
-                                    const stage = typeof o.stage === "string" ? o.stage : null;
-                                    const detail = typeof o.detail === "string" ? o.detail : null;
-                                    const fingerprint = typeof o.fingerprint === "string" ? o.fingerprint : null;
-                                    const verify =
-                                      o.verify === null || o.verify === undefined
-                                        ? null
-                                        : typeof o.verify === "string"
-                                          ? o.verify
-                                          : JSON.stringify(o.verify);
-                                    const commit =
-                                      o.commit === null || o.commit === undefined
-                                        ? null
-                                        : typeof o.commit === "string"
-                                          ? o.commit
-                                          : JSON.stringify(o.commit);
-                                    return (
-                                      <li
-                                        key={`${fingerprint ?? "outcome"}-${i}`}
-                                        className="rounded-lg border border-agent-line-subtle px-2 py-1.5 text-xs"
-                                      >
-                                        <div className="flex flex-wrap items-center gap-2">
-                                          <Badge
-                                            tone={
-                                              status === "fixed"
-                                                ? "green"
-                                                : status === "escalated"
-                                                  ? "amber"
-                                                  : status === "failed" || status === "error"
-                                                    ? "red"
-                                                    : "gray"
-                                            }
-                                          >
-                                            {status ?? "status not reported"}
-                                          </Badge>
-                                          {kind && <span className="font-semibold">{kind}</span>}
-                                          {stage && (
-                                            <span className="text-agent-ink-tertiary">stage: {stage}</span>
-                                          )}
-                                          {fingerprint && (
-                                            <span className="font-mono text-agent-ink-tertiary">{fingerprint}</span>
-                                          )}
-                                        </div>
-                                        {detail ? (
-                                          <p className="mt-0.5">{detail}</p>
-                                        ) : (
-                                          <p className="mt-0.5 text-agent-ink-tertiary">
-                                            No detail recorded for this outcome.
-                                          </p>
-                                        )}
-                                        {(verify !== null || commit !== null) && (
-                                          <p className="mt-0.5 font-mono text-agent-ink-tertiary">
-                                            {verify !== null && <span>verify: {verify || "—"} </span>}
-                                            {commit !== null && <span>commit: {commit || "—"}</span>}
-                                          </p>
-                                        )}
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
-                              </details>
-                            )}
+                          <td className="py-1.5 pr-3">
+                            <div className="flex flex-col gap-0.5">
+                              <span>
+                                scheduled jobs:{" "}
+                                {entry.checked.scheduled_jobs === null
+                                  ? "not reported"
+                                  : entry.checked.scheduled_jobs
+                                    ? "checked"
+                                    : "unavailable"}
+                              </span>
+                              <span>
+                                peer repository:{" "}
+                                {entry.checked.peer_repository === null
+                                  ? "not reported"
+                                  : entry.checked.peer_repository
+                                    ? "checked"
+                                    : "unavailable"}
+                              </span>
+                            </div>
                           </td>
                         </tr>
+                        {(entry.signal_ids.length > 0 || entry.escalation_ids.length > 0) && (
+                          <tr className="border-t border-agent-line-subtle/60">
+                            <td colSpan={7} className="py-1.5 pr-3 text-agent-ink-tertiary">
+                              {entry.signal_ids.length > 0 && (
+                                <span className="font-mono">signals: {entry.signal_ids.join(", ")} </span>
+                              )}
+                              {entry.escalation_ids.length > 0 && (
+                                <span className="font-mono">escalations: {entry.escalation_ids.join(", ")}</span>
+                              )}
+                            </td>
+                          </tr>
+                        )}
                       </React.Fragment>
                     ))}
                   </tbody>
                 </table>
               </div>
-              <ul className="space-y-0.5 text-xs text-agent-ink-tertiary">
-                {reports.disclosures.map((d) => (
-                  <li key={d}>{d}</li>
-                ))}
-              </ul>
             </div>
           ) : null}
         </StateBoundary>
@@ -644,7 +432,7 @@ function HistoryPanel(props: { refreshKey: number }) {
   );
 }
 
-/* ══ Observe-only signals ══════════════════════════════════════════ */
+/* ══ Persisted signals ═════════════════════════════════════════════ */
 
 function SignalsPanel() {
   const [signals, setSignals] = useState<SentinelSignals | null>(null);
@@ -665,50 +453,49 @@ function SignalsPanel() {
 
   return (
     <SettingsCard
-      title="Signal collection"
-      description="GET /api/autonomy/sentinel/signals is observe-only: it collects what the configured sources report and fixes nothing."
+      title="Stored signals"
+      description="GET /api/autonomy/sentinel/signals lists the sentinel_signal records persisted by earlier passes. Reading this list fixes nothing."
       footer={
         <div className="flex flex-wrap items-center gap-2">
           <Btn variant="ghost" disabled={loadingSignals} onClick={observeSignals}>
-            <Radar className="size-3.5" /> Observe signals
+            <Radar className="size-3.5" /> Read signals
           </Btn>
         </div>
       }
     >
       <div className="space-y-3 py-3">
         {signalsError && (
-          <ErrorBox message={`Signal collection failed: ${signalsError}`} onRetry={observeSignals} />
+          <ErrorBox message={`Signal read failed: ${signalsError}`} onRetry={observeSignals} />
         )}
         {signals && (
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-agent-ink-secondary">
-              <ShieldAlert className="size-3.5" /> Observed signals ({signals.count})
-              <Badge tone={signals.observe_only && !signals.fixes_applied ? "blue" : "amber"}>
-                {signals.observe_only && !signals.fixes_applied ? "observe-only" : "check the report"}
-              </Badge>
+              <ShieldAlert className="size-3.5" /> Stored signals ({signals.count})
             </div>
-            <p className="text-xs text-agent-ink-secondary">{signals.note}</p>
             {signals.signals.length === 0 ? (
               <EmptyState
-                title="No signals observed"
-                hint="The configured sources produced nothing on this pass — that is a measurement, not a success claim."
+                title="No signals stored"
+                hint="No Sentinel pass has persisted a signal yet. That is not proof the system is healthy."
               />
             ) : (
               <ul className="space-y-1 text-xs">
-                {signals.signals.map((s) => (
-                  <li key={s.fingerprint} className="rounded-lg border border-agent-line-subtle px-2 py-1.5">
+                {signals.signals.map((s, index) => (
+                  <li
+                    key={`${s.id ?? s.kind ?? "signal"}-${index}`}
+                    className="rounded-lg border border-agent-line-subtle px-2 py-1.5"
+                  >
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge
-                        tone={s.severity === "critical" ? "red" : s.severity === "high" ? "amber" : "gray"}
-                      >
-                        {s.severity}
-                      </Badge>
-                      <span className="font-semibold">{s.kind}</span>
-                      <span className="text-agent-ink-tertiary">{s.source}</span>
-                      <span className="text-agent-ink-tertiary">{s.detected_at}</span>
+                      <Badge tone={severityTone(s.severity)}>{s.severity ?? "severity not reported"}</Badge>
+                      <span className="font-semibold">{s.kind ?? "kind not reported"}</span>
+                      {s.state && <Badge tone="gray">{s.state}</Badge>}
+                      <span className="text-agent-ink-tertiary">{s.subject ?? "subject not reported"}</span>
+                      <span className="text-agent-ink-tertiary">{fmtMoment(s.at)}</span>
                     </div>
-                    <div>{s.message}</div>
-                    <div className="text-agent-ink-tertiary">fingerprint {s.fingerprint}</div>
+                    <div>{s.detail ?? "No detail recorded for this signal."}</div>
+                    <div className="text-agent-ink-tertiary font-mono">
+                      {s.id ?? "id not reported"}
+                      {s.report_id ? ` · report ${s.report_id}` : ""}
+                    </div>
                   </li>
                 ))}
               </ul>

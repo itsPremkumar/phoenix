@@ -21,13 +21,12 @@
 //  4. Bounded is not complete. `truncated` and `events_truncated` are rendered
 //     as warnings, not swallowed.
 //  5. A failed request is never an empty list.
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   ArrowDownToLine,
   CircleDot,
   Clock,
-  Coins,
   Network,
   RefreshCw,
   Search,
@@ -41,18 +40,17 @@ import {
   getTranscriptAnalytics,
   getTurnForensics,
   getTurnTrace,
-  isTranscriptEvent,
+  listPeerEvents,
   listTranscripts,
   searchTranscripts,
-  subscribePeerEvents,
   transcriptRoleLabel,
-  type PeerStreamEvent,
+  type PeerEvent,
   type Transcript,
   type TranscriptAnalytics,
   type TranscriptEntry,
   type TranscriptIndexEntry,
   type TranscriptSearchResult,
-  type TranscriptTurnDetail,
+  type TranscriptTurn,
   type TurnTrace,
 } from "@/lib/external-alpha";
 import { PhoenixLinkPanel } from "./PhoenixLinkPanel";
@@ -100,12 +98,9 @@ function tone(value: string | null): "green" | "amber" | "red" | "gray" | "blue"
   return "gray";
 }
 
-function peerName(entry: TranscriptIndexEntry | Transcript): string {
-  const peer = entry.peer;
-  if (peer.name) return peer.name;
-  if (peer.agent_id) return peer.agent_id;
+function peerLabel(peerId: string | null): string {
   // No fabricated identity: a removed peer reads as unknown, not as blank space.
-  return "Peer not reported";
+  return peerId ?? "Peer not reported";
 }
 
 /**
@@ -207,7 +202,7 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
 }
 
 function TurnForensics({ conversationId, runId }: { conversationId: string; runId: string }) {
-  const [turn, setTurn] = useState<TranscriptTurnDetail | null>(null);
+  const [turn, setTurn] = useState<TranscriptTurn | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -237,69 +232,35 @@ function TurnForensics({ conversationId, runId }: { conversationId: string; runI
       {turn && (
         <div className="space-y-3">
           <div>
-            <h4 className="text-xs font-semibold mb-1">Turn summary</h4>
-            <div className="grid gap-2 md:grid-cols-4">
-              <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                <div className="text-xs uppercase tracking-wide text-muted-foreground">Status</div>
-                <Badge tone={tone(turn.status)}>{turn.status ?? "not reported"}</Badge>
-              </div>
-              <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                <div className="text-xs uppercase tracking-wide text-muted-foreground">Model</div>
-                <div className="text-xs font-mono">{turn.model_name ?? "not reported"}</div>
-              </div>
-              <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                <div className="text-xs uppercase tracking-wide text-muted-foreground flex items-center gap-1">
-                  <Coins className="size-2.5" /> Tokens
-                </div>
-                <div className="text-xs">
-                  {turn.total_tokens} total · {turn.total_input_tokens} in / {turn.total_output_tokens} out
-                </div>
-                <div className="text-xs text-muted-foreground">{turn.llm_call_count} model calls</div>
-              </div>
-              <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                <div className="text-xs uppercase tracking-wide text-muted-foreground">Messages</div>
-                <div className="text-xs">{turn.message_count}</div>
-              </div>
+            <h4 className="text-xs font-semibold mb-1">Turn messages</h4>
+            {/* The turn route answers an ARRAY of message rows. Only the
+                fields it really carries are shown; nothing is summed here. */}
+            <div className="grid gap-2 md:grid-cols-3">
+              <Metric label="Messages" value={turn.count} />
+              <Metric label="Conversation" value={<span className="text-xs font-mono">{turn.conversation_id}</span>} />
+              <Metric label="Run" value={<span className="text-xs font-mono">{turn.run_id}</span>} />
             </div>
           </div>
 
-          {Object.keys(turn.token_usage_by_model).length > 0 && (
-            <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-              <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1">Tokens by model</div>
-              {Object.entries(turn.token_usage_by_model).map(([model, counts]) => (
-                <div key={model} className="text-xs font-mono flex justify-between gap-2">
-                  <span>{model}</span>
-                  <span>
-                    {counts.total_tokens} ({counts.input_tokens} in / {counts.output_tokens} out)
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {turn.error && <ErrorBox message={`Run reported an error: ${turn.error}`} />}
-
-          {/* Truncation is stated, never implied. */}
-          {turn.events_truncated && (
-            <Notice
-              message={`Showing ${turn.events_shown} of ${turn.events_total} stored events. This turn is only partially rendered; the full stream is on the run inspector.`}
-            />
+          {/* A bound is stated only when the server states it. */}
+          {turn.events_truncated === true && (
+            <Notice message="The server marked this turn's stored list as bounded, so it is only partially rendered." />
           )}
 
           <div className="space-y-1.5">
-            <h4 className="text-xs font-semibold">Stored events</h4>
+            <h4 className="text-xs font-semibold">Stored messages</h4>
             <StateBoundary
-              empty={turn.events.length === 0}
+              empty={turn.messages.length === 0}
               emptyState={
                 <EmptyState
-                  title="No local events stored"
-                  hint="The run may predate event persistence, or its history may have been pruned. This is not proof the turn produced no output."
+                  title="No messages stored for this turn"
+                  hint="The ledger returned no message row for this run. This is not proof the turn produced no output."
                 />
               }
             >
               <div className="space-y-1.5">
-                {turn.events.map((event) => (
-                  <TranscriptRow key={event.entry_id} entry={event} />
+                {turn.messages.map((entry, index) => (
+                  <TranscriptRow key={`${entry.entry_id || "entry"}-${index}`} entry={entry} />
                 ))}
               </div>
             </StateBoundary>
@@ -368,8 +329,7 @@ function TracePanel({ conversationId, runId }: { conversationId: string; runId: 
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-semibold">Behaviour trace</span>
-            <Badge tone="gray">{data.count} envelopes</Badge>
-            {data.has_more && <Badge tone="amber">more available</Badge>}
+            <Badge tone="gray">{data.count} events</Badge>
           </div>
           {/* The Gateway's own note is shown rather than an invented empty state: an
               empty trace list is not proof the turn did nothing. */}
@@ -377,18 +337,15 @@ function TracePanel({ conversationId, runId }: { conversationId: string; runId: 
             <EmptyState title="No behaviour traces recorded" hint={data.note} />
           ) : (
             <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
-              {data.traces.map((trace, index) => (
-                <div key={`${trace.event_id ?? trace.seq ?? "t"}-${index}`} className="rounded-lg border border-border/60 bg-card/30 px-2 py-1.5">
+              {data.trace.map((event, index) => (
+                <div key={`${event.event_id ?? event.seq ?? "t"}-${index}`} className="rounded-lg border border-border/60 bg-card/30 px-2 py-1.5">
                   <div className="flex items-center gap-2 flex-wrap text-xs">
-                    <Badge tone={(trace.severity === "error" || trace.severity === "fatal") ? "red" : "gray"}>{trace.severity ?? "not reported"}</Badge>
-                    <span className="font-mono">{trace.event_type ?? "unknown"}</span>
-                    {trace.agent_name && <span className="text-muted-foreground">{trace.agent_name}</span>}
-                    {trace.node && <span className="text-muted-foreground font-mono">{trace.node}</span>}
-                    {trace.seq != null && <span className="text-muted-foreground ml-auto">#{trace.seq}</span>}
+                    <Badge tone="gray">{event.kind ?? "kind not reported"}</Badge>
+                    {event.seq != null && <span className="text-muted-foreground ml-auto">#{event.seq}</span>}
+                    {event.at && <span className="text-muted-foreground">{clockTime(event.at) ?? event.at}</span>}
                   </div>
                   <div className="text-xs font-mono text-muted-foreground mt-0.5 break-words">
-                    {trace.payload_bytes != null ? `${trace.payload_bytes} B` : ""}
-                    {trace.payload_sha256 ? ` sha256:${trace.payload_sha256.slice(0, 12)}` : ""}
+                    {Object.keys(event.body).length === 0 ? "no payload" : JSON.stringify(event.body)}
                   </div>
                 </div>
               ))}
@@ -413,13 +370,12 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [live, setLive] = useState(false);
-  const [events, setEvents] = useState<PeerStreamEvent[]>([]);
-  const [gaps, setGaps] = useState<string[]>([]);
-  const cleanupRef = useRef<(() => void) | null>(null);
+  const [events, setEvents] = useState<PeerEvent[]>([]);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+  const [eventsReadAt, setEventsReadAt] = useState<string | null>(null);
   const [analytics, setAnalytics] = useState<TranscriptAnalytics | null>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchDirection, setSearchDirection] = useState<"inbound" | "outbound" | "">("");
   const [searchResults, setSearchResults] = useState<TranscriptSearchResult | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -463,10 +419,23 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
     if (selectedId) void loadTranscript(selectedId);
   }, [selectedId, loadTranscript]);
 
+  // GET /peer-network/events is a JSON snapshot, not a stream. Read it now and
+  // re-read it while auto-refresh is on; the timer is always cleared on unmount.
+  const refreshEvents = useCallback(async () => {
+    try {
+      const snapshot = await listPeerEvents();
+      setEvents(snapshot.events);
+      setEventsReadAt(new Date().toISOString());
+      setEventsError(null);
+    } catch (cause) {
+      setEventsError(errMsg(cause));
+    }
+  }, []);
+
   useEffect(() => {
     void refresh();
-    // Polling is the fallback; the SSE reader below is the live path. The poll is
-    // paused while the document is hidden so a backgrounded tab is not polling.
+    // The conversation index is polled every 10 s; the read is paused while the
+    // document is hidden so a backgrounded tab is not polling.
     const timer = window.setInterval(() => {
       if (!document.hidden) void refresh(true);
     }, 10000);
@@ -498,20 +467,16 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   const runSearch = useCallback(async () => {
     setSearching(true);
     try {
-      setSearchResults(
-        await searchTranscripts({
-          q: searchQuery,
-          direction: searchDirection === "" ? null : searchDirection,
-          conversation_id: selectedId,
-        }),
-      );
+      // Only `q` and `limit`: the route ignores conversation and direction
+      // filters, so sending them would imply a scoping the server never applies.
+      setSearchResults(await searchTranscripts({ q: searchQuery }));
       setSearchError(null);
     } catch (cause) {
       setSearchError(errMsg(cause));
     } finally {
       setSearching(false);
     }
-  }, [searchQuery, searchDirection, selectedId]);
+  }, [searchQuery]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -525,40 +490,27 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
     void loadTranscript(selectedId);
   }, [loadTranscript, selectedId]);
 
-  // The live stream is opt-in and always cleaned up: a leaked reader holds a
-  // Gateway connection open and the server-side queue then drops events.
+  // The events snapshot is read when its tab opens, then re-read every 10 s
+  // only while auto-refresh is on. The interval is cleared on unmount, on tab
+  // change, or when auto-refresh is switched off.
   useEffect(() => {
+    if (!live && tab !== "timeline") return;
+    void refreshEvents();
     if (!live) return;
-    const unsubscribe = subscribePeerEvents(
-      (event) => {
-        if (isTranscriptEvent(event.type)) {
-          setEvents((previous) => [...previous.slice(-199), event]);
-          void refresh(true);
-          if (selectedId) void loadTranscript(selectedId);
-        }
-      },
-      (event) => {
-        setGaps((previous) => [
-          ...previous.slice(-9),
-          event.type === "stream.overflow"
-            ? "Some live events were dropped because this client fell behind. The transcript below was re-fetched from the server."
-            : "Live event history was reset. The transcript below was re-fetched from the server.",
-        ]);
-        void refresh(true);
-      },
-    );
-    cleanupRef.current = unsubscribe;
-    return () => {
-      unsubscribe();
-      cleanupRef.current = null;
-    };
-  }, [live, refresh, loadTranscript, selectedId]);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refreshEvents();
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [live, refreshEvents, tab]);
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     if (!needle) return index;
     return index.filter((entry) =>
-      [entry.title, entry.conversation_id, peerName(entry), ...entry.participants].join(" ").toLowerCase().includes(needle),
+      [entry.conversation_id, entry.peer_id ?? "", entry.state ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle),
     );
   }, [index, search]);
 
@@ -601,7 +553,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
     overview: null,
     conversations: loading || indexError ? null : index.length,
     search: searchResults ? searchResults.count : null,
-    timeline: live || events.length > 0 ? events.length : null,
+    timeline: eventsReadAt ? events.length : null,
     forensics: selectedId && transcript ? replyRuns.length : null,
   };
   const tabItems = SUB_TABS.map((entry) => ({ ...entry, count: tabCounts[entry.id] }));
@@ -720,7 +672,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
           <TabPanel id="search">
             <SettingsCard
               title="Search peer transcripts"
-              description="Every stored message the Gateway can find, across peer conversations. The quality of the match is named in the results."
+              description="Every stored message the Gateway can find, across peer conversations. The server names how far its scan reached in the results."
             >
               <div className="space-y-2 py-3">
                 <label className="block text-xs font-semibold" htmlFor="peer-transcript-search">
@@ -740,26 +692,15 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                       }}
                     />
                   </div>
-                  <select
-                    className={inputCls}
-                    value={searchDirection}
-                    onChange={(event) => setSearchDirection(event.target.value as "inbound" | "outbound" | "")}
-                    aria-label="Filter search by direction"
-                  >
-                    <option value="">Both directions</option>
-                    <option value="inbound">From peers</option>
-                    <option value="outbound">Sent by this Phoenix</option>
-                  </select>
                   <Btn onClick={() => void runSearch()} disabled={searching}>
                     Search
                   </Btn>
                 </div>
-                {selectedId && <div className="text-xs text-muted-foreground">Scoped to the selected conversation.</div>}
               </div>
             </SettingsCard>
 
             {(searching || searchError || searchResults) && (
-              <SettingsCard title="Results" description="Newest match first, rendered exactly like the conversation transcript.">
+              <SettingsCard title="Results" description="Matching messages as the search route returns them.">
                 <div className="py-3">
                   <StateBoundary
                     loading={searching && searchResults === null}
@@ -780,15 +721,35 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                       <div className="space-y-2">
                         <div className="flex items-center gap-2 flex-wrap">
                           <Badge tone="gray">{searchResults.count} results</Badge>
-                          {/* Ranked FTS and a substring scan are different quality, so the
-                              UI names which one ran rather than calling both "search". */}
-                          <Badge tone={searchResults.fts_available ? "green" : "amber"}>
-                            {searchResults.fts_available ? "ranked full-text" : "substring scan"}
-                          </Badge>
                         </div>
+                        {/* The server's own bound, verbatim: a substring scan over
+                            a capped window is not the whole history. */}
+                        {searchResults.scan && (
+                          <p className="text-xs text-muted-foreground">
+                            Search is bounded: {searchResults.scan}. A miss is not proof the message was never sent.
+                          </p>
+                        )}
                         <div className="space-y-1.5 max-h-[30rem] overflow-y-auto pr-1">
-                          {searchResults.entries.map((entry) => (
-                            <TranscriptRow key={entry.entry_id} entry={entry} />
+                          {searchResults.hits.map((hit, index) => (
+                            <div
+                              key={`${hit.message_id ?? "hit"}-${index}`}
+                              className="rounded-xl border border-border/60 bg-card/30 px-3 py-2 text-xs"
+                              data-testid="search-hit"
+                            >
+                              <div className="flex items-center gap-2 flex-wrap mb-1">
+                                <Badge tone="gray">{hit.peer_id ?? "peer not reported"}</Badge>
+                                <span className="font-mono text-muted-foreground">
+                                  {hit.conversation_id ?? "conversation not reported"}
+                                </span>
+                                {hit.created_at && (
+                                  <span className="text-muted-foreground ml-auto">{clockTime(hit.created_at)}</span>
+                                )}
+                              </div>
+                              <div className="whitespace-pre-wrap break-words">{hit.text ?? "No text on this hit."}</div>
+                              <div className="mt-0.5 font-mono text-muted-foreground">
+                                {hit.message_id ?? "message id not reported"}
+                              </div>
+                            </div>
                           ))}
                         </div>
                       </div>
@@ -849,14 +810,15 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                           }`}
                         >
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-[12px] font-semibold">{entry.title}</span>
-                            <Badge tone="gray">{entry.mode}</Badge>
-                            <Badge tone={tone(entry.status)}>{entry.status}</Badge>
+                            <span className="text-[12px] font-semibold font-mono">{entry.conversation_id}</span>
+                            {entry.state && <Badge tone={tone(entry.state)}>{entry.state}</Badge>}
                           </div>
                           <div className="text-xs text-muted-foreground mt-1 flex items-center gap-2 flex-wrap">
-                            <span className="font-mono">{peerName(entry)}</span>
-                            <span>· {entry.counts.messages} messages</span>
-                            {entry.peer.trust && <Badge tone={tone(entry.peer.trust)}>{entry.peer.trust}</Badge>}
+                            <span className="font-mono">{peerLabel(entry.peer_id)}</span>
+                            <span>
+                              · {entry.messages === null ? "message count not reported" : `${entry.messages} messages`}
+                            </span>
+                            {entry.updated_at && <span>· updated {clockTime(entry.updated_at)}</span>}
                           </div>
                         </button>
                       ))}
@@ -877,14 +839,12 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                       {transcript && (
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-[12px] font-semibold">{conversationTitle(transcript, selectedId)}</span>
-                          <Badge tone="blue">{peerName(transcript)}</Badge>
-                          <Badge tone="gray">
-                            {transcript.counts.messages} messages · {transcript.counts.turns} local turns
-                          </Badge>
+                          <Badge tone="blue">{peerLabel(transcript.peer_id)}</Badge>
+                          <Badge tone="gray">{transcript.count} messages</Badge>
                         </div>
                       )}
                       {/* A bounded response must say it is bounded. */}
-                      {transcript && transcript.truncated && (
+                      {transcript && transcript.truncated === true && (
                         <Notice message="This transcript is longer than the read limit, so it is only partially shown. Export it for the complete record." />
                       )}
                       <StateBoundary
@@ -917,26 +877,34 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
         {!chatOnly && tab === "timeline" && (
           <TabPanel id="timeline">
             <SettingsCard
-              title="Live peer events"
-              description="The Gateway's peer-network stream as it arrives. While the stream is off, only the conversation index re-reads (every 10 seconds) - events and transcripts stay as last read until you go live."
+              title="Peer events"
+              description="GET /api/peer-network/events is a JSON snapshot of the peer-event ledger, not a stream. It is read once on open and re-read every 10 seconds while auto-refresh is on."
             >
               <div className="space-y-2 py-3">
                 <div className="flex items-center gap-2 flex-wrap">
                   <Btn variant={live ? "primary" : "ghost"} onClick={() => setLive((previous) => !previous)}>
-                    <CircleDot className="size-3.5" /> {live ? "Live — stop" : "Go live"}
+                    <CircleDot className="size-3.5" /> {live ? "Auto-refresh — stop" : "Auto-refresh"}
                   </Btn>
-                  <Badge tone={live ? "green" : "gray"}>{live ? "Streaming" : "Index polls every 10s"}</Badge>
+                  <Badge tone={live ? "green" : "gray"}>
+                    {live ? "Re-reading every 10s" : "Snapshot only"}
+                  </Badge>
                   <Badge tone="gray">{events.length} events</Badge>
+                  {eventsReadAt && (
+                    <span className="text-xs text-muted-foreground">read {clockTime(eventsReadAt)}</span>
+                  )}
+                  <Btn variant="ghost" onClick={() => void refreshEvents()}>
+                    <RefreshCw className="size-3.5" /> Re-read
+                  </Btn>
                 </div>
-                {gaps.map((gap, position) => (
-                  <Notice key={`${gap}-${position}`} message={gap} />
-                ))}
+                {eventsError && (
+                  <ErrorBox message={`Peer events: ${eventsError}`} onRetry={() => void refreshEvents()} />
+                )}
                 <StateBoundary
                   empty={events.length === 0}
                   emptyState={
                     <EmptyState
-                      title="No live events yet"
-                      hint="Go live to stream peer-network events from this Gateway. Events are buffered per process, so a reconnect may need a re-fetch."
+                      title="No peer events recorded"
+                      hint="The ledger holds no peer_event record. That is not proof no peer traffic happened; this route only exposes what was journaled."
                     />
                   }
                 >
@@ -945,14 +913,16 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                       .slice()
                       .reverse()
                       .map((event, position) => (
-                        <div key={`${event.seq ?? position}-${position}`} className="rounded-xl border border-border/60 bg-card/30 px-3 py-1.5">
+                        <div key={`${event.id ?? position}-${position}`} className="rounded-xl border border-border/60 bg-card/30 px-3 py-1.5">
                           <div className="flex items-center gap-2 flex-wrap text-xs">
-                            <Badge tone="blue">{event.type}</Badge>
-                            {event.seq != null && <span className="font-mono text-muted-foreground">#{event.seq}</span>}
-                            {hasTime(event.at) && <span className="text-muted-foreground ml-auto">{clockTime(event.at)}</span>}
+                            <Badge tone="blue">{event.state ?? "state not reported"}</Badge>
+                            {event.id && <span className="font-mono text-muted-foreground">{event.id}</span>}
+                            {event.updated_at && (
+                              <span className="text-muted-foreground ml-auto">{clockTime(event.updated_at)}</span>
+                            )}
                           </div>
                           <div className="text-xs font-mono mt-0.5 break-words text-muted-foreground">
-                            {Object.keys(event.data).length === 0 ? "no payload" : JSON.stringify(event.data)}
+                            {Object.keys(event.body).length === 0 ? "no payload" : JSON.stringify(event.body)}
                           </div>
                         </div>
                       ))}

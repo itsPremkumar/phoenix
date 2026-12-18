@@ -8,6 +8,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import ts from "typescript";
+import { requireStub } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -156,10 +158,11 @@ test("a search miss is not presented as proof nothing was sent", () => {
 });
 
 test("search quality is named rather than implied", () => {
-  // Ranked FTS and a substring scan are different; calling both "search" would
-  // overstate the fallback.
-  assert.match(section, /ranked full-text/);
-  assert.match(section, /substring scan/);
+  // The search route has no FTS flag; it states its own bound in `scan`.
+  // The UI must print that verbatim rather than calling the match "ranked".
+  assert.match(section, /searchResults\.scan/);
+  assert.match(section, /Search is bounded/);
+  assert.doesNotMatch(section, /ranked full-text/);
 });
 
 test("the behaviour-trace empty state keeps the Gateway's caveat", () => {
@@ -176,13 +179,13 @@ test("an unavailable full-text index is stated, not silently degraded", () => {
   assert.doesNotMatch(section, /Python build|FTS5/);
 });
 
-test("the off-stream badge says what actually polls", () => {
-  // Only the conversation index re-reads every 10 s. Events and transcripts do
-  // not update without the live stream, so "Polling every 10s" claimed more
-  // than the code does.
-  assert.match(section, /Index polls every 10s/);
-  assert.match(section, /only the conversation index re-reads/);
-  assert.doesNotMatch(section, /Polling every 10s/);
+test("the events panel says what it really reads", () => {
+  // /peer-network/events is a JSON snapshot, not a stream: the copy must not
+  // claim a live stream, and only the index polls on its own.
+  assert.match(section, /Snapshot only/);
+  assert.match(section, /Re-reading every 10s/);
+  assert.match(section, /not a stream/);
+  assert.doesNotMatch(section, /Streaming/);
 });
 
 test("analytics numbers are server-measured, not summed client-side", () => {
@@ -235,9 +238,209 @@ test("empty states state what they are not proof of", () => {
   );
 });
 
-test("the live stream is torn down on unmount", () => {
-  // A leaked SSE reader holds a Gateway connection open, after which the
-  // server-side queue drops events for this client.
-  assert.match(section, /return \(\) => \{\s*unsubscribe\(\)/);
-  assert.match(section, /subscribePeerEvents/);
+test("the events poll is torn down on unmount", () => {
+  // The events route is a snapshot, so the live control is an interval, not an
+  // SSE reader; the interval must be cleared when the tab unmounts or stops.
+  assert.match(section, /listPeerEvents/);
+  assert.match(section, /return \(\) => window\.clearInterval\(timer\)/);
+  assert.doesNotMatch(section, /subscribePeerEvents/);
+});
+
+test("search hits render the route's fields, not a full transcript entry", () => {
+  assert.match(section, /searchResults\.hits\.map/);
+  assert.match(section, /hit\.text/);
+  assert.match(section, /hit\.peer_id/);
+  assert.doesNotMatch(section, /searchResults\.entries/);
+  // The route reads only q and limit; offering scoping it ignores would lie.
+  assert.doesNotMatch(section, /searchDirection/);
+  assert.doesNotMatch(section, /Scoped to the selected conversation/);
+});
+
+test("the index row shows the fields the route sends", () => {
+  assert.match(section, /entry\.conversation_id/);
+  assert.match(section, /entry\.peer_id/);
+  assert.match(section, /entry\.messages/);
+  assert.match(section, /entry\.updated_at/);
+  assert.doesNotMatch(section, /entry\.counts\./);
+});
+
+test("the trace row renders the kernel event envelope", () => {
+  assert.match(section, /data\.trace\.map/);
+  assert.match(section, /event\.kind/);
+  assert.match(section, /event\.body/);
+  assert.doesNotMatch(section, /trace\.payload_sha256/);
+});
+
+// ── the client maps the routes' real shapes ────────────────────────────────
+
+/** Load external-alpha.ts with a per-URL `get` stub; any other URL throws. */
+function loadClient(routes) {
+  const source = ts.transpileModule(read("../../src/lib/external-alpha.ts"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const http = {
+    get: async (url) => {
+      if (Object.hasOwn(routes, url)) return routes[url];
+      throw new Error(`unexpected GET ${url}`);
+    },
+    send: async () => {
+      throw new Error("send must not be used");
+    },
+    asList: (body, keys) => {
+      if (Array.isArray(body)) return body;
+      for (const key of keys) {
+        if (body && typeof body === "object" && Array.isArray(body[key])) return body[key];
+      }
+      return [];
+    },
+    pick: (obj, keys, fallback) => {
+      if (obj && typeof obj === "object") {
+        for (const key of keys) if (obj[key] !== undefined && obj[key] !== null) return obj[key];
+      }
+      return fallback;
+    },
+  };
+  const exports = {};
+  new Function("exports", "module", "require", source)(
+    exports,
+    { exports },
+    requireStub({ "./http": http }),
+  );
+  return exports;
+}
+
+test("searchTranscripts maps hits and surfaces the server's scan", async () => {
+  const client = loadClient({
+    "/peer-network/transcripts/search?q=hello&limit=50": {
+      query: "hello",
+      hits: [
+        {
+          message_id: "m1",
+          conversation_id: "c1",
+          peer_id: "p1",
+          text: "hello there",
+          created_at: "2026-12-18T00:00:00Z",
+        },
+      ],
+      count: 1,
+      scan: "bounded to the newest 500 owner-scoped messages",
+    },
+  });
+  const result = await client.searchTranscripts({ q: " hello " });
+  assert.equal(result.query, "hello");
+  assert.equal(result.count, 1);
+  assert.equal(result.hits[0].text, "hello there");
+  assert.equal(result.hits[0].peer_id, "p1");
+  assert.match(result.scan, /bounded/);
+  assert.equal(result.empty_query, false);
+});
+
+test("a blank q is labelled, not sent to a route that answers 400", async () => {
+  // loadClient throws on any request, so a request here fails the test.
+  const client = loadClient({});
+  const result = await client.searchTranscripts({ q: "   " });
+  assert.equal(result.empty_query, true);
+  assert.equal(result.count, 0);
+  assert.deepEqual(result.hits, []);
+});
+
+test("listTranscripts maps the index row the route sends", async () => {
+  const client = loadClient({
+    "/peer-network/transcripts?limit=50": {
+      transcripts: [
+        {
+          conversation_id: "c1",
+          peer_id: "p1",
+          state: "active",
+          messages: 4,
+          updated_at: "2026-12-18T00:00:00Z",
+        },
+      ],
+      count: 1,
+    },
+  });
+  const index = await client.listTranscripts();
+  assert.equal(index.count, 1);
+  assert.equal(index.transcripts[0].conversation_id, "c1");
+  assert.equal(index.transcripts[0].peer_id, "p1");
+  assert.equal(index.transcripts[0].state, "active");
+  assert.equal(index.transcripts[0].messages, 4);
+  assert.equal(index.enabled, null, "the index route does not report the plane switch");
+});
+
+test("getTurnForensics maps the turn ARRAY into a message list", async () => {
+  const client = loadClient({
+    "/peer-network/transcripts/c1/turns/r1": {
+      conversation_id: "c1",
+      run_id: "r1",
+      turn: [
+        {
+          id: "m1",
+          message_id: "m1",
+          direction: "outbound",
+          text: "hi",
+          status: "read",
+          body: { text: "hi", direction: "outbound" },
+        },
+      ],
+      count: 1,
+    },
+  });
+  const turn = await client.getTurnForensics("c1", "r1");
+  assert.equal(turn.conversation_id, "c1");
+  assert.equal(turn.count, 1);
+  assert.equal(turn.messages.length, 1, "an array is mapped as a list, never as one record");
+  assert.equal(turn.messages[0].role, "local_reply");
+  assert.equal(turn.messages[0].text, "hi");
+  assert.equal(turn.messages[0].entry_id, "m1");
+});
+
+test("getTurnTrace maps the trace envelope the route sends", async () => {
+  const client = loadClient({
+    "/peer-network/transcripts/c1/turns/r1/trace": {
+      conversation_id: "c1",
+      run_id: "r1",
+      trace: [
+        {
+          event_id: "e1",
+          seq: 3,
+          kind: "message_appended",
+          body: { run_id: "r1" },
+          at: "2026-12-18T00:00:00Z",
+        },
+      ],
+      count: 1,
+      note: "journal events for this conversation",
+    },
+  });
+  const trace = await client.getTurnTrace("c1", "r1");
+  assert.equal(trace.count, 1);
+  assert.equal(trace.trace[0].kind, "message_appended");
+  assert.equal(trace.trace[0].seq, 3);
+  assert.deepEqual(trace.trace[0].body, { run_id: "r1" });
+  assert.equal(trace.note, "journal events for this conversation");
+});
+
+test("listPeerEvents reads the JSON snapshot", async () => {
+  const client = loadClient({
+    "/peer-network/events": {
+      events: [
+        {
+          id: "ev1",
+          collection: "peer_event",
+          state: "delivered",
+          version: 1,
+          body: { type: "message.inbound" },
+          created_at: "2026-12-18T00:00:00Z",
+          updated_at: "2026-12-18T00:01:00Z",
+        },
+      ],
+      count: 1,
+    },
+  });
+  const snapshot = await client.listPeerEvents();
+  assert.equal(snapshot.count, 1);
+  assert.equal(snapshot.events[0].id, "ev1");
+  assert.equal(snapshot.events[0].state, "delivered");
+  assert.deepEqual(snapshot.events[0].body, { type: "message.inbound" });
 });
