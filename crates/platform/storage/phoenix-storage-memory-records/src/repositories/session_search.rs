@@ -76,7 +76,7 @@ impl SurrealSessionSearchRepository {
         let owner = Value::from_t(self.owner_id.clone());
         let (threads, message_stats) = tokio::try_join!(
             self.engine.query_with::<ThreadSummaryRow>(
-                "SELECT record_id, title, workspace, updated_at FROM thread \
+                "SELECT record_id, title, workspace, updated_at FROM thread WITH INDEX thread_owner_record \
                  WHERE owner_id = $owner AND record_id IN $thread_ids;",
                 vec![
                     ("owner", owner.clone()),
@@ -85,7 +85,8 @@ impl SurrealSessionSearchRepository {
             ),
             self.engine.query_with::<MessageSummaryRow>(
                 "SELECT thread_id, count() AS count, time::max(created_at) AS last_message_at \
-                 FROM message WHERE owner_id = $owner AND thread_id IN $threads \
+                 FROM message WITH INDEX message_thread_owner_created \
+                 WHERE owner_id = $owner AND thread_id IN $threads \
                  GROUP BY thread_id;",
                 vec![("owner", owner), ("threads", Value::from_t(thread_records)),],
             ),

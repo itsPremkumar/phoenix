@@ -171,6 +171,14 @@ async fn session_usage_dashboard_batches_database_reads_and_preserves_totals(
         ));
     }
 
+    let empty_thread = ThreadId::new();
+    let empty_thread_id = empty_thread.to_string();
+    let empty_title = "dashboard session without usage".to_string();
+    store
+        .create_thread(empty_thread, Some(&empty_title), None)
+        .await?;
+    expected.push((empty_thread_id, empty_title, String::new(), 0, 0, 0, false));
+
     let before_selects = repositories
         .engine
         .query_latency_snapshot()

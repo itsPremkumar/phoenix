@@ -85,15 +85,15 @@ async fn case_run_list(engine: &SurrealEngine) {
 ///
 /// The 0004 thread DDL lives in statement group 1, which is registered as a
 /// data-backfill group (`migrations::DATA_BACKFILL_GROUPS` contains `(4, 1)`
-/// because of its `UPDATE thread SET history_seq = 0`), so a boot-only store
-/// has only the `owner_id` field that 0110 re-adds. Seed what the boot schema
-/// accepts; the plan is what this case pins.
+/// because of its `UPDATE thread SET history_seq = 0`). Later migrations
+/// reapply the required timestamps, so seed those fields while pinning the
+/// query plan.
 async fn case_thread_list(engine: &SurrealEngine) {
     seed(
         engine,
-        "CREATE thread:explain_list_a CONTENT { owner_id: $owner };
-         CREATE thread:explain_list_b CONTENT { owner_id: $owner };
-         CREATE thread:explain_list_c CONTENT { owner_id: $other };",
+        "CREATE thread:explain_list_a CONTENT { record_id: 'explain_list_a', owner_id: $owner, created_at: time::now(), updated_at: time::now() };
+         CREATE thread:explain_list_b CONTENT { record_id: 'explain_list_b', owner_id: $owner, created_at: time::now(), updated_at: time::now() };
+         CREATE thread:explain_list_c CONTENT { record_id: 'explain_list_c', owner_id: $other, created_at: time::now(), updated_at: time::now() };",
         vec![("owner", value(OWNER)), ("other", value(OTHER_OWNER))],
     )
     .await;
@@ -116,7 +116,7 @@ async fn case_thread_list(engine: &SurrealEngine) {
 async fn case_messages_by_thread(engine: &SurrealEngine) {
     seed(
         engine,
-        "CREATE thread:explain_messages CONTENT { owner_id: $owner };
+        "CREATE thread:explain_messages CONTENT { record_id: 'explain_messages', owner_id: $owner, created_at: time::now(), updated_at: time::now() };
          CREATE message:explain_msg_a CONTENT { record_id: 'explain_msg_a', owner_id: $owner, thread_id: thread:explain_messages, role: 'user', parts: 'first', created_at: time::now() };
          CREATE message:explain_msg_b CONTENT { record_id: 'explain_msg_b', owner_id: $owner, thread_id: thread:explain_messages, role: 'assistant', parts: 'second', created_at: time::now() };",
         vec![("owner", value(OWNER))],
@@ -159,7 +159,7 @@ async fn case_session_summary_batch(engine: &SurrealEngine) {
 
     let thread_plan = assert_uses_index(
         engine,
-        "SELECT record_id, title, workspace, updated_at FROM thread \
+        "SELECT record_id, title, workspace, updated_at FROM thread WITH INDEX thread_owner_record \
          WHERE owner_id = $owner AND record_id IN $thread_ids;",
         vec![
             ("owner", value(OWNER)),
@@ -176,7 +176,8 @@ async fn case_session_summary_batch(engine: &SurrealEngine) {
     let message_plan = assert_uses_index(
         engine,
         "SELECT thread_id, count() AS count, time::max(created_at) AS last_message_at \
-         FROM message WHERE owner_id = $owner AND thread_id IN $threads \
+         FROM message WITH INDEX message_thread_owner_created \
+         WHERE owner_id = $owner AND thread_id IN $threads \
          GROUP BY thread_id;",
         vec![
             ("owner", value(OWNER)),

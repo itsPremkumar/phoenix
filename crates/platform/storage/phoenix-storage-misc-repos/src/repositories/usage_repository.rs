@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
-use surrealdb::types::{Datetime, SurrealValue};
+use surrealdb::types::Datetime;
 
 use crate::engine::value;
 use crate::{MessageRecord, SurrealCoreStore, UsageRecordRow};
@@ -61,16 +61,17 @@ impl SurrealUsageRepository {
         let sql = format!(
             "SELECT record_id, title, \
                  (SELECT * FROM message WHERE owner_id = $owner \
-                  AND thread_id = type::record('thread', $parent.record_id) \
+                  AND thread_id = $parent.id \
                   ORDER BY created_at ASC LIMIT $preview_limit) AS messages, \
                  (SELECT count() AS requests, math::sum(tokens_in) AS input_tokens, \
                   math::sum(tokens_out) AS output_tokens, math::sum(cost_micros) AS cost_micros, \
                   count(cost_micros IS NOT NONE AND cost_micros IS NOT NULL) AS cost_known_count \
-                  FROM usage_record WHERE owner_id = $owner AND run_id IN \
-                  (SELECT VALUE record_id FROM run WHERE owner_id = $owner \
-                   AND thread_id = type::record('thread', $parent.record_id)) GROUP ALL) AS totals \
-             FROM thread WHERE owner_id = $owner{thread_period} \
-             ORDER BY updated_at DESC LIMIT $limit;"
+                  FROM usage_record WHERE owner_id = $owner AND run_id IN $parent.run_ids GROUP ALL) AS totals \
+             FROM (SELECT *, (SELECT VALUE record_id FROM run WHERE owner_id = $owner \
+                              AND thread_id = $parent.id) AS run_ids \
+                   FROM (SELECT * FROM thread WHERE owner_id = $owner{thread_period} \
+                         ORDER BY updated_at DESC LIMIT $limit)) \
+             ORDER BY updated_at DESC;"
         );
         let mut bindings = vec![
             ("owner", value(self.owner_id.clone())),

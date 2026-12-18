@@ -174,6 +174,8 @@ async fn approving_swarm_plan_batches_replacement_rows_and_edges() -> Result<(),
         updated_at: now.clone(),
     })
     .await?;
+    let member_bot = bot(&repositories).await;
+    let swarm_members = vec![(member_bot, None)];
     let swarm = repositories
         .swarms
         .create_swarm(SwarmSpec {
@@ -183,7 +185,7 @@ async fn approving_swarm_plan_batches_replacement_rows_and_edges() -> Result<(),
             max_concurrency: 1,
             budget: None,
             plan_summary: None,
-            members: &[],
+            members: &swarm_members,
             actor: "fixture",
         })
         .await?;
@@ -291,6 +293,8 @@ async fn failed_plan_replacement_rolls_back_before_batched_retry() -> Result<(),
         updated_at: now.clone(),
     })
     .await?;
+    let member_bot = bot(&repositories).await;
+    let swarm_members = vec![(member_bot, None)];
     let swarm = repositories
         .swarms
         .create_swarm(SwarmSpec {
@@ -300,7 +304,7 @@ async fn failed_plan_replacement_rolls_back_before_batched_retry() -> Result<(),
             max_concurrency: 1,
             budget: None,
             plan_summary: None,
-            members: &[],
+            members: &swarm_members,
             actor: "fixture",
         })
         .await?;

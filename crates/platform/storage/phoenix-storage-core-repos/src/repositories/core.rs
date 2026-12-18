@@ -3798,7 +3798,7 @@ impl SurrealCoreStore {
                     engine
                         .transaction_execute_with(
                             transaction,
-                            "FOR $edge IN $edges { RELATE $edge.target->task_dep->$edge.source SET kind = 'depends_on', weight = 1, created_at = time::now() RETURN NONE; };",
+                            "FOR $edge IN $edges { LET $target = $edge.target; LET $source = $edge.source; RELATE $target->task_dep->$source SET kind = 'depends_on', weight = 1, created_at = time::now() RETURN NONE; };",
                             vec![("edges", value(dependency_rows))],
                         )
                         .await
@@ -3947,7 +3947,7 @@ impl SurrealCoreStore {
                     engine
                         .transaction_execute_with(
                             transaction,
-                            "FOR $edge IN $edges { RELATE $edge.target->task_dep->$edge.source SET kind = 'depends_on', weight = 1, created_at = time::now() RETURN NONE; };",
+                            "FOR $edge IN $edges { LET $target = $edge.target; LET $source = $edge.source; RELATE $target->task_dep->$source SET kind = 'depends_on', weight = 1, created_at = time::now() RETURN NONE; };",
                             vec![("edges", value(dependency_rows))],
                         )
                         .await
