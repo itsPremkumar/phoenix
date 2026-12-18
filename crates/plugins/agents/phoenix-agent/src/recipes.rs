@@ -135,11 +135,16 @@ impl RecipeRunner {
         }
 
         if let Some(run_id) = run_id {
-            let _ = self
+            let updated = self
                 .agent
                 .store()
                 .update_recipe_run(run_id, Some("running"), None, None, None, false)
-                .await;
+                .await?;
+            if !updated {
+                return Err(phoenix_core::PhoenixError::Storage(format!(
+                    "the recipe run `{run_id}` could not be marked running: no run row matched"
+                )));
+            }
         }
 
         for layer in plan.layers() {
@@ -155,7 +160,7 @@ impl RecipeRunner {
                     final_output = Some(outcome.output.clone());
                 }
                 if let Some(run_id) = run_id {
-                    self.persist_step(run_id, &outcome).await;
+                    self.persist_step(run_id, &outcome).await?;
                 }
                 outcomes.push(outcome);
             }
@@ -174,7 +179,7 @@ impl RecipeRunner {
             });
         if let Some(run_id) = run_id {
             let steps = encode_steps(&outcomes);
-            let _ = self
+            let updated = self
                 .agent
                 .store()
                 .update_recipe_run(
@@ -185,7 +190,13 @@ impl RecipeRunner {
                     error.as_deref(),
                     true,
                 )
-                .await;
+                .await?;
+            if !updated {
+                return Err(phoenix_core::PhoenixError::Storage(format!(
+                    "the recipe run `{run_id}` finished but its final state could not be \
+                     recorded: no run row matched"
+                )));
+            }
         }
         Ok(RecipeRunOutcome {
             thread_id,
@@ -197,28 +208,34 @@ impl RecipeRunner {
         })
     }
 
-    async fn persist_step(&self, run_id: &str, outcome: &RecipeStepOutcome) {
-        let Some(record) = self
+    async fn persist_step(&self, run_id: &str, outcome: &RecipeStepOutcome) -> Result<()> {
+        let record = self
             .agent
             .store()
             .get_recipe_run(run_id)
-            .await
-            .ok()
-            .flatten()
-        else {
-            return;
+            .await?
+            .ok_or_else(|| {
+                phoenix_core::PhoenixError::Storage(format!(
+                    "the recipe run `{run_id}` disappeared before step `{}` could be recorded",
+                    outcome.id
+                ))
+            })?;
+        // Never overwrite state we cannot read: a corrupt column aborts the run
+        // instead of being reset to a map holding only the newest step.
+        record
+            .try_step_states()
+            .map_err(phoenix_core::PhoenixError::from)?;
+        let mut states: serde_json::Map<String, Value> = match record.steps.trim() {
+            "" | "null" => serde_json::Map::new(),
+            raw => serde_json::from_str::<Value>(raw)
+                .ok()
+                .and_then(|value| value.as_object().cloned())
+                .ok_or_else(|| {
+                    phoenix_core::PhoenixError::Storage(format!(
+                        "the recipe run `{run_id}` step state could not be merged"
+                    ))
+                })?,
         };
-        // Never overwrite state we cannot read; a corrupt column must be
-        // surfaced by `try_step_states` on the resume path, not reset here.
-        if record.try_step_states().is_err() {
-            return;
-        }
-        let mut states: serde_json::Map<String, Value> = record
-            .steps
-            .parse::<Value>()
-            .ok()
-            .and_then(|value| value.as_object().cloned())
-            .unwrap_or_default();
         states.insert(
             outcome.id.clone(),
             serde_json::json!({
@@ -229,11 +246,18 @@ impl RecipeRunner {
             }),
         );
         let encoded = Value::Object(states).to_string();
-        let _ = self
+        let updated = self
             .agent
             .store()
             .update_recipe_run(run_id, None, Some(&encoded), None, None, false)
-            .await;
+            .await?;
+        if !updated {
+            return Err(phoenix_core::PhoenixError::Storage(format!(
+                "step `{}` of the recipe run `{run_id}` could not be recorded: no run row matched",
+                outcome.id
+            )));
+        }
+        Ok(())
     }
 
     async fn run_step(
@@ -660,8 +684,9 @@ mod tests {
         AgentRunner,
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
     ) {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let store = Store::new(&directory.path().join("phoenix.db")).expect("store");
+        // An "in-memory" store request is served by one isolated database on
+        // the external SurrealDB test service; there is no embedded engine.
+        let store = Store::new(std::path::Path::new(":memory:")).expect("isolated test store");
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let provider = Arc::new(CannedProvider {
             id: "canned".into(),
@@ -702,7 +727,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_durable_run_records_its_progress() {
         let (store, agent, _calls) = harness().await;
         let runner = RecipeRunner::new(agent);
@@ -730,7 +755,71 @@ mod tests {
         assert_eq!(states[0].output, "the agent did the thing");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_run_whose_state_cannot_be_persisted_reports_the_error() {
+        let (store, agent, _calls) = harness().await;
+        let runner = RecipeRunner::new(agent);
+        let thread = ThreadId::new();
+        store
+            .create_thread(thread, Some("recipe"), None)
+            .await
+            .expect("create thread");
+        // No recipe run row exists for this id, so every state write matches
+        // no row and the persistence must not be reported as success.
+        let result = runner
+            .run_with_progress(thread, &one_step_plan(), Some("rr_missing"))
+            .await;
+        assert!(
+            result.is_err(),
+            "a discarded state write must not be reported as a finished run: {result:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_corrupt_step_column_aborts_instead_of_being_overwritten() {
+        let (store, agent, _calls) = harness().await;
+        let runner = RecipeRunner::new(agent);
+        let thread = ThreadId::new();
+        store
+            .create_thread(thread, Some("recipe"), None)
+            .await
+            .expect("create thread");
+        let run_id = "rr_corrupt";
+        store
+            .create_recipe_run(
+                run_id,
+                "demo",
+                &thread.to_string(),
+                &serde_json::to_string(&one_step_plan()).expect("encode plan"),
+                1,
+            )
+            .await
+            .expect("create run");
+        store
+            .update_recipe_run(run_id, None, Some("{not json"), None, None, false)
+            .await
+            .expect("corrupt the step column");
+        let outcome = RecipeStepOutcome {
+            id: "only".into(),
+            attempts: 1,
+            output: "done".into(),
+            succeeded: true,
+            error: None,
+        };
+        let result = runner.persist_step(run_id, &outcome).await;
+        assert!(
+            result.is_err(),
+            "unreadable step state must abort, not be replaced by the newest step"
+        );
+        let record = store
+            .get_recipe_run(run_id)
+            .await
+            .expect("read the run")
+            .expect("the run exists");
+        assert_eq!(record.steps, "{not json", "the corrupt column is untouched");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_resume_does_not_repeat_a_finished_step() {
         let (store, agent, calls) = harness().await;
         let runner = RecipeRunner::new(agent);
@@ -779,7 +868,7 @@ mod tests {
         assert_eq!(outcome.steps[0].output, "already done");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_sub_recipe_runs_in_its_own_session() {
         let directory = tempfile::tempdir().expect("tempdir");
         let recipes = directory.path().join("recipes");
@@ -820,7 +909,7 @@ mod tests {
         assert_eq!(outcome.steps[0].output, "the agent did the thing");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_missing_sub_recipe_fails_the_step_with_a_reason() {
         let (store, agent, _calls) = harness().await;
         let runner = RecipeRunner::new(agent);

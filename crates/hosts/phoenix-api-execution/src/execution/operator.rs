@@ -11,7 +11,7 @@ use phoenix_tools::computer;
 use serde::Deserialize;
 use serde_json::json;
 
-use phoenix_api_kernel::AppState;
+use phoenix_api_kernel::{AppState, Principal};
 
 static CONTROL_POLICY: LazyLock<Mutex<computer::ControlPolicy>> =
     LazyLock::new(|| Mutex::new(computer::ControlPolicy::default()));
@@ -98,9 +98,17 @@ async fn set_thread_bot(
     }
 }
 
-async fn list_members(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let lead = state.store.project_lead(&project_id).await;
-    let members = state.store.list_project_members(&project_id).await;
+async fn list_members(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(project_id): Path<String>,
+) -> Response {
+    let project = match super::projects::resolve(&state, &principal, &project_id).await {
+        Ok(project) => project,
+        Err(response) => return response,
+    };
+    let lead = state.store.project_lead(&project.id).await;
+    let members = state.store.list_project_members(&project.id).await;
     match (lead, members) {
         (Ok(lead), Ok(members)) => {
             Json(json!({ "data": { "lead": lead, "members": members } })).into_response()
@@ -162,8 +170,16 @@ async fn remove_member(
     }
 }
 
-async fn get_lead(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    match state.store.project_lead(&project_id).await {
+async fn get_lead(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(project_id): Path<String>,
+) -> Response {
+    let project = match super::projects::resolve(&state, &principal, &project_id).await {
+        Ok(project) => project,
+        Err(response) => return response,
+    };
+    match state.store.project_lead(&project.id).await {
         Ok(lead) => Json(json!({ "data": { "lead": lead } })).into_response(),
         Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
@@ -190,7 +206,12 @@ async fn verify_artifact(Json(body): Json<VerifyRequest>) -> Response {
 }
 
 async fn get_policy() -> Response {
-    let policy = CONTROL_POLICY.lock().unwrap();
+    // The policy is a plain value that is only read or wholly replaced, so a
+    // panic elsewhere cannot leave it half written; recovering the guard keeps
+    // the operator surface answerable instead of panicking on a poisoned lock.
+    let policy = CONTROL_POLICY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     Json(json!({
         "data": {
             "policy": policy.clone(),
@@ -201,7 +222,9 @@ async fn get_policy() -> Response {
 }
 
 async fn set_policy(Json(policy): Json<computer::ControlPolicy>) -> Response {
-    let mut held = CONTROL_POLICY.lock().unwrap();
+    let mut held = CONTROL_POLICY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     *held = policy.clone();
     Json(json!({ "data": { "policy": policy } })).into_response()
 }
@@ -214,7 +237,10 @@ pub struct DispatchRequest {
 }
 
 async fn dispatch(Json(body): Json<DispatchRequest>) -> Response {
-    let policy = CONTROL_POLICY.lock().unwrap().clone();
+    let policy = CONTROL_POLICY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
     let decision =
         computer::resolve_dispatch(&policy, &body.fresh, &body.carried_sentinel, &body.action);
     let step = computer::to_step(&body.fresh, &decision);

@@ -26,6 +26,20 @@ static LOCKS: LazyLock<Mutex<LockRegistry>> = LazyLock::new(|| Mutex::new(LockRe
 
 static FACTORY: LazyLock<Mutex<AgentFactory>> = LazyLock::new(|| Mutex::new(AgentFactory::new()));
 
+/// Recover a guard from a poisoned APEX mutex.
+///
+/// The guarded values are plain in-memory bookkeeping (`ControlPlane`,
+/// `LockRegistry`, `AgentFactory`) whose mutations are single infallible
+/// assignments or map operations, so a panic elsewhere cannot leave them half
+/// written. Recovering keeps the control surface answerable; panicking on the
+/// poisoned lock would instead take down every later APEX request until the
+/// gateway restarts.
+fn recovered<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 const APEX_SESSIONS: &str = "apex_session";
 const APEX_MODES: &str = "apex_mode";
 const APEX_GOALS: &str = "apex_goal";
@@ -246,7 +260,7 @@ async fn status(
         Ok(stopped) => stopped,
         Err(response) => return response,
     };
-    let mut plane_status = PLANE.lock().unwrap().status();
+    let mut plane_status = recovered(&PLANE).status();
     plane_status.emergency_stopped = emergency_stopped;
     let mode_enabled = mode
         .as_ref()
@@ -347,7 +361,7 @@ async fn engage(State(state): State<AppState>, principal: Principal) -> Response
     }
     // The in-memory plane still owns its lock bookkeeping; the persisted
     // repository is the stop authority every admission path reads.
-    let mut plane = PLANE.lock().unwrap();
+    let mut plane = recovered(&PLANE);
     plane.engage_emergency_stop();
     let mut status = plane.status();
     status.emergency_stopped = true;
@@ -377,7 +391,7 @@ async fn release(State(state): State<AppState>, principal: Principal) -> Respons
     {
         return crate::routes::parity::map_error(error);
     }
-    let mut plane = PLANE.lock().unwrap();
+    let mut plane = recovered(&PLANE);
     plane.release_emergency_stop();
     let mut status = plane.status();
     status.emergency_stopped = false;
@@ -397,7 +411,7 @@ async fn run_cycle(State(state): State<AppState>, Json(body): Json<CycleRequest>
         Ok(stopped) => stopped,
         Err(response) => return response,
     };
-    let mut plane = PLANE.lock().unwrap();
+    let mut plane = recovered(&PLANE);
     let cycle = phoenix_orchestrator::apex::decide(
         &plane.contract,
         emergency_stopped,
@@ -409,7 +423,7 @@ async fn run_cycle(State(state): State<AppState>, Json(body): Json<CycleRequest>
 }
 
 async fn set_contract(Json(contract): Json<AutonomyContract>) -> Response {
-    let mut plane = PLANE.lock().unwrap();
+    let mut plane = recovered(&PLANE);
     plane.contract = contract;
     Json(json!({ "data": plane.status() })).into_response()
 }
@@ -423,7 +437,7 @@ pub struct LockRequest {
 
 async fn take_lock(Json(body): Json<LockRequest>) -> Response {
     let now = chrono::Utc::now().timestamp_millis();
-    let mut locks = LOCKS.lock().unwrap();
+    let mut locks = recovered(&LOCKS);
     match locks.acquire(&body.name, &body.holder, body.ttl_ms, now) {
         Ok(()) => {
             let held: Vec<(String, String)> = locks.held(now);
@@ -443,7 +457,7 @@ pub struct HolderQuery {
 
 async fn drop_lock(Path(name): Path<String>, Query(query): Query<HolderQuery>) -> Response {
     let now = chrono::Utc::now().timestamp_millis();
-    let mut locks = LOCKS.lock().unwrap();
+    let mut locks = recovered(&LOCKS);
     if locks.release(&name, &query.holder) {
         let held: Vec<(String, String)> = locks.held(now);
         Json(json!({ "data": { "released": true, "held": held } })).into_response()
@@ -1693,7 +1707,7 @@ async fn spawn_agent(State(state): State<AppState>, Json(body): Json<SpawnAgentR
         isolated_workspace: body.isolated_workspace,
         name: body.name.as_deref().unwrap_or("agent").trim().to_string(),
     };
-    let mut factory = FACTORY.lock().unwrap();
+    let mut factory = recovered(&FACTORY);
     let result = factory.spawn(&request, stopped);
     let refusals: Vec<String> = result
         .refusals
@@ -5886,5 +5900,19 @@ mod dispatch_recovery_tests {
             .unwrap()
             .remove("updated_at");
         assert!(!starting_dispatch_is_stale(&missing_timestamp, now));
+    }
+
+    #[test]
+    fn a_poisoned_lock_is_recovered_instead_of_panicking() {
+        let mutex = std::sync::Arc::new(std::sync::Mutex::new(7usize));
+        let poisoner = mutex.clone();
+        let crashed = std::thread::spawn(move || {
+            let _guard = poisoner.lock().expect("lock");
+            panic!("poison the lock");
+        })
+        .join();
+        assert!(crashed.is_err(), "the helper thread poisons the lock");
+        // Before the fix the next request panicked on the poisoned lock.
+        assert_eq!(*super::recovered(&mutex), 7);
     }
 }

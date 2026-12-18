@@ -1465,12 +1465,6 @@ async fn run_bot_routine(
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    crate::routes::collaboration::live::publish_named_event(
-        &bot.name,
-        "routine",
-        "scheduler",
-        json!({ "routine": routine.name, "message_id": delivered.id }),
-    );
     let bound_channels: Vec<String> = state
         .store
         .kv_get(&format!("bot.channels.v1:{}", bot.id))
@@ -1642,15 +1636,24 @@ async fn bot_escalate(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
-    }
     let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
     if reason.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the reason is required");
     }
-    let _ = state.bots().pause_bot(&bot_id, reason, "operator").await;
-    Json(json!({"bot_id": bot_id, "escalated": true, "reason": reason})).into_response()
+    // Escalation is only real once the bot is actually paused: answering
+    // `escalated: true` after a discarded pause would tell the operator a
+    // runaway bot was stopped while it keeps running.
+    match state.bots().pause_bot(&bot_id, reason, "operator").await {
+        Ok(bot) => Json(json!({
+            "bot_id": bot.id,
+            "escalated": true,
+            "reason": reason,
+            "bot_state": bot.state,
+            "paused_at": bot.paused_at,
+        }))
+        .into_response(),
+        Err(error) => phoenix_error(error),
+    }
 }
 
 async fn bot_evolve(
@@ -4214,6 +4217,26 @@ const SWARM_EVENT_STREAM_POLL_MS: u64 = 500;
 
 const SWARM_EVENT_STREAM_WINDOW_SECONDS: u64 = 60;
 
+/// The SSE event id of the swarm event stream: `<swarm_id>:<seq>`.
+///
+/// The swarm identity is part of the id on purpose: a cursor is only
+/// meaningful for the swarm whose journal produced it, so a stale id from
+/// another swarm cannot silently skip this swarm's events.
+fn swarm_event_stream_id(swarm_id: &str, seq: i64) -> String {
+    format!("{swarm_id}:{seq}")
+}
+
+/// Parse a `Last-Event-ID` resume cursor for one swarm.
+///
+/// Returns `None` for a malformed value, a negative sequence, or a cursor
+/// bound to a different swarm; the caller turns that into a client error
+/// instead of replaying from an unrelated position.
+fn parse_swarm_event_cursor(swarm_id: &str, value: &str) -> Option<i64> {
+    let (cursor_swarm, seq) = value.rsplit_once(':')?;
+    let seq = seq.parse::<i64>().ok()?;
+    (cursor_swarm == swarm_id && seq >= 0).then_some(seq)
+}
+
 async fn swarm_metrics(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -4234,6 +4257,7 @@ async fn swarm_events_stream(
     principal: crate::Principal,
     Path(swarm_id): Path<String>,
     Query(query): Query<SwarmEventsStreamQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     let repository = crate::workforce::swarm_repository(&state, &principal);
     match repository.get_swarm(&swarm_id).await {
@@ -4241,6 +4265,24 @@ async fn swarm_events_stream(
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "swarm not found"),
         Err(error) => return phoenix_error(error),
     }
+    // A reconnect resumes after the last frame it saw instead of replaying
+    // the whole journal. The id is bound to this swarm; a cursor from another
+    // stream is a client error, never a silent skip.
+    let resume_after = match headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+    {
+        Some(raw) => match parse_swarm_event_cursor(&swarm_id, raw) {
+            Some(seq) => seq,
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "Last-Event-ID must be `<swarm_id>:<event seq>` for this swarm",
+                )
+            }
+        },
+        None => 0,
+    };
     let window = std::time::Duration::from_secs(
         query
             .timeout_seconds
@@ -4250,7 +4292,7 @@ async fn swarm_events_stream(
     let body = async_stream::stream! {
         let poll = std::time::Duration::from_millis(SWARM_EVENT_STREAM_POLL_MS);
         let deadline = tokio::time::Instant::now() + window;
-        let mut cursor: i64 = 0;
+        let mut cursor: i64 = resume_after;
         loop {
             match repository.swarm_events(&swarm_id, 500).await {
                 Ok(mut events) => {
@@ -4263,7 +4305,7 @@ async fn swarm_events_stream(
                         cursor = sequence;
                         yield Ok::<Event, std::convert::Infallible>(
                             Event::default()
-                                .id(sequence.to_string())
+                                .id(swarm_event_stream_id(&swarm_id, sequence))
                                 .event(event.kind.clone())
                                 .data(crate::workforce::alpha_swarm_event_json(event).to_string()),
                         );
@@ -4850,32 +4892,77 @@ struct BotScreenState {
     active_thread_id: Option<String>,
 }
 
-async fn resolve_bot_by_id_or_name(state: &AppState, bot_id: &str) -> Option<phoenix_storage_surrealdb::BotRow> {
-    if let Ok(Some(bot)) = state.bots().get_bot(bot_id).await {
-        return Some(bot);
+/// Resolve a bot by id or name.
+///
+/// A storage failure is returned as an error, never collapsed into "not
+/// found": the screen routes would otherwise report a healthy 404 for a bot
+/// that exists but could not be read.
+async fn resolve_bot_by_id_or_name(
+    state: &AppState,
+    bot_id: &str,
+) -> phoenix_core::Result<Option<BotRow>> {
+    match state.bots().get_bot(bot_id).await {
+        Ok(Some(bot)) => Ok(Some(bot)),
+        Ok(None) => Ok(state
+            .store
+            .list_bots(None, None, 500)
+            .await?
+            .into_iter()
+            .find(|bot| bot.name == bot_id)),
+        Err(error) => Err(error),
     }
-    state
-        .store
-        .list_bots(None, None, 500)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .find(|b| b.name == bot_id)
+}
+
+/// Decode a persisted takeover state.
+///
+/// A missing value means "no takeover". A value that cannot be decoded is an
+/// error: answering `takeover_active: false` for unreadable state would claim
+/// the operator does not hold a screen they may hold.
+fn decode_screen_state(
+    screen_key: &str,
+    raw: Option<String>,
+) -> phoenix_core::Result<BotScreenState> {
+    let Some(raw) = raw else {
+        return Ok(BotScreenState::default());
+    };
+    serde_json::from_str(&raw).map_err(|error| {
+        phoenix_core::PhoenixError::Storage(format!(
+            "the screen state `{screen_key}` is unreadable: {error}"
+        ))
+    })
+}
+
+async fn read_screen_state(
+    state: &AppState,
+    screen_key: &str,
+) -> phoenix_core::Result<BotScreenState> {
+    decode_screen_state(screen_key, state.store.kv_get(screen_key).await?)
+}
+
+async fn write_screen_state(
+    state: &AppState,
+    screen_key: &str,
+    screen: &BotScreenState,
+) -> phoenix_core::Result<()> {
+    let encoded = serde_json::to_string(screen).map_err(|error| {
+        phoenix_core::PhoenixError::Internal(format!(
+            "the screen state `{screen_key}` could not be encoded: {error}"
+        ))
+    })?;
+    state.store.kv_set(screen_key, &encoded).await
 }
 
 async fn bot_screen_status(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = resolve_bot_by_id_or_name(&state, &bot_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match resolve_bot_by_id_or_name(&state, &bot_id).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+        Err(error) => return phoenix_error(error),
     };
     let screen_key = format!("bot.screen.v1:{}", bot.id);
-    let mut screen: BotScreenState = state
-        .store
-        .kv_get(&screen_key)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
+    let mut screen = match read_screen_state(&state, &screen_key).await {
+        Ok(screen) => screen,
+        Err(error) => return phoenix_error(error),
+    };
     if screen.active_thread_id.is_none() {
         let meta: Value = bot
             .metadata
@@ -4909,45 +4996,38 @@ async fn bot_screen_takeover(
     principal: Principal,
     Path(bot_id): Path<String>,
 ) -> Response {
-    let Some(bot) = resolve_bot_by_id_or_name(&state, &bot_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match resolve_bot_by_id_or_name(&state, &bot_id).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+        Err(error) => return phoenix_error(error),
     };
     let screen_key = format!("bot.screen.v1:{}", bot.id);
-    let mut screen: BotScreenState = state
-        .store
-        .kv_get(&screen_key)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
-    screen.takeover_active = true;
-    screen.takeover_by = Some(principal.id.to_string());
-    screen.takeover_at = Some(chrono::Utc::now().to_rfc3339());
-    if let Err(error) = state
-        .store
-        .kv_set(&screen_key, &serde_json::to_string(&screen).unwrap_or_default())
-        .await
-    {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-    }
-    let paused = state
+    let mut screen = match read_screen_state(&state, &screen_key).await {
+        Ok(screen) => screen,
+        Err(error) => return phoenix_error(error),
+    };
+    // Stop the bot before recording the takeover: a takeover marked active
+    // while the pause failed would claim a control the operator does not have.
+    let paused = match state
         .bots()
         .pause_bot(&bot.id, "human screen takeover", "operator")
         .await
-        .ok();
-    crate::routes::collaboration::live::publish_named_event(
-        &bot.name,
-        "screen_takeover",
-        "operator",
-        json!({ "bot_id": bot.id, "takeover_active": true }),
-    );
+    {
+        Ok(bot) => bot,
+        Err(error) => return phoenix_error(error),
+    };
+    screen.takeover_active = true;
+    screen.takeover_by = Some(principal.id.to_string());
+    screen.takeover_at = Some(chrono::Utc::now().to_rfc3339());
+    if let Err(error) = write_screen_state(&state, &screen_key, &screen).await {
+        return phoenix_error(error);
+    }
     Json(json!({
         "bot_id": bot.id,
         "bot_name": bot.name,
         "takeover_active": true,
         "takeover_at": screen.takeover_at,
-        "bot_state": paused.map(|b| b.state).unwrap_or_else(|| bot.state),
+        "bot_state": paused.state,
     }))
     .into_response()
 }
@@ -4956,38 +5036,32 @@ async fn bot_screen_handback(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
 ) -> Response {
-    let Some(bot) = resolve_bot_by_id_or_name(&state, &bot_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match resolve_bot_by_id_or_name(&state, &bot_id).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+        Err(error) => return phoenix_error(error),
     };
     let screen_key = format!("bot.screen.v1:{}", bot.id);
-    let mut screen: BotScreenState = state
-        .store
-        .kv_get(&screen_key)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
+    let mut screen = match read_screen_state(&state, &screen_key).await {
+        Ok(screen) => screen,
+        Err(error) => return phoenix_error(error),
+    };
+    // Resume before clearing the takeover: if the bot cannot be handed back,
+    // the operator still holds the screen and can retry, instead of being told
+    // the handback happened while the bot stayed paused.
+    let resumed = match state.bots().resume_bot(&bot.id, "operator").await {
+        Ok(bot) => bot,
+        Err(error) => return phoenix_error(error),
+    };
     screen.takeover_active = false;
-    if let Err(error) = state
-        .store
-        .kv_set(&screen_key, &serde_json::to_string(&screen).unwrap_or_default())
-        .await
-    {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    if let Err(error) = write_screen_state(&state, &screen_key, &screen).await {
+        return phoenix_error(error);
     }
-    let resumed = state.bots().resume_bot(&bot.id, "operator").await.ok();
-    crate::routes::collaboration::live::publish_named_event(
-        &bot.name,
-        "screen_handback",
-        "operator",
-        json!({ "bot_id": bot.id, "takeover_active": false }),
-    );
     Json(json!({
         "bot_id": bot.id,
         "bot_name": bot.name,
         "takeover_active": false,
-        "bot_state": resumed.map(|b| b.state).unwrap_or_else(|| bot.state),
+        "bot_state": resumed.state,
     }))
     .into_response()
 }
@@ -5030,8 +5104,10 @@ async fn bot_skill_distill(
     Path(bot_id): Path<String>,
     Json(body): Json<DistillSkillRequest>,
 ) -> Response {
-    let Some(bot) = resolve_bot_by_id_or_name(&state, &bot_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match resolve_bot_by_id_or_name(&state, &bot_id).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+        Err(error) => return phoenix_error(error),
     };
     let name = body.skill_name.trim().to_ascii_lowercase();
     if name.is_empty()
@@ -5129,6 +5205,38 @@ mod hermes_parity_tests {
         // Only planning goals are recovery candidates.
         assert_eq!(swarm_recovery_actions("active", &[]), None);
         assert_eq!(swarm_recovery_actions("cancelled", &[]), None);
+    }
+
+    #[test]
+    fn an_unreadable_screen_state_is_an_error_not_a_default() {
+        let missing =
+            decode_screen_state("bot.screen.v1:b", None).expect("a missing state is no takeover");
+        assert!(!missing.takeover_active);
+
+        let stored = decode_screen_state(
+            "bot.screen.v1:b",
+            Some(r#"{"takeover_active":true,"takeover_by":"operator"}"#.into()),
+        )
+        .expect("a stored state decodes");
+        assert!(stored.takeover_active);
+        assert_eq!(stored.takeover_by.as_deref(), Some("operator"));
+
+        let error = decode_screen_state("bot.screen.v1:b", Some("{not json".into()))
+            .expect_err("an unreadable state must not become the default");
+        assert!(
+            error.to_string().contains("bot.screen.v1:b"),
+            "the error names the unreadable state: {error}"
+        );
+    }
+
+    #[test]
+    fn a_swarm_resume_cursor_is_bound_to_its_swarm() {
+        assert_eq!(parse_swarm_event_cursor("swm_a", "swm_a:7"), Some(7));
+        assert_eq!(parse_swarm_event_cursor("swm_a", "swm_b:7"), None);
+        assert_eq!(parse_swarm_event_cursor("swm_a", "7"), None);
+        assert_eq!(parse_swarm_event_cursor("swm_a", "swm_a:-1"), None);
+        assert_eq!(parse_swarm_event_cursor("swm_a", "swm_a:not-a-seq"), None);
+        assert_eq!(swarm_event_stream_id("swm_a", 7), "swm_a:7");
     }
 
     #[test]

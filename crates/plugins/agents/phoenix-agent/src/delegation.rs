@@ -373,9 +373,13 @@ impl DelegationRegistry {
 
     pub fn register(&self, provider: Arc<dyn DelegationProvider>) {
         let key = provider.name().trim().to_lowercase();
+        // The guarded value is a plain map of provider handles; every mutation
+        // is one insert/remove, so a panic elsewhere cannot leave it half
+        // written. Recovering the guard keeps delegation available instead of
+        // panicking every later request on a poisoned lock.
         self.providers
             .write()
-            .expect("delegation registry lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(key, provider);
     }
 
@@ -394,7 +398,7 @@ impl DelegationRegistry {
         let mut providers = self
             .providers
             .write()
-            .map_err(|_| "delegation provider registry lock is poisoned".to_string())?;
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if providers.contains_key(&key) {
             return Err(format!("delegation provider `{key}` is already registered"));
         }
@@ -404,9 +408,10 @@ impl DelegationRegistry {
 
     pub fn unregister_plugin(&self, name: &str, expected: &Arc<dyn DelegationProvider>) -> bool {
         let key = name.trim().to_ascii_lowercase();
-        let Ok(mut providers) = self.providers.write() else {
-            return false;
-        };
+        let mut providers = self
+            .providers
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let is_owner = providers
             .get(&key)
             .is_some_and(|current| Arc::ptr_eq(current, expected));
@@ -420,7 +425,7 @@ impl DelegationRegistry {
         let key = name.trim().to_lowercase();
         self.providers
             .read()
-            .expect("delegation registry lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&key)
             .cloned()
     }
@@ -429,7 +434,7 @@ impl DelegationRegistry {
         let mut names: Vec<String> = self
             .providers
             .read()
-            .expect("delegation registry lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .keys()
             .cloned()
             .collect();
@@ -1106,7 +1111,7 @@ impl DelegationSwitch {
     pub fn current(&self) -> String {
         self.backend
             .read()
-            .expect("delegation switch lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .trim()
             .to_lowercase()
     }
@@ -1115,13 +1120,13 @@ impl DelegationSwitch {
         if self.take_rebuild(session_key) {
             self.session_pins
                 .lock()
-                .expect("delegation pin lock poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(session_key);
         }
         let mut pins = self
             .session_pins
             .lock()
-            .expect("delegation pin lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         pins.entry(session_key.to_string())
             .or_insert_with(|| self.current())
             .clone()
@@ -1130,7 +1135,7 @@ impl DelegationSwitch {
     pub fn unpin(&self, session_key: &str) {
         self.session_pins
             .lock()
-            .expect("delegation pin lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session_key);
     }
 
@@ -1143,21 +1148,21 @@ impl DelegationSwitch {
         *self
             .backend
             .write()
-            .expect("delegation switch lock poisoned") = key;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = key;
         Ok(())
     }
 
     pub fn request_rebuild(&self, session_key: &str) {
         self.rebuild_requests
             .lock()
-            .expect("delegation rebuild lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_key.to_string());
     }
 
     pub fn take_rebuild(&self, session_key: &str) -> bool {
         self.rebuild_requests
             .lock()
-            .expect("delegation rebuild lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session_key)
     }
 }
@@ -1610,5 +1615,35 @@ mod tests {
 
         switch.request_rebuild("session-a");
         assert_eq!(switch.pinned_for("session-a"), "refusing");
+    }
+
+    #[test]
+    fn a_poisoned_delegation_lock_is_recovered_instead_of_panicking() {
+        let switch = Arc::new(DelegationSwitch::new(DEFAULT_BACKEND));
+        let poison_pins = switch.clone();
+        let pins_crashed = std::thread::spawn(move || {
+            let _guard = poison_pins.session_pins.lock().expect("lock the pins");
+            panic!("poison the pin lock");
+        })
+        .join();
+        assert!(pins_crashed.is_err(), "the helper thread poisons the lock");
+
+        let poison_backend = switch.clone();
+        let backend_crashed = std::thread::spawn(move || {
+            let _guard = poison_backend.backend.write().expect("lock the backend");
+            panic!("poison the backend lock");
+        })
+        .join();
+        assert!(
+            backend_crashed.is_err(),
+            "the helper thread poisons the backend lock"
+        );
+
+        // Before the fix each of these panicked on the poisoned lock.
+        assert_eq!(switch.current(), DEFAULT_BACKEND);
+        assert_eq!(switch.pinned_for("session-a"), DEFAULT_BACKEND);
+        switch.unpin("session-a");
+        switch.request_rebuild("session-a");
+        assert!(switch.take_rebuild("session-a"));
     }
 }

@@ -2387,7 +2387,7 @@ mod embed_tests {
 
     /// A write whose vector could not be produced must not leave behind a
     /// record that semantic recall can never return.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_failed_embedding_write_stores_no_record() {
         let store = phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:"))
             .expect("open the isolated test store");
@@ -2417,7 +2417,7 @@ mod embed_tests {
     }
 
     /// The healthy path still stores the vector with the record.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_successful_write_stores_its_vector() {
         let store = phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:"))
             .expect("open the isolated test store");
