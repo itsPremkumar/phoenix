@@ -1314,6 +1314,31 @@ fn evaluate_auto_test_receipt(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RetryRefusal {
+    BatchCancelling,
+    ItemNotFailed,
+}
+
+/// Re-queues one failed item without touching the batch's operator controls:
+/// a cancelled batch is never resurrected and a paused batch stays paused.
+fn prepare_item_retry(body: &mut Value, task_id: &str) -> Result<(), RetryRefusal> {
+    if body.get("cancel_requested").and_then(Value::as_bool) == Some(true)
+        || derived_batch_status(body) == "cancelled"
+    {
+        return Err(RetryRefusal::BatchCancelling);
+    }
+    let mut was_failed = false;
+    update_item(body, task_id, |item| {
+        was_failed = reset_failed_item_for_retry(item);
+    });
+    if was_failed {
+        Ok(())
+    } else {
+        Err(RetryRefusal::ItemNotFailed)
+    }
+}
+
 fn reset_failed_item_for_retry(item: &mut Value) -> bool {
     if item.get("status").and_then(Value::as_str) != Some("failed") {
         return false;
@@ -1433,15 +1458,19 @@ fn cancel_pending_item(item: &mut Value, at: f64) {
 
 fn derive_batch_state(body: &mut Value) {
     let items = get_items(body);
-    let terminal = items.iter().all(|item| {
-        matches!(
-            item.get("status").and_then(Value::as_str),
-            Some("succeeded" | "failed" | "cancelled")
-        )
-    });
+    let terminal = !items.is_empty()
+        && items.iter().all(|item| {
+            matches!(
+                item.get("status").and_then(Value::as_str),
+                Some("succeeded" | "failed" | "cancelled")
+            )
+        });
     let failures = items
         .iter()
         .any(|item| item.get("status").and_then(Value::as_str) == Some("failed"));
+    let any_cancelled = items
+        .iter()
+        .any(|item| item.get("status").and_then(Value::as_str) == Some("cancelled"));
     let active = items.iter().any(|item| {
         matches!(
             item.get("status").and_then(Value::as_str),
@@ -1450,7 +1479,10 @@ fn derive_batch_state(body: &mut Value) {
     });
     let cancel_requested = body.get("cancel_requested").and_then(Value::as_bool) == Some(true);
     let paused = body.get("paused").and_then(Value::as_bool) == Some(true);
-    body["status"] = json!(if cancel_requested && terminal {
+    // A terminal batch reports what its items actually did: a batch whose
+    // items all succeeded stays completed even if a cancel was requested, and
+    // only an actually cancelled item makes it cancelled.
+    body["status"] = json!(if terminal && any_cancelled {
         "cancelled"
     } else if terminal && failures {
         "failed"
@@ -1470,6 +1502,21 @@ fn derive_batch_state(body: &mut Value) {
 
 fn batch_not_found() -> Response {
     phoenix_api_kernel::parity_helpers::not_found("Subagent batch")
+}
+
+/// The status a batch body currently derives to, without persisting it.
+fn derived_batch_status(body: &Value) -> String {
+    let mut derived = body.clone();
+    derive_batch_state(&mut derived);
+    derived
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn batch_is_finished(status: &str) -> bool {
+    matches!(status, "completed" | "failed" | "cancelled")
 }
 
 async fn read_owned_batch(
@@ -2132,22 +2179,7 @@ async fn list_batches(
     };
     let batches: Vec<Value> = rows
         .into_iter()
-        .map(|row| {
-            let status = row
-                .body
-                .get("status")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-                spawn_batch_worker(
-                    state.clone(),
-                    owner(&principal),
-                    thread_id.clone(),
-                    row.record_id.clone(),
-                );
-            }
-            public_batch_summary(row.body)
-        })
+        .map(|row| public_batch_summary(row.body))
         .collect();
     Json(batches).into_response()
 }
@@ -2335,18 +2367,10 @@ async fn get_batch(
         Ok(id) => id,
         Err(response) => return response,
     };
-    let (_ledger, record) = match read_owned_batch(&state, &principal, &thread_id, &id).await {
+    let (_, record) = match read_owned_batch(&state, &principal, &thread_id, &id).await {
         Ok(value) => value,
         Err(response) => return response,
     };
-    let status = record
-        .body
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-        spawn_batch_worker(state, owner(&principal), thread_id, id.clone());
-    }
     Json(public_batch_summary(record.body)).into_response()
 }
 
@@ -2367,14 +2391,6 @@ async fn list_items(
         Ok(value) => value,
         Err(response) => return response,
     };
-    let status = record
-        .body
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-        spawn_batch_worker(state.clone(), owner(&principal), thread_id, id.clone());
-    }
     if query.status.as_deref().is_some_and(|status| {
         !matches!(
             status,
@@ -2450,6 +2466,14 @@ async fn mutate_batch(
             body["paused"] = json!(false);
         }
         "cancel" => {
+            // A batch that already settled must not be relabelled: cancelling a
+            // finished batch used to overwrite its real outcome and block resume.
+            if batch_is_finished(&derived_batch_status(&body)) {
+                return Err(phoenix_api_kernel::api_error(
+                    StatusCode::CONFLICT,
+                    "a finished batch cannot be cancelled",
+                ));
+            }
             body["cancel_requested"] = json!(true);
             let items = get_items(&body);
             for item in items {
@@ -2598,19 +2622,21 @@ async fn retry_item(
         Ok(value) => value,
         Err(response) => return response,
     };
+    // A retry re-queues one item; it must never resurrect an operator-cancelled
+    // batch (or silently unpause one). Reopening a batch is an explicit action.
     let mut body = record.body.clone();
-    let mut was_failed = false;
-    update_item(&mut body, &task_id, |item| {
-        was_failed = reset_failed_item_for_retry(item);
-    });
-    if !was_failed {
-        return phoenix_api_kernel::api_error(
-            StatusCode::CONFLICT,
-            "only a failed item can be retried",
-        );
+    if let Err(refusal) = prepare_item_retry(&mut body, &task_id) {
+        return match refusal {
+            RetryRefusal::BatchCancelling => phoenix_api_kernel::api_error(
+                StatusCode::CONFLICT,
+                "a cancelling or cancelled batch cannot retry items",
+            ),
+            RetryRefusal::ItemNotFailed => phoenix_api_kernel::api_error(
+                StatusCode::CONFLICT,
+                "only a failed item can be retried",
+            ),
+        };
     }
-    body["cancel_requested"] = json!(false);
-    body["paused"] = json!(false);
     let updated = match persist_batch(
         &ledger,
         &record,
@@ -2643,14 +2669,6 @@ async fn export_results(
         Ok(value) => value,
         Err(response) => return response,
     };
-    let status = record
-        .body
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-        spawn_batch_worker(state, owner(&principal), thread_id, id.clone());
-    }
     let lines = get_items(&record.body)
         .into_iter()
         .map(|mut item| {
@@ -2690,14 +2708,15 @@ async fn export_results(
 #[cfg(test)]
 mod tests {
     use super::{
-        batch_submission_digest, batch_submission_digest_with_profile, batch_submission_matches,
-        cancel_pending_item, command_batch_title, configured_batch_concurrency,
+        batch_is_finished, batch_submission_digest, batch_submission_digest_with_profile,
+        batch_submission_matches, cancel_pending_item, command_batch_title,
+        configured_batch_concurrency, derive_batch_state, derived_batch_status,
         effective_live_window, effective_requested_concurrency, evaluate_auto_test_receipt,
         evaluate_batch_acceptance_records, export_filename, keyed_batch_id, live_batch_item_ids,
-        public_batch_item, public_batch_summary, recover_expired_lease,
+        prepare_item_retry, public_batch_item, public_batch_summary, recover_expired_lease,
         reset_failed_item_for_retry, retryable_worker_error, set_acceptance_outcome,
         total_acceptance_bytes, truncate_chars, valid_acceptance_criteria, valid_batch_limit,
-        valid_item_page, CreateBatchItem,
+        valid_item_page, CreateBatchItem, RetryRefusal,
     };
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
@@ -3180,6 +3199,84 @@ mod tests {
             "batch_123-abc-results.jsonl"
         );
         assert_eq!(export_filename("bad\"\r\nvalue"), "batch-results.jsonl");
+    }
+
+    #[test]
+    fn a_succeeded_batch_is_never_relabelled_cancelled() {
+        // Cancelling a finished batch used to flip an all-succeeded batch to
+        // "cancelled" and then block resume.
+        let body = json!({
+            "cancel_requested": true,
+            "items": [
+                {"id": "a", "status": "succeeded"},
+                {"id": "b", "status": "succeeded"},
+            ]
+        });
+        assert_eq!(derived_batch_status(&body), "completed");
+        assert!(batch_is_finished("completed"));
+        assert!(batch_is_finished("failed"));
+        assert!(batch_is_finished("cancelled"));
+        assert!(!batch_is_finished("cancelling"));
+        assert!(!batch_is_finished("paused"));
+
+        let mut cancelled = json!({
+            "cancel_requested": true,
+            "items": [
+                {"id": "a", "status": "cancelled"},
+                {"id": "b", "status": "succeeded"},
+            ]
+        });
+        derive_batch_state(&mut cancelled);
+        assert_eq!(cancelled["status"], "cancelled");
+    }
+
+    #[test]
+    fn a_batch_with_active_items_stays_cancelling_and_an_empty_batch_is_not_terminal() {
+        let mut cancelling = json!({
+            "cancel_requested": true,
+            "items": [
+                {"id": "a", "status": "cancelling"},
+                {"id": "b", "status": "pending"},
+            ]
+        });
+        derive_batch_state(&mut cancelling);
+        assert_eq!(cancelling["status"], "cancelling");
+
+        let mut empty = json!({"items": []});
+        derive_batch_state(&mut empty);
+        assert_eq!(empty["status"], "queued");
+    }
+
+    #[test]
+    fn retrying_a_failed_item_keeps_operator_cancellation_and_pause() {
+        let mut body = json!({
+            "cancel_requested": true,
+            "paused": true,
+            "items": [{"id": "a", "status": "failed", "attempt_count": 2}]
+        });
+        assert_eq!(
+            prepare_item_retry(&mut body, "a"),
+            Err(RetryRefusal::BatchCancelling)
+        );
+        assert_eq!(
+            body["items"][0]["status"], "failed",
+            "a cancelling batch is not resurrected by a retry"
+        );
+
+        body["cancel_requested"] = json!(false);
+        assert_eq!(prepare_item_retry(&mut body, "a"), Ok(()));
+        assert_eq!(body["items"][0]["status"], "pending");
+        assert_eq!(
+            body["paused"],
+            json!(true),
+            "a retry does not unpause the batch"
+        );
+        assert_eq!(body["cancel_requested"], json!(false));
+
+        assert_eq!(
+            prepare_item_retry(&mut body, "a"),
+            Err(RetryRefusal::ItemNotFailed)
+        );
     }
 
     #[test]

@@ -89,6 +89,10 @@ pub trait BatchRepository: Send + Sync {
         failed: bool,
         error: Option<&str>,
     ) -> phoenix_core::Result<bool>;
+    /// Cancel one open task. A cancelled task is neither a completion nor a
+    /// failure, so the batch's aggregate counters do not move; the batch
+    /// completes when no open task remains.
+    async fn cancel_task(&self, id: &str, batch_id: &str) -> phoenix_core::Result<bool>;
     async fn list(
         &self,
         state: Option<&str>,

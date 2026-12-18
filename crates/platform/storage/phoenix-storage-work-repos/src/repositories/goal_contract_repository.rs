@@ -63,6 +63,61 @@ struct GoalAssessmentIterationRecord {
     created_at: Datetime,
 }
 
+/// Normalizes human-written evidence for an exact comparison: surrounding
+/// whitespace removed, internal whitespace collapsed and case folded. This is
+/// deliberately not a substring test: quoting a criterion is not evidence.
+fn normalize_evidence(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn task_succeeded(state: &str) -> bool {
+    phoenix_core::TaskState::parse(state).is_some_and(|state| state.is_success())
+}
+
+/// Whether a structured JSON value carries `expected` as an exact string leaf.
+fn json_has_exact_string(value: &serde_json::Value, expected: &str) -> bool {
+    match value {
+        serde_json::Value::String(text) => normalize_evidence(text) == expected,
+        serde_json::Value::Array(items) => items
+            .iter()
+            .any(|item| json_has_exact_string(item, expected)),
+        serde_json::Value::Object(fields) => fields
+            .values()
+            .any(|field| json_has_exact_string(field, expected)),
+        _ => false,
+    }
+}
+
+/// A contract criterion is met only by exact evidence: the whole task result
+/// or an exact string leaf of a JSON result. A criterion quoted inside
+/// unrelated prose does not count.
+fn result_verifies_criterion(result: &str, criteria: &str, verification: Option<&str>) -> bool {
+    let criterion = normalize_evidence(criteria);
+    if criterion.is_empty() {
+        return false;
+    }
+    let verification = verification
+        .map(normalize_evidence)
+        .filter(|value| !value.is_empty());
+    let matches =
+        |candidate: &str| candidate == criterion || verification.as_deref() == Some(candidate);
+    if matches(&normalize_evidence(result)) {
+        return true;
+    }
+    match serde_json::from_str::<serde_json::Value>(result) {
+        Ok(value) => {
+            json_has_exact_string(&value, &criterion)
+                || verification
+                    .as_deref()
+                    .is_some_and(|verification| json_has_exact_string(&value, verification))
+        }
+        Err(_) => false,
+    }
+}
+
 #[derive(Clone)]
 pub struct SurrealGoalContractRepository {
     core: SurrealCoreStore,
@@ -228,40 +283,53 @@ impl GoalContractRepository for SurrealGoalContractRepository {
             .list_tasks_for_goal_owner(&goal_id.to_string(), &self.owner_id)
             .await
             .map_err(Self::storage)?;
-        let results = tasks
-            .iter()
-            .filter_map(|task| task.result.as_deref())
-            .collect::<Vec<_>>();
         let mut met = Vec::new();
         let mut unmet = Vec::new();
-        for contract in contracts {
-            let criteria = contract.criteria.trim().to_lowercase();
-            let verification = contract
-                .verification
-                .as_deref()
-                .unwrap_or_default()
-                .trim()
-                .to_lowercase();
-            if results.iter().any(|result| {
-                let result = result.to_lowercase();
-                !criteria.is_empty() && result.contains(&criteria)
-                    || !verification.is_empty() && result.contains(&verification)
-            }) {
-                met.push(contract.criteria);
+        for contract in &contracts {
+            let verified = tasks.iter().any(|task| {
+                task_succeeded(&task.state)
+                    && task.result.as_deref().is_some_and(|result| {
+                        result_verifies_criterion(
+                            result,
+                            &contract.criteria,
+                            contract.verification.as_deref(),
+                        )
+                    })
+            });
+            if verified {
+                met.push(contract.criteria.clone());
             } else {
-                unmet.push(contract.criteria);
+                unmet.push(contract.criteria.clone());
             }
         }
+        // A task that can still produce a result blocks completion; a task that
+        // is terminally failed/cancelled/skipped never will, so it must not
+        // block forever. A completed task without a result is a data-integrity
+        // anomaly and stays visible here.
         let tasks_without_result = tasks
             .iter()
             .filter(|task| {
                 task.result
                     .as_deref()
                     .is_none_or(|result| result.trim().is_empty())
+                    && !matches!(
+                        phoenix_core::TaskState::parse(&task.state),
+                        Some(
+                            phoenix_core::TaskState::Failed
+                                | phoenix_core::TaskState::Cancelled
+                                | phoenix_core::TaskState::Skipped
+                        )
+                    )
             })
             .map(|task| task.title.clone())
             .collect::<Vec<_>>();
-        let complete = unmet.is_empty() && tasks_without_result.is_empty();
+        // An empty goal has verified nothing. Without a contract, the tasks
+        // themselves are the only evidence, so every one of them must have
+        // succeeded; with contracts, the contract verdicts are the authority.
+        let has_task_evidence =
+            !tasks.is_empty() && tasks.iter().all(|task| task_succeeded(&task.state));
+        let verified = !contracts.is_empty() || has_task_evidence;
+        let complete = verified && unmet.is_empty() && tasks_without_result.is_empty();
         Ok(GoalIntegrity {
             goal_id: goal_id.to_string(),
             met,
@@ -271,10 +339,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
         })
     }
 
-    async fn create_goal_assessment(
-        &self,
-        spec: GoalAssessmentSpec<'_>,
-    ) -> Result<GoalAssessment> {
+    async fn create_goal_assessment(&self, spec: GoalAssessmentSpec<'_>) -> Result<GoalAssessment> {
         let GoalAssessmentSpec {
             goal_id,
             name,
@@ -497,5 +562,215 @@ impl GoalContractRepository for SurrealGoalContractRepository {
             .into_iter()
             .map(Self::assessment_iteration_row)
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repositories::task_repository::SurrealTaskRepository;
+    use crate::{GoalRow, TaskRepository, TaskRow};
+    use phoenix_core::TaskId;
+
+    async fn open_goal(owner: &str) -> (SurrealCoreStore, SurrealTaskRepository, GoalId) {
+        let engine = crate::SurrealEngine::open_isolated()
+            .await
+            .expect("an isolated external SurrealDB test store");
+        let core = SurrealCoreStore::new(engine);
+        let goal_id = GoalId::new();
+        let tasks = SurrealTaskRepository::new(core.clone(), owner);
+        tasks
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "integrity goal".into(),
+                description: None,
+                state: "active".into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .expect("the goal is created");
+        (core, tasks, goal_id)
+    }
+
+    fn task_row(goal_id: GoalId, state: &str, result: Option<&str>) -> TaskRow {
+        TaskRow {
+            id: TaskId::new().to_string(),
+            goal_id: goal_id.to_string(),
+            title: format!("{state} task"),
+            state: state.into(),
+            result: result.map(str::to_string),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            ..TaskRow::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_goal_is_not_reported_complete() {
+        let owner = "integrity-empty-owner";
+        let (core, _, goal_id) = open_goal(owner).await;
+        let integrity = SurrealGoalContractRepository::new(core, owner)
+            .check_goal_integrity(goal_id)
+            .await
+            .expect("integrity is checked");
+        assert!(!integrity.complete, "an empty goal verified nothing");
+    }
+
+    #[tokio::test]
+    async fn exact_task_evidence_meets_a_contract_and_a_quoted_criterion_does_not() {
+        let owner = "integrity-match-owner";
+        let (core, tasks, goal_id) = open_goal(owner).await;
+        tasks
+            .insert_task(&task_row(
+                goal_id,
+                "completed",
+                Some("The contract says \"parser is fixed\"."),
+            ))
+            .await
+            .expect("the quoting task is inserted");
+        let contracts = SurrealGoalContractRepository::new(core.clone(), owner);
+        contracts
+            .set_goal_contract(goal_id, "parser is fixed", None)
+            .await
+            .expect("the contract is set");
+
+        let integrity = contracts
+            .check_goal_integrity(goal_id)
+            .await
+            .expect("integrity is checked");
+        assert!(integrity.met.is_empty(), "quoting is not evidence");
+        assert_eq!(integrity.unmet, vec!["parser is fixed"]);
+        assert!(!integrity.complete);
+
+        tasks
+            .insert_task(&task_row(goal_id, "completed", Some("parser is fixed")))
+            .await
+            .expect("the exact-evidence task is inserted");
+        let integrity = contracts
+            .check_goal_integrity(goal_id)
+            .await
+            .expect("integrity is checked");
+        assert_eq!(integrity.met, vec!["parser is fixed"]);
+        assert!(integrity.complete);
+    }
+
+    #[tokio::test]
+    async fn a_failed_task_without_a_result_does_not_block_a_met_contract() {
+        let owner = "integrity-failed-owner";
+        let (core, tasks, goal_id) = open_goal(owner).await;
+        tasks
+            .insert_task(&task_row(goal_id, "completed", Some("parser is fixed")))
+            .await
+            .expect("the successful task is inserted");
+        tasks
+            .insert_task(&task_row(goal_id, "failed", None))
+            .await
+            .expect("the failed task is inserted");
+        let contracts = SurrealGoalContractRepository::new(core, owner);
+        contracts
+            .set_goal_contract(goal_id, "parser is fixed", None)
+            .await
+            .expect("the contract is set");
+
+        let integrity = contracts
+            .check_goal_integrity(goal_id)
+            .await
+            .expect("integrity is checked");
+        assert!(
+            integrity.tasks_without_result.is_empty(),
+            "{:?}",
+            integrity.tasks_without_result
+        );
+        assert!(
+            integrity.complete,
+            "a terminally failed task never yields a result"
+        );
+    }
+
+    #[test]
+    fn a_quoted_criterion_inside_prose_is_not_evidence() {
+        // The old substring check accepted this: the criterion appears word
+        // for word inside a sentence that merely quotes it.
+        assert!(!result_verifies_criterion(
+            "The contract says \"parser is fixed\" but nothing was changed.",
+            "parser is fixed",
+            None,
+        ));
+        assert!(!result_verifies_criterion(
+            "covered by the report, allegedly",
+            "parser is fixed",
+            Some("covered"),
+        ));
+    }
+
+    #[test]
+    fn exact_result_text_is_evidence_with_case_and_whitespace_folded() {
+        assert!(result_verifies_criterion(
+            "  Parser   is FIXED ",
+            "parser is fixed",
+            None,
+        ));
+        assert!(result_verifies_criterion(
+            "parser is fixed",
+            "parser is fixed",
+            None,
+        ));
+        assert!(!result_verifies_criterion(
+            "parser is fixed and covered",
+            "parser is fixed",
+            None,
+        ));
+        assert!(!result_verifies_criterion("anything at all", "  ", None));
+    }
+
+    #[test]
+    fn exact_verification_text_is_evidence() {
+        assert!(result_verifies_criterion(
+            "covered",
+            "parser is fixed",
+            Some("covered")
+        ));
+        assert!(!result_verifies_criterion(
+            "coverage report attached",
+            "parser is fixed",
+            Some("covered"),
+        ));
+    }
+
+    #[test]
+    fn structured_json_results_match_only_exact_string_leaves() {
+        let result = r#"{"status":"done","checks":["parser is fixed",{"note":"all tests pass"}]}"#;
+        assert!(json_has_exact_string(
+            &serde_json::from_str(result).expect("json"),
+            &normalize_evidence("parser is fixed"),
+        ));
+        assert!(json_has_exact_string(
+            &serde_json::from_str(result).expect("json"),
+            &normalize_evidence("All tests  pass"),
+        ));
+        assert!(!json_has_exact_string(
+            &serde_json::from_str(result).expect("json"),
+            &normalize_evidence("parser is"),
+        ));
+        assert!(result_verifies_criterion(result, "parser is fixed", None));
+        assert!(!result_verifies_criterion(
+            r#"{"note":"the parser is fixed and covered"}"#,
+            "parser is fixed",
+            None,
+        ));
+    }
+
+    #[test]
+    fn only_successful_task_states_can_provide_evidence() {
+        assert!(task_succeeded("completed"));
+        assert!(task_succeeded("skipped"));
+        assert!(!task_succeeded("failed"));
+        assert!(!task_succeeded("cancelled"));
+        assert!(!task_succeeded("running"));
+        assert!(!task_succeeded("not-a-state"));
     }
 }

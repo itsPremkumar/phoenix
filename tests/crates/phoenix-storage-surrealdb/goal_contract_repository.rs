@@ -58,11 +58,7 @@ async fn contracts_are_owner_scoped_and_integrity_uses_surreal_task_results() {
 
     let tasks = SurrealTaskRepository::new(core.clone(), owner);
     tasks
-        .insert_task(&task(
-            TaskId::new(),
-            goal_id,
-            Some("Parser is fixed and covered"),
-        ))
+        .insert_task(&task(TaskId::new(), goal_id, Some("Parser is fixed")))
         .await
         .unwrap();
     let contracts = SurrealGoalContractRepository::new(core.clone(), owner);

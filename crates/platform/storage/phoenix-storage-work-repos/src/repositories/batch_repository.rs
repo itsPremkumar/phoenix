@@ -126,6 +126,15 @@ enum SetStateOutcome {
     RefusedOpenTasks(i64),
 }
 
+/// How one open batch task settles. A cancelled task is neither a completion
+/// nor a failure, so it never moves the batch's aggregate counters.
+#[derive(Clone, Copy)]
+enum TaskOutcome<'a> {
+    Completed,
+    Failed { error: Option<&'a str> },
+    Cancelled,
+}
+
 #[derive(Clone)]
 pub struct SurrealBatchRepository {
     engine: SurrealEngine,
@@ -135,27 +144,30 @@ pub struct SurrealBatchRepository {
 impl SurrealBatchRepository {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
 
-    async fn finish_once(
+    async fn settle_once(
         &self,
         id: &str,
         batch_id: &str,
         result: &str,
-        failed: bool,
-        error: Option<&str>,
+        outcome: TaskOutcome<'_>,
     ) -> std::result::Result<bool, SurrealError> {
         let owner = self.owner_id.clone();
         let batch_key = batch_id.to_owned();
         let task = RecordId::new("subagent_batch_task", id);
         let batch = RecordId::new("subagent_batch", batch_id);
         let result = result.to_owned();
-        let error = error.map(str::to_owned);
+        let (state, error, completed, failed) = match outcome {
+            TaskOutcome::Completed => ("completed", None, 1_i64, 0_i64),
+            TaskOutcome::Failed { error } => ("failed", error.map(str::to_owned), 0, 1),
+            TaskOutcome::Cancelled => ("cancelled", Some("Cancelled by request".to_owned()), 0, 0),
+        };
         self.engine.transaction(move |tx| Box::pin(async move {
             let mut response = tx.query("SELECT * FROM $batch WHERE owner_id = $owner AND state IN ['planning','running'];")
                 .bind(("batch", value(batch.clone()))).bind(("owner", value(owner.clone()))).await
                 .map_err(query_error)?.check().map_err(query_error)?;
             if response.take::<Vec<Batch>>(0).map_err(query_error)?.is_empty() { return Ok(false); }
             let mut response = tx.query("UPDATE $task SET state = $state, result = $result, error = $error, ended_at = $now WHERE owner_id = $owner AND batch_id = $batch_key AND state IN ['pending','running'] RETURN AFTER;")
-                .bind(("task", value(task))).bind(("state", value(if failed { "failed" } else { "completed" })))
+                .bind(("task", value(task))).bind(("state", value(state)))
                 .bind(("result", value(result))).bind(("error", optional(error)))
                 .bind(("now", value(chrono::Utc::now().to_rfc3339())))
                 .bind(("owner", value(owner.clone()))).bind(("batch_key", value(batch_key.clone()))).await
@@ -167,7 +179,7 @@ impl SurrealBatchRepository {
             let remaining = response.take::<Vec<Count>>(0).map_err(query_error)?.first().map_or(0, |row| row.total);
             let mut response = tx.query("UPDATE $batch SET completed += $completed, failed += $failed, state = IF $remaining = 0 { 'completed' } ELSE { state }, ended_at = IF $remaining = 0 { $now } ELSE { ended_at } WHERE owner_id = $owner AND state IN ['planning','running'] RETURN AFTER;")
                 .bind(("batch", value(batch))).bind(("owner", value(owner)))
-                .bind(("completed", value(i64::from(!failed)))).bind(("failed", value(i64::from(failed))))
+                .bind(("completed", value(completed))).bind(("failed", value(failed)))
                 .bind(("remaining", value(remaining))).bind(("now", value(chrono::Utc::now().to_rfc3339()))).await
                 .map_err(query_error)?.check().map_err(query_error)?;
             if response.take::<Vec<Batch>>(0).map_err(query_error)?.is_empty() {
@@ -175,6 +187,35 @@ impl SurrealBatchRepository {
             }
             Ok(true)
         })).await
+    }
+
+    /// Runs one settle write with the same bounded conflict retries the
+    /// completion path uses, so a cancellation is not lost to a write conflict.
+    async fn settle_with_retries(
+        &self,
+        id: &str,
+        batch_id: &str,
+        result: &str,
+        outcome: TaskOutcome<'_>,
+    ) -> Result<bool> {
+        let mut attempt = 0;
+        loop {
+            match self.settle_once(id, batch_id, result, outcome).await {
+                Ok(finished) => return Ok(finished),
+                Err(error) => match conflict_retry_decision(
+                    "settling a batch task",
+                    attempt,
+                    RETRY_ATTEMPTS,
+                    error,
+                ) {
+                    RetryDecision::RetryAfter(delay) => {
+                        tokio::time::sleep(delay).await;
+                        attempt += 1;
+                    }
+                    RetryDecision::Return(error) => return Err(storage_error(error)),
+                },
+            }
+        }
     }
 }
 
@@ -412,24 +453,18 @@ impl BatchRepository for SurrealBatchRepository {
                 "batch result or error exceeds its size limit".into(),
             ));
         }
-        let mut attempt = 0;
-        loop {
-            match self.finish_once(id, batch_id, result, failed, error).await {
-                Ok(finished) => return Ok(finished),
-                Err(error) => match conflict_retry_decision(
-                    "finishing a batch task",
-                    attempt,
-                    RETRY_ATTEMPTS,
-                    error,
-                ) {
-                    RetryDecision::RetryAfter(delay) => {
-                        tokio::time::sleep(delay).await;
-                        attempt += 1;
-                    }
-                    RetryDecision::Return(error) => return Err(storage_error(error)),
-                },
-            }
-        }
+        let outcome = if failed {
+            TaskOutcome::Failed { error }
+        } else {
+            TaskOutcome::Completed
+        };
+        self.settle_with_retries(id, batch_id, result, outcome)
+            .await
+    }
+
+    async fn cancel_task(&self, id: &str, batch_id: &str) -> Result<bool> {
+        self.settle_with_retries(id, batch_id, "", TaskOutcome::Cancelled)
+            .await
     }
 
     async fn list(&self, state: Option<&str>, limit: usize) -> Result<Vec<SubagentBatch>> {
@@ -489,5 +524,72 @@ mod tests {
             ),
             other => panic!("expected an exhausted-retry error, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_task_is_not_counted_as_a_failure_or_completion() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("an isolated external SurrealDB test store");
+        let repository = SurrealBatchRepository::new(engine, "batch-cancel-owner");
+        let batch = repository
+            .create(None, &["first".into(), "second".into()], None)
+            .await
+            .expect("the batch is created");
+        let tasks = repository
+            .tasks(&batch.id, 10)
+            .await
+            .expect("tasks are listed");
+        assert_eq!(tasks.len(), 2);
+
+        assert!(repository
+            .start_task(&tasks[0].id, &batch.id)
+            .await
+            .expect("the task starts"));
+        assert!(repository
+            .cancel_task(&tasks[0].id, &batch.id)
+            .await
+            .expect("the task is cancelled"));
+
+        let listed = repository
+            .tasks(&batch.id, 10)
+            .await
+            .expect("tasks are listed");
+        assert_eq!(listed[0].state, "cancelled");
+        let after_cancel = repository
+            .get(&batch.id)
+            .await
+            .expect("the batch is read")
+            .expect("the batch exists");
+        assert_eq!(after_cancel.failed, 0, "a cancellation is not a failure");
+        assert_eq!(
+            after_cancel.completed, 0,
+            "a cancellation is not a completion"
+        );
+        assert_eq!(after_cancel.state, "running", "one task is still open");
+
+        assert!(repository
+            .start_task(&tasks[1].id, &batch.id)
+            .await
+            .expect("the second task starts"));
+        assert!(repository
+            .finish_task(&tasks[1].id, &batch.id, "done", false, None)
+            .await
+            .expect("the second task finishes"));
+        let finished = repository
+            .get(&batch.id)
+            .await
+            .expect("the batch is read")
+            .expect("the batch exists");
+        assert_eq!(finished.state, "completed");
+        assert_eq!(finished.completed, 1);
+        assert_eq!(finished.failed, 0);
+        assert!(
+            !repository
+                .cancel_task(&tasks[1].id, &batch.id)
+                .await
+                .expect("a settled task is not cancelled"),
+            "a settled task cannot be cancelled again"
+        );
     }
 }

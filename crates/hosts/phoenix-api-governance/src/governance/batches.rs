@@ -164,10 +164,9 @@ async fn update_batch_task(
                 .await
         }
         "cancelled" => {
-            let _ = body;
             state
                 .store
-                .complete_subagent_batch_task(&task_id, &batch_id, "", true, Some("cancelled"))
+                .cancel_subagent_batch_task(&task_id, &batch_id)
                 .await
         }
         _ => return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "unknown task state"),

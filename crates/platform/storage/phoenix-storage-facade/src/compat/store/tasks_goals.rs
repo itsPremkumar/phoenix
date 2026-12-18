@@ -34,6 +34,14 @@ impl Store {
             .await
     }
 
+    pub async fn cancel_subagent_batch_task(
+        &self,
+        id: &str,
+        batch_id: &str,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories.batches.cancel_task(id, batch_id).await
+    }
+
     pub async fn set_goal_contract(
         &self,
         goal_id: phoenix_core::GoalId,
