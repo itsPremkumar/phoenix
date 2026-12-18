@@ -43,6 +43,16 @@ struct ExperienceMaintenanceRequest {
     apply: bool,
 }
 
+/// Query accepted by `GET /api/harness/runs`.
+///
+/// The ledger-backed surface can only page; richer filters belong to a typed
+/// harness repository, which this composition does not have.
+#[derive(Debug, Default, Deserialize)]
+struct RunListQuery {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/harness/status", get(status))
@@ -67,7 +77,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/harness/runs/{run_id}/resume", post(resume_run))
         .route("/api/harness/active/{bundle_id}/activate", post(activate))
         .route("/api/harness/active/{bundle_id}/rollback", post(rollback))
-        .route("/api/harness/runs", post(create_run))
+        .route("/api/harness/runs", get(list_runs).post(create_run))
+        .route("/api/harness/runs/{run_id}", get(get_run))
         .route("/api/harness/runs/{run_id}/events", get(run_events))
         .route("/api/harness/bundles/{bundle_id}", get(get_bundle))
         .route("/api/harness/bundles/{bundle_id}/diff", get(diff_bundle))
@@ -562,6 +573,86 @@ async fn rollback(
 
 async fn unknown_surface(Path(rest): Path<String>) -> Response {
     not_found(format!("harness surface `/api/harness/{rest}`"))
+}
+
+/// Project one run-control ledger record onto the timeline row shape.
+///
+/// The ledger record is the authority for identity, stage and timestamps; the
+/// stored body is spread underneath so no field the record carries is lost.
+fn run_row_json(record: &LedgerRecord) -> Value {
+    let mut row = if record.body.is_object() {
+        record.body.clone()
+    } else {
+        json!({})
+    };
+    if let Some(object) = row.as_object_mut() {
+        object.insert("run_id".to_owned(), json!(record.record_id));
+        object.insert("stage".to_owned(), json!(record.state));
+        object.insert("created_at".to_owned(), json!(record.created_at));
+        object.insert("updated_at".to_owned(), json!(record.updated_at));
+        object.insert("version".to_owned(), json!(record.version));
+    }
+    row
+}
+
+async fn list_runs(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<RunListQuery>,
+) -> Response {
+    crate::routes::require_ledger!(ledger, &state, &principal);
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    match ledger.list(RUNS, None, 500).await {
+        Ok(mut records) => {
+            records.sort_by(|left, right| {
+                right
+                    .updated_at
+                    .cmp(&left.updated_at)
+                    .then_with(|| right.record_id.cmp(&left.record_id))
+            });
+            let complete = records.len() < 500;
+            let total = records.len();
+            records.truncate(limit);
+            let rows = records.iter().map(run_row_json).collect::<Vec<_>>();
+            ok(json!({
+                "runs": rows,
+                "unreadable": [],
+                "complete": complete,
+                "total": total,
+                "limit": limit,
+                "durability": "surrealdb",
+            }))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn get_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(run_id): Path<String>,
+) -> Response {
+    crate::routes::require_ledger!(ledger, &state, &principal);
+    let record = match load(&ledger, RUNS, &run_id).await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    let events = match ledger.events(RUNS, &run_id, 0, 500).await {
+        Ok(events) => events,
+        Err(error) => return map_error(error),
+    };
+    // `resume_run` only accepts a cancelled control record; report the same
+    // rule instead of re-deriving it in the UI.
+    let resumable = record.state == "cancelled";
+    ok(json!({
+        "run": run_row_json(&record),
+        "events": events.iter().map(super::event_json).collect::<Vec<_>>(),
+        "unreadable_event_lines": [],
+        "resumable": resumable,
+        // A stage name would be a guess: the ledger stores no stage plan.
+        "next_stage": Value::Null,
+        "durability": "surrealdb",
+    }))
 }
 
 async fn create_run(
@@ -1364,5 +1455,68 @@ mod experience_maintenance_tests {
         );
         assert_eq!(plan["conflicts"][0]["left_id"], "benefit");
         assert_eq!(plan["conflicts"][0]["right_id"], "regression");
+    }
+}
+
+#[cfg(test)]
+mod run_surface_tests {
+    use super::*;
+
+    fn record(id: &str, state: &str, body: Value) -> LedgerRecord {
+        LedgerRecord {
+            collection: RUNS.to_owned(),
+            record_id: id.to_owned(),
+            owner_id: "test-owner".to_owned(),
+            state: state.to_owned(),
+            version: 3,
+            body,
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-02T00:00:00Z".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_run_row_projects_the_ledger_envelope_over_the_stored_body() {
+        let row = run_row_json(&record(
+            "hrun_1",
+            "running",
+            json!({"bundle_id": "bundle_1", "note": "first"}),
+        ));
+        assert_eq!(row["run_id"], "hrun_1");
+        assert_eq!(row["stage"], "running");
+        assert_eq!(row["bundle_id"], "bundle_1");
+        assert_eq!(row["note"], "first");
+        assert_eq!(row["created_at"], "2026-01-01T00:00:00Z");
+        assert_eq!(row["updated_at"], "2026-01-02T00:00:00Z");
+        assert_eq!(row["version"], 3);
+    }
+
+    #[test]
+    fn an_opaque_run_body_still_yields_a_readable_row() {
+        let row = run_row_json(&record("hrun_2", "cancelled", json!("opaque")));
+        assert_eq!(row["run_id"], "hrun_2");
+        assert_eq!(row["stage"], "cancelled");
+        assert_eq!(row["created_at"], "2026-01-01T00:00:00Z");
+    }
+
+    /// Axum does not expose its route table, so ownership is pinned through
+    /// axum's own overlap check: registering the same method+path twice
+    /// panics. Both run reads must be owned here - this router is the
+    /// authority the Harness Lab timeline and run detail call, and the
+    /// evolution router must not shadow them with a 501 static route.
+    #[test]
+    #[should_panic(
+        expected = "Overlapping method route. Handler for `GET /api/harness/runs` already exists"
+    )]
+    fn the_run_list_route_is_owned_by_this_router() {
+        drop(router().route("/api/harness/runs", get(|| async {})));
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "Overlapping method route. Handler for `GET /api/harness/runs/{run_id}` already exists"
+    )]
+    fn the_run_detail_route_is_owned_by_this_router() {
+        drop(router().route("/api/harness/runs/{run_id}", get(|| async {})));
     }
 }

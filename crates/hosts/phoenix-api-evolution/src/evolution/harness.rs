@@ -23,26 +23,22 @@ fn unimplemented_response(operation: &str) -> Response {
         .into_response()
 }
 
+/// Only the surfaces with no other implementation stay here.
+///
+/// The run list/detail/events/resume/cancel routes are owned by the parity
+/// harness router (`phoenix-api-parity-rest`), which reads and writes the
+/// capability ledger. Registering `/api/harness/runs` or
+/// `/api/harness/runs/{run_id}` here as well would shadow those with this
+/// router's 501 handlers, because a static axum route always wins over the
+/// parity router's `/api/harness/{*rest}` wildcard.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/harness/config", get(get_config))
-        .route("/api/harness/runs", get(list_runs))
-        .route("/api/harness/runs/{run_id}", get(get_run))
         .route(
             "/api/harness/runs/{run_id}/selections",
             get(list_selections),
         )
         .route("/api/harness/lessons", get(list_lessons))
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub struct RunQuery {
-    #[serde(default)]
-    pub task_id: Option<String>,
-    #[serde(default)]
-    pub mode: Option<String>,
-    #[serde(default)]
-    pub limit: Option<usize>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -55,14 +51,6 @@ pub struct LessonQuery {
 
 async fn get_config(State(state): State<AppState>) -> Response {
     Json(json!({ "harness": state.config.harness })).into_response()
-}
-
-async fn list_runs(State(_state): State<AppState>, Query(_query): Query<RunQuery>) -> Response {
-    unimplemented_response("listing harness runs")
-}
-
-async fn get_run(State(_state): State<AppState>, Path(_run_id): Path<String>) -> Response {
-    unimplemented_response("reading a harness run")
 }
 
 async fn list_selections(State(_state): State<AppState>, Path(_run_id): Path<String>) -> Response {
@@ -79,7 +67,22 @@ mod tests {
 
     #[tokio::test]
     async fn harness_read_surfaces_explicit_unimplemented_instead_of_fake_empty_data() {
-        let response = unimplemented_response("listing harness runs");
-        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        for operation in ["listing harness selections", "listing harness lessons"] {
+            let response = unimplemented_response(operation);
+            assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        }
+    }
+
+    /// The parity harness router owns `GET /api/harness/runs` and
+    /// `GET /api/harness/runs/{run_id}`. If this router registered either
+    /// path again, axum would panic on the overlapping method route when the
+    /// two families are merged - which is exactly the shadowing this pins
+    /// against (the static route would win over the parity wildcard).
+    #[test]
+    fn the_run_reads_are_not_shadowed_by_this_router() {
+        let probe = Router::<AppState>::new()
+            .route("/api/harness/runs", get(|| async {}))
+            .route("/api/harness/runs/{run_id}", get(|| async {}));
+        drop(router().merge(probe));
     }
 }
