@@ -2604,8 +2604,11 @@ async fn find_company_group(
     let groups = company_group_repository(state)?;
     // Walk this owner's room graph only. `list_groups_for_owner` replaces the
     // removed installation-wide traversal; the root/child filters are applied
-    // here to preserve the old walk order and limit.
-    let mut pending: Vec<GroupRow> = groups
+    // by the walk below to preserve the old walk order and limit. The owner's
+    // groups are listed exactly once and the walk indexes them by parent, so
+    // the cost is O(G) queries instead of one re-listing per popped node
+    // (O(V x G)).
+    let owner_groups = groups
         .list_groups_for_owner(owner, 10_000)
         .await
         .map_err(|error| {
@@ -2613,33 +2616,43 @@ async fn find_company_group(
                 StatusCode::SERVICE_UNAVAILABLE,
                 format!("The group store could not be read: {error}"),
             )
-        })?
-        .into_iter()
-        .filter(|group| group.parent_id.is_none())
-        .collect();
+        })?;
+    Ok(find_group_in_owner_tree(owner_groups, room_id, owner))
+}
+
+/// Depth-first walk over one owner's already-loaded group graph.
+///
+/// Roots are the groups without a parent. Children keep the order the store
+/// returned them in and are popped last-first, matching the previous
+/// query-per-node walk exactly. A group is visited at most once, so cyclic
+/// parent links terminate. Reaching `room_id` stops the walk: an owned room is
+/// returned, a room indexed under another owner yields `None`.
+fn find_group_in_owner_tree(
+    owner_groups: Vec<GroupRow>,
+    room_id: &str,
+    owner: &str,
+) -> Option<GroupRow> {
+    let mut children_by_parent: HashMap<String, Vec<GroupRow>> = HashMap::new();
+    let mut pending: Vec<GroupRow> = Vec::new();
+    for group in owner_groups {
+        match group.parent_id.clone() {
+            Some(parent) => children_by_parent.entry(parent).or_default().push(group),
+            None => pending.push(group),
+        }
+    }
     let mut seen = HashSet::new();
     while let Some(group) = pending.pop() {
         if !seen.insert(group.id.clone()) {
             continue;
         }
         if group.id == room_id {
-            return Ok((group.owner_id.as_deref() == Some(owner)).then_some(group));
+            return (group.owner_id.as_deref() == Some(owner)).then_some(group);
         }
-        let children = groups
-            .list_groups_for_owner(owner, 10_000)
-            .await
-            .map_err(|error| {
-                fail(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    format!("The group store could not be read: {error}"),
-                )
-            })?
-            .into_iter()
-            .filter(|child| child.parent_id.as_deref() == Some(group.id.as_str()))
-            .collect::<Vec<_>>();
-        pending.extend(children);
+        if let Some(children) = children_by_parent.get_mut(&group.id) {
+            pending.append(children);
+        }
     }
-    Ok(None)
+    None
 }
 
 fn company_group_repository(
@@ -3604,6 +3617,86 @@ mod tests {
         assert_eq!(
             work_failure(WorkspaceError::Storage("down".into())).0,
             StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    fn group(id: &str, parent_id: Option<&str>, owner_id: Option<&str>) -> GroupRow {
+        GroupRow {
+            id: id.into(),
+            name: id.into(),
+            parent_id: parent_id.map(str::to_string),
+            project_id: None,
+            description: None,
+            state: "active".into(),
+            policy: "{}".into(),
+            owner_id: owner_id.map(str::to_string),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+        }
+    }
+
+    #[test]
+    fn announce_walk_finds_a_room_nested_under_a_root() {
+        let groups = vec![
+            group("root", None, Some("owner")),
+            group("middle", Some("root"), Some("owner")),
+            group("target", Some("middle"), Some("owner")),
+            group("unrelated", None, Some("owner")),
+        ];
+        let found = find_group_in_owner_tree(groups, "target", "owner");
+        assert_eq!(found.map(|row| row.id), Some("target".to_string()));
+    }
+
+    #[test]
+    fn announce_walk_does_not_reach_a_room_without_a_root_path() {
+        // The old walk seeded only roots, so a group whose ancestor chain never
+        // reaches a root (a detached cycle) was never visited.
+        let groups = vec![
+            group("a", Some("b"), Some("owner")),
+            group("b", Some("a"), Some("owner")),
+        ];
+        assert_eq!(find_group_in_owner_tree(groups, "a", "owner"), None);
+    }
+
+    #[test]
+    fn announce_walk_terminates_on_a_cycle_reachable_from_a_root() {
+        let groups = vec![
+            group("root", None, Some("owner")),
+            group("a", Some("root"), Some("owner")),
+            group("b", Some("a"), Some("owner")),
+            group("a", Some("b"), Some("owner")),
+        ];
+        // The duplicated "a" under "b" closes a cycle; the seen set ends it.
+        assert_eq!(find_group_in_owner_tree(groups, "missing", "owner"), None);
+    }
+
+    #[test]
+    fn announce_walk_refuses_a_room_indexed_under_another_owner() {
+        let groups = vec![
+            group("root", None, Some("owner")),
+            group("target", Some("root"), Some("other-owner")),
+            group("below", Some("target"), Some("owner")),
+        ];
+        // Reaching the room stops the walk even when its owner does not match.
+        assert_eq!(
+            find_group_in_owner_tree(groups.clone(), "target", "owner"),
+            None
+        );
+        // Intermediate nodes are not owner-checked: a room below a
+        // foreign-owned ancestor stays reachable, exactly as before.
+        assert_eq!(
+            find_group_in_owner_tree(groups, "below", "owner").map(|row| row.id),
+            Some("below".to_string())
+        );
+    }
+
+    #[test]
+    fn announce_walk_returns_an_owned_root_room() {
+        let groups = vec![group("root", None, Some("owner"))];
+        assert_eq!(
+            find_group_in_owner_tree(groups, "root", "owner").map(|row| row.id),
+            Some("root".to_string())
         );
     }
 }

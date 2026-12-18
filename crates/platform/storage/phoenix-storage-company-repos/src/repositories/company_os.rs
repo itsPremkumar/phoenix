@@ -218,10 +218,17 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
         struct IdRow {
             company_id: String,
         }
+        // `created_at` is not a field of the SCHEMAFULL
+        // `phoenix_company_document` table, so it is NONE for every row and
+        // ordering by it was arbitrary and unstable. `company_id` is a
+        // defined, owner-unique (see `phoenix_company_document_owner_company`)
+        // and immutable column, so this order is deterministic and keeps
+        // callers that take the first id (for example the default company of
+        // an overview) pointed at the same company until it is deleted.
         let rows: Vec<IdRow> = self
             .engine
             .query_with(
-                "SELECT company_id FROM phoenix_company_document WHERE owner_id = $owner_id ORDER BY created_at ASC;",
+                "SELECT company_id FROM phoenix_company_document WHERE owner_id = $owner_id ORDER BY company_id ASC;",
                 vec![("owner_id", crate::engine::value(owner_id.to_owned()))],
             )
             .await
@@ -522,5 +529,36 @@ mod tests {
                 .contains("does not match its indexed owner and id"),
             "{error}"
         );
+    }
+
+    #[tokio::test]
+    async fn company_listing_is_ordered_by_company_id() {
+        let (engine, repository) = repository_on_isolated_store().await;
+        // Rows are written in reverse alphabetical order and their
+        // `updated_at` values descend, so neither insertion order nor a
+        // timestamp order can produce the expected listing: only the
+        // defined, stable `company_id` column does.
+        for (record, company_id, updated_at) in
+            [("order_a", "zeta", "r1"), ("order_b", "alpha", "r3"), ("order_c", "mu", "r2")]
+        {
+            engine
+                .execute_with(
+                    &format!(
+                        "UPSERT phoenix_company_document:{record} CONTENT {{ owner_id: 'listing-order-owner', company_id: $company_id, revision: 1, updated_at: $updated_at, payload: '{{}}' }};"
+                    ),
+                    vec![
+                        ("company_id", crate::engine::value(company_id.to_owned())),
+                        ("updated_at", crate::engine::value(updated_at.to_owned())),
+                    ],
+                )
+                .await
+                .expect("the company row is written");
+        }
+
+        let ids = repository
+            .list_company_ids("listing-order-owner")
+            .await
+            .expect("the company listing is readable");
+        assert_eq!(ids, vec!["alpha", "mu", "zeta"]);
     }
 }
