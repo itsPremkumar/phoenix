@@ -18,6 +18,21 @@ export interface PageTabsProps {
   variant?: "underline" | "segmented";
   /** Accessible name for the tablist. Required: an unnamed tablist is noise. */
   "aria-label": string;
+  /** Base id for the tab/panel pairs; defaults to a generated one. */
+  id?: string;
+}
+
+/**
+ * The id pair for one `PageTabs` tab and the panel it drives.
+ *
+ * Each tab controls its own panel, so both ids derive from the strip's base id
+ * and the item id. A consumer renders its active view as
+ * `<div role="tabpanel" id={pageTabIds(base, active).panel}
+ * aria-labelledby={pageTabIds(base, active).tab}>` and passes the same `base`
+ * as the strip's `id`, so every `aria-controls` resolves to a real element.
+ */
+export function pageTabIds(baseId: string, tabId: string): { tab: string; panel: string } {
+  return { tab: `${baseId}-tab-${tabId}`, panel: `${baseId}-panel-${tabId}` };
 }
 
 type PageTabsVariant = "underline" | "segmented";
@@ -57,6 +72,11 @@ const FOCUS =
  * focus follows selection (automatic activation) because the panel is driven
  * by the same `onChange`. The consumer owns the `tabpanel`; this pattern
  * renders the tablist only.
+ *
+ * Every tab carries a stable id and an `aria-controls` link to the panel it
+ * drives. Pass `id` to share one base with the panels (see
+ * {@link pageTabIds}); without it the strip generates a base id and a panel
+ * can still be named by its own `aria-label`.
  */
 export function PageTabs({
   items,
@@ -64,7 +84,10 @@ export function PageTabs({
   onChange,
   variant = "underline",
   "aria-label": ariaLabel,
+  id,
 }: PageTabsProps): React.ReactElement {
+  const generatedId = React.useId();
+  const baseId = id ?? generatedId;
   const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const selectedIndex = items.findIndex((item) => item.id === value);
   const initialIndex = selectedIndex === -1 ? 0 : selectedIndex;
@@ -125,6 +148,7 @@ export function PageTabs({
     >
       {items.map((item, index) => {
         const selected = item.id === value;
+        const tabIds = pageTabIds(baseId, item.id);
         return (
           <button
             key={item.id}
@@ -133,6 +157,8 @@ export function PageTabs({
             }}
             type="button"
             role="tab"
+            id={tabIds.tab}
+            aria-controls={tabIds.panel}
             aria-selected={selected}
             disabled={item.disabled}
             tabIndex={index === rovingIndex ? 0 : -1}

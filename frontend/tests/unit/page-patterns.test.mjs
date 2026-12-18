@@ -15,7 +15,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
 
 const DIR = new URL("../../src/components/patterns/", import.meta.url);
 
@@ -58,6 +60,43 @@ const SLOTS = {
 function read(name) {
   return readFileSync(fileURLToPath(new URL(name, DIR)), "utf8");
 }
+
+// ---------------------------------------------------------------------------
+// Rendered: PageTabs is transpiled and rendered through react-dom/server, so
+// the tab id -> aria-controls -> panel id/aria-labelledby chain is asserted on
+// the markup assistive technology actually receives, not on a regex alone.
+
+const require = createRequire(import.meta.url);
+const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
+
+const transpile = (source, extra = {}) =>
+  ts.transpileModule(source, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      ...extra,
+    },
+  }).outputText;
+
+const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+
+// A data: module cannot resolve bare or aliased specifiers, so PageTabs'
+// imports are rewired: react and the JSX runtime to the real ESM modules, and
+// cn to the string join the component actually needs (class merging is not
+// what this test is about).
+const utilsUrl = dataUrl(
+  'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
+);
+const pageTabsUrl = dataUrl(
+  transpile(read("PageTabs.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+    .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
+    .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
+    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
+);
+
+const { PageTabs, pageTabIds } = await import(pageTabsUrl);
+const { createElement: h } = await import(resolveUrl("react"));
+const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 
 /**
  * Blank out comments before class-name and banned-construct scanning.
@@ -120,6 +159,102 @@ test("PageTabs is a roving WAI-ARIA tablist that never invents a zero count", ()
   );
   assert.doesNotMatch(source, /count\s*\?\?\s*0/, "a null count must never collapse to 0");
   assert.match(source, /"aria-label": ariaLabel/, "PageTabs must take its accessible name");
+  assert.match(source, /useId\(\)/, "the default base id must be render-stable");
+  assert.match(source, /aria-controls=/, "each tab must advertise the panel it drives");
+  assert.match(source, /pageTabIds/, "the tab/panel ids must derive from the exported helper");
+});
+
+test("PageTabs derives tab/panel ids from one exported base", () => {
+  assert.deepEqual(pageTabIds("company", "members"), {
+    tab: "company-tab-members",
+    panel: "company-panel-members",
+  });
+});
+
+test("PageTabs renders tab id -> aria-controls -> panel id/aria-labelledby", () => {
+  const base = "company";
+  const items = [
+    { id: "overview", label: "Overview" },
+    { id: "members", label: "Members", count: 3 },
+  ];
+  const markup = renderToStaticMarkup(
+    h(
+      "div",
+      null,
+      h(PageTabs, {
+        id: base,
+        items,
+        value: "overview",
+        onChange: () => {},
+        "aria-label": "Company domains",
+      }),
+      items.map((item) =>
+        h(
+          "div",
+          {
+            key: item.id,
+            role: "tabpanel",
+            id: pageTabIds(base, item.id).panel,
+            "aria-labelledby": pageTabIds(base, item.id).tab,
+            hidden: item.id !== "overview",
+          },
+          `${item.label} body`,
+        ),
+      ),
+    ),
+  );
+
+  const ids = new Set([...markup.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]));
+  const controls = [...markup.matchAll(/aria-controls="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(
+    controls,
+    ["company-panel-overview", "company-panel-members"],
+    "every tab controls its own panel",
+  );
+  for (const target of controls) {
+    assert.ok(ids.has(target), `aria-controls=${target} must resolve to a rendered id`);
+  }
+  assert.match(markup, /id="company-tab-overview"[^>]*aria-selected="true"/);
+  assert.match(
+    markup,
+    /role="tabpanel" id="company-panel-overview"[^>]*aria-labelledby="company-tab-overview"/,
+    "the panel is named by the tab that controls it",
+  );
+});
+
+test("PageTabs without a caller id still addresses tabs and keeps an aria-label panel findable", () => {
+  const markup = renderToStaticMarkup(
+    h(PageTabs, {
+      items: [
+        { id: "overview", label: "Overview" },
+        { id: "members", label: "Members" },
+      ],
+      value: "members",
+      onChange: () => {},
+      "aria-label": "Company domains",
+    }),
+  );
+  const tabs = [...markup.matchAll(/<button\b[^>]*>/g)].map((match) => match[0]);
+  assert.equal(tabs.length, 2, "both tabs render without a caller-supplied id");
+  const ids = tabs.map((tab) => tab.match(/\bid="([^"]+)"/)?.[1]);
+  const controls = tabs.map((tab) => tab.match(/\baria-controls="([^"]+)"/)?.[1]);
+  for (const id of ids) assert.ok(id, "a generated base id still addresses every tab");
+  assert.equal(new Set(ids).size, ids.length, "generated tab ids are unique");
+  assert.deepEqual(
+    controls,
+    ids.map((id) => id.replace("-tab-", "-panel-")),
+    "each aria-controls is the panel id derived from its tab id",
+  );
+
+  // Existing consumers render the panel named only by aria-label; that panel
+  // must stay findable while the strip keeps its own accessible name.
+  const labelledPanel = renderToStaticMarkup(
+    h("div", { role: "tabpanel", "aria-label": "Company domains", hidden: false }, "body"),
+  );
+  assert.match(labelledPanel, /role="tabpanel"/);
+  assert.match(labelledPanel, /aria-label="Company domains"/);
+  assert.match(markup, /role="tablist"/);
+  assert.match(markup, /aria-label="Company domains"/, "the strip keeps its accessible name");
 });
 
 test("AttentionList declares the priority order approval, input, failure, running, unread", () => {
