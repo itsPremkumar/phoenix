@@ -110,7 +110,7 @@ impl From<&CanonicalRecallQuery> for RecallQuery {
             query_text: query.query_text.clone(),
             query_vector: query.query_vector.clone(),
             limit: query.limit,
-            weights: query.weights.clone(),
+            weights: query.weights,
             graph_depth: query.graph_depth,
         }
     }
@@ -135,7 +135,7 @@ impl From<&RecallQuery> for CanonicalRecallQuery {
             query_text: query.query_text.clone(),
             query_vector: query.query_vector.clone(),
             limit: query.limit,
-            weights: query.weights.clone(),
+            weights: query.weights,
             graph_depth: query.graph_depth,
             include_uncertain: false,
             category: None,

@@ -315,7 +315,7 @@ pub fn merge_provider_overlays(
 }
 
 /// Runtime overlay loader. With `runtime_source == false` this is exactly the
-/// legacy fallback ([`fixed_provider_configs_base`]). With it true — the
+/// legacy fallback (`fixed_provider_configs_base`). With it true — the
 /// default at composition — the service's `providers.toml` overlay replaces
 /// matching embedded providers by id and adds new ones; a missing/empty/invalid
 /// overlay keeps the legacy path (last-good).

@@ -213,10 +213,10 @@ impl UsageRepository for SurrealUsageRepository {
         let sessions = sessions
             .into_iter()
             .map(|session| {
-                let totals = match session.totals.and_then(|rows| rows.into_iter().next()) {
-                    Some(totals) => totals,
-                    None => SessionUsageTotals::default(),
-                };
+                let totals: SessionUsageTotals = session
+                    .totals
+                    .and_then(|rows| rows.into_iter().next())
+                    .unwrap_or_default();
                 let text = session
                     .messages
                     .unwrap_or_default()

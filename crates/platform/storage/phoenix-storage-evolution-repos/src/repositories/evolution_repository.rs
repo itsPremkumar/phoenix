@@ -668,7 +668,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
             .await
             .map_err(Self::storage)?;
         match attempt {
-            CommitAttempt::Committed(outcome) => Ok(outcome),
+            CommitAttempt::Committed(outcome) => Ok(*outcome),
             CommitAttempt::Conflict(reason) => Err(PhoenixError::Conflict(reason)),
         }
     }
@@ -689,7 +689,7 @@ struct VersionPointer {
 /// not an error, so the engine's retry wrapper can re-run it after a write
 /// conflict and the caller receives a typed conflict instead of a storage fault.
 enum CommitAttempt {
-    Committed(EvolutionCommitOutcome),
+    Committed(Box<EvolutionCommitOutcome>),
     Conflict(String),
 }
 
@@ -737,10 +737,10 @@ async fn commit_in_transaction(
     let record = write_decision(transaction, spec, owner_id, result_version).await?;
     let version = write_version(transaction, spec, owner_id, next_version).await?;
     write_candidate_state(transaction, spec, &owner).await?;
-    Ok(CommitAttempt::Committed(EvolutionCommitOutcome {
+    Ok(CommitAttempt::Committed(Box::new(EvolutionCommitOutcome {
         decision: record.into(),
         version,
-    }))
+    })))
 }
 
 async fn guard_version(

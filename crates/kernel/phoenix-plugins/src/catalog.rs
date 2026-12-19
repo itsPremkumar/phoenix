@@ -107,7 +107,7 @@ impl Catalog {
 
         let plugin_directory = match entry.subdir.as_deref() {
             Some(subdir) => subdir
-                .split(|character| matches!(character, '/' | '\\'))
+                .split(['/', '\\'])
                 .fold(source_tree.clone(), |path, component| path.join(component)),
             None => source_tree.clone(),
         };

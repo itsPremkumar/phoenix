@@ -676,7 +676,7 @@ impl PluginHost {
             version: manifest.version.clone(),
             category: manifest.category.clone(),
             dependencies: manifest.dependencies.clone(),
-            capabilities: manifest.capabilities.iter().cloned().collect(),
+            capabilities: manifest.capabilities.to_vec(),
             requested_permissions,
             granted_permissions: activation.grants.iter().cloned().collect(),
             state: if activation.enabled {

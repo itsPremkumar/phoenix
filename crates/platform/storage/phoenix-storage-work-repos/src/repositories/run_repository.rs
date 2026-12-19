@@ -506,7 +506,7 @@ impl RunRepository for SurrealRunRepository {
                 ("parent", surrealdb::types::Value::from_t(surrealdb::types::RecordId::new("run", id.to_string()))),
                 ("owner", surrealdb::types::Value::from_t(self.owner_id.clone())),
                 ("has_cursor", surrealdb::types::Value::from_t(cursor.is_some())),
-                ("cursor_created", surrealdb::types::Value::from_t(cursor.as_ref().map(|(created_at, _)| created_at.clone()).unwrap_or_else(Datetime::now))),
+                ("cursor_created", surrealdb::types::Value::from_t(cursor.as_ref().map(|(created_at, _)| *created_at).unwrap_or_else(Datetime::now))),
                 ("cursor_id", surrealdb::types::Value::from_t(cursor.as_ref().map(|(_, child_id)| child_id.clone()).unwrap_or_default())),
                 ("limit", surrealdb::types::Value::from_t(limit.clamp(1, 128) as i64)),
             ],

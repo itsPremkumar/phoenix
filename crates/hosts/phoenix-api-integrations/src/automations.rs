@@ -54,7 +54,7 @@ pub struct CreateBody {
     #[serde(default)]
     pub spec: Option<phoenix_scheduler::automations::ExecutionSpec>,
     /// The IANA zone the caller chose. `Schedule::next_after` evaluates every
-    /// expression in UTC, so only UTC can be honoured; see [`check_timezone`].
+    /// expression in UTC, so only UTC can be honoured; see `check_timezone`.
     #[serde(default)]
     pub timezone: Option<String>,
 }

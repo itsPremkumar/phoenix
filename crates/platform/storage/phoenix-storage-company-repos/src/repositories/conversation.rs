@@ -1252,7 +1252,7 @@ impl ConversationRepository for SurrealConversationRepository {
             owner_id: self.owner_id.clone(),
             thread_id: RecordId::new("thread", id.to_string()),
             content: content.to_string(),
-            created_at: created_at.clone(),
+            created_at,
         };
         let _: Option<QueuedMessageRecord> = self
             .core

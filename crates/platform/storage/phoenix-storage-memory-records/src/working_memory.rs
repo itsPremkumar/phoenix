@@ -8,6 +8,9 @@ use surrealdb::types::{Datetime, SurrealValue};
 use crate::error::SurrealResult;
 use crate::memory_substrate::{MemorySubstrate, RememberRequest};
 
+type WorkingMemoryKey = (String, String, String, String);
+type WorkingMemoryEntries = Arc<RwLock<HashMap<WorkingMemoryKey, ScratchpadEntry>>>;
+
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ScratchpadEntry {
     pub key: String,
@@ -25,7 +28,7 @@ pub struct ScratchpadEntry {
 /// `MemorySubstrate`; this type must never open its own datastore.
 #[derive(Clone, Default)]
 pub struct WorkingMemoryStore {
-    entries: Arc<RwLock<HashMap<(String, String, String, String), ScratchpadEntry>>>,
+    entries: WorkingMemoryEntries,
 }
 
 impl WorkingMemoryStore {

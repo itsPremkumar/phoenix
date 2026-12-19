@@ -65,14 +65,14 @@ pub const RELOAD_ROUTE: &str = "/api/config/models/reload";
 /// Permission that authorizes reading the model configuration.
 ///
 /// The default identity policy grants it to every role
-/// ([`MODELS_READER_ROLES`]); a deployment may narrow the grant in its RBAC
+/// (`MODELS_READER_ROLES`); a deployment may narrow the grant in its RBAC
 /// table.
 pub const READ_PERMISSION: Permission = Permission::new(Resource::Models, Action::Read);
 
 /// Permission that authorizes reloading the model configuration.
 ///
 /// This is the explicit config-admin grant: the default identity policy grants
-/// it to [`CONFIG_ADMIN_ROLES`] only (Operator gets `models:write` but not
+/// it to `CONFIG_ADMIN_ROLES` only (Operator gets `models:write` but not
 /// `models:admin`, Viewer gets read only).
 pub const RELOAD_PERMISSION: Permission = Permission::new(Resource::Models, Action::Admin);
 

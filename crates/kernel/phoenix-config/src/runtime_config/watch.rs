@@ -57,7 +57,7 @@ fn locator_sources() -> Option<SourceSet> {
 }
 
 /// The files the watcher re-reads. Paths are injected (resolved by the
-/// locator in production, tempdirs in tests); [`WatchTargets::resolved`]
+/// locator in production, tempdirs in tests); `WatchTargets::resolved`
 /// repairs configured paths that do not exist before watching starts.
 #[derive(Debug, Clone)]
 pub struct WatchTargets {

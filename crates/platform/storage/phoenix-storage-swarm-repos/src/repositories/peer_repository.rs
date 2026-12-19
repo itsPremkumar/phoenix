@@ -943,9 +943,9 @@ impl PeerRepository for SurrealPeerRepository {
                         .take(0)
                         .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     let pairing = rows.into_iter().next().ok_or_else(|| {
-                        crate::SurrealError::Record(format!(
-                            "the outbound pairing transaction returned no pairing record"
-                        ))
+                        crate::SurrealError::Record(
+                            "the outbound pairing transaction returned no pairing record".into(),
+                        )
                     })?;
                     Ok(Ok(pairing))
                 })

@@ -258,7 +258,7 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                     )
                     .await?;
                 let scanned = rows.len();
-                let batch_size = limit.max(1).min(THREAD_SUMMARY_BATCH_SIZE);
+                let batch_size = limit.clamp(1, THREAD_SUMMARY_BATCH_SIZE);
                 let mut rows = rows.into_iter();
                 let mut seen = HashSet::new();
                 let mut hits = Vec::new();
@@ -364,7 +364,7 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                     .unwrap_or(SCROLL_DEFAULT_WINDOW)
                     .clamp(1, SCROLL_MAX_WINDOW);
                 let query_limit = i64::try_from(window).map_err(Self::storage_error)?;
-                let anchor_created_at = anchor_row.created_at.clone();
+                let anchor_created_at = anchor_row.created_at;
                 let anchor_id = anchor_row.record_id.clone();
                 let before_statement = "SELECT record_id, thread_id, role, parts, created_at, 0.0 AS score FROM message \
                     WHERE owner_id = $owner AND thread_id = $thread \
@@ -381,7 +381,7 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                         ("owner", owner.clone()),
                         ("thread", Value::from_t(thread.clone())),
                         ("thread_id", Value::from_t(thread_id.to_string())),
-                        ("created_at", Value::from_t(anchor_created_at.clone())),
+                        ("created_at", Value::from_t(anchor_created_at)),
                         ("record_id", Value::from_t(anchor_id.clone())),
                         ("limit", Value::from_t(query_limit)),
                     ]

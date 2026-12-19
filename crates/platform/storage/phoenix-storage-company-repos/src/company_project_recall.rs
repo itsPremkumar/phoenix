@@ -40,6 +40,20 @@ pub struct HandoffMemoryContext {
     pub linked_contents: Vec<String>,
 }
 
+/// Inputs required to persist a guarded agent handoff.
+#[derive(Debug, Clone, Copy)]
+pub struct GuardedHandoffRequest<'a> {
+    pub owner_id: &'a str,
+    pub project_key: &'a str,
+    pub handoff_id: &'a str,
+    pub from_agent: &'a str,
+    pub to_agent: &'a str,
+    pub summary: &'a str,
+    pub visited_bots: &'a [String],
+    pub max_handoffs: usize,
+    pub grounded_memory_ids: &'a [String],
+}
+
 #[derive(Clone)]
 pub struct CompanyProjectGraphStore {
     engine: SurrealEngine,
@@ -619,16 +633,19 @@ impl CompanyProjectGraphStore {
 
     pub async fn create_guarded_handoff(
         &self,
-        owner_id: &str,
-        project_key: &str,
-        handoff_id: &str,
-        from_agent: &str,
-        to_agent: &str,
-        summary: &str,
-        visited_bots: &[String],
-        max_handoffs: usize,
-        grounded_memory_ids: &[String],
+        request: GuardedHandoffRequest<'_>,
     ) -> SurrealResult<()> {
+        let GuardedHandoffRequest {
+            owner_id,
+            project_key,
+            handoff_id,
+            from_agent,
+            to_agent,
+            summary,
+            visited_bots,
+            max_handoffs,
+            grounded_memory_ids,
+        } = request;
         if visited_bots.len() >= max_handoffs {
             return Err(crate::error::SurrealError::Query(format!(
                 "swarm handoff budget exceeded ({} >= {max_handoffs})",
@@ -1162,18 +1179,19 @@ mod tests {
         assert!(first);
         assert!(!second);
 
+        let visited_bots = ["bot_b".to_string()];
         let cyclic = store
-            .create_guarded_handoff(
-                "alice",
-                "p1",
-                "handoff",
-                "bot_a",
-                "bot_b",
-                "cyclic handoff",
-                &["bot_b".to_string()],
-                4,
-                &[],
-            )
+            .create_guarded_handoff(GuardedHandoffRequest {
+                owner_id: "alice",
+                project_key: "p1",
+                handoff_id: "handoff",
+                from_agent: "bot_a",
+                to_agent: "bot_b",
+                summary: "cyclic handoff",
+                visited_bots: &visited_bots,
+                max_handoffs: 4,
+                grounded_memory_ids: &[],
+            })
             .await;
         assert!(cyclic.is_err());
     }

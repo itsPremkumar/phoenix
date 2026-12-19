@@ -1866,7 +1866,7 @@ pub enum ConfigSubcommand {
 
 #[derive(Debug, Args)]
 pub struct ConfigValidateArgs {
-    /// Profile name (PHOENIX_PROFILE); config/profiles/<NAME>.toml is validated when present, otherwise defaults apply
+    /// Profile name (PHOENIX_PROFILE); `config/profiles/<NAME>.toml` is validated when present, otherwise defaults apply
     #[arg(long, env = "PHOENIX_PROFILE", value_name = "NAME")]
     pub profile: Option<String>,
 }
@@ -1884,7 +1884,7 @@ pub struct ConfigDumpArgs {
         default_missing_value = ".phoenix/effective-config.toml"
     )]
     pub output: Option<PathBuf>,
-    /// Profile name (PHOENIX_PROFILE); config/profiles/<NAME>.toml is shown when present, otherwise defaults apply
+    /// Profile name (PHOENIX_PROFILE); `config/profiles/<NAME>.toml` is shown when present, otherwise defaults apply
     #[arg(long, env = "PHOENIX_PROFILE", value_name = "NAME")]
     pub profile: Option<String>,
 }

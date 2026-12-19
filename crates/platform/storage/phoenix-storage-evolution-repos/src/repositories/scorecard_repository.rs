@@ -27,7 +27,7 @@ struct ScorecardRow {
 }
 
 impl ScorecardRow {
-    fn to_record(self) -> TurnScorecard {
+    fn into_record(self) -> TurnScorecard {
         TurnScorecard {
             id: Some(self.record_id),
             run_id: self.run_id,
@@ -153,7 +153,7 @@ impl ScorecardRepository for SurrealScorecardRepository {
             )
             .await
             .map_err(Self::storage_error)?;
-        Ok(rows.into_iter().map(ScorecardRow::to_record).collect())
+        Ok(rows.into_iter().map(ScorecardRow::into_record).collect())
     }
 
     async fn recent_scorecards(&self, limit: usize) -> Result<Vec<TurnScorecard>> {
@@ -173,7 +173,7 @@ impl ScorecardRepository for SurrealScorecardRepository {
             .await
             .map_err(Self::storage_error)?;
         let mut records: Vec<TurnScorecard> =
-            rows.into_iter().map(ScorecardRow::to_record).collect();
+            rows.into_iter().map(ScorecardRow::into_record).collect();
         records.reverse();
         Ok(records)
     }

@@ -245,7 +245,7 @@ impl SurrealScheduledJobRepository {
             workdir: job.workdir.clone(),
             context_from: job.context_from.clone(),
             owner_id: job.owner_id.clone(),
-            created_at: now.clone(),
+            created_at: now,
             updated_at: now,
         })
     }
@@ -481,7 +481,6 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         self.engine
             .transaction_with_retry(move || {
                 let job_key = job_key.clone();
-                let now = now.clone();
                 let owner_id = owner_id.clone();
                 move |transaction| {
                     Box::pin(async move {
@@ -596,8 +595,6 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                 let job_key = job_key.clone();
                 let run_job_key = run_job_key.clone();
                 let job_record_id = job_record_id.clone();
-                let now = now.clone();
-                let next_run_at = next_run_at.clone();
                 move |transaction| {
                     Box::pin(async move {
                     let mut response = transaction
@@ -616,7 +613,7 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                     if job.state != JobState::Active.as_str() || job.next_run_at > now {
                         return Ok(None);
                     }
-                    let instant = job.next_run_at.clone();
+                    let instant = job.next_run_at;
                     let run_record_id = Self::run_id(&job_record_id, &instant.to_string());
                     let run_key = Self::id("scheduled_run", &run_record_id);
                     let mut response = transaction
@@ -627,7 +624,7 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                         )
                         .bind((
                             "next",
-                            value(next_run_at.clone().unwrap_or_else(|| now.clone())),
+                            value(next_run_at.unwrap_or(now)),
                         ))
                         .bind((
                             "state",
@@ -637,7 +634,7 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                                 JobState::Completed.as_str()
                             }),
                         ))
-                        .bind(("now", value(now.clone())))
+                        .bind(("now", value(now)))
                         .bind(("id", value(job_key.clone())))
                         .await
                         .map_err(|error| crate::SurrealError::Query(error.to_string()))?
@@ -653,7 +650,7 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                         id: run_key.clone(),
                         record_id: run_record_id,
                         job_id: run_job_key,
-                        scheduled_instant: instant.clone(),
+                        scheduled_instant: instant,
                         started_at: now,
                         finished_at: None,
                         status: "running".to_string(),
@@ -704,7 +701,6 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
             .transaction_with_retry(move || {
                 let run_key = run_key.clone();
                 let job_key = job_key.clone();
-                let now = now.clone();
                 let status = status.clone();
                 let run_id = run_id.clone();
                 let detail = detail.clone();
@@ -717,7 +713,7 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                              WHERE status = 'running' RETURN AFTER;",
                         )
                         .bind(("run", value(run_key)))
-                        .bind(("now", value(now.clone())))
+                        .bind(("now", value(now)))
                         .bind(("status", value(status.clone())))
                         .bind(("run_id", crate::engine::optional(run_id)))
                         .bind(("detail", crate::engine::optional(detail)))
@@ -764,9 +760,7 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         let owner_id = self.owner_id.clone();
         self.engine
             .transaction_with_retry(move || {
-                let cutoff = cutoff.clone();
                 let detail = detail.clone();
-                let now = now.clone();
                 let owner_id = owner_id.clone();
                 move |transaction| {
                     Box::pin(async move {
@@ -778,9 +772,9 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                              detail = $detail WHERE status = 'running' AND started_at <= $cutoff",
                         );
                         let mut bindings = vec![
-                            ("now", value(now.clone())),
+                            ("now", value(now)),
                             ("detail", value(detail.clone())),
-                            ("cutoff", value(cutoff.clone())),
+                            ("cutoff", value(cutoff)),
                         ];
                         if let Some(owner_id) = &owner_id {
                             statement.push_str(" AND job_id.owner_id = $owner");

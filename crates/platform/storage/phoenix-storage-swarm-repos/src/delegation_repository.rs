@@ -31,7 +31,7 @@ struct RouteRow {
 }
 
 impl RouteRow {
-    fn to_record(self) -> DelegationRecord {
+    fn into_record(self) -> DelegationRecord {
         DelegationRecord {
             id: Some(self.record_id),
             run_id: record_key(self.run_id.key),
@@ -207,7 +207,7 @@ impl DelegationRepository for SurrealDelegationRepository {
             )
             .await
             .map_err(storage_error)?;
-        Ok(rows.into_iter().map(RouteRow::to_record).collect())
+        Ok(rows.into_iter().map(RouteRow::into_record).collect())
     }
 
     async fn list_thread_delegations(
@@ -230,7 +230,7 @@ impl DelegationRepository for SurrealDelegationRepository {
             .map_err(storage_error)?;
         let mut records: Vec<DelegationRecord> = rows
             .into_iter()
-            .map(RouteRow::to_record)
+            .map(RouteRow::into_record)
             .collect();
         records.reverse();
         Ok(records)

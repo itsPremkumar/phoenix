@@ -35,6 +35,21 @@ struct Envelope {
     path: Option<String>,
 }
 
+#[derive(Default)]
+struct EnvelopeMetadata {
+    workflow_id: Option<String>,
+    run_id: Option<String>,
+    created_at: Option<String>,
+    version: Option<i64>,
+    seq: Option<i64>,
+    name: Option<String>,
+    state: Option<String>,
+    due_at: Option<String>,
+    enabled: Option<bool>,
+    node: Option<String>,
+    path: Option<String>,
+}
+
 #[derive(Debug, Clone, SurrealValue)]
 struct SeqRecord {
     seq: i64,
@@ -77,21 +92,20 @@ impl SurrealWorkflowRepository {
         }
     }
 
-    fn envelope<T: Serialize>(
-        id: &str,
-        row: &T,
-        workflow_id: Option<String>,
-        run_id: Option<String>,
-        created_at: Option<String>,
-        version: Option<i64>,
-        seq: Option<i64>,
-        name: Option<String>,
-        state: Option<String>,
-        due_at: Option<String>,
-        enabled: Option<bool>,
-        node: Option<String>,
-        path: Option<String>,
-    ) -> Result<Envelope> {
+    fn envelope<T: Serialize>(id: &str, row: &T, metadata: EnvelopeMetadata) -> Result<Envelope> {
+        let EnvelopeMetadata {
+            workflow_id,
+            run_id,
+            created_at,
+            version,
+            seq,
+            name,
+            state,
+            due_at,
+            enabled,
+            node,
+            path,
+        } = metadata;
         Ok(Envelope {
             record_id: id.to_owned(),
             payload: serde_json::to_string(row)
@@ -115,21 +129,9 @@ impl SurrealWorkflowRepository {
         table: &str,
         id: &str,
         row: &T,
-        workflow: Option<String>,
-        run: Option<String>,
-        created: Option<String>,
-        version: Option<i64>,
-        seq: Option<i64>,
-        name: Option<String>,
-        state: Option<String>,
-        due: Option<String>,
-        enabled: Option<bool>,
-        node: Option<String>,
-        path: Option<String>,
+        metadata: EnvelopeMetadata,
     ) -> Result<()> {
-        let env = Self::envelope(
-            id, row, workflow, run, created, version, seq, name, state, due, enabled, node, path,
-        )?;
+        let env = Self::envelope(id, row, metadata)?;
         let _: Vec<Envelope> = self
             .engine
             .query_with(
@@ -192,17 +194,12 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             "phoenix_workflow",
             &r.id,
             r,
-            None,
-            None,
-            Some(r.created_at.clone()),
-            None,
-            None,
-            Some(r.name.clone()),
-            Some(r.state.clone()),
-            None,
-            None,
-            None,
-            None,
+            EnvelopeMetadata {
+                created_at: Some(r.created_at.clone()),
+                name: Some(r.name.clone()),
+                state: Some(r.state.clone()),
+                ..EnvelopeMetadata::default()
+            },
         )
         .await
     }
@@ -235,17 +232,13 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             "phoenix_workflow_plan",
             &r.id,
             r,
-            Some(r.workflow_id.clone()),
-            None,
-            Some(r.created_at.clone()),
-            Some(r.version),
-            None,
-            None,
-            Some(r.state.clone()),
-            None,
-            None,
-            None,
-            None,
+            EnvelopeMetadata {
+                workflow_id: Some(r.workflow_id.clone()),
+                created_at: Some(r.created_at.clone()),
+                version: Some(r.version),
+                state: Some(r.state.clone()),
+                ..EnvelopeMetadata::default()
+            },
         )
         .await
     }
@@ -257,7 +250,7 @@ impl WorkflowRepository for SurrealWorkflowRepository {
                 vec![("workflow", value(id.to_owned()))],
             )
             .await?;
-        rows.sort_by(|a: &WorkflowPlanRow, b| b.version.cmp(&a.version));
+        rows.sort_by_key(|row: &WorkflowPlanRow| std::cmp::Reverse(row.version));
         Ok(rows)
     }
     async fn get_workflow_plan(&self, id: &str, version: i64) -> Result<Option<WorkflowPlanRow>> {
@@ -298,17 +291,13 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             let updated = Self::envelope(
                 &plan.id,
                 &plan,
-                Some(plan.workflow_id.clone()),
-                None,
-                Some(plan.created_at.clone()),
-                Some(plan.version),
-                None,
-                None,
-                Some(plan.state.clone()),
-                None,
-                None,
-                None,
-                None,
+                EnvelopeMetadata {
+                    workflow_id: Some(plan.workflow_id.clone()),
+                    created_at: Some(plan.created_at.clone()),
+                    version: Some(plan.version),
+                    state: Some(plan.state.clone()),
+                    ..EnvelopeMetadata::default()
+                },
             )?;
             // Compare-and-set on the whole stored payload: an approval never
             // overwrites content it did not read.
@@ -338,17 +327,13 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             "phoenix_workflow_run",
             &r.id,
             r,
-            Some(r.workflow_id.clone()),
-            None,
-            Some(r.created_at.clone()),
-            Some(r.plan_version),
-            None,
-            None,
-            Some(r.state.clone()),
-            None,
-            None,
-            None,
-            None,
+            EnvelopeMetadata {
+                workflow_id: Some(r.workflow_id.clone()),
+                created_at: Some(r.created_at.clone()),
+                version: Some(r.plan_version),
+                state: Some(r.state.clone()),
+                ..EnvelopeMetadata::default()
+            },
         )
         .await
     }
@@ -424,17 +409,13 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             let env = Self::envelope(
                 id,
                 &r,
-                Some(wf),
-                None,
-                Some(created),
-                Some(version),
-                None,
-                None,
-                Some(r.state.clone()),
-                None,
-                None,
-                None,
-                None,
+                EnvelopeMetadata {
+                    workflow_id: Some(wf),
+                    created_at: Some(created),
+                    version: Some(version),
+                    state: Some(r.state.clone()),
+                    ..EnvelopeMetadata::default()
+                },
             )?;
             // Compare-and-set on the whole stored payload: only the writer
             // that read this exact row may replace it, so a stale copy can
@@ -478,17 +459,11 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         let event_envelope = Self::envelope(
             &event.id,
             &event,
-            None,
-            Some(event.run_id.clone()),
-            Some(event.created_at.clone()),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
+            EnvelopeMetadata {
+                run_id: Some(event.run_id.clone()),
+                created_at: Some(event.created_at.clone()),
+                ..EnvelopeMetadata::default()
+            },
         )?;
         let input = ApprovalCommitInput {
             run_id: run_id.to_owned(),
@@ -546,8 +521,15 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         let created = r.created_at.clone();
         let version = r.plan_version;
         let env = Self::envelope(
-            id, &r, Some(wf), None, Some(created), Some(version), None, None,
-            Some(r.state.clone()), None, None, None, None,
+            id,
+            &r,
+            EnvelopeMetadata {
+                workflow_id: Some(wf),
+                created_at: Some(created),
+                version: Some(version),
+                state: Some(r.state.clone()),
+                ..EnvelopeMetadata::default()
+            },
         )?;
         let rows: Vec<Envelope> = self.engine.query_with(
             "UPDATE phoenix_workflow_run SET payload = $payload, state = $state WHERE record_id = $id RETURN AFTER;",
@@ -559,17 +541,11 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         let env = Self::envelope(
             &e.id,
             e,
-            None,
-            Some(e.run_id.clone()),
-            Some(e.created_at.clone()),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
+            EnvelopeMetadata {
+                run_id: Some(e.run_id.clone()),
+                created_at: Some(e.created_at.clone()),
+                ..EnvelopeMetadata::default()
+            },
         )?;
         let rows: Vec<SeqRecord> = self.engine.query_with_at(
             "BEGIN TRANSACTION; LET $previous = (SELECT VALUE seq FROM phoenix_workflow_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1)[0] ?? 0; LET $next = $previous + 1; CREATE type::record('phoenix_workflow_event', $id) CONTENT { record_id: $id, payload: $payload, workflow_id: NONE, run_id: $run, created_at: $created, version: NONE, seq: $next, name: NONE, state: NONE, due_at: NONE, enabled: NONE, node: $node, path: NONE }; RETURN { seq: $next }; COMMIT TRANSACTION;",
@@ -614,17 +590,14 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             "phoenix_workflow_trigger",
             &r.id,
             r,
-            Some(r.workflow_id.clone()),
-            None,
-            Some(r.created_at.clone()),
-            None,
-            None,
-            None,
-            Some(r.state.clone()),
-            r.due_at.clone(),
-            Some(r.enabled),
-            None,
-            None,
+            EnvelopeMetadata {
+                workflow_id: Some(r.workflow_id.clone()),
+                created_at: Some(r.created_at.clone()),
+                state: Some(r.state.clone()),
+                due_at: r.due_at.clone(),
+                enabled: Some(r.enabled),
+                ..EnvelopeMetadata::default()
+            },
         )
         .await
     }
@@ -651,17 +624,14 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         let env = Self::envelope(
             id,
             &r,
-            Some(wf),
-            None,
-            Some(created),
-            None,
-            None,
-            None,
-            Some(state.into()),
-            due,
-            Some(enabled),
-            None,
-            None,
+            EnvelopeMetadata {
+                workflow_id: Some(wf),
+                created_at: Some(created),
+                state: Some(state.into()),
+                due_at: due,
+                enabled: Some(enabled),
+                ..EnvelopeMetadata::default()
+            },
         )?;
         let rows:Vec<Envelope>=self.engine.query_with("UPDATE phoenix_workflow_trigger SET payload=$payload,state=$state WHERE record_id=$id RETURN AFTER;",vec![("payload",value(env.payload)),("state",value(state.to_owned())),("id",value(id.to_owned()))]).await.map_err(Self::storage)?;
         Ok(!rows.is_empty())
@@ -679,17 +649,14 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         let env = Self::envelope(
             id,
             &r,
-            Some(wf),
-            None,
-            Some(created),
-            None,
-            None,
-            None,
-            Some(state),
-            r.due_at.clone(),
-            Some(enabled),
-            None,
-            None,
+            EnvelopeMetadata {
+                workflow_id: Some(wf),
+                created_at: Some(created),
+                state: Some(state),
+                due_at: r.due_at.clone(),
+                enabled: Some(enabled),
+                ..EnvelopeMetadata::default()
+            },
         )?;
         let rows:Vec<Envelope>=self.engine.query_with("UPDATE phoenix_workflow_trigger SET payload=$payload,due_at=$due WHERE record_id=$id RETURN AFTER;",vec![("payload",value(env.payload)),("due",crate::engine::optional(r.due_at)),("id",value(id.to_owned()))]).await.map_err(Self::storage)?;
         Ok(!rows.is_empty())
@@ -705,17 +672,13 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         let run_envelope = Self::envelope(
             &run.id,
             run,
-            Some(run.workflow_id.clone()),
-            None,
-            Some(run.created_at.clone()),
-            Some(run.plan_version),
-            None,
-            None,
-            Some(run.state.clone()),
-            None,
-            None,
-            None,
-            None,
+            EnvelopeMetadata {
+                workflow_id: Some(run.workflow_id.clone()),
+                created_at: Some(run.created_at.clone()),
+                version: Some(run.plan_version),
+                state: Some(run.state.clone()),
+                ..EnvelopeMetadata::default()
+            },
         )?;
         self.engine
             .transaction_with_retry(move || {
@@ -821,17 +784,13 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             "phoenix_workflow_quarantine",
             &r.id,
             r,
-            r.workflow_id.clone(),
-            r.run_id.clone(),
-            Some(r.created_at.clone()),
-            None,
-            None,
-            None,
-            Some(r.state.clone()),
-            None,
-            None,
-            None,
-            None,
+            EnvelopeMetadata {
+                workflow_id: r.workflow_id.clone(),
+                run_id: r.run_id.clone(),
+                created_at: Some(r.created_at.clone()),
+                state: Some(r.state.clone()),
+                ..EnvelopeMetadata::default()
+            },
         )
         .await
     }
@@ -855,17 +814,13 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         let env = Self::envelope(
             id,
             &r,
-            r.workflow_id.clone(),
-            r.run_id.clone(),
-            Some(r.created_at.clone()),
-            None,
-            None,
-            None,
-            Some(state.into()),
-            None,
-            None,
-            None,
-            None,
+            EnvelopeMetadata {
+                workflow_id: r.workflow_id.clone(),
+                run_id: r.run_id.clone(),
+                created_at: Some(r.created_at.clone()),
+                state: Some(state.into()),
+                ..EnvelopeMetadata::default()
+            },
         )?;
         let rows:Vec<Envelope>=self.engine.query_with("UPDATE phoenix_workflow_quarantine SET payload=$payload,state=$state WHERE record_id=$id RETURN AFTER;",vec![("payload",value(env.payload)),("state",value(state.to_owned())),("id",value(id.to_owned()))]).await.map_err(Self::storage)?;
         Ok(!rows.is_empty())
@@ -875,17 +830,14 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             "phoenix_workflow_worktree",
             &r.id,
             r,
-            None,
-            Some(r.run_id.clone()),
-            Some(r.created_at.clone()),
-            None,
-            None,
-            None,
-            Some(r.state.clone()),
-            None,
-            None,
-            Some(r.node.clone()),
-            Some(r.path.clone()),
+            EnvelopeMetadata {
+                run_id: Some(r.run_id.clone()),
+                created_at: Some(r.created_at.clone()),
+                state: Some(r.state.clone()),
+                node: Some(r.node.clone()),
+                path: Some(r.path.clone()),
+                ..EnvelopeMetadata::default()
+            },
         )
         .await
     }
@@ -910,17 +862,14 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         let env = Self::envelope(
             &r.id,
             &r,
-            None,
-            Some(r.run_id.clone()),
-            Some(r.created_at.clone()),
-            None,
-            None,
-            None,
-            Some(r.state.clone()),
-            None,
-            None,
-            Some(r.node.clone()),
-            Some(r.path.clone()),
+            EnvelopeMetadata {
+                run_id: Some(r.run_id.clone()),
+                created_at: Some(r.created_at.clone()),
+                state: Some(r.state.clone()),
+                node: Some(r.node.clone()),
+                path: Some(r.path.clone()),
+                ..EnvelopeMetadata::default()
+            },
         )?;
         let updated:Vec<Envelope>=self.engine.query_with("UPDATE phoenix_workflow_worktree SET payload=$payload,state='released' WHERE record_id=$id AND state='held' RETURN AFTER;",vec![("payload",value(env.payload)),("id",value(r.id))]).await.map_err(Self::storage)?;
         Ok(!updated.is_empty())
@@ -1100,17 +1049,13 @@ async fn apply_approval_commit(
     let run_envelope = SurrealWorkflowRepository::envelope(
         &input.run_id,
         run,
-        Some(workflow),
-        None,
-        Some(created),
-        Some(version),
-        None,
-        None,
-        Some(state_column.clone()),
-        None,
-        None,
-        None,
-        None,
+        EnvelopeMetadata {
+            workflow_id: Some(workflow),
+            created_at: Some(created),
+            version: Some(version),
+            state: Some(state_column.clone()),
+            ..EnvelopeMetadata::default()
+        },
     )
     .map_err(|error| crate::SurrealError::Record(error.to_string()))?;
     let mut response = transaction

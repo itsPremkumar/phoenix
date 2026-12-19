@@ -29,7 +29,7 @@
 //!    into the future before the current run executes (QA-122). The wording
 //!    stays as-is during consolidation; `ManualMode` records the intent for a
 //!    later, separately signed-off change.
-//! 3. Plugin IDs and route prefixes are frozen in [`features`]:
+//! 3. Plugin IDs and route prefixes are frozen in `features`:
 //!    `phoenix.orchestration.scheduler` / `/api/plugins/phoenix.orchestration.scheduler/v1`
 //!    and the compatibility alias `phoenix.automation.core` /
 //!    `/api/plugins/phoenix.automation.core/v1`.

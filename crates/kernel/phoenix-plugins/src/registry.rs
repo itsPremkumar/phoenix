@@ -440,8 +440,10 @@ impl Registry {
         let destination = self.packages_dir().join(&manifest.id);
         copy_directory(source, &destination)?;
         let mut state = self.state()?;
-        let mut activation = PluginActivation::default();
-        activation.enabled = false;
+        let activation = PluginActivation {
+            enabled: false,
+            ..PluginActivation::default()
+        };
         state.plugins.insert(manifest.id.clone(), activation);
         self.write_state(&state)?;
         Ok(InstalledPackage {

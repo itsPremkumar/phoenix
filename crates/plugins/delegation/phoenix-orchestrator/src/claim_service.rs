@@ -338,7 +338,7 @@ impl TaskClaimService {
     /// Acquire one claim with an owned worker identity.
     ///
     /// When the queue looks empty, expired leases are reclaimed (at most once
-    /// per [`Self::RECOVERY_INTERVAL`]) and the claim is retried, so work
+    /// per `Self::RECOVERY_INTERVAL`) and the claim is retried, so work
     /// abandoned by a stopped worker becomes claimable again.
     pub async fn claim_owned(&self, request: &OwnedClaimRequest) -> Result<Option<TaskClaim>> {
         if let Some(claim) = self
