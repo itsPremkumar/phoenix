@@ -36,6 +36,7 @@ import {
   type WorkClaim,
 } from "@/lib/group-coordination";
 import { Badge, Btn, EmptyState, ErrorBox, inputCls, Notice, StatCard } from "@/components/ui";
+import { subscribeClock } from "@/lib/clock";
 import { errMsg } from "@/lib/http";
 import { AlertTriangle, Hand, RefreshCw, Send, ShieldAlert, Users } from "lucide-react";
 
@@ -324,10 +325,13 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
   }, [live, props.room, load]);
 
   const hasSnapshot = snapshot != null;
+  // The tick is conditional - only a rendered board needs a moving clock - so
+  // this stays an effect instead of useClock(): it subscribes to the shared
+  // heartbeat only while `hasSnapshot`, and releases it the moment the board
+  // is gone. With no snapshot this panel holds no timer at all.
   useEffect(() => {
     if (!hasSnapshot) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
+    return subscribeClock(setNow);
   }, [hasSnapshot]);
 
   const freshness = useMemo(() => lastReadView(lastReadAt, now), [lastReadAt, now]);

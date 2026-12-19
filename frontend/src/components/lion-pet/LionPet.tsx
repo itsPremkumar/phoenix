@@ -26,6 +26,7 @@ import {
   LION_PET_SKINS,
   LION_PET_STORAGE_KEY,
   type LionPetAction,
+  type LionPetRect,
   type LionPetSettings,
   type LionPetState,
   type LionSkinId,
@@ -390,7 +391,24 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     maxBottom: number;
     petWidth: number;
     petHeight: number;
+    /**
+     * Viewport and keep-out rects measured once, at drag start.
+     *
+     * A drag is a burst of pointermove events, and reading layout
+     * (`getBoundingClientRect` inside `findLionPetKeepOuts`) from that handler
+     * interleaves reads with the previous frame's style write - a forced
+     * reflow per move. The session carries the layout it started against so
+     * every move is pure arithmetic over the drag delta.
+     */
+    viewportWidth: number;
+    viewportHeight: number;
+    keepOut: LionPetRect[];
+    /** Latest computed position, written to state by the coalesced frame. */
+    pendingRight: number;
+    pendingBottom: number;
   } | null>(null);
+  /** The pending drag frame, so it can be cancelled (never doubled). */
+  const dragFrameRef = useRef(0);
   const heartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const actionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -451,6 +469,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     if (heartTimerRef.current) clearTimeout(heartTimerRef.current);
     if (actionTimerRef.current) clearTimeout(actionTimerRef.current);
     if (autoTimerRef.current) clearTimeout(autoTimerRef.current);
+    if (dragFrameRef.current) cancelAnimationFrame(dragFrameRef.current);
   }, []);
 
   const updateSettings = useCallback((patch: Partial<LionPetSettings>) => {
@@ -654,11 +673,22 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
       mutations.observe(document.body, { childList: true, subtree: true, attributes: true });
     }
 
-    const frame = requestAnimationFrame(nudgeClear);
-    window.addEventListener("resize", nudgeClear);
+    // Resize fires in bursts while the window is dragged, and `nudgeClear`
+    // reads layout - coalesce the listener into one measurement per frame.
+    let nudgeFrame = 0;
+    const scheduleNudge = () => {
+      if (nudgeFrame) return;
+      nudgeFrame = requestAnimationFrame(() => {
+        nudgeFrame = 0;
+        nudgeClear();
+      });
+    };
+    scheduleNudge();
+    // The handler never calls preventDefault, so it must not block scrolling.
+    window.addEventListener("resize", scheduleNudge, { passive: true });
     return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("resize", nudgeClear);
+      if (nudgeFrame) cancelAnimationFrame(nudgeFrame);
+      window.removeEventListener("resize", scheduleNudge);
       observer?.disconnect();
       observedKeepOuts.clear();
       mutations?.disconnect();
@@ -760,9 +790,17 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
     finishMotion();
+    // A frame left over from a previous drag would write the old position over
+    // this one; drop it before the new session starts.
+    if (dragFrameRef.current) {
+      cancelAnimationFrame(dragFrameRef.current);
+      dragFrameRef.current = 0;
+    }
     const rect = event.currentTarget.getBoundingClientRect();
-    const right = window.innerWidth - (rect.left + rect.width);
-    const bottom = window.innerHeight - (rect.top + rect.height);
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const right = viewportWidth - (rect.left + rect.width);
+    const bottom = viewportHeight - (rect.top + rect.height);
     dragRef.current = {
       pointerId: event.pointerId,
       x: event.clientX,
@@ -770,10 +808,16 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
       moved: false,
       right,
       bottom,
-      maxRight: Math.max(0, window.innerWidth - rect.width),
-      maxBottom: Math.max(0, window.innerHeight - rect.height),
+      maxRight: Math.max(0, viewportWidth - rect.width),
+      maxBottom: Math.max(0, viewportHeight - rect.height),
       petWidth: rect.width,
       petHeight: rect.height,
+      viewportWidth,
+      viewportHeight,
+      // The one layout read per drag: every later move uses this snapshot.
+      keepOut: findLionPetKeepOuts(document),
+      pendingRight: right,
+      pendingBottom: bottom,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   }, [finishMotion]);
@@ -783,27 +827,40 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
-    if (Math.abs(dx) + Math.abs(dy) > 5) drag.moved = true;
-    if (!drag.moved) return;
-    setDragging(true);
+    if (!drag.moved) {
+      if (Math.abs(dx) + Math.abs(dy) <= 5) return;
+      drag.moved = true;
+      setDragging(true);
+    }
     const bottom = Math.min(drag.maxBottom, Math.max(0, drag.bottom - dy));
     // A drag is the user choosing a spot, so honour it - but never let them (or a
     // stray drag) park the pet on the composer, which it would then intercept
     // clicks from.
-    const right = resolveLionPetSafeRight({
+    drag.pendingRight = resolveLionPetSafeRight({
       desiredRight: Math.min(drag.maxRight, Math.max(0, drag.right - dx)),
       petWidth: drag.petWidth,
       petHeight: drag.petHeight,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
+      viewportWidth: drag.viewportWidth,
+      viewportHeight: drag.viewportHeight,
       petBottom: bottom,
-      keepOut: findLionPetKeepOuts(document),
+      keepOut: drag.keepOut,
     });
-    updateSettings({
-      position: {
-        right: (right / window.innerWidth) * 100,
-        bottom: (bottom / window.innerHeight) * 100,
-      },
+    drag.pendingBottom = bottom;
+    // The state write (and the render and style it causes) waits for the next
+    // frame: pointermove fires faster than the display repaints, and one
+    // position per frame is all that can be shown anyway.
+    if (dragFrameRef.current) return;
+    dragFrameRef.current = requestAnimationFrame(() => {
+      dragFrameRef.current = 0;
+      // A drag that ended still lands its last position; a *newer* drag owns
+      // the companion now and schedules its own writes.
+      if (dragRef.current && dragRef.current !== drag) return;
+      updateSettings({
+        position: {
+          right: (drag.pendingRight / drag.viewportWidth) * 100,
+          bottom: (drag.pendingBottom / drag.viewportHeight) * 100,
+        },
+      });
     });
   }, [updateSettings]);
 

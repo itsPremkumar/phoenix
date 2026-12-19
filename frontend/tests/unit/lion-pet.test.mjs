@@ -273,6 +273,29 @@ test("the keep-out element is the composer, and every path that moves the pet go
   assert.match(componentSource, /addEventListener\("resize"/);
 });
 
+test("the drag measures layout once at drag start and writes once per frame", () => {
+  // pointermove used to re-measure the keep-outs per move, interleaving a
+  // layout read with the previous frame's style write: a forced reflow per
+  // event. The session snapshots the rect-derived state on pointerdown and
+  // coalesces the state write into one frame.
+  const drag = componentSource.slice(
+    componentSource.indexOf("const onPointerDown"),
+    componentSource.indexOf("const onPointerUp"),
+  );
+  assert.ok(drag.includes("const onPointerMove"), "expected both drag handlers");
+  assert.match(drag, /keepOut: findLionPetKeepOuts\(document\),/, "drag start snapshots the keep-out rects");
+  const move = drag.slice(drag.indexOf("const onPointerMove"));
+  assert.doesNotMatch(move, /getBoundingClientRect\(/, "a rect read per pointermove forces a reflow per move");
+  assert.doesNotMatch(move, /findLionPetKeepOuts\(/, "keep-outs are measured at drag start, not per move");
+  assert.match(move, /requestAnimationFrame\(/, "the position write is coalesced into one frame");
+});
+
+test("the companion's resize listener is passive and coalesced into one frame", () => {
+  assert.match(componentSource, /window\.addEventListener\("resize", scheduleNudge, \{ passive: true \}\)/);
+  assert.match(componentSource, /window\.removeEventListener\("resize", scheduleNudge\)/);
+  assert.match(componentSource, /nudgeFrame = requestAnimationFrame\(/);
+});
+
 /**
  * A modal drawer is the second keep-out, and the same `pointer-events: auto`
  * hazard applies: the pet is `z-90` and a drawer is `z-50`, so an open drawer

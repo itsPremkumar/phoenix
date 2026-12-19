@@ -211,7 +211,7 @@ export function ConversationGoalPanel({
               aria-labelledby="conversation-goal-title"
               className="relative m-0 max-h-[min(86vh,48rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border/70 bg-background p-0 text-inherit shadow-2xl"
             >
-              <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-border/60 bg-background/95 px-5 py-4 backdrop-blur">
+              <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-border/60 bg-background px-5 py-4">
                 <span className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary"><Target className="size-4" aria-hidden="true" /></span>
                 <div className="min-w-0 flex-1">
                   <h2 id="conversation-goal-title" className="text-sm font-semibold">Conversation goal</h2>

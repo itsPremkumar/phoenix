@@ -237,8 +237,8 @@ test("the panel is portalled and repositioned, not clipped by an ancestor", () =
   const hookSource = read("../../src/lib/use-floating-menu.ts");
   assert.match(hookSource, /placeFloatingPanel\(/);
   // Repositioned on the events that move a fixed element out from under it.
-  assert.match(hookSource, /addEventListener\("resize", placePanel\)/);
-  assert.match(hookSource, /addEventListener\("scroll", placePanel, true\)/);
+  assert.match(hookSource, /addEventListener\("resize", schedulePlacePanel, \{ passive: true \}\)/);
+  assert.match(hookSource, /addEventListener\("scroll", schedulePlacePanel, \{ passive: true, capture: true \}\)/);
   // Escape and an outside click both dismiss, and neither unmounts the row
   // before its own click lands — hence both refs, not just the trigger's.
   assert.match(hookSource, /decideFloatingMenuEscape\(event\.key/);

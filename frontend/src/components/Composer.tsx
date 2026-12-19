@@ -1330,7 +1330,7 @@ export function Composer({
           picker that quietly shows nothing is indistinguishable from a fleet
           with no agents. */}
       {mentionTrigger && (
-        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover/95 backdrop-blur-md border border-border rounded-xl elev-3 overflow-hidden z-50 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-reduce:animate-none dur-fast">
+        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover border border-border rounded-xl elev-3 overflow-hidden z-50 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-reduce:animate-none dur-fast">
           <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/60 bg-muted/40 text-[11px] font-medium text-muted-foreground">
             <div className="flex items-center gap-1.5">
               <AtSign className="size-3.5 text-primary" />
@@ -1431,7 +1431,7 @@ export function Composer({
 
       {/* Slash Command Suggestions Palette */}
       {visibleSuggestions.length > 0 && (
-        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover/95 backdrop-blur-md border border-border rounded-xl elev-3 overflow-hidden z-50 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-reduce:animate-none dur-fast">
+        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover border border-border rounded-xl elev-3 overflow-hidden z-50 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-reduce:animate-none dur-fast">
           <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/60 bg-muted/40 text-[11px] font-medium text-muted-foreground">
             <div className="flex items-center gap-1.5">
               <Terminal className="size-3.5 text-primary" />
@@ -1531,7 +1531,7 @@ export function Composer({
           that could turn it back off with it. This notice is outside that
           conditional and offers the undo directly. */}
       {runnableOnly && suggestions.length > 0 && visibleSuggestions.length === 0 && (
-        <div className="absolute bottom-full mb-2 left-3 right-3 rounded-xl border border-border bg-popover/95 backdrop-blur-md elev-3 px-3 py-2 text-[11px] text-muted-foreground z-50">
+        <div className="absolute bottom-full mb-2 left-3 right-3 rounded-xl border border-border bg-popover elev-3 px-3 py-2 text-[11px] text-muted-foreground z-50">
           All {suggestions.length} matching command{suggestions.length === 1 ? "" : "s"} are
           hidden by “runnable only”.
           <button

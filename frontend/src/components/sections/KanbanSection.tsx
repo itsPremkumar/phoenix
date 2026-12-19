@@ -71,6 +71,7 @@ import {
   StateBoundary,
 } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
+import { subscribeClock } from "@/lib/clock";
 import { isNoCompanyConfigured, serverReason } from "@/lib/server-reasons";
 import {
   Plus,
@@ -425,11 +426,13 @@ export function KanbanSection(props: {
   }, [boardScope]);
 
   // Keep the handshake measurement moving while the stream is not open. The
-  // board itself never waits on this: it renders and polls regardless.
+  // board itself never waits on this: it renders and polls regardless. The
+  // tick is conditional - an open stream, or an attempt that never started,
+  // needs no clock - so this subscribes to the shared heartbeat only while
+  // the pill is counting, instead of owning a second interval.
   useEffect(() => {
     if (streamStatus === "online" || streamStartedAt === null) return;
-    const timer = window.setInterval(() => setStreamClock(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    return subscribeClock(setStreamClock);
   }, [streamStatus, streamStartedAt]);
 
   /**

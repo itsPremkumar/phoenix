@@ -19,7 +19,7 @@ const HIT_ROW =
 
 /** A group heading: the group's name and its measured count. */
 const GROUP_HEADING =
-  "sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-card/95 backdrop-blur border-b border-border/60 text-xs font-bold uppercase tracking-wider text-muted-foreground";
+  "sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-card border-b border-border/60 text-xs font-bold uppercase tracking-wider text-muted-foreground";
 
 export function SearchResults({ model }: { model: MessagesModel }) {
   const {

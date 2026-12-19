@@ -173,13 +173,14 @@ test("the hook owns placement, re-placement and dismissal listeners", () => {
   assert.match(hookSource, /placeFloatingPanel\(/, "placement goes through the shared geometry");
   assert.match(hookSource, /addEventListener\("mousedown", handleClickOutside\)/, "outside-click dismissal");
   assert.match(hookSource, /addEventListener\("keydown", handleKeyDown\)/, "Escape dismissal");
-  assert.match(hookSource, /addEventListener\("resize", placePanel\)/, "resize repositions (it does not close)");
-  assert.match(hookSource, /addEventListener\("scroll", placePanel, true\)/, "scroll repositions in capture phase, without closing");
+  assert.match(hookSource, /addEventListener\("resize", schedulePlacePanel, \{ passive: true \}\)/, "resize repositions (it does not close), coalesced to one frame and passive");
+  assert.match(hookSource, /addEventListener\("scroll", schedulePlacePanel, \{ passive: true, capture: true \}\)/, "scroll repositions in capture phase, without closing");
+  assert.match(hookSource, /requestAnimationFrame\(/, "re-placement is coalesced into one measurement per frame");
   for (const listener of [
     /removeEventListener\("mousedown", handleClickOutside\)/,
     /removeEventListener\("keydown", handleKeyDown\)/,
-    /removeEventListener\("resize", placePanel\)/,
-    /removeEventListener\("scroll", placePanel, true\)/,
+    /removeEventListener\("resize", schedulePlacePanel\)/,
+    /removeEventListener\("scroll", schedulePlacePanel, true\)/,
   ]) {
     assert.match(hookSource, listener, `cleanup must remove ${listener}`);
   }

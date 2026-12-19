@@ -62,6 +62,7 @@ export function Avatar(props: {
             <img
               src={avatar}
               alt=""
+              loading="lazy"
               className="h-full w-full object-cover rounded-full"
             />
           ) : (

@@ -32,6 +32,7 @@
 
 import { useEffect, useState } from "react";
 import { ChevronDown, Wrench } from "lucide-react";
+import { subscribeClock } from "@/lib/clock";
 import type { ToolCall } from "@/types/chat";
 import type { ToolTiming } from "@/lib/activity";
 import { formatDuration, openTiming, settleTiming } from "@/lib/activity";
@@ -104,10 +105,13 @@ export function AgentToolBlocks({
   // click always wins.
   const othersOpen = othersOpenChoice ?? running > 0;
 
+  // Durations tick only while a call is actually in flight, so this joins
+  // the shared heartbeat under that same condition instead of owning a
+  // private interval: one subscription while `openWork`, none after it
+  // settles (the shared timer stops when its last listener leaves).
   useEffect(() => {
     if (!openWork) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
+    return subscribeClock(setNow);
   }, [openWork]);
 
   if (toolCalls.length === 0) return null;

@@ -280,6 +280,9 @@ export function useFloatingMenu(
   // Whether focus has already been moved into the panel for the current open.
   const panelFocusHandled = useRef(false);
 
+  // The pending coalesced re-placement, so it can be cancelled on close.
+  const placeFrameRef = useRef(0);
+
   const dismiss = useCallback(() => {
     optionsRef.current.setOpen(false);
     setPanel(null);
@@ -319,6 +322,23 @@ export function useFloatingMenu(
     });
     setPanel({ top: box.top, left: box.left, maxHeight: box.maxHeight });
   }, [triggerRef, panelRef]);
+
+  /**
+   * Re-place on the next frame, at most once per frame.
+   *
+   * `placePanel` reads layout (`getBoundingClientRect`, `scrollHeight`), and
+   * resize/scroll arrive in bursts - running the measurement per event would
+   * force a reflow per event for a position the display shows once per frame.
+   * The immediate `placePanel` stays for the open/re-measure layout effect,
+   * which must land before paint.
+   */
+  const schedulePlacePanel = useCallback(() => {
+    if (placeFrameRef.current) return;
+    placeFrameRef.current = requestAnimationFrame(() => {
+      placeFrameRef.current = 0;
+      placePanel();
+    });
+  }, [placePanel]);
 
   const placementEnabled = options.panelWidth !== undefined;
 
@@ -400,18 +420,27 @@ export function useFloatingMenu(
     document.addEventListener("mousedown", handleClickOutside);
     document.addEventListener("keydown", handleKeyDown);
     if (placementEnabled) {
-      window.addEventListener("resize", placePanel);
-      window.addEventListener("scroll", placePanel, true);
+      // Neither handler calls preventDefault, so both are passive: they must
+      // never sit on the scrolling critical path. Scroll stays in capture
+      // phase so scrolling an ancestor container still repositions the panel.
+      window.addEventListener("resize", schedulePlacePanel, { passive: true });
+      window.addEventListener("scroll", schedulePlacePanel, { passive: true, capture: true });
     }
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleKeyDown);
       if (placementEnabled) {
-        window.removeEventListener("resize", placePanel);
-        window.removeEventListener("scroll", placePanel, true);
+        if (placeFrameRef.current) {
+          cancelAnimationFrame(placeFrameRef.current);
+          placeFrameRef.current = 0;
+        }
+        window.removeEventListener("resize", schedulePlacePanel);
+        // Removal matches the capture flag - the only option that is part of
+        // listener identity. `passive` is not read back on removal.
+        window.removeEventListener("scroll", schedulePlacePanel, true);
       }
     };
-  }, [options.open, placementEnabled, placePanel, close, dismiss, triggerRef, panelRef]);
+  }, [options.open, placementEnabled, schedulePlacePanel, close, dismiss, triggerRef, panelRef]);
 
   return { panel, placePanel, close };
 }

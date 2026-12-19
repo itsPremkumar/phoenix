@@ -1036,7 +1036,7 @@ export function ConversationList({
                       key={section.key}
                       aria-labelledby={sectionHeadingId(section.key)}
                     >
-                      <div className="sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-card/95 backdrop-blur border-b border-border/60">
+                      <div className="sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-card border-b border-border/60">
                         <h3
                           id={sectionHeadingId(section.key)}
                           className="text-xs font-bold uppercase tracking-wider text-muted-foreground"

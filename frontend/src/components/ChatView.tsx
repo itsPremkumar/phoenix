@@ -191,6 +191,7 @@ import { hasOpenOverlay, isEditableTarget } from "@/lib/a11y";
 import {
   inspectorShortcutTab,
 } from "@/lib/chat-experience";
+import { subscribeClock } from "@/lib/clock";
 import { Btn, ErrorBox } from "@/components/ui";
 import { errMsg, pick, send } from "@/lib/http";
 import {
@@ -464,12 +465,12 @@ export default function ChatView({
   // answer rather than disappearing the moment the text settles.
   const [livePlan, setLivePlan] = useState<TodoPlan>(() => emptyTodoPlan());
 
-  // The interval subscribes to wall-clock time, a real external source React
-  // cannot derive from, and the idle branch resets the run-scoped state so the
-  // first frame of the next run never flashes the previous run's numbers (the
-  // status card only mounts while a run is in flight). The reset therefore
-  // belongs to the subscription that owns the clock, not to a render-time
-  // expression.
+  // The clock subscription provides wall-clock time, a real external source
+  // React cannot derive from, and the idle branch resets the run-scoped state
+  // so the first frame of the next run never flashes the previous run's
+  // numbers (the status card only mounts while a run is in flight). The reset
+  // therefore belongs to the subscription that owns the clock, not to a
+  // render-time expression.
   useEffect(() => {
     if (!isLoading) {
       runStartedAtRef.current = null;
@@ -489,8 +490,10 @@ export default function ChatView({
       setSilence(silenceNotice(lastByteAtRef.current, now));
     };
     tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
+    // The app-wide second tick instead of a private interval. The subscription
+    // lives only while this effect does - i.e. only while a run is in flight -
+    // so an idle ChatView still never re-renders once a second.
+    return subscribeClock(tick);
   }, [isLoading]);
 
   // A queued stream batch is UI work for this tree; once the tree is gone its

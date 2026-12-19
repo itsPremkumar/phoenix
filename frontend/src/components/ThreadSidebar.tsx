@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -597,6 +597,20 @@ export function ThreadSidebar({
     }
   };
 
+  // The rail's thread-row actions, kept referentially stable: this provider
+  // sits above ChatShell and this sidebar re-renders on every search keystroke
+  // and roster read, so an inline object would force every context consumer to
+  // re-render for values that did not change.
+  const threadRowActions = useMemo(
+    () => ({
+      onThreadsChanged,
+      threadsError,
+      threadsLoading,
+      onRetryThreads: onThreadsChanged,
+    }),
+    [onThreadsChanged, threadsError, threadsLoading],
+  );
+
   if (!isOpen) {
     // Below `md` this is the chat page's bottom navigation: the conversation
     // keeps the one column and the navigation sits at thumb height. At `md`+
@@ -714,12 +728,7 @@ export function ThreadSidebar({
             >
               {(visibleThreads) => (
                 <ThreadRowActionsContext.Provider
-                  value={{
-                    onThreadsChanged,
-                    threadsError,
-                    threadsLoading,
-                    onRetryThreads: onThreadsChanged,
-                  }}
+                  value={threadRowActions}
                 >
                   <ChatShell
                     bots={bots}

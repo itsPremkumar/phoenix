@@ -743,7 +743,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                             without a bound it spilled left over the bubble's
                             own sender line. */}
                           {!m.deleted && (
-                            <div className="flex flex-wrap justify-end gap-0.5 absolute -top-3 right-2 max-w-[calc(100%-0.5rem)] rounded-2xl border border-border/70 bg-popover/95 backdrop-blur px-1 py-0.5 elev-3 opacity-0 focus-within:opacity-100 group-hover/bubble:opacity-100 [@media(pointer:coarse)]:opacity-100 motion-safe:transition-opacity motion-reduce:transition-none">
+                            <div className="flex flex-wrap justify-end gap-0.5 absolute -top-3 right-2 max-w-[calc(100%-0.5rem)] rounded-2xl border border-border/70 bg-popover px-1 py-0.5 elev-3 opacity-0 focus-within:opacity-100 group-hover/bubble:opacity-100 [@media(pointer:coarse)]:opacity-100 motion-safe:transition-opacity motion-reduce:transition-none">
                               <BubbleAction
                                 title="Reply"
                                 onClick={() => setReplyTo(m)}

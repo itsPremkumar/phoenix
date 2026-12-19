@@ -633,7 +633,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                       {heading && (
                         <div
                           data-age-heading={heading}
-                          className="sticky top-0 z-[1] -mx-3 mb-0.5 bg-card/95 px-5 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground backdrop-blur"
+                          className="sticky top-0 z-[1] -mx-3 mb-0.5 bg-card px-5 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
                         >
                           {heading}
                         </div>

@@ -15,6 +15,7 @@
  * rehype-raw plugin is registered here.
  */
 
+import { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import type { Components, UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -34,7 +35,7 @@ export interface MarkdownMessageProps {
   urlTransform?: UrlTransform;
 }
 
-export default function MarkdownMessage({
+function MarkdownMessage({
   children,
   gfm = true,
   components,
@@ -50,3 +51,18 @@ export default function MarkdownMessage({
     </ReactMarkdown>
   );
 }
+
+/**
+ * Memoized at the parse boundary: `ReactMarkdown` re-parses the whole source
+ * on every render, and the transcript re-renders a finished row for reasons
+ * that do not touch its markdown (a sibling message streaming, a search hit,
+ * a local toggle). With shallow prop comparison, unchanged `children`/`gfm`/
+ * `components`/`urlTransform` props reuse the previous parse instead of
+ * redoing it.
+ *
+ * A streaming message is unaffected: its source changes on every token, so
+ * the comparison always misses and the live row still updates per token. The
+ * lazy boundary is unchanged - `LazyMarkdownMessage` still resolves this same
+ * module through `React.lazy`.
+ */
+export default memo(MarkdownMessage);
