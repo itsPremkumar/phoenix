@@ -250,7 +250,7 @@ test("the composer's type list switches with the open surface", () => {
 test("the DM send passes the composed kind instead of dropping it", () => {
   assert.match(
     component,
-    /sendAgentMessage\(\s*props\.threadId,\s*OPERATOR,\s*sel\.peer,\s*draft\.trim\(\),\s*kind,?\s*\)/,
+    /sendAgentMessage\(\s*props\.threadId,\s*OPERATOR,\s*sel\.peer,\s*draft\.trim\(\),\s*effectiveKind,?\s*\)/,
     "without this argument the type select is decoration — the server would default every DM to `message`",
   );
 });
@@ -258,12 +258,12 @@ test("the DM send passes the composed kind instead of dropping it", () => {
 test("switching surfaces clamps a kind the new surface would refuse", () => {
   assert.match(
     component,
-    /const vocab = sel\?\.kind === "dm" \? DM_MESSAGE_KINDS : MESSAGE_KINDS;/,
+    /const kindOptions = sel\?\.kind === "dm" \? DM_MESSAGE_KINDS : MESSAGE_KINDS;/,
     "the clamp has to consult the destination vocabulary",
   );
   assert.match(
     component,
-    /setKind\(sel\?\.kind === "dm" \? "message" : "discussion"\)/,
-    "an invalid carry-over resets to the surface's own default",
+    /: sel\?\.kind === "dm"\s*\?\s*"message"\s*:\s*"discussion";/,
+    "an invalid carry-over resolves to the surface's own default",
   );
 });

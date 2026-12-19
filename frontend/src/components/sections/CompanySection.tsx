@@ -1518,8 +1518,8 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
           </p>
           {Array.isArray(preview.employees) ? (
             <ul className="space-y-0.5 text-agent-ink-secondary">
-              {(preview.employees as Array<Record<string, unknown>>).map((employee, index) => (
-                <li key={index}>
+              {(preview.employees as Array<Record<string, unknown>>).map((employee) => (
+                <li key={String(employee.handle ?? employee.id ?? employee.role ?? JSON.stringify(employee))}>
                   • {String(employee.handle)} - {String(employee.role)} ({String(employee.unit)})
                 </li>
               ))}

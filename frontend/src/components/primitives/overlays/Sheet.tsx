@@ -36,7 +36,7 @@ export function Sheet({
   children,
   footer,
 }: SheetProps): React.ReactElement | null {
-  const panelRef = React.useRef<HTMLDivElement>(null);
+  const panelRef = React.useRef<HTMLDialogElement>(null);
   const pressedOnBackdrop = React.useRef(false);
   const titleId = React.useId();
 
@@ -61,15 +61,17 @@ export function Sheet({
       onClick={closeFromBackdrop}
       className="fixed inset-0 z-50 flex bg-agent-surface-canvas/80 backdrop-blur-sm animate-in fade-in"
     >
-      <div
+      <dialog
+        open
         ref={panelRef}
-        role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
         className={cn(
-          "relative z-10 flex h-full w-full max-w-md flex-col border-agent-line-subtle bg-agent-surface-panel text-agent-ink-primary elev-3 focus:outline-none",
-          side === "right" ? "ml-auto border-l animate-in slide-in-from-right" : "mr-auto border-r animate-in slide-in-from-left",
+          "relative z-10 flex h-full w-full max-w-md flex-col border-agent-line-subtle bg-agent-surface-panel p-0 text-agent-ink-primary elev-3 focus:outline-none",
+          side === "right"
+            ? "ml-auto mt-0 mb-0 mr-0 border-l border-y-0 border-r-0 animate-in slide-in-from-right"
+            : "mr-auto mt-0 mb-0 ml-0 border-r border-y-0 border-l-0 animate-in slide-in-from-left",
         )}
       >
         <header className="flex items-center justify-between gap-3 border-b border-agent-line-subtle px-5 py-4">
@@ -92,7 +94,7 @@ export function Sheet({
         {footer ? (
           <footer className="border-t border-agent-line-subtle px-5 py-4">{footer}</footer>
         ) : null}
-      </div>
+      </dialog>
     </div>,
     document.body,
   );

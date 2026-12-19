@@ -101,7 +101,7 @@ test("Field does not wrap a composite in one label", () => {
   const label = markup.match(/<label\b([^>]*)>(.*?)<\/label>/);
   assert.ok(label, "Field must still render a visible label");
   assert.doesNotMatch(label[1], /\bfor=/, "a composite has no single control to point at");
-  assert.match(markup, /<div role="group"/, "the composite is a named group");
+  assert.match(markup, /<fieldset/, "the composite is a named group");
   assert.match(markup, /aria-labelledby="[^"]+"/, "the group is named by the label");
   assert.match(markup, /aria-describedby="[^"]+"/, "the group is described by the hint");
   // The wrapper was the only child, and it must not have been cloned into a
@@ -111,10 +111,10 @@ test("Field does not wrap a composite in one label", () => {
 
 test("SkeletonList announces what is loading instead of pulsing silently", () => {
   const markup = renderToStaticMarkup(h(ui.SkeletonList, { rows: 2, what: "conversations" }));
-  assert.match(markup, /^<div role="status"/, "the root is a status region");
+  assert.match(markup, /^<output/, "the root is a status region");
   assert.match(markup, /aria-live="polite"/);
   assert.match(markup, /aria-busy="true"/);
-  assert.match(markup, /Reading conversations…/, "the region names what is being read");
+  assert.match(markup, /Reading conversations/, "the region names what is being read");
   assert.match(markup, /data-loading-what="conversations"/);
   assert.equal(markup.match(/animate-pulse/g)?.length, 2, "the requested number of rows still renders");
 });

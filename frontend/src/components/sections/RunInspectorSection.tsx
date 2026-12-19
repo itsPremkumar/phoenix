@@ -151,11 +151,10 @@ function Measured(props: {
     ? `not reported — the Gateway sent no value for ${props.label}`
     : `${props.value}${props.title ? `, ${props.title}` : `, ${props.label}`}`;
   return (
-    <div
-      className="rounded-xl bg-muted/40 px-2.5 py-2"
+    <fieldset
+      className="m-0 min-w-0 rounded-xl border-0 bg-muted/40 px-2.5 py-2 p-0"
       title={described}
       aria-label={`${props.label}: ${described}`}
-      role="group"
     >
       <div className="text-[11px] font-mono break-all">
         {props.value === null ? (
@@ -167,7 +166,7 @@ function Measured(props: {
         )}
       </div>
       <div className="text-[11px] text-muted-foreground mt-0.5">{props.label}</div>
-    </div>
+    </fieldset>
   );
 }
 
@@ -353,11 +352,11 @@ function TranscriptBlock(props: { entries: Transcript["entries"]; empty: string 
   }
   return (
     <ol className="space-y-2">
-      {props.entries.map((entry, i) => {
+      {props.entries.map((entry) => {
         const isPrompt = entry.kind === "prompt";
         return (
           <li
-            key={`${entry.seq ?? "?"}-${i}`}
+            key={`${entry.seq ?? "?"}-${entry.eventType}-${entry.messageId ?? entry.createdAt ?? entry.text ?? ""}`}
             className={`rounded-xl border px-3 py-2 ${isPrompt ? "border-primary/40 bg-primary/5" : "border-border/60 bg-muted/20"}`}
           >
             <div className="flex items-center gap-2 flex-wrap text-[11px] text-muted-foreground">
@@ -405,8 +404,8 @@ export function ConversationPanel(props: { record: RunRecord; transcript: Transc
             <p className="text-[11px] text-muted-foreground">The run was created with an empty message list.</p>
           ) : (
             <div className="space-y-1.5">
-              {props.record.input.map((message, i) => (
-                <div key={i} className="rounded-xl border border-border/60 bg-muted/20 px-3 py-2">
+              {props.record.input.map((message) => (
+                <div key={`${message.role ?? ""}-${message.text ?? ""}`} className="rounded-xl border border-border/60 bg-muted/20 px-3 py-2">
                   <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                     <Badge tone="gray">{message.role ?? "role not reported"}</Badge>
                     <span>as submitted with the run</span>
@@ -580,8 +579,8 @@ export function ToolCallsPanel(props: { calls: ToolCallRecord[]; unattributedCou
       ) : (
         <>
           <ul className="space-y-2">
-            {props.calls.map((call, i) => (
-              <ToolCallRow key={`${call.id ?? "?"}-${i}`} call={call} />
+            {props.calls.map((call) => (
+              <ToolCallRow key={call.id ?? `seq-${call.callSeq ?? "?"}-${call.name ?? ""}`} call={call} />
             ))}
           </ul>
           {props.unattributedCount > 0 && (
@@ -674,8 +673,8 @@ export function DelegationPanel(props: {
             not the same as that work succeeding — read each row&apos;s own status.
           </p>
           <ul className="space-y-1.5">
-            {props.delegations.map((entry, i) => (
-              <li key={`${entry.id ?? "?"}-${i}`} className="rounded-lg bg-muted/30 px-2.5 py-1.5 space-y-1">
+            {props.delegations.map((entry) => (
+              <li key={entry.id ?? `${entry.runId ?? ""}-${entry.createdAt ?? ""}-${entry.description ?? ""}`} className="rounded-lg bg-muted/30 px-2.5 py-1.5 space-y-1">
                 <div className="flex items-center gap-2 flex-wrap text-[11px]">
                   <Badge
                     tone={
@@ -813,8 +812,8 @@ export function WorkspacePanel(props: { changes: WorkspaceChanges | null; error:
             </p>
           ) : (
             <ul className="space-y-1.5">
-              {changes.files.map((file, i) => (
-                <li key={`${file.path ?? "?"}-${i}`} className="rounded-lg bg-muted/30 px-2.5 py-1.5 space-y-1">
+              {changes.files.map((file) => (
+                <li key={file.path ?? `${file.root ?? ""}-${file.status ?? ""}-${file.sizeAfter ?? ""}`} className="rounded-lg bg-muted/30 px-2.5 py-1.5 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap text-[11px]">
                     <Badge tone="gray">{file.status ?? "status not reported"}</Badge>
                     <span className="font-mono break-all">{file.path ?? "path not reported"}</span>
@@ -926,8 +925,8 @@ export function DeliveryPanel(props: {
             {props.artifacts.length === 0 ? (
               <p className="text-[11px] text-muted-foreground">No tool result in this run carried an artifact.</p>
             ) : (
-              props.artifacts.map((artifact, i) => (
-                <Json key={i} value={artifact.artifact} label={`artifact from ${artifact.toolName ?? "an unnamed tool"}`} maxChars={1200} />
+              props.artifacts.map((artifact) => (
+                <Json key={`${artifact.toolCallId ?? "tool"}-${artifact.seq ?? artifact.createdAt ?? ""}`} value={artifact.artifact} label={`artifact from ${artifact.toolName ?? "an unnamed tool"}`} maxChars={1200} />
               ))
             )}
           </div>
@@ -1193,10 +1192,10 @@ function RunPicker(props: {
         </p>
       ) : (
         <ul className="space-y-1.5 max-h-[32rem] overflow-y-auto pr-1">
-          {filter.runs.map((run) => {
+          {filter.runs.map((run, index) => {
             const selected = run.run_id !== null && run.run_id === props.selectedRunId;
             return (
-              <li key={run.run_id ?? `${run.created_at ?? "?"}-${Math.random()}`}>
+              <li key={run.run_id ?? run.created_at ?? `run-${index}`}>
                 <button
                   type="button"
                   onClick={() => run.run_id && props.onSelect(run.run_id)}
@@ -1328,8 +1327,8 @@ function RunVerificationPanel(props: { verification: RunVerification | null; err
           {verification.evaluator ? <p className="mt-1 text-[11px] text-muted-foreground">Measured by {verification.evaluator}; run success alone is not acceptance evidence.</p> : null}
           {verification.criteria?.length ? (
             <ul className="mt-3 space-y-2">
-              {verification.criteria.map((criterion, index) => (
-                <li key={`${criterion.criterion ?? "criterion"}-${index}`} className="rounded-lg border border-border/50 p-2">
+              {verification.criteria.map((criterion) => (
+                <li key={`${criterion.criterion ?? "criterion"}-${criterion.verdict ?? ""}-${criterion.evidence ?? ""}`} className="rounded-lg border border-border/50 p-2">
                   <p className="text-xs font-medium">{criterion.criterion ?? "Criterion not reported"}</p>
                   <p className="mt-1 text-[11px] text-muted-foreground">
                     {criterion.verdict ?? "unverified"}{criterion.evaluated === false ? " · no measurement" : ""}

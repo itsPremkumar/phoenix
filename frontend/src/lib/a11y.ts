@@ -199,7 +199,10 @@ export function useFocusTrap(
   autoFocus = true,
 ) {
   const escapeRef = useRef(onEscape);
-  escapeRef.current = onEscape;
+  // Latest-callback ref kept current after commit, never mutated during render.
+  useEffect(() => {
+    escapeRef.current = onEscape;
+  });
 
   useEffect(() => {
     if (!active) return;
@@ -348,7 +351,7 @@ export function useScrollLock(active: boolean) {
  */
 export function activationKeys(
   onActivate: () => void,
-  options?: { passiveArrow?: boolean },
+  options?: { passiveArrow?: boolean | undefined },
 ): (e: React.KeyboardEvent) => void {
   return (e: React.KeyboardEvent) => {
     const isSpace = e.key === " " || e.key === "Spacebar";
@@ -375,6 +378,15 @@ export function useActivationKeys(
   options?: { passiveArrow?: boolean },
 ): (e: React.KeyboardEvent) => void {
   const cb = useRef(onActivate);
-  cb.current = onActivate;
-  return useCallback((e: React.KeyboardEvent) => activationKeys(() => cb.current(), options)(e), [options?.passiveArrow, options]);
+  // Latest-callback ref kept current after commit, never mutated during render.
+  useEffect(() => {
+    cb.current = onActivate;
+  });
+  // Capture the primitive flag, not the options object: the callback then has
+  // exactly one dependency and both linters agree on it.
+  const passiveArrow = options?.passiveArrow;
+  return useCallback(
+    (e: React.KeyboardEvent) => activationKeys(() => cb.current(), { passiveArrow })(e),
+    [passiveArrow],
+  );
 }

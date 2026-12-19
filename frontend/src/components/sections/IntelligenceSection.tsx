@@ -139,8 +139,8 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
           )}
           {report.reasons !== null && report.reasons.length > 0 && (
             <ul className="text-xs text-muted-foreground list-disc pl-4 space-y-0.5">
-              {report.reasons.map((reason, index) => (
-                <li key={index}>{reason}</li>
+              {report.reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
               ))}
             </ul>
           )}

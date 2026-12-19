@@ -277,8 +277,8 @@ function StatePanel(props: { section: InspectorSection<ProjectStateDigest> }) {
         <div className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 px-2.5 py-2">
           <p className="text-[11px] font-semibold text-agent-status-attention">Open risks ({s.open_risks.length})</p>
           <ul className="mt-1 space-y-0.5">
-            {s.open_risks.map((risk, i) => (
-              <li key={i} className="text-[11px] text-agent-status-attention/90">
+            {s.open_risks.map((risk) => (
+              <li key={risk} className="text-[11px] text-agent-status-attention/90">
                 {risk || <span className="italic text-muted-foreground">the server sent a risk with no text</span>}
               </li>
             ))}
@@ -959,8 +959,8 @@ function MemoryPanel(props: { section: InspectorSection<ProjectMemory> }) {
                 <div key={bot}>
                   <p className="text-[11px] font-semibold">{bot} ({mentions.length})</p>
                   <ul className="space-y-0.5">
-                    {mentions.map((mention, i) => (
-                      <li key={i} className="text-[11px] text-muted-foreground break-words">
+                    {mentions.map((mention) => (
+                      <li key={String(mention.text ?? JSON.stringify(mention))} className="text-[11px] text-muted-foreground break-words">
                         {String(mention.text ?? JSON.stringify(mention))}
                       </li>
                     ))}
@@ -991,8 +991,8 @@ function MemoryPanel(props: { section: InspectorSection<ProjectMemory> }) {
               <p className="text-[11px] text-muted-foreground">The crew has not talked yet.</p>
             ) : (
               <ol className="space-y-1">
-                {digest.messages.map((message, i) => (
-                  <li key={i} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
+                {digest.messages.map((message) => (
+                  <li key={`${message.from}-${message.at ?? ""}-${message.text}`} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[11px] font-semibold">{message.from || "unknown"}</span>
                       <Badge tone="blue">{message.intent || "unspecified"}</Badge>
@@ -1014,8 +1014,8 @@ function MemoryPanel(props: { section: InspectorSection<ProjectMemory> }) {
       <Panel title="Open questions" icon={<GitBranch className="size-3.5 text-primary" />}>
         <List2 empty="No open questions recorded." count={m.open_questions.length}>
           <ul className="space-y-1">
-            {m.open_questions.map((question, i) => (
-              <li key={i} className="text-[11px] text-muted-foreground break-words">
+            {m.open_questions.map((question) => (
+              <li key={String(question.text ?? question.question ?? JSON.stringify(question))} className="text-[11px] text-muted-foreground break-words">
                 {String(question.text ?? question.question ?? JSON.stringify(question))}
               </li>
             ))}
@@ -1026,8 +1026,8 @@ function MemoryPanel(props: { section: InspectorSection<ProjectMemory> }) {
       <Panel title="Recent decisions in memory" icon={<Gavel className="size-3.5 text-primary" />}>
         <List2 empty="No decisions folded into memory." count={m.recent_decisions.length}>
           <ul className="space-y-1">
-            {m.recent_decisions.map((row, i) => (
-              <li key={i} className="text-[11px] text-muted-foreground break-words">
+            {m.recent_decisions.map((row) => (
+              <li key={String(row.title ?? JSON.stringify(row))} className="text-[11px] text-muted-foreground break-words">
                 {String(row.title ?? JSON.stringify(row))}
               </li>
             ))}
@@ -1498,8 +1498,8 @@ function StandupPanel(props: { war: WarRoomAggregate | null }) {
         <div className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 px-2.5 py-2">
           <p className="text-[11px] font-semibold text-agent-status-attention">Blockers ({standup.blockers.length})</p>
           <ul className="mt-1 space-y-0.5">
-            {standup.blockers.map((blocker, i) => (
-              <li key={i} className="text-[11px] text-agent-status-attention/90">
+            {standup.blockers.map((blocker) => (
+              <li key={blocker} className="text-[11px] text-agent-status-attention/90">
                 {blocker}
               </li>
             ))}
@@ -1512,8 +1512,8 @@ function StandupPanel(props: { war: WarRoomAggregate | null }) {
             Stagnant tasks ({standup.stagnant_alerts.length})
           </p>
           <ul className="mt-1 space-y-1">
-            {standup.stagnant_alerts.map((alert, i) => (
-              <li key={i} className="text-[11px] text-agent-status-attention/90">
+            {standup.stagnant_alerts.map((alert) => (
+              <li key={alert.task_id} className="text-[11px] text-agent-status-attention/90">
                 {alert.task_id} · {alert.assignee_bot || "assignee not reported"} ·{" "}
                 {alert.minutes_inactive === null ? "idle time not reported" : `${alert.minutes_inactive} min idle`}
                 {alert.recommendation ? ` — ${alert.recommendation}` : ""}
@@ -1827,7 +1827,7 @@ function TrajectoriesPanel(props: { trajectories: TrajectoryTrace[] }) {
               ) : (
                 <ol className="mt-1 space-y-1">
                   {t.steps.map((step, i) => (
-                    <li key={i} className="rounded border border-border/50 bg-muted/30 px-2 py-1 text-[11px]">
+                    <li key={String(step.step_id ?? JSON.stringify(step))} className="rounded border border-border/50 bg-muted/30 px-2 py-1 text-[11px]">
                       <span className="font-medium">{String(step.tool_name || step.thought || `step ${i + 1}`)}</span>
                       {step.status ? <span className="ml-1.5 text-muted-foreground">{String(step.status)}</span> : null}
                     </li>
@@ -1906,8 +1906,8 @@ function MetaCompilerPanel(props: { section: InspectorSection<MetaLineage> }) {
         <p className="text-[11px] text-muted-foreground">No revisions have been compiled yet.</p>
       ) : (
         <div className="space-y-1">
-          {m.revisions.map((r, index) => (
-            <div key={`${r.revision ?? "rev"}-${index}`} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
+          {m.revisions.map((r) => (
+            <div key={`${r.revision ?? "rev"}-${r.compiled_at ?? ""}-${r.label ?? ""}`} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
               <div className="flex items-center gap-2 flex-wrap">
                 <Badge tone={r.revision !== null && r.revision === m.active_revision ? "green" : "gray"}>
                   revision {r.revision ?? "not reported"}
@@ -1928,8 +1928,8 @@ function MetaCompilerPanel(props: { section: InspectorSection<MetaLineage> }) {
         <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <summary className="cursor-pointer text-[11px] font-medium">Benchmarks ({m.benchmarks.length})</summary>
           <ul className="mt-1 space-y-0.5">
-            {m.benchmarks.map((b, index) => (
-              <li key={index} className="text-[11px] text-muted-foreground">
+            {m.benchmarks.map((b) => (
+              <li key={`${b.revision ?? "rev"}-${b.at ?? ""}-${b.score ?? ""}`} className="text-[11px] text-muted-foreground">
                 revision {b.revision ?? "not reported"} · score {b.score ?? "not reported"}
                 {b.at ? (
                   <>
@@ -1946,8 +1946,8 @@ function MetaCompilerPanel(props: { section: InspectorSection<MetaLineage> }) {
         <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <summary className="cursor-pointer text-[11px] font-medium">Hotswaps ({m.hotswaps.length})</summary>
           <ul className="mt-1 space-y-0.5">
-            {m.hotswaps.map((h, index) => (
-              <li key={index} className="text-[11px] text-muted-foreground">
+            {m.hotswaps.map((h) => (
+              <li key={`${h.revision ?? "rev"}-${h.at ?? ""}-${h.rollback ?? ""}`} className="text-[11px] text-muted-foreground">
                 revision {h.revision ?? "not reported"}
                 {h.rollback ? " · rollback" : ""}
                 {h.at ? (
@@ -2300,7 +2300,7 @@ export function ProjectInspectorSection(props: {
           </Btn>
         </span>
       </div>
-      <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Jump to a project section">
+      <fieldset className="m-0 min-w-0 border-0 p-0 flex flex-wrap items-center gap-1" aria-label="Jump to a project section">
         {TABS.map((entry) => (
           <button
             key={entry.id}
@@ -2316,7 +2316,7 @@ export function ProjectInspectorSection(props: {
             {entry.label}
           </button>
         ))}
-      </div>
+      </fieldset>
       {partialNote}
       {boundary}
     </div>

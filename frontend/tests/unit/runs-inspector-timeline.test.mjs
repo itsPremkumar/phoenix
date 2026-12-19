@@ -309,7 +309,7 @@ test("every state the component claims to render is present in its source", () =
     "the bounded read stopped before the end",
     "Every category the run journalled, in store order",
     "aria-pressed",
-    'role="group"',
+    "<fieldset",
     "time not reported",
     "not shown; this preview is bounded",
   ]) {

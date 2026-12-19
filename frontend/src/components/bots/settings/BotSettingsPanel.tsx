@@ -159,7 +159,7 @@ export function BotSettingsPanel({ name, registered, children, profile, profileK
         </h2>
         <p className="mt-0.5 text-sm font-medium">{name}</p>
         {overview.read.state === "error" && (
-          <p className="mt-1 text-xs text-muted-foreground" role="status">
+          <output className="mt-1 block text-xs text-muted-foreground">
             {/* A route this runtime does not implement is a state, not a
                 failure: say so once, neutrally, instead of echoing it as an
                 error from every panel that reads the index. */}
@@ -167,7 +167,7 @@ export function BotSettingsPanel({ name, registered, children, profile, profileK
               ? "This runtime does not implement per-bot settings yet."
               : <>The settings list could not be read: <span className="font-mono">{overview.read.reason}</span>.</>}{" "}
             Each panel below still loads its own settings.
-          </p>
+          </output>
         )}
         {/* Nothing stored is the normal first-run state: the nav's "not set"
             markers already say it, so there is no jargon line to print. */}

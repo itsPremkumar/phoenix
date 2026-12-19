@@ -300,7 +300,7 @@ function Field({
         ) : (
           <ul className="space-y-1">
             {rows.map((row, i) => (
-              <li key={i} className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <li key={JSON.stringify(row)} className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <span className="truncate font-mono">{JSON.stringify(row)}</span>
                 <button
                   type="button"
@@ -408,7 +408,7 @@ function StringListField({
       ) : (
         <ul className="space-y-1">
           {value.map((item, i) => (
-            <li key={`${item}-${i}`} className="flex items-center gap-1.5 text-[11px]">
+            <li key={item} className="flex items-center gap-1.5 text-[11px]">
               <span className="truncate font-mono text-foreground/90">{item}</span>
               <button
                 type="button"

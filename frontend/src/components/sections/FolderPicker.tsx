@@ -61,7 +61,7 @@ export function FolderPicker(props: {
   const crumbs = current.split(/[\\/]/).filter(Boolean);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-label="Choose a folder">
+    <dialog open className="fixed inset-0 z-50 m-0 flex h-full w-full max-h-none max-w-none items-center justify-center border-0 bg-black/50 p-4 text-inherit" aria-label="Choose a folder">
       <div ref={panelRef} className="w-full max-w-xl rounded-2xl border border-border bg-card elev-3 max-h-[80vh] flex flex-col overflow-hidden">
         <div className="p-3 border-b border-border/60 flex items-center gap-2">
           <p className="text-sm font-bold flex-1">Choose the project&apos;s folder</p>
@@ -161,6 +161,6 @@ export function FolderPicker(props: {
           </Btn>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

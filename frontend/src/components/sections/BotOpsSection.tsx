@@ -464,7 +464,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
             {matches.length > 0 && (
               <div className="py-3 space-y-1.5">
                 {matches.slice(0, 5).map((m, i) => (
-                  <div key={i} className="rounded-xl bg-muted/40 px-3 py-2 text-xs">
+                  <div key={str(m.bot) || str(m.name) || JSON.stringify(m)} className="rounded-xl bg-muted/40 px-3 py-2 text-xs">
                     <span className="font-semibold">#{i + 1} {str(m.bot) || str(m.name) || "candidate"}</span>
                     {typeof m.score === "number" && <span className="font-mono text-muted-foreground"> — score {m.score.toFixed(2)}</span>}
                     {str(m.reason) && <p className="text-muted-foreground mt-0.5">{str(m.reason)}</p>}
@@ -526,8 +526,8 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
               onRetry={() => void loadEvents()}
             >
               <div className="py-3 space-y-1.5 max-h-72 overflow-y-auto">
-                {events.map((e, i) => (
-                  <div key={i} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex gap-2 flex-wrap">
+                {events.map((e) => (
+                  <div key={`${str(e.event_type) || str(e.type)}-${str(e.created_at)}-${str(e.summary) || str(e.description)}`} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex gap-2 flex-wrap">
                     <Badge tone="blue">{str(e.event_type) || str(e.type) || "event"}</Badge>
                     <span className="flex-1 min-w-40">{str(e.summary) || str(e.description) || JSON.stringify(e).slice(0, 160)}</span>
                     {str(e.created_at) && <span className="text-muted-foreground">{new Date(str(e.created_at)).toLocaleString()}</span>}

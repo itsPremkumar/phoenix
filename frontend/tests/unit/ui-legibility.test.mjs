@@ -927,7 +927,7 @@ test("a failed retry surfaces the server's reason rather than swallowing it", ()
 
 test("the strip is three bordered clusters, not one flat run", () => {
   const markup = render(HEALTHY);
-  const groups = [...markup.matchAll(/role="group" aria-label="([^"]+)"/g)].map(
+  const groups = [...markup.matchAll(/<fieldset[^>]*aria-label="([^"]+)"/g)].map(
     (m) => m[1],
   );
   assert.deepEqual(groups, [
@@ -936,7 +936,7 @@ test("the strip is three bordered clusters, not one flat run", () => {
     "Subsystem readiness",
   ]);
   // One border style and one separator style, so the row scans as three things.
-  const clusters = markup.split('role="group"').slice(1);
+  const clusters = markup.split("<fieldset").slice(1);
   for (const cluster of clusters) {
     assert.match(cluster, /rounded-xl border border-border\/60/);
     assert.match(cluster, /divide-x divide-border\/60/);

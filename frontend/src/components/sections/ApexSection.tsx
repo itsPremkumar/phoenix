@@ -883,7 +883,7 @@ function SessionControlCard({
                   };
                   return (
                     <fieldset
-                      key={`${index}:${criterion}`}
+                      key={criterion}
                       className="space-y-2 rounded-md border border-border/60 p-3"
                     >
                       <legend className="px-1 text-xs font-medium">
@@ -1401,9 +1401,9 @@ function RecentApexSessions({ reloadKey }: { reloadKey: number }) {
                     {session.acceptance && session.acceptance.criteria.length > 0 && (
                       <div className="sm:col-span-2">
                         <dt className="text-muted-foreground">Evaluated criteria and evidence</dt>
-                        <dd><ul className="mt-1 space-y-2">{session.acceptance.criteria.map((item, index) => (
+                        <dd><ul className="mt-1 space-y-2">{session.acceptance.criteria.map((item) => (
                           <li
-                            key={`${session.session_id}-${index}`}
+                            key={`${item.criterion || "criterion"}-${item.verdict ?? ""}-${item.evidence ?? ""}`}
                             className="rounded border border-border p-2 "
                           >
                             <span className="font-medium">

@@ -97,9 +97,9 @@ function IssueList({ issues }: { issues: ModelConfigIssue[] }) {
   if (!issues.length) return null;
   return (
     <ul className="mt-2 space-y-1.5" role="alert">
-      {issues.map((issue, i) => (
+      {issues.map((issue) => (
         <li
-          key={`${issue.field}-${issue.code}-${i}`}
+          key={`${issue.field}-${issue.code}-${issue.message}`}
           className={`rounded-lg border p-2 text-xs ${
             issue.severity === "warning"
               ? "border-agent-status-attention/40 bg-agent-status-attention/10 text-agent-status-attention"
@@ -337,12 +337,12 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
 
   if (phase.kind === "loading") {
     return (
-      <section className="rounded-xl border border-border/60 bg-card/40 p-4" role="status">
+      <output className="block rounded-xl border border-border/60 bg-card/40 p-4">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
           Model configuration
         </h2>
         <p className="text-sm text-muted-foreground">Loading the model configuration…</p>
-      </section>
+      </output>
     );
   }
 

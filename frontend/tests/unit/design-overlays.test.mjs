@@ -46,7 +46,7 @@ test("every overlay file exists and marks its root with data-slot", () => {
 test("Dialog and Sheet are modal dialogs labelled by their title", () => {
   for (const name of ["Dialog.tsx", "Sheet.tsx"]) {
     const source = read(name);
-    assert.match(source, /role="dialog"/, `${name} must declare the dialog role`);
+    assert.match(source, /<dialog/, `${name} must be a native dialog`);
     assert.match(source, /aria-modal="true"/, `${name} must promise modality`);
     assert.match(source, /aria-labelledby=\{titleId\}/, `${name} must be labelled by its title`);
     assert.match(source, /if \(!open\) return null/, `${name} must render nothing when closed`);

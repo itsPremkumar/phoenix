@@ -60,12 +60,10 @@ test("a custom dropdown trigger is a focusable, named control", () => {
   const src = read("components/chat-shell/ProjectDropdownMenu.tsx");
   const branch = childrenBranch(src);
 
-  // Without `role`, assistive technology sees a group, not a button, so the
-  // name below is never announced.
-  assert.match(branch, /role="button"/, "the custom trigger must expose role=button");
-  // Without tabIndex the element is unreachable by keyboard, which is the
-  // whole reason this was a defect.
-  assert.match(branch, /tabIndex=\{0\}/, "the custom trigger must be focusable");
+  // A native button is focusable and named by its aria-label; no role/tabIndex
+  // shims are needed, and it cannot be a mouse-only control.
+  assert.match(branch, /<button/, "the custom trigger must be a real button");
+  assert.match(branch, /type="button"/, "and must not submit an enclosing form");
   // The name has to mention the project, otherwise every project row is
   // announced identically as "button".
   assert.match(
@@ -93,13 +91,10 @@ test("a custom dropdown trigger opens from the keyboard", () => {
   const src = read("components/chat-shell/ProjectDropdownMenu.tsx");
   const branch = childrenBranch(src);
 
-  assert.match(branch, /onKeyDown=/, "the trigger must handle keydown");
-  // Both keys, or the control is only half-operable: Enter without Space is a
-  // familiar trap for keyboard users.
-  assert.match(branch, /e\.key === "Enter"/, "Enter must activate the trigger");
-  assert.match(branch, /e\.key === " "/, "Space must activate the trigger");
-  // Without preventDefault, Space scrolls the page instead of opening the menu.
-  assert.match(branch, /e\.preventDefault\(\)/, "activation keys must suppress the default action");
+  // A native button gets Enter and Space from the browser, including the
+  // default-action suppression; no hand-written key handler can regress.
+  assert.match(branch, /<button/, "the trigger must be a native button");
+  assert.match(branch, /type="button"/, "and must not submit an enclosing form");
 });
 
 test("the project dropdown never nests a button inside its trigger", () => {

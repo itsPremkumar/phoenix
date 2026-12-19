@@ -292,7 +292,7 @@ export function NotificationsBell(props: {
     <>
       {/* ── Toasts ── */}
       {toasts.visible.length > 0 && (
-        <div className="fixed top-16 right-4 z-50 w-72 space-y-2" aria-live="polite" aria-label="Notifications">
+        <div className="fixed top-16 right-4 z-50 w-72 space-y-2" aria-live="polite">
           {toasts.visible.map((toast) => (
             <div
               key={toast.notification_id}

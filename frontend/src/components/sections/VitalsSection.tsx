@@ -592,9 +592,9 @@ function VitalsBody({
               >
                 {host && host.alerts.length > 0 ? (
                   <ul className="space-y-1.5">
-                    {host.alerts.map((a, i) => (
+                    {host.alerts.map((a) => (
                       <li
-                        key={`${a.key}-${i}`}
+                        key={a.key}
                         className="flex items-start gap-2 rounded-lg border border-border/50 bg-card/40 px-2.5 py-1.5 text-xs"
                       >
                         <TriangleAlert

@@ -315,14 +315,13 @@ export function Field(props: {
       {control ? (
         React.cloneElement(control, controlProps)
       ) : nodes.length > 0 ? (
-        <div
-          role="group"
+        <fieldset
           aria-labelledby={labelId}
-          className="space-y-1"
+          className="m-0 min-w-0 border-0 p-0 space-y-1"
           {...(props.hint ? { "aria-describedby": hintId } : {})}
         >
           {props.children}
-        </div>
+        </fieldset>
       ) : null}
       {props.hint && (
         <span id={hintId} className="block text-xs text-muted-foreground font-normal">
@@ -560,8 +559,11 @@ export function SelectableGroup(props: {
     node.click();
   };
 
+  // The group is programmatically focusable (-1) but not a tab stop: the
+  // WAI-ARIA radio-group pattern keeps the single Tab stop on the checked
+  // radio (roving tabindex below).
   return (
-    <div role="radiogroup" aria-label={props.label} className={props.className} onKeyDown={onKeyDown}>
+    <div role="radiogroup" tabIndex={-1} aria-label={props.label} className={props.className} onKeyDown={onKeyDown}>
       {items.map((child, index) =>
         isCard(child)
           ? React.cloneElement(child, { tabIndex: index === tabStop ? 0 : -1 })
@@ -623,7 +625,10 @@ export function Modal(props: {
       aria-modal="true"
       aria-label={props.title}
     >
-      <div
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Close dialog"
         className="fixed inset-0 bg-black/60 backdrop-blur-[2px] transition-opacity"
         onClick={props.onClose}
       />
@@ -677,24 +682,23 @@ export function SkeletonList(props: { rows?: number; what?: string }) {
   const rows = props.rows ?? 4;
   const what = props.what ?? "content";
   return (
-    <div
-      role="status"
+    <output
       aria-live="polite"
       aria-busy="true"
-      className="space-y-2"
+      className="block space-y-2"
       data-loading-what={what}
     >
       <p className="sr-only">Reading {what}…</p>
-      {Array.from({ length: rows }).map((_, i) => (
+      {Array.from({ length: rows }, (_, row) => row).map((row) => (
         <div
-          key={i}
+          key={row}
           className="rounded-xl border border-border/60 bg-card p-3 space-y-2 animate-pulse"
         >
           <div className="h-3 rounded bg-muted w-1/3" />
           <div className="h-2.5 rounded bg-muted w-2/3" />
         </div>
       ))}
-    </div>
+    </output>
   );
 }
 
@@ -721,20 +725,19 @@ export function LoadingRows(props: {
 }) {
   const rows = props.rows ?? 3;
   return (
-    <div
-      role="status"
+    <output
       aria-live="polite"
       aria-busy="true"
-      className="space-y-2"
+      className="block space-y-2"
       data-loading-what={props.what}
     >
       {/* The words are the point: a set of empty boxes is indistinguishable
           from a view that genuinely has no rows. */}
       <p className="text-xs text-muted-foreground">Reading {props.what}…</p>
       <div className="space-y-2">
-        {Array.from({ length: rows }).map((_, i) => (
+        {Array.from({ length: rows }, (_, row) => row).map((row) => (
           <div
-            key={i}
+            key={row}
             className="rounded-xl border border-border/60 bg-card p-3 space-y-2 animate-pulse"
           >
             <div className="h-3 rounded bg-muted w-1/3" />
@@ -742,7 +745,7 @@ export function LoadingRows(props: {
           </div>
         ))}
       </div>
-    </div>
+    </output>
   );
 }
 
@@ -1003,6 +1006,7 @@ export function SubTabs(props: {
   return (
     <div
       role="tablist"
+      tabIndex={-1}
       aria-label={ariaLabel}
       onKeyDown={onKeyDown}
       className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit flex-wrap"

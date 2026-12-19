@@ -51,18 +51,20 @@ function OrderedRows<T>({
   onChange,
   disabled,
   emptyText,
+  getKey,
 }: {
   items: T[];
   render: (item: T, index: number) => ReactNode;
   onChange: (next: T[]) => void;
   disabled?: boolean;
   emptyText: string;
+  getKey: (item: T) => string;
 }) {
   if (!items.length) return <p className="text-xs italic text-muted-foreground">{emptyText}</p>;
   return (
     <ul className="space-y-1.5">
       {items.map((item, index) => (
-        <li key={index} className="flex items-center gap-1.5">
+        <li key={getKey(item)} className="flex items-center gap-1.5">
           <span className="w-5 shrink-0 text-right text-xs text-muted-foreground">{index + 1}</span>
           <span className="min-w-0 flex-1">{render(item, index)}</span>
           <button
@@ -215,9 +217,9 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
 
   if (phase.kind === "loading") {
     return (
-      <p className="flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
+      <output className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <Loader2 className="size-3.5 animate-spin" /> Loading providers…
-      </p>
+      </output>
     );
   }
 
@@ -308,6 +310,7 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
               )
             }
             onChange={(next) => update({ routing: next })}
+            getKey={(entry) => entry.id || JSON.stringify(entry.raw)}
           />
         </div>
         <div className="mt-2">
@@ -346,6 +349,7 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
               </span>
             )}
             onChange={(next) => update({ fallbacks: next })}
+            getKey={(id) => id}
           />
         </div>
         <div className="mt-2 flex items-center gap-1.5">
@@ -400,6 +404,7 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
               </span>
             )}
             onChange={(next) => update({ pools: next })}
+            getKey={(entry) => entry.id || JSON.stringify(entry.raw)}
           />
         </div>
         <div className="mt-2">

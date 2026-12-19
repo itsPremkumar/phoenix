@@ -30,14 +30,14 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
   const reopeningRef = useRef(false);
   const authenticatedRef = useRef(false);
 
-  function accept(session: BrowserSession) {
+  const accept = useCallback((session: BrowserSession) => {
     // Human accounts must never inherit the pre-identity local archive. The
     // original archive stays intact for explicit local-operator deployments.
     setHistoryOwner(session.kind === "service" ? null : session.id);
     authenticatedRef.current = true;
     setSessionExpired(false);
     setState({ status: "authenticated", session });
-  }
+  }, []);
 
   /**
    * Re-read the HttpOnly cookie. A 401 from any ordinary API call is not proof
@@ -169,14 +169,14 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
           {state?.status === "sign_in" ? state.needsSetup ? "Create owner account" : "Sign in to Phoenix" : "Connect to Phoenix"}
         </h1>
         {sessionExpired && (
-          <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700">
+          <output className="block rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700">
             Your session expired. Sign in again to continue — your saved data was not deleted.
-          </p>
+          </output>
         )}
         {error && <ErrorBox message={error} />}
         {!state && (
           <>
-            <p role="status" className="text-sm text-muted-foreground">{error ? "The backend has not confirmed a connection." : "Checking the runtime and browser session…"}</p>
+            <output className="block text-sm text-muted-foreground">{error ? "The backend has not confirmed a connection." : "Checking the runtime and browser session…"}</output>
             {error && <Btn onClick={() => setRetry((value) => value + 1)}>Retry connection</Btn>}
           </>
         )}

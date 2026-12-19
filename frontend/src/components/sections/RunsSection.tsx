@@ -231,9 +231,8 @@ function RunGlance(props: {
                 </p>
               )}
               <div className="grid grid-cols-2 gap-2">
-                <div
-                  className="rounded-xl bg-muted/40 p-2.5 text-center"
-                  role="group"
+                <fieldset
+                  className="m-0 min-w-0 rounded-xl bg-muted/40 p-2.5 text-center border-0 p-0"
                   aria-label={
                     detail.messages.partial
                       ? `At least ${detail.messages.count} messages: the read stopped at its own cap, so this is a floor, not a total.`
@@ -259,10 +258,9 @@ function RunGlance(props: {
                     messages
                     {detail.messages.partial ? " (at least)" : ""}
                   </div>
-                </div>
-                <div
-                  className="rounded-xl bg-muted/40 p-2.5 text-center"
-                  role="group"
+                </fieldset>
+                <fieldset
+                  className="m-0 min-w-0 rounded-xl bg-muted/40 p-2.5 text-center border-0 p-0"
                   aria-label={
                     changeCount === null
                       ? detail.workspace.available === false
@@ -304,7 +302,7 @@ function RunGlance(props: {
                       <div className="text-xs text-muted-foreground">file changes</div>
                     </>
                   )}
-                </div>
+                </fieldset>
               </div>
             </div>
           )}

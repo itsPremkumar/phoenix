@@ -157,8 +157,9 @@ function TreeRow(props: {
             <span
               className="size-1.5 rounded-full bg-emerald-500 shrink-0"
               title={`${entry.busyCount} working now`}
-              aria-label={`${entry.busyCount} members working now`}
-            />
+            >
+              <span className="sr-only">{entry.busyCount} working now</span>
+            </span>
           )}
           {/* Measured unread only: a room whose history was never read carries
               no badge, never a measured-looking zero. `null` (not measured) and
@@ -168,9 +169,11 @@ function TreeRow(props: {
             <span
               className="text-[9px] font-bold bg-primary text-primary-foreground rounded-full min-w-4 h-4 px-1 inline-flex items-center justify-center shrink-0 tabular-nums"
               title={`${props.unread} unread message${props.unread === 1 ? "" : "s"} in ${node.name}`}
-              aria-label={`${props.unread} unread message${props.unread === 1 ? "" : "s"} in ${node.name}`}
             >
               {unreadLabel(props.unread)}
+              <span className="sr-only">
+                {" "}unread message{props.unread === 1 ? "" : "s"} in {node.name}
+              </span>
             </span>
           )}
         </button>

@@ -153,8 +153,8 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
               </p>
             ) : (
               <div className="space-y-1 max-h-72 overflow-y-auto">
-                {usage.calls.slice(0, MAX_CALL_ROWS).map((row, i) => (
-                  <div key={`${row.seq ?? "?"}-${row.source}-${i}`} className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap">
+                {usage.calls.slice(0, MAX_CALL_ROWS).map((row) => (
+                  <div key={`${row.seq ?? "?"}-${row.source}-${row.call_index ?? ""}`} className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap">
                     <span className="font-mono text-[11px] text-muted-foreground w-8 shrink-0">{row.seq ?? "—"}</span>
                     <span className="font-mono font-semibold">{row.model ?? "model unknown"}</span>
                     <Badge tone={row.source === "subagent" ? "purple" : "blue"}>{row.caller ?? (row.source === "subagent" ? "subagent" : "llm")}</Badge>

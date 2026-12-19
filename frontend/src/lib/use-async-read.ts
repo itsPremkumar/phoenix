@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { errMsg } from "./http";
 
 /**
@@ -184,26 +184,39 @@ export async function settleRead<T>(
 export function useAsyncRead<T>(options: UseAsyncReadOptions<T>): AsyncReadHandle<T> {
   const { load, deps = [], enabled = true, toReason, keepPrevious = false } = options;
   const [read, setRead] = useState<AsyncRead<T>>({ state: "loading" });
-  const [nonce, setNonce] = useState(0);
 
-  const reload = useCallback(() => setNonce((n) => n + 1), []);
-
+  // The loader and its options are captured when a run starts (see the header),
+  // so the effect below must not depend on their identities. This ref holds the
+  // latest ones and is synced after commit, before any run can read it.
+  const latest = useRef({ load, toReason, keepPrevious, read, enabled });
   useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
+    latest.current = { load, toReason, keepPrevious, read, enabled };
+  });
+
+  // Each run owns a generation. Starting a newer run (a dependency change, a
+  // reload, unmount) supersedes every older one, so a settlement from an
+  // older run is ignored at settle time exactly like the inline `cancelled`
+  // flags these sites used to carry.
+  const generation = useRef(0);
+  const run = useCallback(() => {
+    const { load, toReason, keepPrevious, read, enabled: isEnabled } = latest.current;
+    if (!isEnabled) return;
+    const runGeneration = ++generation.current;
+    const cancelled = () => generation.current !== runGeneration;
     // Begin the new run — plain loading, or the retained value as stale —
     // but keep the mount render free of a redundant setState when the
     // read is already the one the run begins from.
     setRead((prev) => beginRead(prev, keepPrevious));
-    void settleRead(load, () => cancelled, setRead, toReason, keepPrevious ? { previousRead: read } : undefined);
-    return () => {
-      cancelled = true;
-    };
-    // `load`/`toReason`/`keepPrevious` and the read in effect when a run
-    // starts are captured then; `deps` is the caller's list of the values
-    // they read (see the header).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, nonce, enabled]);
+    void settleRead(load, cancelled, setRead, toReason, keepPrevious ? { previousRead: read } : undefined);
+  }, []);
 
-  return { read, reload };
+  useEffect(() => {
+    if (!enabled) return;
+    run();
+    return () => {
+      generation.current += 1;
+    };
+  }, [...deps, enabled, run]);
+
+  return { read, reload: run };
 }

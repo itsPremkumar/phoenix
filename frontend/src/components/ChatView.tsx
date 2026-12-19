@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useCallback,
+  startTransition,
   Suspense,
 } from "react";
 // `next/dynamic`, not `React.lazy`: a lazy section cannot be server-rendered, so the
@@ -25,7 +26,6 @@ import { AgentToolBlocks } from "@/components/agent-ui/AgentToolBlocks";
 import { hasDelegationNesting } from "@/lib/delegation-graph";
 import { ThreadBatchRunBoard } from "@/components/ThreadBatchRunBoard";
 import { TranscriptSearch } from "@/components/TranscriptSearch";
-import { findTranscriptMatches, toSearchable } from "@/lib/transcript-search";
 import { DEFAULT_DELEGATION_MODE } from "@/lib/delegation-preference";
 import {
   cancelQueuedSend,
@@ -36,7 +36,6 @@ import {
 } from "@/components/chat/composer/queued-send";
 import { readServerPreference, writeServerPreference } from "@/lib/preferences";
 import { buildSwarmSendRequest, SWARM_RUN_ASYNC_BODY } from "@/lib/swarm-send";
-import { exportTranscript, exportFilename } from "@/lib/transcript-export";
 import {
   earlierLabel,
   ensureIndexVisible,
@@ -95,7 +94,6 @@ import { freeCatalogHeadline } from "@/lib/freeCatalogView";
 import { currentOperatorIdentity, subscribeOperatorName } from "@/lib/operator";
 import { LION_PET_ENABLED, LionPet, useLionPetActivity } from "@/components/lion-pet";
 import { fetchBotsResult, touchBot } from "@/lib/bots";
-import type { MentionAgent } from "@/lib/agent-mentions";
 import { fetchFeatures, fetchOpsStatus, type FeatureFlags } from "@/lib/workspace";
 import {
   listThreadRuns,
@@ -171,6 +169,13 @@ import {
 } from "@/components/chat/WorkspaceSections";
 import { WorkspaceNavHeader } from "@/components/chat/WorkspaceNavHeader";
 import { hideConfirmedEmptyDrafts, startHistoryArchive } from "@/components/chat/history-archive";
+import { useVoiceConversation, type VoiceSendMessage } from "@/components/chat/voice-conversation";
+import { useThreadDraft } from "@/components/chat/composer/use-thread-draft";
+import { useAgentMentions } from "@/components/chat/use-agent-mentions";
+import { useTranscriptSearch } from "@/components/chat/use-transcript-search";
+import { useTranscriptTools } from "@/components/chat/use-transcript-tools";
+import { useTranscriptFollow } from "@/components/chat/use-transcript-follow";
+import { inspectorTabFromSearch, writeInspectorTabToUrl } from "@/components/chat/inspector-url";
 import {
   inspectorSurfaceVisible,
   matchesWideInspectorLayout,
@@ -181,12 +186,7 @@ import {
 import { ShortcutLegend } from "@/components/chat/ShortcutLegend";
 import { hasOpenOverlay, isEditableTarget } from "@/lib/a11y";
 import {
-  INSPECTOR_QUERY_PARAM,
-  browserStorage,
   inspectorShortcutTab,
-  parseInspectorTab,
-  readThreadDraft,
-  writeThreadDraft,
 } from "@/lib/chat-experience";
 import { Btn, ErrorBox } from "@/components/ui";
 import { errMsg, pick, send } from "@/lib/http";
@@ -335,15 +335,10 @@ export default function ChatView({
     useState<readonly string[]>(FALLBACK_LADDER);
   const [effortLabels, setEffortLabels] =
     useState<Readonly<Record<string, string>>>(FALLBACK_LABELS);
-  /**
-   * The composer draft.
-   *
-   * Seeded from this conversation's saved draft so a reload keeps what was
-   * typed, and re-scoped on every thread change below: one shared string used
-   * to carry a half-written prompt into whichever chat was opened next.
-   */
-  const [input, setInput] = useState<string>(() =>
-    readThreadDraft(browserStorage(), initialThreadId ?? "new"),
+  // The composer draft for this conversation, persisted per thread.
+  const { input, setInput, draftValueRef } = useThreadDraft(
+    initialThreadId ?? null,
+    activeThreadId,
   );
   /**
    * Messages kept from a busy run (D-14).
@@ -367,23 +362,6 @@ export default function ChatView({
     setQueuedSends((current) =>
       enqueueQueuedSend(current, { id, text, threadId: activeThreadId }),
     );
-  }, [activeThreadId]);
-  /** The scope the current draft belongs to (a thread id, or `new`). */
-  const draftScopeRef = useRef<string>(initialThreadId ?? "new");
-  /** The latest draft, for the switch effect that runs before the save effect. */
-  const draftValueRef = useRef(input);
-  useEffect(() => {
-    draftValueRef.current = input;
-    writeThreadDraft(browserStorage(), draftScopeRef.current, input);
-  }, [input]);
-  useEffect(() => {
-    const next = activeThreadId ?? "new";
-    if (draftScopeRef.current === next) return;
-    // Save the outgoing draft under its own scope before loading the next one;
-    // the [input] effect above will persist the restored text afterwards.
-    writeThreadDraft(browserStorage(), draftScopeRef.current, draftValueRef.current);
-    draftScopeRef.current = next;
-    setInput(readThreadDraft(browserStorage(), next));
   }, [activeThreadId]);
   /**
    * Keep the selected model addressable in the picker's list.
@@ -421,6 +399,10 @@ export default function ChatView({
   // The frame batcher of the stream in flight, so an unmount can drop work
   // queued for a tree that no longer exists.
   const streamBatchRef = useRef<FrameBatcher<() => void> | null>(null);
+  // The send path, addressable from wiring declared before `sendMessage`
+  // (voice) and from effects that must not capture a stale closure (the
+  // queued-send settle). Assigned once `sendMessage` exists.
+  const sendMessageRef = useRef<VoiceSendMessage>(async () => false);
 
   // Live run status. The phase is derived from what the stream has actually
   // reported for THIS turn only, so a previous turn's tool calls are never
@@ -490,15 +472,6 @@ export default function ChatView({
     };
   }, []);
   const activeRunRef = useRef(false);
-  const [voiceConversationEnabled, setVoiceConversationEnabled] =
-    useState(false);
-  const voiceConversationEnabledRef = useRef(false);
-  const [voiceTurnActive, setVoiceTurnActive] = useState(false);
-  const [voiceResumeToken, setVoiceResumeToken] = useState(0);
-  const voiceTurnRef = useRef(false);
-  const voiceTurnGenerationRef = useRef(0);
-  const voiceResumePendingRef = useRef(false);
-  const voiceScopeRef = useRef<string | null>(null);
 
   // Multi-bot-profile state
   const [bots, setBots] = useState<BotProfile[]>([]);
@@ -545,7 +518,10 @@ export default function ChatView({
       query: Readonly<Record<string, string>>,
       mode: "push" | "replace",
     ) => {
-      setViewState(next);
+      // A view switch mounts a whole workspace section; marking it as a
+      // transition keeps typing in the composer urgent while that render is
+      // prepared, instead of blocking the keystroke behind it.
+      startTransition(() => setViewState(next));
       if (typeof window === "undefined") return;
       const url = workspaceViewUrlFor(next, window.location.pathname, query);
       const current = `${window.location.pathname}${window.location.search}`;
@@ -852,12 +828,9 @@ export default function ChatView({
       applyUrlTargets();
       // The inspector tab rides in the same URL, so Back/Forward restores the
       // panel too - not just the section around it.
-      const requested = new URLSearchParams(window.location.search).get(
-        INSPECTOR_QUERY_PARAM,
-      );
-      const tab = parseInspectorTab(
-        requested,
-        CHAT_INSPECTOR_TABS.map((entry) => entry.id),
+      const tab = inspectorTabFromSearch(
+        window.location.search,
+        CHAT_INSPECTOR_TABS,
       );
       if (tab) setActiveContextTab(tab);
     };
@@ -865,7 +838,6 @@ export default function ChatView({
     return () => window.removeEventListener("popstate", onPopState);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applyView, applyUrlTargets]);
-  const voiceViewRef = useRef(view);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     "general" | "models" | "connectivity" | "appearance" | "diagnostics"
   >("general");
@@ -919,18 +891,9 @@ export default function ChatView({
   const [polishing, setPolishing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [planMode, setPlanMode] = useState(false);
-  // Transcript search: the bar is open, the query, and the index of
-  // the current hit. Matches derive from `messages` via
-  // `findTranscriptMatches` — no second copy of the list.
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchIndex, setSearchIndex] = useState(0);
-  // Whether the reader has scrolled away from the live tail. Mirrors
-  // `stickToBottomRef` as renderable state so the "Latest" pill can
-  // appear exactly when auto-follow disarmed.
-  const [scrolledUp, setScrolledUp] = useState(false);
-  // Last transcript-export outcome, for the button's transient label.
-  const [exported, setExported] = useState(false);
+  // Transcript search state, matches and the Ctrl+F shortcut live in their own
+  // module; the transcript window below still consumes the current hit.
+  const search = useTranscriptSearch(messages);
   // Agent workspace sheet: open state plus whether the operator
   // deliberately closed it (which disables auto-open for this thread).
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
@@ -950,32 +913,13 @@ export default function ChatView({
     workspaceAutoOpened,
     isWideLayout: wideInspectorLayout,
   });
-  /**
-   * Mirror the open inspector tab into the address.
-   *
-   * `replaceState`, not `push`: switching a panel inside one conversation is
-   * not a navigation, and it must not fill Back with tab changes. The rest of
-   * the query (view, thread, project filters) is preserved.
-   */
-  const reflectInspectorTab = (tab: ChatInspectorTab) => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get(INSPECTOR_QUERY_PARAM) === tab) return;
-    params.set(INSPECTOR_QUERY_PARAM, tab);
-    const search = params.toString();
-    window.history.replaceState(
-      null,
-      "",
-      `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
-    );
-  };
   const openWorkspace = () => {
     setWorkspaceDismissed(false);
     setInspectorOpen(false);
     setWorkspaceOpen(true);
     setActiveContextTab("agent");
     setWorkspaceAutoOpened(false);
-    reflectInspectorTab("agent");
+    writeInspectorTabToUrl("agent");
   };
   const openInspector = (tab: ChatInspectorTab = "conversation") => {
     setWorkspaceDismissed(true);
@@ -983,7 +927,7 @@ export default function ChatView({
     setInspectorOpen(true);
     setActiveContextTab(tab);
     setWorkspaceAutoOpened(false);
-    reflectInspectorTab(tab);
+    writeInspectorTabToUrl(tab);
   };
   const toggleInspector = () => {
     if (inspectorOpen) {
@@ -1108,10 +1052,8 @@ export default function ChatView({
       // resolves to the default instead of selecting a retired panel.
       if (typeof window === "undefined") return "conversation";
       return (
-        parseInspectorTab(
-          new URLSearchParams(window.location.search).get(INSPECTOR_QUERY_PARAM),
-          CHAT_INSPECTOR_TABS.map((tab) => tab.id),
-        ) ?? "conversation"
+        inspectorTabFromSearch(window.location.search, CHAT_INSPECTOR_TABS) ??
+        "conversation"
       );
     });
   /** The shortcut legend dialog (opened with `?`). */
@@ -1219,6 +1161,18 @@ export default function ChatView({
   useEffect(() => () => {
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
   }, []);
+
+  // Voice conversation lifecycle: state, scope invalidation and resume live in
+  // their own module; the shell supplies the run lock, stream abort and send path.
+  const voice = useVoiceConversation({
+    view,
+    activeThreadId,
+    isLoading,
+    abortRef,
+    activeRunRef,
+    sendMessage: (text, options) => sendMessageRef.current(text, options),
+    flash,
+  });
 
   /**
    * Confirm a composer preference write before announcing it. The UI changes
@@ -1360,52 +1314,6 @@ export default function ChatView({
     }
   };
 
-  useEffect(() => {
-    voiceConversationEnabledRef.current = voiceConversationEnabled;
-  }, [voiceConversationEnabled]);
-
-  // Voice is scoped to this ChatView/thread. A local thread id can be remapped
-  // to its server id during the first voice turn, so that transition is kept;
-  // explicit navigation paths also stop the mode below.
-  useEffect(() => {
-    voiceViewRef.current = view;
-    const nextScope = `${view}:${activeThreadId || "new"}`;
-    const previousScope = voiceScopeRef.current;
-    if (previousScope !== null && previousScope !== nextScope) {
-      const previousView = previousScope.split(":", 1)[0];
-      const nextView = nextScope.split(":", 1)[0];
-      const localThreadRemap =
-        voiceTurnRef.current && previousView === "chat" && nextView === "chat";
-      if (!localThreadRemap) {
-        if (voiceTurnRef.current) abortRef.current?.abort();
-        voiceTurnGenerationRef.current += 1;
-        voiceTurnRef.current = false;
-        voiceResumePendingRef.current = false;
-        voiceConversationEnabledRef.current = false;
-        setVoiceConversationEnabled(false);
-        cancelSpeech();
-      }
-    }
-    voiceScopeRef.current = nextScope;
-  }, [view, activeThreadId]);
-
-  useEffect(() => {
-    if (isLoading || !voiceResumePendingRef.current) return;
-    voiceResumePendingRef.current = false;
-    setVoiceResumeToken((token) => token + 1);
-  }, [isLoading]);
-
-  useEffect(
-    () => () => {
-      if (voiceTurnRef.current) abortRef.current?.abort();
-      voiceTurnGenerationRef.current += 1;
-      voiceTurnRef.current = false;
-      voiceResumePendingRef.current = false;
-      cancelSpeech();
-    },
-    [],
-  );
-
   const stopVoiceForNavigation = () => {
     // Every user-initiated navigation goes through here, so this is the one
     // place that invalidates an in-flight run's React state writes.
@@ -1421,14 +1329,7 @@ export default function ChatView({
     // the one they opened.
     setLivePlan(emptyTodoPlan());
     setStreamReconnect(null);
-    if (voiceTurnRef.current) abortRef.current?.abort();
-    voiceTurnGenerationRef.current += 1;
-    voiceTurnRef.current = false;
-    voiceResumePendingRef.current = false;
-    voiceConversationEnabledRef.current = false;
-    setVoiceTurnActive(false);
-    setVoiceConversationEnabled(false);
-    cancelSpeech();
+    voice.stopForNavigation();
   };
 
   /** Force a live re-discovery of free providers (probe = real health check). */
@@ -2384,73 +2285,15 @@ export default function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeThreadId, bots, threads]);
 
-  // Auto-scroll follows the answer only while the reader is already at the
-  // bottom. Without that test, every SSE frame called
-  // `scrollIntoView({behavior:"smooth"})`, so scrolling up to re-read the start
-  // of a streaming answer fought the viewport back down for the whole run.
-  // Opening another conversation also animated through the entire history
-  // instead of simply showing the conversation selected, so a thread change
-  // jumps instead of gliding. `prefers-reduced-motion` is checked here because
-  // this scroll is issued from JavaScript, which the global
-  // `prefers-reduced-motion` stylesheet rule cannot reach.
-  const stickToBottomRef = useRef(true);
-  const jumpScrollRef = useRef(true);
-  useEffect(() => {
-    stickToBottomRef.current = true;
-    jumpScrollRef.current = true;
-  }, []);
-  useEffect(() => {
-    if (!stickToBottomRef.current) return;
-    const reduce =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const behavior: ScrollBehavior =
-      reduce || jumpScrollRef.current ? "auto" : "smooth";
-    messagesEndRef.current?.scrollIntoView({ behavior });
-    jumpScrollRef.current = false;
-  }, []);
-  const handleTranscriptScroll = () => {
-    const el = transcriptRef.current;
-    if (!el) return;
-    // 80px of slack: a trackpad's momentum or a scrollbar drag to the very end
-    // must not by itself re-arm following.
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    stickToBottomRef.current = atBottom;
-    // Mirror as state for the "Latest" pill. Same-value sets are cheap.
-    setScrolledUp(!atBottom);
-  };
-
-  /** Scroll the transcript back to the live tail and re-arm auto-follow. */
-  const jumpToLatest = () => {
-    stickToBottomRef.current = true;
-    setScrolledUp(false);
-    messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
-  };
-
-  // Transcript search hits, derived from the messages on screen.
-  // A new prompt clears the bar: hits belong to the transcript
-  // that produced them, not to whatever arrives next.
-  const searchMatches = useMemo(
-    () =>
-      searchOpen
-        ? findTranscriptMatches(messages.map(toSearchable), searchQuery)
-        : [],
-    [messages, searchOpen, searchQuery],
-  );
-  const searchCurrent =
-    searchMatches.length > 0
-      ? searchMatches[
-          ((searchIndex % searchMatches.length) + searchMatches.length) %
-            searchMatches.length
-        ]
-      : null;
-  const searchCurrentIndex = searchCurrent
-    ? searchMatches.findIndex((m) => m.messageId === searchCurrent.messageId)
-    : -1;
+  // Auto-follow and the "Latest" pill are wired in their own module: following
+  // is armed on mount, disarmed only by a real scroll away from the bottom, and
+  // re-armed by the pill.
+  const { scrolledUp, handleTranscriptScroll, jumpToLatest } =
+    useTranscriptFollow({ transcriptRef, messagesEndRef });
 
   // The current hit's index in the message list, for the transcript window.
-  const hitIndex = searchCurrent
-    ? messages.findIndex((m) => m.id === searchCurrent.messageId)
+  const hitIndex = search.current
+    ? messages.findIndex((m) => m.id === search.current?.messageId)
     : -1;
   // The window rendered this pass. An entry recorded for another thread is
   // ignored until the effect below catches up, so a switch never slices with
@@ -2481,83 +2324,9 @@ export default function ChatView({
     );
   }, [activeThreadId, messages.length, hitIndex, scrolledUp]);
 
-  /** Step the current hit and scroll it into view. */
-  const stepSearch = (direction: 1 | -1) => {
-    if (searchMatches.length === 0) return;
-    const next =
-      (searchIndex + direction + searchMatches.length) % searchMatches.length;
-    setSearchIndex(next);
-    const target = searchMatches[next];
-    if (!target) return;
-    // The message card carries its own anchor; a missing anchor
-    // fails silently rather than throwing the transcript.
-    //
-    // Deferred one frame: a hit outside the rendered window is only
-    // mounted by the commit that applies the new index (the window
-    // expands to cover it), so querying now could find nothing.
-    requestAnimationFrame(() => {
-      document
-        .querySelector(`[data-message-id="${CSS.escape(target.messageId)}"]`)
-        ?.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
-  };
-
-  // Keep the index inside the list as the query or transcript changes.
-  useEffect(() => {
-    setSearchIndex(0);
-  }, []);
-
-  const closeSearch = () => {
-    setSearchOpen(false);
-    setSearchQuery("");
-    setSearchIndex(0);
-  };
-
-  // Ctrl/Cmd+F opens transcript search — except while typing in a
-  // field, where the browser's own find must win.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
-      const target = e.target as HTMLElement | null;
-      const typing =
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable);
-      if (typing) return;
-      e.preventDefault();
-      setSearchOpen(true);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  /** Download the visible conversation as Markdown. */
-  const downloadTranscript = () => {
-    const markdown = exportTranscript(messages);
-    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = exportFilename();
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-    setExported(true);
-    setTimeout(() => setExported(false), 2000);
-  };
-
-  /** Copy the visible conversation as Markdown. */
-  const copyTranscript = async () => {
-    try {
-      await navigator.clipboard.writeText(exportTranscript(messages));
-      setExported(true);
-      setTimeout(() => setExported(false), 2000);
-    } catch {
-      /* clipboard unavailable — the button simply stays un-checked */
-    }
-  };
+  // Copy/export actions and their transient "done" flag.
+  const { exported, downloadTranscript, copyTranscript } =
+    useTranscriptTools(messages);
 
   const handleNewChat = (projectId: string | null = null) => {
     stopVoiceForNavigation();
@@ -2738,66 +2507,15 @@ export default function ChatView({
     setView("chat");
   };
 
-  /**
-   * Roster rows reduced to what a tag needs.
-   *
-   * `normalizeBot` already guarantees `name`, `role` and `department`
-   * are strings, so nothing here invents a value. `status` stays null when the
-   * server did not report one rather than becoming a fabricated lifecycle word;
-   * `model` stays null when the server did not report one rather than becoming
-   * a fabricated model name.
-   */
-  const mentionAgents = useMemo<MentionAgent[]>(
-    () =>
-      bots.map((b) => ({
-        handle: b.name,
-        displayName: b.display_name || b.name,
-        role: b.role,
-        department: b.department,
-        status: b.status,
-        avatar: b.avatar || "",
-        model: typeof b.model === "string" ? b.model : null,
-        capabilities: Array.isArray(b.capabilities) ? b.capabilities : [],
-      })),
-    [bots],
-  );
-
-  /**
-   * Whether the roster behind the tag palette is readable.
-   *
-   * `botsLoading` is reported as `loading` rather than folded into `ready`: a
-   * palette answering "no agents available" during the first read would claim an
-   * empty fleet before anyone asked the server.
-   */
-  const mentionAgentsState: "loading" | "ready" | "unavailable" = botsLoading
-    ? "loading"
-    : botsError
-      ? "unavailable"
-      : "ready";
-
-  /**
-   * Make `handle` the agent this chat runs on, from a `@` tag.
-   *
-   * Reuses `rememberBot`, so a tag switch and a sidebar pick take the same path
-   * — including re-scoping history to that agent's conversations. A handle the
-   * roster did not report is refused with a disclosure rather than switching to
-   * a profile nobody loaded.
-   */
-  const switchAgentFromTag = useCallback(
-    (handle: string) => {
-      const target = bots.find((b) => b.name === handle);
-      if (!target) {
-        flash(
-          `No agent named "${handle}" is in the roster, so the conversation was not switched.`,
-        );
-        return;
-      }
-      rememberBot(target);
-      flash(`This chat now runs on ${target.display_name || target.name}.`);
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [bots, flash, rememberBot],
-  );
+  // Composer tag palette: roster reduction, readability and tag selection.
+  const { mentionAgents, mentionAgentsState, switchAgentFromTag } =
+    useAgentMentions({
+      bots,
+      botsLoading,
+      botsError,
+      selectAgent: rememberBot,
+      flash,
+    });
 
   /** Core send: streams one answer, attaches its run id, stores everything locally. */
   /**
@@ -3449,48 +3167,11 @@ export default function ChatView({
   // The queued-send effect below is keyed on run lifecycle, not on this
   // function's identity (which changes every render), so it reads the latest
   // send path through a ref instead of capturing a stale closure.
-  const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
 
-  const handleVoiceTranscript = async (text: string) => {
-    const content = text.trim();
-    if (
-      !content ||
-      !voiceConversationEnabledRef.current ||
-      voiceViewRef.current !== "chat"
-    )
-      return;
-    if (activeRunRef.current) {
-      // A final endpoint can race a manual run. Keep the session alive without
-      // creating a second run; the normal run guard remains authoritative.
-      voiceResumePendingRef.current = true;
-      return;
-    }
-    if (voiceTurnRef.current) return;
-    const generation = voiceTurnGenerationRef.current;
-    voiceTurnRef.current = true;
-    setVoiceTurnActive(true);
-    try {
-      await sendMessage(content, { voiceTurn: true });
-    } catch (error) {
-      flash(
-        `Voice turn failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    } finally {
-      voiceTurnRef.current = false;
-      if (generation === voiceTurnGenerationRef.current) {
-        setVoiceTurnActive(false);
-        // A navigation/stop during the run owns the outcome; do not resume into
-        // a different thread or resurrect a user-disabled conversation.
-        if (
-          voiceConversationEnabledRef.current &&
-          voiceViewRef.current === "chat"
-        ) {
-          setVoiceResumeToken((token) => token + 1);
-        }
-      }
-    }
-  };
+  // Kept as a named binding: the voice wiring itself lives in
+  // `chat/voice-conversation`, and the sent path above stays its only exit.
+  const handleVoiceTranscript = voice.handleTranscript;
 
   const handleSubmit = () => {
     const text = input.trim();
@@ -3665,14 +3346,7 @@ export default function ChatView({
     );
     abortRef.current?.abort();
     cancelSpeech();
-    if (voiceTurnRef.current) {
-      voiceTurnGenerationRef.current += 1;
-      voiceTurnRef.current = false;
-      voiceResumePendingRef.current = false;
-      voiceConversationEnabledRef.current = false;
-      setVoiceTurnActive(false);
-      setVoiceConversationEnabled(false);
-    }
+    voice.stopTurn();
     if (activeThreadId) {
       try {
         const runs = await listThreadRuns(activeThreadId);
@@ -4704,7 +4378,7 @@ export default function ChatView({
                                   msg.role === "assistant" &&
                                   msg.id === lastAssistantId
                                 }
-                                searchHit={searchCurrent?.messageId === msg.id}
+                                searchHit={search.current?.messageId === msg.id}
                                 threadId={activeThreadId}
                               />
                             ))}
@@ -4882,16 +4556,16 @@ export default function ChatView({
                     </div>
 
                     {/* Transcript search bar, pinned above the composer. */}
-                    {searchOpen && messages.length > 0 && (
+                    {search.open && messages.length > 0 && (
                       <div className="shrink-0 px-3 pb-1">
                         <TranscriptSearch
-                          open={searchOpen}
-                          query={searchQuery}
-                          onQuery={setSearchQuery}
-                          matches={searchMatches}
-                          current={searchCurrentIndex}
-                          onStep={stepSearch}
-                          onClose={closeSearch}
+                          open={search.open}
+                          query={search.query}
+                          onQuery={search.setQuery}
+                          matches={search.matches}
+                          current={search.currentIndex}
+                          onStep={search.stepSearch}
+                          onClose={search.closeSearch}
                         />
                       </div>
                     )}
@@ -4985,12 +4659,14 @@ export default function ChatView({
                           <button
                             type="button"
                             onClick={() =>
-                              searchOpen ? closeSearch() : setSearchOpen(true)
+                              search.open
+                                ? search.closeSearch()
+                                : search.openSearch()
                             }
                             disabled={messages.length === 0}
-                            aria-pressed={searchOpen}
+                            aria-pressed={search.open}
                             title="Search this conversation (Ctrl+F)"
-                            className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-muted disabled:opacity-40 ${searchOpen ? "text-primary font-semibold" : ""}`}
+                            className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-muted disabled:opacity-40 ${search.open ? "text-primary font-semibold" : ""}`}
                           >
                             <Search className="size-3.5" /> Search
                           </button>
@@ -5099,13 +4775,13 @@ export default function ChatView({
                       uploading={uploading}
                       flash={flash}
                       handleVoiceTranscript={handleVoiceTranscript}
-                      voiceConversationEnabled={voiceConversationEnabled}
+                      voiceConversationEnabled={voice.enabled}
                       view={view}
                       activeThreadId={activeThreadId}
-                      voiceTurnActive={voiceTurnActive}
-                      voiceResumeToken={voiceResumeToken}
-                      voiceConversationEnabledRef={voiceConversationEnabledRef}
-                      setVoiceConversationEnabled={setVoiceConversationEnabled}
+                      voiceTurnActive={voice.turnActive}
+                      voiceResumeToken={voice.resumeToken}
+                      voiceConversationEnabledRef={voice.enabledRef}
+                      setVoiceConversationEnabled={voice.setEnabled}
                       freeNote={freeNote}
                       freeProviders={freeProviders}
                       freeReadError={freeReadError}

@@ -357,9 +357,10 @@ test("the retaining lifecycle: reload keeps the value stale, failure keeps it as
 // ---------------------------------------------------------------------------
 
 test("the hook owns the cancelled-flag cleanup and the loading reset", () => {
-  assert.match(hookSource, /let cancelled = false;/, "each run owns its ignored flag, as the inline copies did");
-  assert.match(hookSource, /cancelled = true;/, "the cleanup flips the flag — superseded runs can no longer apply");
-  assert.match(hookSource, /settleRead\(load, \(\) => cancelled, setRead/, "settlements land only through the guarded runner");
+  assert.match(hookSource, /const runGeneration = \+\+generation\.current;/, "each run owns its generation, as the inline copies owned their ignored flag");
+  assert.match(hookSource, /const cancelled = \(\) => generation\.current !== runGeneration;/, "a run is ignored once a newer one supersedes it");
+  assert.match(hookSource, /generation\.current \+= 1;/, "the cleanup advances the generation — superseded runs can no longer apply");
+  assert.match(hookSource, /settleRead\(load, cancelled, setRead/, "settlements land only through the guarded runner");
   assert.match(
     hookSource,
     /prev\.state === "loading" \? prev : \{ state: "loading" \}/,

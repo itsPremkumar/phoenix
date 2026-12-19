@@ -285,8 +285,8 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
               </div>
               {tick.dispatched.length > 0 ? (
                 <ul className="mt-1 text-xs text-agent-ink-secondary">
-                  {tick.dispatched.map((entry, index) => (
-                    <li key={index}>
+                  {tick.dispatched.map((entry) => (
+                    <li key={`${String(entry.kind)}:${String(entry.reason)}`}>
                       → {String(entry.kind)}: {String(entry.reason)}
                     </li>
                   ))}
@@ -294,8 +294,8 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
               ) : null}
               {tick.failures.length > 0 ? (
                 <ul className="mt-1 text-xs text-agent-status-error">
-                  {tick.failures.map((entry, index) => (
-                    <li key={index}>
+                  {tick.failures.map((entry) => (
+                    <li key={`${String(entry.kind)}:${String(entry.error ?? entry.reason ?? "")}`}>
                       ✗ {String(entry.kind)}: {String(entry.error ?? entry.reason ?? "")}
                     </li>
                   ))}

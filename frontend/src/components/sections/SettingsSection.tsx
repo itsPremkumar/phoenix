@@ -3,7 +3,7 @@
 import { endpoints, lmStudioBaseUrl, ollamaBaseUrl, vllmBaseUrl } from "@/lib/phoenix/endpoints";
 
 import type React from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   CheckCircle2,
   Cpu,
@@ -205,6 +205,10 @@ export function SettingsSection({
   onOpenView,
 }: SettingsSectionProps) {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const customModelIdField = useId();
+  const customDisplayNameField = useId();
+  const customBaseUrlField = useId();
+  const customApiKeyField = useId();
 
   useEffect(() => {
     if (initialTab) {
@@ -1483,10 +1487,11 @@ export function SettingsSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 py-3">
                 <div>
-                  <label className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
+                  <label htmlFor={customModelIdField} className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
                     Model ID (Identifier) *
                   </label>
                   <input
+                    id={customModelIdField}
                     type="text"
                     value={customModelId}
                     onChange={(e) => setCustomModelId(e.target.value)}
@@ -1495,10 +1500,11 @@ export function SettingsSection({
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
+                  <label htmlFor={customDisplayNameField} className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
                     Display Name
                   </label>
                   <input
+                    id={customDisplayNameField}
                     type="text"
                     value={customDisplayName}
                     onChange={(e) => setCustomDisplayName(e.target.value)}
@@ -1507,10 +1513,11 @@ export function SettingsSection({
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
+                  <label htmlFor={customBaseUrlField} className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
                     Base URL
                   </label>
                   <input
+                    id={customBaseUrlField}
                     type="text"
                     value={customBaseUrl}
                     onChange={(e) => setCustomBaseUrl(e.target.value)}
@@ -1522,10 +1529,11 @@ export function SettingsSection({
                   </p>
                 </div>
                 <div>
-                  <label className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
+                  <label htmlFor={customApiKeyField} className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
                     API Key (Optional for local)
                   </label>
                   <input
+                    id={customApiKeyField}
                     type="password"
                     value={customApiKey}
                     onChange={(e) => setCustomApiKey(e.target.value)}

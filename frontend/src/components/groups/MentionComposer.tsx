@@ -63,12 +63,12 @@ function DraftWithChips({ text, spans }: { text: string; spans: MentionPreviewRe
   const parts: React.ReactNode[] = [];
   let cursor = 0;
   const sorted = [...spans].sort((a, b) => a.start - b.start).filter((span) => span.end > span.start);
-  sorted.forEach((span, index) => {
+  sorted.forEach((span) => {
     const start = Math.min(Math.max(span.start, 0), text.length);
     const end = Math.min(Math.max(span.end, start), text.length);
     if (start > cursor) parts.push(text.slice(cursor, start));
     parts.push(
-      <span key={`${start}-${index}`} className="rounded bg-primary/20 px-1 py-0.5 font-mono text-primary">
+      <span key={`${start}-${end}`} className="rounded bg-primary/20 px-1 py-0.5 font-mono text-primary">
         {text.slice(start, end)}
       </span>,
     );
@@ -287,9 +287,9 @@ export function MentionComposer({
       </div>
 
       {preview.status === "checking" && (
-        <p className="text-[11px] text-muted-foreground" role="status">
+        <output className="block text-[11px] text-muted-foreground">
           Checking with the room…
-        </p>
+        </output>
       )}
       {preview.status === "error" && (
         <p className="text-[11px] text-destructive" role="alert">

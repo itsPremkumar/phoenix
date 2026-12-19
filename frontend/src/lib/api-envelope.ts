@@ -159,22 +159,28 @@ export function measuredCount(value: unknown): number | null {
  */
 export function optCounts(value: unknown): Record<string, number> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null
-  const out: Record<string, number> = {}
+  const entries: Array<[string, number]> = []
   for (const [key, entry] of Object.entries(value as Row)) {
     if (typeof entry !== "number" || !Number.isFinite(entry)) return null
-    out[key] = entry
+    entries.push([key, entry])
   }
-  return out
+  // Object.fromEntries defines own data properties (what JSON.parse does), so
+  // a server key literally named `__proto__` becomes a normal entry instead of
+  // hitting the prototype setter - `out[key] = entry` would silently drop it
+  // and, for an object value, mutate the result's prototype.
+  return Object.fromEntries(entries)
 }
 
 export function countMap(value: unknown): Record<string, number> {
   const rec = asRecord(value)
   if (!rec) return {}
-  const out: Record<string, number> = {}
-  for (const [key, value] of Object.entries(rec)) {
-    if (typeof value === "number" && Number.isFinite(value)) out[key] = value
-  }
-  return out
+  // Same reason as optCounts: never assign through `out[key] =`.
+  return Object.fromEntries(
+    Object.entries(rec).filter(
+      (entry): entry is [string, number] =>
+        typeof entry[1] === "number" && Number.isFinite(entry[1]),
+    ),
+  )
 }
 
 /** Compatibility aliases for the nullable scalar readers above. */

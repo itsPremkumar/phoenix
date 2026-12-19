@@ -339,7 +339,7 @@ test("the chips and the list count with the same predicate", () => {
   // of three: the chip counts one implementation, the list renders the other.
   assert.match(
     section,
-    /const matchesFilter = \(c: Conv, f: Filter, q: string\): boolean =>/,
+    /const matchesFilter = useCallback\(\(c: Conv, f: Filter, q: string\): boolean =>/,
   );
   assert.match(
     section,

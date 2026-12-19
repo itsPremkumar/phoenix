@@ -54,11 +54,12 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
   const [nowMs, setNowMs] = React.useState(() => Date.now());
 
   // The timeline is thread-scoped, so only the currently rendered thread may
-  // publish a fetch result. Updated during render (not in an effect) so even a
-  // late interval tick captured from the previous thread is rejected before it
-  // starts a request that could land after the new thread's data.
+  // publish a fetch result. The ref is synced after commit, before any timer
+  // callback can start a request for a thread that is no longer rendered.
   const currentThreadRef = React.useRef(threadId);
-  currentThreadRef.current = threadId;
+  React.useEffect(() => {
+    currentThreadRef.current = threadId;
+  }, [threadId]);
 
   // A thread change invalidates the previous thread's timeline; keeping it would
   // show one conversation's outage inside another's, which is the same class of
@@ -121,11 +122,10 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
   return (
     <div className="space-y-1.5 px-4 py-2 text-xs" data-network-waits={bubbles.length}>
       {bubbles.map((bubble) => (
-        <div
+        <output
           key={bubble.id}
-          role="status"
           aria-live={bubble.kind === "waiting" ? "polite" : "off"}
-          className={toneClass(bubble.tone)}
+          className={`block ${toneClass(bubble.tone)}`}
           data-network-wait={bubble.kind}
           title={bubble.title2}
         >
@@ -176,7 +176,7 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
               <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">{bubble.detail}</p>
             </div>
           </div>
-        </div>
+        </output>
       ))}
 
       {error && (

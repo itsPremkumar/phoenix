@@ -251,9 +251,9 @@ export function RuntimeConfigSection() {
         {reloadNotice ? <Notice tone="neutral" message={reloadNotice} /> : null}
 
         {read.state === "loading" ? (
-          <p className="flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
+          <output className="flex items-center gap-1.5 text-sm text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" /> Loading runtime configuration…
-          </p>
+          </output>
         ) : read.state === "error" ? (
           <UnavailableNotice what="the runtime configuration" reason={read.reason} onRetry={reload} />
         ) : (

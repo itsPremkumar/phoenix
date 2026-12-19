@@ -273,7 +273,7 @@ test("the palette lists rooms and threads, and narrows by query", () => {
 });
 
 test("the palette opens the selected conversation and closes", () => {
-  assert.match(SWITCHER, /role="dialog"/);
+  assert.match(SWITCHER, /<dialog/);
   assert.match(SWITCHER, /aria-modal="true"/);
   assert.match(SWITCHER, /role="combobox"/);
   assert.match(SWITCHER, /role="listbox"/);

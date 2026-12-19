@@ -161,9 +161,9 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
       )}
 
       {loading && (
-        <p className="text-sm text-muted-foreground" role="status">
+        <output className="block text-sm text-muted-foreground">
           Reading the per-bot log…
-        </p>
+        </output>
       )}
 
       {read.state === "error" && (
@@ -184,12 +184,9 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
       )}
 
       {notice !== null && (
-        <p
-          className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention"
-          role="status"
-        >
+        <output className="block rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention">
           {notice} The viewer is disabled until the endpoint answers.
-        </p>
+        </output>
       )}
 
       {page?.available &&
@@ -202,9 +199,9 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
             className="max-h-[28rem] space-y-1 overflow-auto font-mono text-xs"
             aria-label="Per-bot log lines"
           >
-            {visible.map((line, index) => (
+            {visible.map((line) => (
               <li
-                key={`${line.at}-${line.level}-${index}`}
+                key={`${line.at}-${line.level}-${line.component ?? ""}-${line.message ?? ""}`}
                 className={`flex flex-wrap items-start gap-2 rounded-lg border border-border/40 border-l-2 px-2 py-1.5 ${LEVEL_EDGE[line.level]}`}
               >
                 <span className="w-36 shrink-0 truncate text-muted-foreground" title={line.at}>

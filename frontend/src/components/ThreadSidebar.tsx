@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
+import type { ReactNode, RefObject } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Plus,
   MessageSquare,
@@ -882,7 +884,10 @@ export function ThreadSidebar({
                               </div>
                               {!isCollapsed && (
                                 <div className="space-y-1">
-                                  {group.items.map(renderThread)}
+                                  <VirtualThreadRows
+                                    rows={group.items}
+                                    renderRow={renderThread}
+                                  />
                                 </div>
                               )}
                             </div>
@@ -1083,5 +1088,124 @@ function MenuBtn(props: {
       {props.icon}
       <span>{props.label}</span>
     </button>
+  );
+}
+
+/** One thread row's height before it is measured. */
+const THREAD_ROW_ESTIMATE = 40;
+/** Rows kept mounted above and below the viewport while scrolling. */
+const THREAD_OVERSCAN = 5;
+
+/**
+ * The nearest scrollable ancestor of `ref`.
+ *
+ * `undefined` until the first layout pass resolves it, then the element, or
+ * `null` when there is none. The sidebar's single scroller is an ancestor of
+ * every group list, so it is found rather than created: a nested scroller
+ * would steal the wheel from the sidebar and overflow its fixed rail.
+ */
+function useScrollParent(
+  ref: RefObject<HTMLElement | null>,
+): HTMLElement | null | undefined {
+  const [element, setElement] = useState<HTMLElement | null | undefined>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    let node = ref.current?.parentElement ?? null;
+    while (node) {
+      const overflowY = window.getComputedStyle(node).overflowY;
+      if (
+        overflowY === "auto" ||
+        overflowY === "scroll" ||
+        overflowY === "overlay"
+      ) {
+        setElement(node);
+        return;
+      }
+      node = node.parentElement;
+    }
+    setElement(null);
+  }, [ref]);
+  return element;
+}
+
+/**
+ * One project group's thread rows, virtualized against the sidebar scroller.
+ *
+ * The list sits partway down the sidebar, so `scrollMargin` is its offset from
+ * the scroller's top, re-read after every render (groups above collapse and
+ * expand). Rows are measured: a thread with an owner badge or an open options
+ * menu is taller than one line.
+ */
+function VirtualThreadRows({
+  rows,
+  renderRow,
+}: {
+  rows: Thread[];
+  renderRow: (thread: Thread) => ReactNode;
+}) {
+  const listRef = React.useRef<HTMLDivElement>(null);
+  const scrollElement = useScrollParent(listRef);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollElement ?? null,
+    estimateSize: () => THREAD_ROW_ESTIMATE,
+    overscan: THREAD_OVERSCAN,
+    scrollMargin,
+    getItemKey: (index) => rows[index]?.thread_id ?? String(index),
+  });
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || !scrollElement) return;
+    const margin =
+      list.getBoundingClientRect().top -
+      scrollElement.getBoundingClientRect().top +
+      scrollElement.scrollTop;
+    setScrollMargin((previous) =>
+      Math.abs(previous - margin) < 0.5 ? previous : margin,
+    );
+  });
+
+  // Not resolved yet: one layout pass, nothing painted.
+  if (scrollElement === undefined) return null;
+  // No scroller around this list: render every row rather than hiding them
+  // behind a virtualizer that has no viewport to measure against.
+  if (scrollElement === null) {
+    return <div ref={listRef}>{rows.map(renderRow)}</div>;
+  }
+  return (
+    <div
+      ref={listRef}
+      data-thread-rows=""
+      style={{
+        height: `${virtualizer.getTotalSize() - scrollMargin}px`,
+        position: "relative",
+        width: "100%",
+      }}
+    >
+      {virtualizer.getVirtualItems().map((virtualRow) => {
+        const thread = rows[virtualRow.index];
+        if (!thread) return null;
+        return (
+          <div
+            key={virtualRow.key}
+            data-index={virtualRow.index}
+            ref={virtualizer.measureElement}
+            className="pb-1"
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: "100%",
+              transform: `translateY(${virtualRow.start - scrollMargin}px)`,
+            }}
+          >
+            {renderRow(thread)}
+          </div>
+        );
+      })}
+    </div>
   );
 }

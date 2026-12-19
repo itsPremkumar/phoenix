@@ -257,15 +257,12 @@ test("the agent selector is reachable from the keyboard, not click-only", () => 
     "utf8",
   );
   const branch = menu.slice(menu.indexOf("{children ? ("), menu.indexOf(") : ("));
-  assert.match(branch, /role="button"/, "the custom trigger must expose a button role");
-  assert.match(branch, /tabIndex=\{0\}/, "and must be focusable");
+  // A real <button> is keyboard-operable by construction: no role/tabIndex/key
+  // handler shims are needed, and it cannot be a mouse-only trigger.
+  assert.match(branch, /<button/, "the custom trigger must be a real button");
+  assert.match(branch, /type="button"/, "and must not submit an enclosing form");
   assert.match(branch, /aria-expanded=\{open\}/, "and must report whether its popover is open");
   assert.match(branch, /aria-haspopup="dialog"/, "and must declare the dialog it opens");
-  assert.match(
-    branch,
-    /e\.key === "Enter" \|\| e\.key === " "/,
-    "Enter and Space must open the menu, or the control is mouse-only",
-  );
   assert.match(branch, /aria-label=/, "and it must name which agent it acts on");
 });
 

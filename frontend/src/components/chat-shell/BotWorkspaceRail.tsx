@@ -596,12 +596,9 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                   onRetry={onRetryThreads}
                 />
               ) : threadsLoading ? (
-                <p
-                  role="status"
-                  className="px-2 py-2 text-[11px] text-muted-foreground italic"
-                >
+                <output className="block px-2 py-2 text-[11px] text-muted-foreground italic">
                   Reading conversations…
-                </p>
+                </output>
               ) : (
                 <p className="px-2 py-2 text-[11px] text-muted-foreground italic">
                   No standalone chats with {currentBotDisplayName} yet. Use the
@@ -804,12 +801,9 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                   </button>
                 </div>
               ) : botName && projectScope === "bot" && membershipPending ? (
-                <p
-                  className="px-2 py-2 text-[11px] text-muted-foreground italic"
-                  role="status"
-                >
+                <output className="block px-2 py-2 text-[11px] text-muted-foreground italic">
                   Reading {currentBotDisplayName}&apos;s projects…
-                </p>
+                </output>
               ) : (
                 <div className="px-2 py-3 rounded-xl border border-dashed border-border/70 text-center space-y-1.5">
                   <p className="text-[11px] text-muted-foreground italic">
@@ -1078,12 +1072,9 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                                 onRetry={onRetryThreads}
                               />
                             ) : threadsLoading ? (
-                              <span
-                                role="status"
-                                className="block px-2 py-1 text-[11px] text-muted-foreground italic"
-                              >
+                              <output className="block px-2 py-1 text-[11px] text-muted-foreground italic">
                                 Reading conversations…
-                              </span>
+                              </output>
                             ) : (
                               <span className="block px-2 py-1 text-[11px] text-muted-foreground italic">
                                 {row.conversationCount === null ? (
@@ -1442,10 +1433,10 @@ function ThreadRow(props: {
       )}
 
       {menuOpen && !renaming && (
-        <div
-          role="dialog"
+        <dialog
+          open
           aria-label={`Actions for ${displayTitle}`}
-          className={`${dense ? "mx-1 mb-1" : "mx-2 mb-1.5"} relative z-[2] rounded-lg border border-border bg-card p-1 elev-3`}
+          className={`${dense ? "mx-1 mb-1" : "mx-2 mb-1.5"} relative z-[2] m-0 w-full max-h-none max-w-none rounded-lg border border-border bg-card p-1 elev-3 text-inherit`}
         >
           <button
             type="button"
@@ -1474,7 +1465,7 @@ function ThreadRow(props: {
             <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
             Delete conversation…
           </button>
-        </div>
+        </dialog>
       )}
 
       {deleteOpen && (

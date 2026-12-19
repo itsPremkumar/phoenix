@@ -358,9 +358,9 @@ export function BotDetailView({ name }: { name: string }) {
 
   if (loading && !bundle && missing === null) {
     return (
-      <div className="p-8 text-sm text-muted-foreground" role="status">
+      <output className="block p-8 text-sm text-muted-foreground">
         Loading {name}…
-      </div>
+      </output>
     );
   }
 
@@ -851,8 +851,11 @@ export function BotDetailView({ name }: { name: string }) {
                   >
                     {(rows) => (
                       <ul className="space-y-1.5">
-                        {rows.slice(0, 20).map((ev, i) => (
-                          <li key={i} className="rounded-lg border border-border/60 p-2 text-xs">
+                        {rows.slice(0, 20).map((ev) => (
+                          <li
+                            key={`${String(ev.created_at ?? "")}-${ev.event_type ?? ""}-${String(ev.target ?? "")}`}
+                            className="rounded-lg border border-border/60 p-2 text-xs"
+                          >
                             <div className="flex flex-wrap items-center gap-1.5">
                               <VerbatimBadge
                                 value={typeof ev.event_type === "string" ? ev.event_type : null}

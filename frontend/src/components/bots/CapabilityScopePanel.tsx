@@ -63,9 +63,9 @@ export function CapabilityScopePanel({
   }
   if (state.state !== "ok") {
     return (
-      <p className="text-sm text-muted-foreground" role="status">
+      <output className="block text-sm text-muted-foreground">
         Loading…
-      </p>
+      </output>
     );
   }
 
@@ -224,8 +224,8 @@ export function CapabilityScopePanel({
           {refusal.message && <p className="mt-1 text-xs text-muted-foreground">{refusal.message}</p>}
           {refusal.violations.length > 0 ? (
             <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
-              {refusal.violations.map((violation, index) => (
-                <li key={index} className="font-mono">
+              {refusal.violations.map((violation) => (
+                <li key={violation} className="font-mono">
                   {violation}
                 </li>
               ))}

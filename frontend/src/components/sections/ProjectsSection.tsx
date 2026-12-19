@@ -329,11 +329,15 @@ export function ProjectsSection(props: {
   const [creatingProject, setCreatingProject] = useState(false);
   // The refresh effect is installed once on mount, so it would otherwise keep
   // testing the flags from that first render. Mirror the board's interaction
-  // ref: update on every render, then test the ref inside the handlers.
+  // ref: sync after commit, then test the ref inside the handlers.
   const editingRef = useRef(editing);
-  editingRef.current = editing;
+  useEffect(() => {
+    editingRef.current = editing;
+  }, [editing]);
   const creatingProjectRef = useRef(creatingProject);
-  creatingProjectRef.current = creatingProject;
+  useEffect(() => {
+    creatingProjectRef.current = creatingProject;
+  }, [creatingProject]);
   // Quick-start: a template fills the instructions and proposes a set of agent
   // *roles*. Bots are runtime roster data, so the role→bot mapping is shown for
   // confirmation and stays editable before anything is created.
@@ -1441,6 +1445,7 @@ export function ProjectsSection(props: {
                             return (
                               <label
                                 key={bot.name}
+                                aria-label={`${bot.display_name || bot.name} @${bot.name}`}
                                 className="flex cursor-pointer items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-card px-2.5 py-2 hover:border-agent-line-strong"
                               >
                                 <input
@@ -1965,7 +1970,7 @@ export function ProjectsSection(props: {
                           />
                         ) : null}
 
-                        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`Deep reads for ${p.name}`}>
+                        <fieldset className="m-0 min-w-0 border-0 p-0 flex flex-wrap items-center gap-1.5" aria-label={`Deep reads for ${p.name}`}>
                           <Btn
                             variant="ghost"
                             aria-expanded={inspectedProjectId === p.id}
@@ -1983,7 +1988,7 @@ export function ProjectsSection(props: {
                           <span className="text-xs text-agent-ink-tertiary">
                             Skills and crew are on the hub&apos;s Overview.
                           </span>
-                        </div>
+                        </fieldset>
 
                         {open === p.id && (
                           <>
@@ -2266,7 +2271,7 @@ export function ProjectsSection(props: {
                                         {addable.map((bot) => {
                                           const checked = (selectedBots[p.id] || []).includes(bot.name);
                                           return (
-                                            <label key={bot.name} className="flex cursor-pointer items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-card px-2.5 py-2 hover:border-agent-line-strong">
+                                            <label key={bot.name} aria-label={`${bot.display_name || bot.name} @${bot.name}`} className="flex cursor-pointer items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-card px-2.5 py-2 hover:border-agent-line-strong">
                                               <input
                                                 type="checkbox"
                                                 checked={checked}

@@ -8,7 +8,7 @@
 // behavior is unchanged.
 
 import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   listRooms,
   getRoom,
@@ -266,15 +266,15 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const [pollsError, setPollsError] = useState<string | null>(null);
   /** Which room the poll list belongs to; guards responses across switches. */
   const pollsRoom = useRef<string | null>(null);
-  const applyPolls = (name: string, rows: RoomPoll[]) => {
+  const applyPolls = useCallback((name: string, rows: RoomPoll[]) => {
     if (pollsRoom.current !== name) return;
     setPolls(rows);
     setPollsError(null);
-  };
-  const failPolls = (name: string, cause: unknown) => {
+  }, []);
+  const failPolls = useCallback((name: string, cause: unknown) => {
     if (pollsRoom.current !== name) return;
     setPollsError(errMsg(cause));
-  };
+  }, []);
   // An unread list is not an empty one: the Polls tab shows a skeleton while
   // this is true and only claims "no polls yet" once the read answered.
   const [pollsLoading, setPollsLoading] = useState(false);
@@ -285,7 +285,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * Retry, so a failure is recorded with its reason in every case. The
    * `pollsRoom` guard makes a superseded answer a no-op.
    */
-  const loadPolls = async (name: string) => {
+  const loadPolls = useCallback(async (name: string) => {
     if (pollsRoom.current !== name) return;
     setPollsLoading(true);
     try {
@@ -296,7 +296,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     } finally {
       if (pollsRoom.current === name) setPollsLoading(false);
     }
-  };
+  }, [applyPolls, failPolls]);
 
   /**
    * The one path a poll mutation takes.
@@ -433,9 +433,16 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * 1024 query keeps deciding the inbox/conversation split it always did.
    */
   const [layout, setLayout] = useState<MessagesLayout>("three-column");
+  /** The inbox as a left sheet (768-1023), opened from the header's back control. */
+  const [listSheetOpen, setListSheetOpen] = useState(false);
   useEffect(() => {
     // Runs after hydration, so server and client markup stay identical.
-    const apply = () => setLayout(messagesLayout(window.innerWidth));
+    const apply = () => {
+      const next = messagesLayout(window.innerWidth);
+      setLayout(next);
+      // A sheet has no meaning once the inbox is a column again.
+      if (!layoutFlags(next).listIsSheet) setListSheetOpen(false);
+    };
     if (typeof window.matchMedia !== "function") {
       apply();
       return;
@@ -453,12 +460,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   }, []);
   const { listIsSheet } = layoutFlags(layout);
   const railWide = layout === "three-column";
-  /** The inbox as a left sheet (768-1023), opened from the header's back control. */
-  const [listSheetOpen, setListSheetOpen] = useState(false);
-  // A sheet has no meaning once the inbox is a column again.
-  useEffect(() => {
-    if (!listIsSheet) setListSheetOpen(false);
-  }, [listIsSheet]);
   /** The Ctrl/Cmd+K room switcher. */
   const [switcherOpen, setSwitcherOpen] = useState(false);
   /** The `?` keyboard map. */
@@ -606,7 +607,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     return map;
   }, [botAvatars, roster]);
 
-  const load = async (quiet = false) => {
+  const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
     setError(null);
     try {
@@ -678,8 +679,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     } finally {
       if (!quiet) setLoading(false);
     }
-  };
+  }, [props.threadId]);
 
+  // External sync: a thread change invalidates the previous thread's room
+  // state, and the fresh read comes from the Gateway (no render-time equivalent).
   useEffect(() => {
     setSel(null);
     setRoomMsgs({});
@@ -696,14 +699,14 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * equal (`blocker` is a group-only intent, `incident` a DM-only kind).
    * Carrying a selection across the surfaces would render a `<select>` with
    * no matching option and be refused with a 422 on send, so an invalid
-   * carry-over resets to the surface's own default.
+   * carry-over resolves to the surface's own default at render time.
    */
-  useEffect(() => {
-    const vocab = sel?.kind === "dm" ? DM_MESSAGE_KINDS : MESSAGE_KINDS;
-    if (!(vocab as readonly string[]).includes(kind)) {
-      setKind(sel?.kind === "dm" ? "message" : "discussion");
-    }
-  }, [sel?.kind, kind]);
+  const kindOptions = sel?.kind === "dm" ? DM_MESSAGE_KINDS : MESSAGE_KINDS;
+  const effectiveKind = (kindOptions as readonly string[]).includes(kind)
+    ? kind
+    : sel?.kind === "dm"
+      ? "message"
+      : "discussion";
 
   useEffect(() => {
     if (live) timer.current = window.setInterval(() => load(true), 10000);
@@ -716,6 +719,84 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
     };
   }, [live, load]);
+
+  /**
+   * Re-read one room's live activity. Deliberately a **third** state alongside
+   * the roster and the presence dots, because it settles separately: an older
+   * Gateway has no `/activity` route at all, and that must read as "this build
+   * does not have it" rather than as "nobody is working".
+   */
+  const loadActivity = useCallback(async (name: string) => {
+    try {
+      const snapshot = await roomActivity(name);
+      setActivityByRoom((prev) => ({ ...prev, [name]: snapshot }));
+      setActivityError((prev) => {
+        const next = { ...prev };
+        delete next[name];
+        return next;
+      });
+    } catch (e) {
+      setActivityError((prev) => ({ ...prev, [name]: errMsg(e) }));
+    }
+  }, []);
+
+  /**
+   * Read one room's member presence alone.
+   *
+   * The list tab states who is in each group and what they are doing, and a
+   * claim needs a read: `loadMembers` also pulls the split roster and the
+   * breadcrumbs, which only the open room needs, so the bulk list read stays
+   * on this lighter path. Failures land in `membersError`, per room — one
+   * unread room must never dress up as "nobody is working".
+   */
+  const loadPresence = useCallback(async (name: string) => {
+    try {
+      const members = await listRoomMembers(name);
+      setMembersByRoom((prev) => ({ ...prev, [name]: members }));
+      setMembersError((prev) => {
+        const next = { ...prev };
+        delete next[name];
+        return next;
+      });
+    } catch (e) {
+      setMembersError((prev) => ({ ...prev, [name]: errMsg(e) }));
+    }
+  }, []);
+
+  /** Re-read one room's roster. Success replaces the entry; failure records the reason. */
+  const loadMembers = useCallback(async (name: string) => {
+    // Presence and the split roster are two different reads and settle
+    // separately: a roster that names who is inherited can still fail while the
+    // presence dots succeed.
+    await loadPresence(name);
+    try {
+      const roster = await roomRoster(name);
+      // The roster route can omit its counts while still listing the members
+      // (the transport reads an absent number as 0), which put "· 0 members"
+      // in the header over rows naming two. The lists are the same read's
+      // membership, so they are the count whenever the server sent none.
+      const measured: RoomRoster = {
+        ...roster,
+        direct_count: roster.direct_count || roster.direct.length,
+        effective_count: roster.effective_count || roster.effective.length,
+      };
+      setRosters((prev) => ({ ...prev, [name]: measured }));
+      setRosterErrors((prev) => {
+        const next = { ...prev };
+        delete next[name];
+        return next;
+      });
+    } catch (e) {
+      setRosterErrors((prev) => ({ ...prev, [name]: errMsg(e) }));
+    }
+    try {
+      const chain = await roomBreadcrumbs(name);
+      setCrumbs(chain);
+    } catch (e) {
+      setCrumbs([]);
+      setError(errMsg(e));
+    }
+  }, [loadPresence]);
 
   // Activity rides the existing 10s poll rather than starting its own timer:
   // one cadence, one place, and no second interval to leak on unmount. A crash
@@ -730,9 +811,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       10000,
     );
     return () => window.clearInterval(handle);
-  }, [activityRoom, live]);
+  }, [activityRoom, live, loadActivity]);
 
-  const openRoom = async (name: string) => {
+  const openRoom = useCallback(async (name: string) => {
     // Re-opening the room already on screen is a re-read, not a new
     // selection. Replacing `sel` with a fresh object tore down the room's SSE
     // effect and resubscribed it, and that subscription's first open reloaded
@@ -764,7 +845,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       setRoomReadError(errMsg(e));
       setError(errMsg(e));
     }
-  };
+  }, [loadMembers]);
 
   /**
    * Open the room another surface asked for, then acknowledge it.
@@ -775,12 +856,13 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * on every later mount of this view — which would silently yank the operator
    * out of whatever room they had since opened.
    */
+  const openRoomRequest = props.openRoomRequest;
+  const onOpenRoomRequestHandled = props.onOpenRoomRequestHandled;
   useEffect(() => {
-    const request = props.openRoomRequest;
-    if (!request) return;
-    void openRoom(request.name);
-    props.onOpenRoomRequestHandled?.();
-  }, [props.openRoomRequest, props.onOpenRoomRequestHandled, openRoom]);
+    if (!openRoomRequest) return;
+    void openRoom(openRoomRequest.name);
+    onOpenRoomRequestHandled?.();
+  }, [openRoomRequest, onOpenRoomRequestHandled, openRoom]);
 
   /**
    * Live room delivery: messages, edits, reactions, membership, typing and
@@ -939,84 +1021,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   };
 
   /**
-   * Re-read one room's live activity. Deliberately a **third** state alongside
-   * the roster and the presence dots, because it settles separately: an older
-   * Gateway has no `/activity` route at all, and that must read as "this build
-   * does not have it" rather than as "nobody is working".
-   */
-  const loadActivity = async (name: string) => {
-    try {
-      const snapshot = await roomActivity(name);
-      setActivityByRoom((prev) => ({ ...prev, [name]: snapshot }));
-      setActivityError((prev) => {
-        const next = { ...prev };
-        delete next[name];
-        return next;
-      });
-    } catch (e) {
-      setActivityError((prev) => ({ ...prev, [name]: errMsg(e) }));
-    }
-  };
-
-  /**
-   * Read one room's member presence alone.
-   *
-   * The list tab states who is in each group and what they are doing, and a
-   * claim needs a read: `loadMembers` also pulls the split roster and the
-   * breadcrumbs, which only the open room needs, so the bulk list read stays
-   * on this lighter path. Failures land in `membersError`, per room — one
-   * unread room must never dress up as "nobody is working".
-   */
-  const loadPresence = async (name: string) => {
-    try {
-      const members = await listRoomMembers(name);
-      setMembersByRoom((prev) => ({ ...prev, [name]: members }));
-      setMembersError((prev) => {
-        const next = { ...prev };
-        delete next[name];
-        return next;
-      });
-    } catch (e) {
-      setMembersError((prev) => ({ ...prev, [name]: errMsg(e) }));
-    }
-  };
-
-  /** Re-read one room's roster. Success replaces the entry; failure records the reason. */
-  const loadMembers = async (name: string) => {
-    // Presence and the split roster are two different reads and settle
-    // separately: a roster that names who is inherited can still fail while the
-    // presence dots succeed.
-    await loadPresence(name);
-    try {
-      const roster = await roomRoster(name);
-      // The roster route can omit its counts while still listing the members
-      // (the transport reads an absent number as 0), which put "· 0 members"
-      // in the header over rows naming two. The lists are the same read's
-      // membership, so they are the count whenever the server sent none.
-      const measured: RoomRoster = {
-        ...roster,
-        direct_count: roster.direct_count || roster.direct.length,
-        effective_count: roster.effective_count || roster.effective.length,
-      };
-      setRosters((prev) => ({ ...prev, [name]: measured }));
-      setRosterErrors((prev) => {
-        const next = { ...prev };
-        delete next[name];
-        return next;
-      });
-    } catch (e) {
-      setRosterErrors((prev) => ({ ...prev, [name]: errMsg(e) }));
-    }
-    try {
-      const chain = await roomBreadcrumbs(name);
-      setCrumbs(chain);
-    } catch (e) {
-      setCrumbs([]);
-      setError(errMsg(e));
-    }
-  };
-
-  /**
    * Presence for EVERY group row, not just the open one.
    *
    * The list tab claims "which bots are here, and is any of them working" for
@@ -1025,6 +1029,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * Rooms settle independently through `loadPresence`'s per-room writes, so a
    * slow or failed room never blocks or blanks the rest of the list.
    */
+  // External sync: reads each room's presence from the Gateway and opens the
+  // first room when none is selected; both are server-driven, not derivable.
   useEffect(() => {
     for (const r of rooms) void loadPresence(r.name);
     const firstRoom = rooms[0];
@@ -1258,7 +1264,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * from the group forest. An unread count that was never measured becomes
    * `null` here - the one place that translation happens.
    */
-  const inboxItem = (c: Conv): InboxItem => {
+  const inboxItem = useCallback((c: Conv): InboxItem => {
     const room = c.kind === "group" ? c.title.slice(2) : null;
     const messages: ChatMsg[] =
       c.kind === "group"
@@ -1280,7 +1286,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         : null,
       presence: room ? (membersByRoom[room]?.map((m) => m.state) ?? null) : null,
     };
-  };
+  }, [roomMsgs, dms, activityByRoom, membersByRoom]);
 
   /**
    * Every conversation's attention, derived once.
@@ -1346,8 +1352,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   );
 
   /** The shared search narrowing: title or last line, case-insensitive. */
-  const matchesQuery = (c: Conv, q: string): boolean =>
-    !q || `${c.title} ${c.lastText}`.toLowerCase().includes(q);
+  const matchesQuery = useCallback((c: Conv, q: string): boolean =>
+    !q || `${c.title} ${c.lastText}`.toLowerCase().includes(q), []);
 
   /**
    * Does one conversation pass one filter (plus the shared search text)?
@@ -1357,7 +1363,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * *asked about*, not necessarily the active one, because each chip counts
    * what it would show if it were pressed.
    */
-  const matchesFilter = (c: Conv, f: Filter, q: string): boolean => {
+  const matchesFilter = useCallback((c: Conv, f: Filter, q: string): boolean => {
     if (f === "groups" && c.kind !== "group") return false;
     if (f === "needs-you") {
       // The attention family that asks for a decision, an answer or a failure
@@ -1399,7 +1405,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     }
     if (q && !matchesQuery(c, q)) return false;
     return true;
-  };
+  }, [attentionByConv, dms, roomMsgs, matchesQuery]);
 
   const query = search.trim().toLowerCase();
   /**
@@ -1461,9 +1467,13 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
 
   // A jump belongs to the conversation it was requested for. Navigating away
   // drops it, so returning to that room later cannot scroll it unexpectedly.
-  useEffect(() => {
+  // Adjusted during render (React's "state from props" pattern) instead of in
+  // an effect, so a stale target never reaches a commit.
+  const [jumpSelection, setJumpSelection] = useState(sel);
+  if (jumpSelection !== sel) {
+    setJumpSelection(sel);
     if (jumpTarget && !targetIsOpen(jumpTarget.target, sel)) setJumpTarget(null);
-  }, [jumpTarget, sel]);
+  }
   /** The rows actually on screen: the active filter plus the search text. */
   const convs = allConvs.filter((c) => matchesFilter(c, filter, query));
   /** The same rows narrowed by the active scope: the second chip row. */
@@ -1597,11 +1607,15 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const inboxFilter = FILTER_TO_INBOX[filter] ?? null;
   const setInboxFilter = (next: InboxFilter) => setFilter(INBOX_TO_FILTER[next]);
 
-  const roomMsgList: ChatMsg[] = sel
-    ? sel.kind === "group"
-      ? roomMsgs[sel.name] || []
-      : dms.find((d) => d.peer === sel.peer)?.messages || []
-    : [];
+  const roomMsgList: ChatMsg[] = useMemo(
+    () =>
+      sel
+        ? sel.kind === "group"
+          ? roomMsgs[sel.name] || []
+          : dms.find((d) => d.peer === sel.peer)?.messages || []
+        : [],
+    [sel, roomMsgs, dms],
+  );
 
   /** Transcript search: the open conversation narrowed by the search box. */
   const activeMsgs: ChatMsg[] = useMemo(() => {
@@ -1840,7 +1854,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     return filterMentionRows(rosterRows, mentionTrigger);
   }, [rosterRows, mentionTrigger]);
 
-  const mentionRows: MentionRow[] = mentionFilter ? mentionFilter.visible : [];
+  const mentionRows: MentionRow[] = useMemo(
+    () => (mentionFilter ? mentionFilter.visible : []),
+    [mentionFilter],
+  );
 
   /** Rows grouped under their section heading, for the palette body. */
   const sections = useMemo(() => mentionSections(mentionRows), [mentionRows]);
@@ -1892,13 +1909,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
 
   /** The authoritative status: server in a room, client mirror in a DM. */
   const authoritativeStatus = sel?.kind === "group" ? serverTagStatus : tagStatus;
-
-  // Narrowing the query — or moving the caret into a new token — starts the
-  // highlight over, because the row order changes under the cursor on every
-  // keystroke.
-  useEffect(() => {
-    setMentionIndex(0);
-  }, []);
 
   /**
    * What the tag strip renders, and which authority it came from.
@@ -1994,7 +2004,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
           sel.name,
           OPERATOR,
           draft.trim(),
-          kind,
+          effectiveKind,
           replyTo?.id ?? null,
         );
         setDraft("");
@@ -2016,7 +2026,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
           OPERATOR,
           sel.peer,
           draft.trim(),
-          kind,
+          effectiveKind,
         );
         setDraft("");
         await load(true);
@@ -2238,42 +2248,46 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     },
     run: () => undefined,
   });
-  shortcutRef.current = {
-    context: {
-      searchActive,
-      railSheetOpen: showDetails && !railWide,
-      composerHasText: draft.trim().length > 0,
-      mentionPaletteOpen: mentionRows.length > 0,
-    },
-    run: (action) => {
-      switch (action) {
-        case "open-room-switcher":
-          setSwitcherOpen(true);
-          break;
-        case "focus-composer":
-          composerRef.current?.focus();
-          break;
-        case "previous-conversation":
-          stepOpenConversation(-1);
-          break;
-        case "next-conversation":
-          stepOpenConversation(1);
-          break;
-        case "close-search":
-          exitSearch();
-          break;
-        case "close-context-rail":
-          setShowDetails(false);
-          break;
-        case "clear-composer":
-          setDraft("");
-          break;
-        case "show-shortcut-help":
-          setShortcutsOpen((open) => !open);
-          break;
-      }
-    },
-  };
+  // Synced after commit (never during render) so the once-installed window
+  // listener below always dispatches against the latest handlers and context.
+  useEffect(() => {
+    shortcutRef.current = {
+      context: {
+        searchActive,
+        railSheetOpen: showDetails && !railWide,
+        composerHasText: draft.trim().length > 0,
+        mentionPaletteOpen: mentionRows.length > 0,
+      },
+      run: (action) => {
+        switch (action) {
+          case "open-room-switcher":
+            setSwitcherOpen(true);
+            break;
+          case "focus-composer":
+            composerRef.current?.focus();
+            break;
+          case "previous-conversation":
+            stepOpenConversation(-1);
+            break;
+          case "next-conversation":
+            stepOpenConversation(1);
+            break;
+          case "close-search":
+            exitSearch();
+            break;
+          case "close-context-rail":
+            setShowDetails(false);
+            break;
+          case "clear-composer":
+            setDraft("");
+            break;
+          case "show-shortcut-help":
+            setShortcutsOpen((open) => !open);
+            break;
+        }
+      },
+    };
+  });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // A modal owns the keyboard: its trap handles Escape, and a chord behind
@@ -2373,7 +2387,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     inboxFilter,
     inboxFilterCounts,
     jumpTarget,
-    kind,
+    kind: effectiveKind,
     lastMsgId,
     layout,
     listIsSheet,

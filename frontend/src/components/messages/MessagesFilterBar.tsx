@@ -74,13 +74,12 @@ function ChipRow(props: {
       <span className="w-10 shrink-0 text-xs font-bold uppercase tracking-wider text-muted-foreground">
         {props.label}
       </span>
-      <div
-        className="flex gap-1 overflow-x-auto flex-nowrap min-w-0 -mx-0.5 px-0.5 pb-0.5"
-        role="group"
+      <fieldset
+        className="m-0 min-w-0 border-0 p-0 flex gap-1 overflow-x-auto flex-nowrap min-w-0 -mx-0.5 px-0.5 pb-0.5"
         aria-label={props.label}
       >
         {props.children}
-      </div>
+      </fieldset>
     </div>
   );
 }

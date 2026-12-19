@@ -201,9 +201,9 @@ export function TaskList({
           {/* The status breakdown is announced, not just drawn. A plan whose
               progress only exists as a bar width is invisible to a screen
               reader, and this list updates on its own during a run. */}
-          <span className="sr-only" role="status" aria-live="polite">
+          <output className="sr-only" aria-live="polite">
             {counts.completed} of {counts.total} steps done. {counts.in_progress} in progress. {counts.pending} pending. {counts.cancelled} dropped.
-          </span>
+          </output>
         </button>
       )}
 

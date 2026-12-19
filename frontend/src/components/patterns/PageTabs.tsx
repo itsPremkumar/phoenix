@@ -146,6 +146,7 @@ export function PageTabs({
       data-slot="page-tabs"
       data-variant={variant}
       role="tablist"
+      tabIndex={-1}
       aria-label={ariaLabel}
       onKeyDown={handleKeyDown}
       className={cn(LIST[variant])}

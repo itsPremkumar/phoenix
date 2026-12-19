@@ -60,8 +60,8 @@ export function MasterDetail({
   const showList = !(collapsed && onToggleList);
   const hasDetail = hasContent(detail);
   const hasEmpty = hasContent(empty);
-  const listRef = React.useRef<HTMLDivElement>(null);
-  const detailRef = React.useRef<HTMLDivElement>(null);
+  const listRef = React.useRef<HTMLFieldSetElement>(null);
+  const detailRef = React.useRef<HTMLFieldSetElement>(null);
   const hadDetail = React.useRef(hasDetail);
 
   React.useEffect(() => {
@@ -104,34 +104,32 @@ export function MasterDetail({
           gridTemplateColumns: showList ? `${listWidth}px minmax(0, 1fr)` : "minmax(0, 1fr)",
         }}
       >
-        <div
+        <fieldset
           id={listId}
           ref={listRef}
           tabIndex={-1}
           data-slot="master-detail-list"
-          role="group"
           aria-label={listLabel}
           className={cn(
-            "min-h-0 min-w-0 overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-agent-line-focus",
+            "m-0 min-w-0 border-0 p-0 min-h-0 overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-agent-line-focus",
             showList ? "flex flex-col" : "hidden",
             hasDetail && (breakpoint === "md" ? "max-md:hidden" : "max-lg:hidden"),
           )}
         >
           {list}
-        </div>
-        <div
+        </fieldset>
+        <fieldset
           ref={detailRef}
           tabIndex={-1}
-          role="group"
           aria-label={`${listLabel} detail`}
           data-slot="master-detail-detail"
           className={cn(
-            "min-h-0 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-agent-line-focus",
+            "m-0 min-w-0 border-0 p-0 min-h-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-agent-line-focus",
             showList && !hasDetail && (breakpoint === "md" ? "max-md:hidden" : "max-lg:hidden"),
           )}
         >
           {hasDetail ? detail : hasEmpty ? empty : null}
-        </div>
+        </fieldset>
       </div>
     </section>
   );

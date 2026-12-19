@@ -1101,23 +1101,17 @@ function BatchesBlock(props: {
                 key={b.id}
                 className="rounded-xl border border-border/60 bg-card"
               >
-                <div
-                  className="flex items-center gap-2 px-4 py-2.5 cursor-pointer"
+                <button
+                  type="button"
+                  className="flex items-center gap-2 px-4 py-2.5 cursor-pointer text-left"
                   onClick={() => openBatch(b)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key !== "Enter" && e.key !== " ") return;
-                    e.preventDefault();
-                    openBatch(b);
-                  }}
                 >
-                  <p
-                    className="text-xs font-mono flex-1 min-w-24 break-all"
+                  <span
+                    className="block text-xs font-mono flex-1 min-w-24 break-all"
                     title={b.id || undefined}
                   >
                     {b.id || "id not reported by the server"}
-                  </p>
+                  </span>
                   {/* Same rule as a subagent: a status this build does not name
                     must not be painted with the success colour. */}
                   <Badge tone={batchStatusTone(b.status)}>
@@ -1126,7 +1120,7 @@ function BatchesBlock(props: {
                   <span className="text-xs text-muted-foreground">
                     {open === b.id ? "Hide" : "Items"}
                   </span>
-                </div>
+                </button>
                 {open === b.id && (
                   <div className="px-4 pb-3 border-t border-border/50 pt-2 space-y-1.5">
                     {/* Three states, only one of which is an empty batch. */}
@@ -1187,9 +1181,9 @@ function BatchesBlock(props: {
                             </p>
                           )}
                           {it.error && (
-                            <p role="status" className="mt-1 break-words text-xs text-destructive">
+                            <output className="block mt-1 break-words text-xs text-destructive">
                               {it.error}
-                            </p>
+                            </output>
                           )}
                         </div>
                       ))

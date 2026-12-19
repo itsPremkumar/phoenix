@@ -365,8 +365,8 @@ function HistoryPanel(_props: { refreshKey: number }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {reports.reports.map((entry, index) => (
-                      <React.Fragment key={`${entry.id ?? "report"}-${index}`}>
+                    {reports.reports.map((entry) => (
+                      <React.Fragment key={entry.id ?? `${entry.recorded_at ?? ""}-${entry.state ?? ""}`}>
                         <tr className="border-t border-agent-line-subtle align-top">
                           <td className="py-1.5 pr-3">{fmtMoment(entry.recorded_at)}</td>
                           <td className="py-1.5 pr-3">
@@ -390,7 +390,7 @@ function HistoryPanel(_props: { refreshKey: number }) {
                               </ul>
                             )}
                           </td>
-                          <td className="py-1.5 pr-3">
+                          <td className="py-1.5 pr-3" aria-label="Checked">
                             <div className="flex flex-col gap-0.5">
                               <span>
                                 scheduled jobs:{" "}
@@ -483,9 +483,9 @@ function SignalsPanel() {
               />
             ) : (
               <ul className="space-y-1 text-xs">
-                {signals.signals.map((s, index) => (
+                {signals.signals.map((s) => (
                   <li
-                    key={`${s.id ?? s.kind ?? "signal"}-${index}`}
+                    key={s.id ?? `${s.kind ?? "signal"}-${s.severity ?? ""}`}
                     className="rounded-lg border border-agent-line-subtle px-2 py-1.5"
                   >
                     <div className="flex flex-wrap items-center gap-2">

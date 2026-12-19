@@ -101,8 +101,7 @@ function StaleReadError(props: { reason: string; onRetry: () => void }): JSX.Ele
 
 function RosterSkeleton(): JSX.Element {
   return (
-    <div
-      role="status"
+    <output
       aria-label="Loading agent roster"
       aria-busy="true"
       className="flex animate-pulse flex-col gap-2"
@@ -119,7 +118,7 @@ function RosterSkeleton(): JSX.Element {
           </span>
         </div>
       ))}
-    </div>
+    </output>
   );
 }
 
@@ -289,7 +288,7 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
           />
         </label>
 
-        <div className="flex items-center gap-1" role="group" aria-label="Sort agents">
+        <fieldset className="m-0 min-w-0 border-0 p-0 flex items-center gap-1" aria-label="Sort agents">
           {SORT_OPTIONS.map((option) => (
             <button
               key={option.id}
@@ -313,7 +312,7 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
               className="ml-auto size-3.5 animate-spin text-agent-ink-tertiary"
             />
           ) : null}
-        </div>
+        </fieldset>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">

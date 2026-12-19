@@ -151,7 +151,7 @@ test("the rail list scrolls inside its column and pins the footer", () => {
 });
 
 test("CommandPalette is a searchable listbox dialog with full key handling", () => {
-  assert.match(COMMAND_PALETTE_SRC, /role="dialog"/);
+  assert.match(COMMAND_PALETTE_SRC, /<dialog/);
   assert.match(COMMAND_PALETTE_SRC, /aria-modal/);
   assert.match(COMMAND_PALETTE_SRC, /Search views/);
   assert.match(COMMAND_PALETTE_SRC, /role="listbox"/);

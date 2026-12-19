@@ -75,10 +75,10 @@ export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
 
   if (phase.kind === "loading") {
     return (
-      <section className="rounded-xl border border-border/60 bg-card/40 p-4" role="status" data-panel="plugins">
+      <output className="block rounded-xl border border-border/60 bg-card/40 p-4" data-panel="plugins">
         <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Plugins</h2>
         <p className="text-sm text-muted-foreground">Loading the plugin settings…</p>
-      </section>
+      </output>
     );
   }
 
@@ -236,9 +236,9 @@ export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
         </div>
       )}
       {notice && (
-        <p className="rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs text-muted-foreground" role="status">
+        <output className="block rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs text-muted-foreground">
           {notice}
-        </p>
+        </output>
       )}
     </section>
   );

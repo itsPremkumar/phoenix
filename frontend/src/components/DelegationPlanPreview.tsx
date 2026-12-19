@@ -96,10 +96,10 @@ export function DelegationPlanPreview({ draft, delegationEnabled, arena, council
 
   if (state.kind === "failed") {
     return (
-      <span className="flex items-center gap-1 text-[11px] text-amber-600" role="status">
+      <output className="flex items-center gap-1 text-[11px] text-amber-600">
         <AlertTriangle className="size-3 shrink-0" />
         Delegation preview unavailable: {state.reason}
-      </span>
+      </output>
     );
   }
 

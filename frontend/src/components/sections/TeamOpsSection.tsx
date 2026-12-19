@@ -179,7 +179,7 @@ function WorkerFleetPanel(props: { fleet: WorkerFleet | null; error: string | nu
               {slice.map((worker, index) => {
                 const tone = worker.liveness === "online" ? "green" : worker.liveness === "stale" ? "amber" : "gray";
                 return (
-                  <div key={`${worker.id ?? worker.name}-${start + index}`} className="absolute inset-x-0 flex items-center gap-3 border-b border-border/40 px-3 py-2" style={{ top: (start + index) * rowHeight, height: rowHeight }}>
+                  <div key={worker.id ?? worker.name} className="absolute inset-x-0 flex items-center gap-3 border-b border-border/40 px-3 py-2" style={{ top: (start + index) * rowHeight, height: rowHeight }}>
                     <div className={`size-2 shrink-0 rounded-full ${worker.liveness === "online" ? "bg-agent-status-online" : worker.liveness === "stale" ? "bg-agent-status-attention" : "bg-muted-foreground"}`} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 min-w-0"><span className="truncate text-xs font-semibold">{worker.name}</span><Badge tone={tone}>{worker.liveness} heartbeat</Badge></div>
@@ -1346,10 +1346,12 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
   const [readErrors, setReadErrors] = useState<Record<string, string | null>>({
     groups: null, workers: null, swarms: null, jobs: null, mcp: null, digest: null, kpis: null,
   });
-  const markRead = (key: string, value: string | null) =>
-    setReadErrors((prev) => ({ ...prev, [key]: value }));
+  const markRead = useCallback(
+    (key: string, value: string | null) => setReadErrors((prev) => ({ ...prev, [key]: value })),
+    [],
+  );
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     // Each read below settles independently: one failed fetch flags only that
@@ -1399,7 +1401,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
     } finally {
       setLoading(false);
     }
-  };
+  }, [markRead, props.threadId, props.mcpTasksAvailable]);
 
   const refreshSwarms = useCallback(async () => {
     if (refreshingSwarmsRef.current) return;
@@ -1416,7 +1418,6 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
   // A lifecycle action returns when dispatch is accepted, not when the swarm
@@ -1659,8 +1660,8 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               const loaded = groupMsgs[g.name];
               return (
               <div key={g.name} className="rounded-xl border border-border/60 bg-card">
-                <div className="flex items-center gap-2 px-4 py-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus" onClick={() => openMessages(g.name)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMessages(g.name); } }}>
-                  <p className="text-sm font-semibold flex-1">{g.name || "unnamed room — the server sent no name"}</p>
+                <button type="button" className="flex items-center gap-2 px-4 py-3 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus" onClick={() => openMessages(g.name)}>
+                  <span className="block text-sm font-semibold flex-1">{g.name || "unnamed room — the server sent no name"}</span>
                   {/* "0 members" claims a measured empty roster. A room whose
                       member list the server did not send has an unknown one. */}
                   <span className="text-xs text-muted-foreground">
@@ -1671,7 +1672,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                   ) : (
                     <span className="text-xs text-muted-foreground">status not reported</span>
                   )}
-                </div>
+                </button>
                 {openGroup === g.name && (
                   <div className="px-4 pb-4 border-t border-border/50 pt-3 space-y-2">
                     <div className="space-y-1.5 max-h-56 overflow-y-auto">
@@ -1704,8 +1705,8 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                       ) : loaded.length === 0 ? (
                         <p className="text-xs text-muted-foreground">No messages yet — say hello below.</p>
                       ) : (
-                        loaded.slice(-20).map((m, i) => (
-                          <div key={i} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
+                        loaded.slice(-20).map((m) => (
+                          <div key={`${String(m.author ?? m.bot ?? m.role ?? "bot")}-${String(m.created_at ?? m.timestamp ?? m.at ?? "")}-${String(m.content ?? m.text ?? "").slice(0, 40)}`} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
                             <span className="font-semibold">{String(m.author ?? m.bot ?? m.role ?? "bot")}: </span>
                             {String(m.content ?? m.text ?? JSON.stringify(m)).slice(0, 500)}
                             {rowStamp((m.created_at ?? m.timestamp ?? m.at ?? null) as TimeInput)}
@@ -1846,10 +1847,11 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                 {/* Every counter the server reported, each naming its own
                     absence, plus the ratio. The bar alone used to carry the
                     only numbers, in an aria-label nobody reads. */}
-                <div className="mt-2" aria-label={swarmProgressLabel(p)}>
+                <div className="mt-2">
                   <div
                     className="h-1.5 overflow-hidden rounded-full bg-muted"
                     role="progressbar"
+                    aria-label={swarmProgressLabel(p)}
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={progress.fraction === null ? undefined : Math.round(progress.fraction)}
@@ -1950,8 +1952,8 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               ) : mcpTasks.length === 0 ? (
                 <p className="text-xs text-muted-foreground">None — durable tool work appears here.</p>
               ) : (
-                mcpTasks.slice(0, 10).map((t, i) => (
-                  <p key={i} className="text-xs font-mono rounded-lg bg-muted/40 px-2.5 py-1.5 mb-1 break-all">
+                mcpTasks.slice(0, 10).map((t) => (
+                  <p key={String(t.task_id ?? t.id ?? JSON.stringify(t))} className="text-xs font-mono rounded-lg bg-muted/40 px-2.5 py-1.5 mb-1 break-all">
                     {String(t.task_id ?? t.id ?? JSON.stringify(t)).slice(0, 200)}
                   </p>
                 ))
@@ -1966,8 +1968,8 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
           ) : jobs.length === 0 ? (
             <EmptyState title="No background jobs" hint="Jobs are created by the server for long operations." />
           ) : (
-            jobs.map((j, index) => (
-              <div key={`${j.id}-${index}`} className="rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-2">
+            jobs.map((j) => (
+              <div key={j.id || j.title} className="rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-2">
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-mono truncate">{j.id || "id not reported by the server"}</p>
                   {/* The server has no `kind`: the display name is metadata.title. */}
@@ -2040,7 +2042,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                       : String(raw);
                   const name = k.name ?? k.label ?? k.metric;
                   return (
-                  <div key={i} className="rounded-xl bg-muted/40 p-2.5">
+                  <div key={name ? String(name) : JSON.stringify(k)} className="rounded-xl bg-muted/40 p-2.5">
                     <p className={`text-sm font-bold ${value === "not reported" ? "text-xs font-normal text-muted-foreground" : ""}`}>
                       {value}
                     </p>
@@ -2107,7 +2109,7 @@ function SwarmStructurePanel(props: { swarmId: string }) {
   const [runTasksError, setRunTasksError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     // All reads start together and settle independently. `Promise.allSettled`
     // rather than `all`, because a swarm whose event log 404s still has a DAG
@@ -2160,11 +2162,10 @@ function SwarmStructurePanel(props: { swarmId: string }) {
       ),
     );
     setLoading(false);
-  };
+  }, [props.swarmId]);
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
   if (loading) {
@@ -2336,8 +2337,8 @@ function SwarmStructurePanel(props: { swarmId: string }) {
             <div className="space-y-1">
               <p className="text-xs font-semibold">Events ({view.events.length})</p>
               <div className="space-y-0.5">
-                {view.events.map((e, i) => (
-                  <p key={`${e.sequence ?? "noseq"}-${i}`} className="text-xs text-muted-foreground font-mono">
+                {view.events.map((e) => (
+                  <p key={`${e.sequence ?? "noseq"}-${e.eventType}-${e.at ?? ""}-${e.taskId ?? ""}`} className="text-xs text-muted-foreground font-mono">
                     {e.sequence === null ? "—" : e.sequence}{" "}
                     <span className="text-foreground">{e.eventType}</span>
                     {e.taskId ? ` · ${e.taskId}` : ""}
@@ -2363,7 +2364,7 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
   const [postError, setPostError] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       setMessages(await swarmMessages(props.swarmId));
@@ -2374,11 +2375,10 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
     } finally {
       setLoading(false);
     }
-  };
+  }, [props.swarmId]);
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
   const post = async () => {
@@ -2609,7 +2609,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
   /** Columns the operator asked to see in full; each otherwise renders 12 cards. */
   const [expandedColumns, setExpandedColumns] = useState<Record<string, boolean>>({});
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       setTasks(await listKanbanTasks());
@@ -2626,11 +2626,10 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [props.onError]);
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
   const move = async (t: KanbanTask, dir: 1 | -1) => {
@@ -2810,19 +2809,21 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
   const [sendTo, setSendTo] = useState("");
   const [sendText, setSendText] = useState("");
 
-  const loadRoster = async () => {
+  const loadRoster = useCallback(async () => {
     if (!props.threadId) return;
     setRoster({ status: "loading" });
     try {
       const r = await fetchRoster(props.threadId);
       setRoster({ status: "ready", value: r });
       const first = r[0];
-      if (!who && first) setWho(first.name);
+      // Functional update: reading `who` here would put it in the callback's
+      // dependencies, so the reset effect would re-run on every selection.
+      if (first) setWho((current) => current || first.name);
     } catch (e) {
       setRoster({ status: "error", reason: errMsg(e) });
       props.onError(errMsg(e));
     }
-  };
+  }, [props.threadId, props.onError]);
 
   const loadInbox = async (agent: string) => {
     if (!props.threadId || !agent) return;
@@ -2840,7 +2841,6 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
     setMsgs({ status: "loading" });
     setWho("");
     loadRoster();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadRoster]);
 
   useEffect(() => {
@@ -2860,7 +2860,6 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
       }
     })();
     return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [who, props.threadId, props.onError]);
 
   if (!props.threadId) {

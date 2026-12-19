@@ -4,6 +4,7 @@
 // Moved verbatim from the Messages section.
 
 import React from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Check,
   CheckCheck,
@@ -33,6 +34,33 @@ import type { MessagesModel } from "./useMessagesWorkspace";
 type TranscriptItem =
   | { kind: "run"; key: string; run: MessageRun<ChatMsg> }
   | { kind: "poll"; key: string; poll: RoomPoll };
+
+/**
+ * One row's height before it is measured.
+ *
+ * A run is usually a sender line plus a bubble or two; the exact value only
+ * has to be close enough that the first painted window covers the viewport,
+ * because every mounted row is re-measured (a run can be a single line or a
+ * long multi-bubble answer).
+ */
+const TRANSCRIPT_ROW_ESTIMATE = 96;
+/** Rows kept mounted above and below the viewport while scrolling. */
+const TRANSCRIPT_OVERSCAN = 6;
+
+/**
+ * The mounted row carrying `messageId`, or null.
+ *
+ * The transcript is virtualized, so absence here no longer means the message
+ * is absent from the loaded timeline - only that its row is not mounted.
+ */
+function findMessageRow(
+  container: HTMLElement | null,
+  messageId: string,
+): HTMLElement | null {
+  const rows = container?.querySelectorAll<HTMLElement>("[data-message-id]");
+  if (!rows) return null;
+  return Array.from(rows).find((el) => el.dataset.messageId === messageId) ?? null;
+}
 
 export function RoomTranscript({ model }: { model: MessagesModel }) {
   const {
@@ -89,6 +117,8 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   // kanban card). The board is a different view, so "nothing happened" and
   // "the card went to another board" looked identical without this.
   const [cardNotice, setCardNotice] = React.useState<string | null>(null);
+  /** A jump whose row is not mounted yet; cleared once revealed or the room changes. */
+  const pendingJumpRef = React.useRef<string | null>(null);
   const openKey = sel
     ? `${sel.kind}:${sel.kind === "group" ? sel.name : sel.peer}`
     : "";
@@ -98,7 +128,82 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
     setFlash(null);
     setJumpMiss(null);
     setCardNotice(null);
+    pendingJumpRef.current = null;
   }, [openKey]);
+
+  // ── The transcript rows ──
+  // Built before the `!sel` guard (empty when nothing is open) so the
+  // virtualizer below is called unconditionally and the hooks never depend on
+  // whether a conversation is open for their order.
+  //
+  // Polls are room entities, not messages: they are merged into the flow by
+  // their own timestamp, and hidden while a transcript search narrows it.
+  const pollRoom = sel?.kind === "group" ? sel.name : null;
+  const showPolls = pollRoom !== null && !roomSearch.trim();
+  const pollCards = showPolls ? polls : [];
+  // The no-poll path is the original grouping untouched; with polls, each
+  // message segment between them is grouped by the same run rule, so a poll
+  // visibly breaks the run it lands in.
+  const timeline: TranscriptItem[] = !sel
+    ? []
+    : pollCards.length === 0
+      ? groupMessageRuns(activeMsgs, (m) => dayLabel(m.at)).map((run, index) => ({
+          kind: "run",
+          key: `run-${index}`,
+          run,
+        }))
+      : interleavePollRuns(activeMsgs, pollCards, (rows) =>
+          groupMessageRuns(rows, (m) => dayLabel(m.at)),
+        );
+
+  /**
+   * Which rows open a new day, computed across the WHOLE timeline.
+   *
+   * The separator used to be decided by a running `lastDay` variable while
+   * mapping rows in order. A virtualized row renders on its own, out of order
+   * and only while mounted, so that variable would depend on which rows
+   * happened to render. The day a run belongs to is a fact about the full
+   * timeline, so it is decided once, here.
+   */
+  const daySeparatorAt = (() => {
+    let previous = "";
+    return timeline.map((item) => {
+      if (item.kind !== "run") return false;
+      const show = Boolean(item.run.day) && item.run.day !== previous;
+      if (item.run.day) previous = item.run.day;
+      return show;
+    });
+  })();
+
+  /**
+   * The row list, virtualized against the transcript's own scroller.
+   *
+   * The scroller is `transcriptRef`, owned by the workspace hook and rendered
+   * here - so rows are positioned in its coordinate space instead of a second
+   * nested scroller. Rows are variable height (a run can be one line or a
+   * dozen bubbles, polls differ again), so each mounted row is measured.
+   */
+  const rowVirtualizer = useVirtualizer({
+    count: timeline.length,
+    getScrollElement: () => transcriptRef.current,
+    estimateSize: () => TRANSCRIPT_ROW_ESTIMATE,
+    overscan: TRANSCRIPT_OVERSCAN,
+    getItemKey: (index) => {
+      const item = timeline[index];
+      if (!item) return String(index);
+      // Polls are keyed by their id; a run by its first message, so an
+      // appended message never renames the rows above it.
+      return item.kind === "poll"
+        ? item.key
+        : `run-${item.run.items[0]?.id ?? String(index)}`;
+    },
+  });
+
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const renderedRange =
+    virtualRows.length > 0
+      ? `${virtualRows[0]?.index}:${virtualRows.at(-1)?.index}`
+      : "";
 
   // The card confirmation is transient: it reports where the card landed,
   // it is not a second status line for the room.
@@ -129,14 +234,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
       roomRead?.state !== "failed"
     )
       return;
-    const rows = transcriptRef.current?.querySelectorAll<HTMLElement>(
-      "[data-message-id]",
-    );
-    const row = rows
-      ? Array.from(rows).find(
-          (el) => el.dataset.messageId === jumpTarget.messageId,
-        )
-      : undefined;
+    const row = findMessageRow(transcriptRef.current, jumpTarget.messageId);
     if (row) {
       // The operator asked for this row, not the newest one: keep the
       // auto-follow effect from pulling the viewport back to the bottom.
@@ -145,12 +243,56 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
       setFlash(jumpTarget.messageId);
       setJumpMiss(null);
     } else {
-      setJumpMiss(jumpTarget.messageId);
+      // The row may simply not be mounted: scroll the virtualizer to the
+      // timeline row carrying it, and the range effect below finishes the
+      // reveal once it has rendered.
+      const index = timeline.findIndex(
+        (item) =>
+          item.kind === "run" &&
+          item.run.items.some((m) => m.id === jumpTarget.messageId),
+      );
+      if (index >= 0) {
+        pendingJumpRef.current = jumpTarget.messageId;
+        atBottomRef.current = false;
+        rowVirtualizer.scrollToIndex(index, { align: "center" });
+      } else {
+        setJumpMiss(jumpTarget.messageId);
+      }
     }
     clearJumpTarget();
-  }, [jumpTarget, sel, roomRead?.state, clearJumpTarget, transcriptRef.current?.querySelectorAll, // The operator asked for this row, not the newest one: keep the
-      // auto-follow effect from pulling the viewport back to the bottom.
-      atBottomRef]);
+  }, [
+    jumpTarget,
+    sel,
+    roomRead?.state,
+    clearJumpTarget,
+    timeline,
+    rowVirtualizer,
+    atBottomRef,
+    transcriptRef.current,
+  ]);
+
+  // Finishes a pending jump the moment its row mounts. The virtualizer renders
+  // in windows, so the row a jump names appears only after the range moved.
+  React.useEffect(() => {
+    const messageId = pendingJumpRef.current;
+    if (!messageId || renderedRange === "") return;
+    const row = findMessageRow(transcriptRef.current, messageId);
+    if (!row) return;
+    pendingJumpRef.current = null;
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+    setFlash(messageId);
+    setJumpMiss(null);
+  }, [renderedRange, transcriptRef.current]);
+
+  // Keeps the newest row in view while the operator is parked at the bottom.
+  // `atBottomRef` is their own decision (the scroll handler writes it), so this
+  // never pulls someone reading history back down; it only re-lands the
+  // viewport after a measurement grew the list under a follow.
+  React.useEffect(() => {
+    if (!sel || timeline.length === 0 || renderedRange === "") return;
+    if (!atBottomRef.current) return;
+    if (rowVirtualizer.getDistanceFromEnd() > 2) rowVirtualizer.scrollToEnd();
+  }, [sel, timeline.length, renderedRange, rowVirtualizer, atBottomRef]);
 
   // The shell mounts this transcript only for an open conversation.
   if (!sel) return null;
@@ -160,26 +302,575 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   // would bury the one new line, so only this sentence is updated.
   const latestMessage = activeMsgs.at(-1);
 
-  // Polls are room entities, not messages: they are merged into the flow by
-  // their own timestamp, and hidden while a transcript search narrows it.
-  const pollRoom = sel.kind === "group" ? sel.name : null;
-  const showPolls = pollRoom !== null && !roomSearch.trim();
-  const pollCards = showPolls ? polls : [];
-  // The no-poll path is the original grouping untouched; with polls, each
-  // message segment between them is grouped by the same run rule, so a poll
-  // visibly breaks the run it lands in.
-  const timeline: TranscriptItem[] =
-    pollCards.length === 0
-      ? groupMessageRuns(activeMsgs, (m) => dayLabel(m.at)).map((run, index) => ({
-          kind: "run",
-          key: `run-${index}`,
-          run,
-        }))
-      : interleavePollRuns(activeMsgs, pollCards, (rows) =>
-          groupMessageRuns(rows, (m) => dayLabel(m.at)),
-        );
+  /**
+   * One timeline row's content.
+   *
+   * Runs first, messages second: consecutive rows from one author on one day
+   * are ONE utterance. `groupMessageRuns` breaks on author, on day, and on a
+   * deleted row (a tombstone renders as its own italic line, so sharing a
+   * header with the message above it would imply the two were written
+   * together). A poll between two rows breaks the run for the same reason: it
+   * is a different thing on screen.
+   */
+  const renderTimelineItem = (item: TranscriptItem, index: number) => {
+    if (item.kind === "poll") {
+      return (
+        <PollCard
+          key={item.key}
+          poll={item.poll}
+          onVote={(choice) => voteRoomPoll(item.poll.id, choice)}
+          onClose={() => closeRoomPoll(item.poll.id)}
+        />
+      );
+    }
+    const run = item.run;
+    const showDay = daySeparatorAt[index] === true;
+    return (
+      <React.Fragment key={`run-${index}-${run.items[0]?.id ?? index}`}>
+        {showDay && (
+          <div className="flex justify-center py-2.5">
+            <span className="text-xs font-semibold px-3 py-1 rounded-full bg-muted/70 border border-border/50 text-muted-foreground">
+              {run.day}
+            </span>
+          </div>
+        )}
+        {/* Gap-0.5 inside a run against the scroller's space-y-1.5 between
+          them: the cluster is visibly one block without drawing a box around
+          it. The avatar in the gutter repeats the sender the bubble already
+          names — a mark, never a second identity claim. */}
+        <div className="flex items-start gap-2">
+          {run.items[0] &&
+          run.items[0].sender !== OPERATOR &&
+          !isSystemNotice(run.items[0]) ? (
+            <Avatar
+              name={run.items[0].sender}
+              avatar={avatarByName[run.items[0].sender] ?? null}
+              size="sm"
+              className="mt-1"
+            />
+          ) : null}
+          <div className="flex flex-col gap-0.5 flex-1 min-w-0">
+            {run.items.map((m, i) => {
+              const mine = m.sender === OPERATOR;
+              /* The sender is named on the run's first bubble only — an agent
+                 answering six times in a row used to print its name six
+                 times, which reads as six speakers rather than one continuing
+                 one. */
+              const showSender = i === 0;
+              return (
+                <React.Fragment key={`${m.id}-${i}`}>
+                  {(() => {
+                    const dmMatch = m.content?.match(
+                      /^\[DM from ([^\]]+)\]\s*([\s\S]*)$/,
+                    );
+                    const isA2A = Boolean(dmMatch);
+                    const a2aSender = dmMatch ? dmMatch[1] : null;
+                    const cleanContent = dmMatch ? dmMatch[2] : m.content;
+                    /* A system/ack row is the host talking, not a
+                       participant: it stays in the transcript (search can land
+                       on it) as one compact notice, with no bubble and no
+                       per-message actions - there is no author to reply to,
+                       edit or delete. */
+                    if (isSystemNotice(m)) {
+                      return (
+                        <div
+                          data-message-id={m.id}
+                          data-system-notice
+                          role="note"
+                          className="flex items-baseline gap-2 rounded-md border-l-2 border-border/70 bg-muted/30 px-2 py-1 text-xs text-muted-foreground"
+                        >
+                          <span className="shrink-0 font-semibold uppercase tracking-wide">
+                            System
+                          </span>
+                          <span
+                            className="min-w-0 flex-1 truncate"
+                            title={cleanContent}
+                          >
+                            {cleanContent}
+                          </span>
+                          {m.at && (
+                            <span className="shrink-0 tabular-nums">
+                              {fmtTime(m.at)}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    }
+                    const isEditing = editing?.id === m.id;
+                    const busy = !!busyMsg[m.id];
+                    const replyQuote = quoted(m);
+                    const reactions = m.reactions ?? {};
+                    const reactionEntries = Object.entries(reactions).filter(
+                      ([, who]) => who.length > 0,
+                    );
 
-  let lastDay = "";
+                    return (
+                      <div
+                        className={`flex ${mine ? "justify-end" : "justify-start"} group/bubble`}
+                      >
+                        <div
+                          data-message-id={m.id}
+                          className={`max-w-[80%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 elev-1 relative ${
+                            mine
+                              ? "bg-primary text-primary-foreground rounded-br-md"
+                              : isA2A
+                                ? "bg-card border border-agent-status-busy/40 rounded-bl-md"
+                                : "bg-card border border-border/60 rounded-bl-md"
+                          }${flash === m.id ? " ring-2 ring-primary/70 ring-offset-2 ring-offset-background" : ""}`}
+                        >
+                          {!mine && (showSender || isA2A) && (
+                            <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                              {showSender && (
+                                <p
+                                  className="text-xs font-bold"
+                                  style={{ color: senderColor(m.sender) }}
+                                >
+                                  {m.sender}
+                                </p>
+                              )}
+                              {/* Per-message provenance, so it stays on
+                                every row of the run even after the name above
+                                stopped repeating. */}
+                              {isA2A && (
+                                <span className="text-xs font-mono px-1 py-0.5 rounded bg-agent-status-busy/15 text-agent-status-busy">
+                                  ⚡ from @{a2aSender}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Forward provenance: stated, because a message
+                            that crossed rooms is a different claim from one
+                            authored here. */}
+                          {m.forwardedFrom && (
+                            <p
+                              className={`text-xs italic mb-1 ${mine ? "text-primary-foreground/75" : "text-muted-foreground"}`}
+                            >
+                              ↪ forwarded from #{m.forwardedFrom.room}
+                              {m.forwardedFrom.sender
+                                ? ` by ${m.forwardedFrom.sender}`
+                                : ""}
+                            </p>
+                          )}
+
+                          {/* Structured message cards: requests, handoffs, and
+                              reviews render as actionable cards, not prose —
+                              the verdict is a structured reply other agents
+                              consume programmatically. */}
+                          {(m.kind === "task_request" ||
+                            m.kind === "handoff" ||
+                            m.kind === "review") && (
+                            <div
+                              className={`mb-1.5 rounded-xl border p-2 space-y-1.5 ${
+                                mine
+                                  ? "border-primary-foreground/30 bg-primary-foreground/10"
+                                  : "border-primary/40 bg-primary/5"
+                              }`}
+                            >
+                              <p
+                                className={`text-xs font-bold uppercase tracking-wide ${
+                                  mine
+                                    ? "text-primary-foreground/80"
+                                    : "text-primary"
+                                }`}
+                              >
+                                {m.kind === "task_request"
+                                  ? "🧾 Task request"
+                                  : m.kind === "handoff"
+                                    ? "🤝 Handoff"
+                                    : "🔍 Review"}
+                              </p>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {m.kind === "review" ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void answerCard(m, "approve")
+                                      }
+                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
+                                      onKeyDown={(event) =>
+                                        event.stopPropagation()
+                                      }
+                                    >
+                                      Approve
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void answerCard(m, "reject")
+                                      }
+                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
+                                      onKeyDown={(event) =>
+                                        event.stopPropagation()
+                                      }
+                                    >
+                                      Reject
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void answerCard(m, "accept")
+                                      }
+                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
+                                      onKeyDown={(event) =>
+                                        event.stopPropagation()
+                                      }
+                                    >
+                                      Accept
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void answerCard(m, "decline")
+                                      }
+                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
+                                      onKeyDown={(event) =>
+                                        event.stopPropagation()
+                                      }
+                                    >
+                                      Decline
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* A reply quotes its target. A target that is gone
+                              says so instead of rendering an empty quote
+                              box. */}
+                          {m.replyTo && (
+                            <div
+                              className={`text-xs mb-1 pl-2 border-l-2 rounded-r ${
+                                mine
+                                  ? "border-primary-foreground/50 text-primary-foreground/80"
+                                  : "border-primary/50 text-muted-foreground"
+                              }`}
+                            >
+                              {replyQuote ? (
+                                <>
+                                  <span className="font-bold">
+                                    {replyQuote.sender}
+                                  </span>
+                                  {": "}
+                                  {replyQuote.deleted ? (
+                                    <em>message deleted</em>
+                                  ) : (
+                                    replyQuote.content.slice(0, 120)
+                                  )}
+                                </>
+                              ) : (
+                                <em>original message not available</em>
+                              )}
+                            </div>
+                          )}
+
+                          {m.kind !== "discussion" && (
+                            <span
+                              className={`inline-block text-xs font-bold px-1.5 py-0.5 rounded-md mt-0.5 mb-1 ${kindTone(m.kind) === "green" ? "bg-agent-status-online/15 text-agent-status-online" : kindTone(m.kind) === "amber" ? "bg-agent-status-attention/15 text-agent-status-attention" : kindTone(m.kind) === "blue" ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}
+                            >
+                              {m.kind.replace(/_/g, " ").toUpperCase()}
+                            </span>
+                          )}
+
+                          {m.deleted ? (
+                            <p
+                              className={`text-[13px] italic ${mine ? "text-primary-foreground/70" : "text-muted-foreground"}`}
+                            >
+                              This message was deleted.
+                            </p>
+                          ) : isEditing ? (
+                            <div className="space-y-1.5">
+                              <textarea
+                                value={editing.text}
+                                onChange={(e) =>
+                                  setEditing({
+                                    id: m.id,
+                                    text: e.target.value,
+                                  })
+                                }
+                                onKeyDown={(e) => {
+                                  if (
+                                    e.key === "Enter" &&
+                                    (e.metaKey || e.ctrlKey)
+                                  )
+                                    onSaveEdit(m.id);
+                                  if (e.key === "Escape") {
+                                    // The editor owns Escape: cancelling the
+                                    // edit must not clear the composer draft
+                                    // too.
+                                    e.stopPropagation();
+                                    setEditing(null);
+                                  }
+                                }}
+                                rows={3}
+                                aria-label="Edit message"
+                                className="w-full text-[13px] rounded-lg border border-border bg-background p-2 focus:outline-none focus:ring-1 focus:ring-primary/40"
+                              />
+                              <div className="flex items-center gap-2 justify-end">
+                                <Btn
+                                  variant="ghost"
+                                  onClick={() => setEditing(null)}
+                                >
+                                  Cancel
+                                </Btn>
+                                <Btn
+                                  onClick={() => onSaveEdit(m.id)}
+                                  disabled={savingEdit || !editing.text.trim()}
+                                >
+                                  {savingEdit ? "Saving…" : "Save"}
+                                </Btn>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
+                              {cleanContent}
+                            </p>
+                          )}
+
+                          {/* Reactions render only what the server returned.
+                              An absent set renders nothing at all rather than
+                              an empty strip. */}
+                          {reactionEntries.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1.5">
+                              {reactionEntries.map(([emoji, who]) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => onReact(m, emoji)}
+                                  disabled={busy}
+                                  title={who.join(", ")}
+                                  aria-label={`${emoji} reacted by ${who.join(", ")}`}
+                                  className={`text-xs px-2 py-0.5 rounded-full border motion-safe:transition-colors motion-reduce:transition-none dur-fast disabled:opacity-50 ${
+                                    who.includes(OPERATOR)
+                                      ? "border-primary/60 bg-primary/15"
+                                      : "border-border/60 bg-muted/40 hover:bg-muted"
+                                  }`}
+                                >
+                                  {emoji} {who.length}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {reactingTo === m.id && !m.deleted && (
+                            <div className="flex flex-wrap gap-1 mt-1.5 p-1.5 rounded-lg bg-muted/60 border border-border/60">
+                              {REACTION_EMOJI.map((emoji) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => onReact(m, emoji)}
+                                  disabled={busy}
+                                  aria-label={`React with ${emoji}`}
+                                  className="text-sm px-1 rounded hover:bg-muted disabled:opacity-50"
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          <p
+                            className={`text-xs mt-1 flex items-center gap-1 justify-end ${mine ? "text-primary-foreground/70" : "text-muted-foreground"}`}
+                          >
+                            {/* Pin state comes from the server's `pinned`
+                              boolean — a pinned message must say so here, or
+                              the room's pin is invisible in the transcript. */}
+                            {m.pinned && (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-agent-status-attention/90 font-medium"
+                                title="Pinned to this room"
+                              >
+                                <Pin className="size-3" aria-hidden="true" />
+                                pinned
+                              </span>
+                            )}
+                            {m.editedAt && !m.deleted && (
+                              <span
+                                title={`Edited ${absoluteStamp(m.editedAt) ?? ""}`}
+                              >
+                                edited
+                              </span>
+                            )}
+                            <span
+                              title={absoluteStamp(m.at) ?? "no recorded time"}
+                            >
+                              {fmtTime(m.at)}
+                            </span>
+                            {mine &&
+                              !m.deleted &&
+                              (m.read ? (
+                                <CheckCheck className="size-3" />
+                              ) : (
+                                <Check className="size-3" />
+                              ))}
+                          </p>
+
+                          {/* Per-message actions. Hover-revealed on pointer
+                            devices, always present for keyboard and touch so
+                            the control is reachable. `max-w` + wrap on the
+                            strip: it is wider than a narrow bubble, and
+                            without a bound it spilled left over the bubble's
+                            own sender line. */}
+                          {!m.deleted && (
+                            <div className="flex flex-wrap justify-end gap-0.5 absolute -top-3 right-2 max-w-[calc(100%-0.5rem)] rounded-2xl border border-border/70 bg-popover/95 backdrop-blur px-1 py-0.5 elev-3 opacity-0 focus-within:opacity-100 group-hover/bubble:opacity-100 [@media(pointer:coarse)]:opacity-100 motion-safe:transition-opacity motion-reduce:transition-none">
+                              <BubbleAction
+                                title="Reply"
+                                onClick={() => setReplyTo(m)}
+                              >
+                                <CornerUpLeft
+                                  className="size-3"
+                                  aria-hidden="true"
+                                />
+                                <span className="sr-only">
+                                  Reply to {m.sender}
+                                </span>
+                              </BubbleAction>
+                              <BubbleAction
+                                title="React"
+                                onClick={() =>
+                                  setReactingTo((cur) =>
+                                    cur === m.id ? null : m.id,
+                                  )
+                                }
+                              >
+                                <Smile className="size-3" aria-hidden="true" />
+                                <span className="sr-only">
+                                  React to message from {m.sender}
+                                </span>
+                              </BubbleAction>
+                              {sel.kind === "group" && (
+                                <>
+                                  <BubbleAction
+                                    title="Edit"
+                                    onClick={() =>
+                                      setEditing({
+                                        id: m.id,
+                                        text: m.content,
+                                      })
+                                    }
+                                  >
+                                    <Pencil
+                                      className="size-3"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="sr-only">
+                                      Edit message from {m.sender}
+                                    </span>
+                                  </BubbleAction>
+                                  <BubbleAction
+                                    title="Forward"
+                                    onClick={() => {
+                                      setForwarding(m);
+                                      setForwardRoom("");
+                                    }}
+                                  >
+                                    <Forward
+                                      className="size-3"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="sr-only">
+                                      Forward message from {m.sender}
+                                    </span>
+                                  </BubbleAction>
+                                  {sel?.kind === "group" && (
+                                    <BubbleAction
+                                      title="Make this a kanban card — the message becomes the card's description and evidence"
+                                      onClick={() => {
+                                        if (sel?.kind !== "group") return;
+                                        const roomName = sel.name;
+                                        const cardMsg = m;
+                                        // File the card where the room lives:
+                                        // a project-scoped room's company
+                                        // owns a board, and the card carries
+                                        // the project binding so the board's
+                                        // own filters find it.
+                                        const boardId = roomBoardId(
+                                          activeConv?.companyId ?? null,
+                                        );
+                                        void createPluginCard(boardId, {
+                                          title:
+                                            cardMsg.content.slice(0, 80) ||
+                                            `From #${roomName}`,
+                                          description: cardMsg.content,
+                                          status: "todo",
+                                          assignee: null,
+                                          project_id: activeConv?.projectId ?? null,
+                                          project_name: activeProject?.name ?? null,
+                                          company_id: activeConv?.companyId ?? null,
+                                        })
+                                          .then((created) =>
+                                            updatePluginCard(created.id, {
+                                              evidence: `#${roomName} · by ${cardMsg.sender} · ${cardMsg.id}`,
+                                            }),
+                                          )
+                                          .then(() => {
+                                            setError(null);
+                                            setCardNotice(
+                                              `Card created on ${
+                                                boardId === "default"
+                                                  ? "the shared board"
+                                                  : `${activeCompany?.name ?? boardId} board`
+                                              }${activeProject ? ` · ${activeProject.name}` : ""}.`,
+                                            );
+                                          })
+                                          .catch((e) => setError(errMsg(e)));
+                                      }}
+                                    >
+                                      <span
+                                        className="size-3 leading-none"
+                                        aria-hidden="true"
+                                      >
+                                        🗂
+                                      </span>
+                                      <span className="sr-only">
+                                        Make kanban card from message from{" "}
+                                        {m.sender}
+                                      </span>
+                                    </BubbleAction>
+                                  )}
+                                  <BubbleAction
+                                    title="Delete"
+                                    danger
+                                    onClick={() => setDeletingMsg(m)}
+                                  >
+                                    <Trash2
+                                      className="size-3"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="sr-only">
+                                      Delete message from {m.sender}
+                                    </span>
+                                  </BubbleAction>
+                                </>
+                              )}
+                              <BubbleAction
+                                title={copied === m.id ? "Copied" : "Copy"}
+                                onClick={() => onCopy(m)}
+                              >
+                                <Copy className="size-3" aria-hidden="true" />
+                                <span className="sr-only">
+                                  Copy message from {m.sender}
+                                </span>
+                              </BubbleAction>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </React.Fragment>
+              );
+            })}
+          </div>
+        </div>
+      </React.Fragment>
+    );
+  };
 
   return (
     <>
@@ -222,663 +913,78 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
           <Notice message={cardNotice} />
         </div>
       )}
-              <div
-                ref={transcriptRef}
-                onScroll={onTranscriptScroll}
-                className="flex-1 overflow-y-auto px-4 sm:px-8 py-4 space-y-1.5"
-              >
-                {pollRoom && pollsError && showPolls && (
-                  <ErrorBox
-                    message={`Polls could not be read: ${pollsError}`}
-                    onRetry={() => void loadPolls(pollRoom)}
-                  />
-                )}
-                {/* Three states. `activeMsgs` is `[]` for a FAILED read and
-                    for a genuinely quiet room, so the empty state is gated on
-                    the read having succeeded — otherwise a down Gateway or a
-                    renamed route showed "No messages yet" for a room full of
-                    history the client simply never fetched. */}
-                {sel.kind === "group" && roomRead?.state === "failed" ? (
-                  <div className="h-full flex items-center justify-center p-4">
-                    <ErrorBox
-                      message={`Could not read this room. This is a fetch failure, not an empty room. The server said: ${roomReadError ?? "no reason given"}`}
-                      onRetry={() => {
-                        if (sel.kind === "group") void openRoom(sel.name);
-                      }}
-                    />
-                  </div>
-                ) : sel.kind === "group" && roomRead?.state === "loading" ? (
-                  <div className="h-full flex items-center justify-center">
-                    <p className="text-xs text-muted-foreground">
-                      Reading {sel.name}…
-                    </p>
-                  </div>
-                ) : timeline.length === 0 ? (
-                  <div className="h-full flex items-center justify-center">
-                    <EmptyState
-                      title="No messages yet"
-                      hint="Say hello below — agents reply here and the run history stays attached."
-                    />
-                  </div>
-                ) : (
-                  /* Runs first, messages second: consecutive rows from one
-                     author on one day are ONE utterance. `groupMessageRuns`
-                     breaks on author, on day, and on a deleted row (a
-                     tombstone renders as its own italic line, so sharing a
-                     header with the message above it would imply the two were
-                     written together). A poll between two rows breaks the run
-                     for the same reason: it is a different thing on screen. */
-                  timeline.map((item, ti) => {
-                    if (item.kind === "poll") {
-                      return (
-                        <PollCard
-                          key={item.key}
-                          poll={item.poll}
-                          onVote={(choice) =>
-                            voteRoomPoll(item.poll.id, choice)
-                          }
-                          onClose={() => closeRoomPoll(item.poll.id)}
-                        />
-                      );
-                    }
-                    const run = item.run;
-                    const showDay = Boolean(run.day) && run.day !== lastDay;
-                    if (showDay) lastDay = run.day;
-                    return (
-                      <React.Fragment
-                        key={`run-${ti}-${run.items[0]?.id ?? ti}`}
-                      >
-                          {showDay && (
-                            <div className="flex justify-center py-2.5">
-                              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-muted/70 border border-border/50 text-muted-foreground">
-                                {run.day}
-                              </span>
-                            </div>
-                          )}
-                          {/* Gap-0.5 inside a run against the scroller's
-                            space-y-1.5 between them: the cluster is visibly one
-                            block without drawing a box around it. The avatar in
-                            the gutter repeats the sender the bubble already
-                            names — a mark, never a second identity claim. */}
-                          <div className="flex items-start gap-2">
-                            {run.items[0] &&
-                            run.items[0].sender !== OPERATOR &&
-                            !isSystemNotice(run.items[0]) ? (
-                              <Avatar
-                                name={run.items[0].sender}
-                                 avatar={avatarByName[run.items[0].sender] ?? null}
-                                size="sm"
-                                className="mt-1"
-                              />
-                            ) : null}
-                            <div className="flex flex-col gap-0.5 flex-1 min-w-0">
-                            {run.items.map((m, i) => {
-                              const mine = m.sender === OPERATOR;
-                              /* The sender is named on the run's first bubble
-                               only — an agent answering six times in a row
-                               used to print its name six times, which reads as
-                               six speakers rather than one continuing one. */
-                              const showSender = i === 0;
-                              return (
-                                <React.Fragment key={`${m.id}-${i}`}>
-                                  {(() => {
-                                    const dmMatch = m.content?.match(
-                                      /^\[DM from ([^\]]+)\]\s*([\s\S]*)$/,
-                                    );
-                                    const isA2A = Boolean(dmMatch);
-                                    const a2aSender = dmMatch
-                                      ? dmMatch[1]
-                                      : null;
-                                    const cleanContent = dmMatch
-                                      ? dmMatch[2]
-                                      : m.content;
-                                    /* A system/ack row is the host talking,
-                                       not a participant: it stays in the
-                                       transcript (search can land on it) as
-                                       one compact notice, with no bubble and
-                                       no per-message actions - there is no
-                                       author to reply to, edit or delete. */
-                                    if (isSystemNotice(m)) {
-                                      return (
-                                        <div
-                                          data-message-id={m.id}
-                                          data-system-notice
-                                          role="note"
-                                          className="flex items-baseline gap-2 rounded-md border-l-2 border-border/70 bg-muted/30 px-2 py-1 text-xs text-muted-foreground"
-                                        >
-                                          <span className="shrink-0 font-semibold uppercase tracking-wide">
-                                            System
-                                          </span>
-                                          <span
-                                            className="min-w-0 flex-1 truncate"
-                                            title={cleanContent}
-                                          >
-                                            {cleanContent}
-                                          </span>
-                                          {m.at && (
-                                            <span className="shrink-0 tabular-nums">
-                                              {fmtTime(m.at)}
-                                            </span>
-                                          )}
-                                        </div>
-                                      );
-                                    }
-                                    const isEditing = editing?.id === m.id;
-                                    const busy = !!busyMsg[m.id];
-                                    const replyQuote = quoted(m);
-                                    const reactions = m.reactions ?? {};
-                                    const reactionEntries = Object.entries(
-                                      reactions,
-                                    ).filter(([, who]) => who.length > 0);
-
-                                    return (
-                                      <div
-                                        className={`flex ${mine ? "justify-end" : "justify-start"} group/bubble`}
-                                      >
-                                        <div
-                                          data-message-id={m.id}
-                                          className={`max-w-[80%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 elev-1 relative ${
-                                            mine
-                                              ? "bg-primary text-primary-foreground rounded-br-md"
-                                              : isA2A
-                                                ? "bg-card border border-agent-status-busy/40 rounded-bl-md"
-                                                : "bg-card border border-border/60 rounded-bl-md"
-                                          }${flash === m.id ? " ring-2 ring-primary/70 ring-offset-2 ring-offset-background" : ""}`}
-                                        >
-                                          {!mine && (showSender || isA2A) && (
-                                            <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-                                              {showSender && (
-                                                <p
-                                                  className="text-xs font-bold"
-                                                  style={{
-                                                    color: senderColor(
-                                                      m.sender,
-                                                    ),
-                                                  }}
-                                                >
-                                                  {m.sender}
-                                                </p>
-                                              )}
-                                              {/* Per-message provenance, so it stays on
-                                                every row of the run even after the
-                                                name above stopped repeating. */}
-                                              {isA2A && (
-                                                <span className="text-xs font-mono px-1 py-0.5 rounded bg-agent-status-busy/15 text-agent-status-busy">
-                                                  ⚡ from @{a2aSender}
-                                                </span>
-                                              )}
-                                            </div>
-                                          )}
-
-                                          {/* Forward provenance: stated, because a message
-                                            that crossed rooms is a different claim
-                                            from one authored here. */}
-                                          {m.forwardedFrom && (
-                                            <p
-                                              className={`text-xs italic mb-1 ${mine ? "text-primary-foreground/75" : "text-muted-foreground"}`}
-                                            >
-                                              ↪ forwarded from #
-                                              {m.forwardedFrom.room}
-                                              {m.forwardedFrom.sender
-                                                ? ` by ${m.forwardedFrom.sender}`
-                                                : ""}
-                                            </p>
-                                          )}
-
-                                          {/* Structured message cards: requests,
-                                              handoffs, and reviews render as
-                                              actionable cards, not prose — the
-                                              verdict is a structured reply other
-                                              agents consume programmatically. */}
-                                          {(m.kind === "task_request" ||
-                                            m.kind === "handoff" ||
-                                            m.kind === "review") && (
-                                            <div
-                                              className={`mb-1.5 rounded-xl border p-2 space-y-1.5 ${
-                                                mine
-                                                  ? "border-primary-foreground/30 bg-primary-foreground/10"
-                                                  : "border-primary/40 bg-primary/5"
-                                              }`}
-                                            >
-                                              <p
-                                                className={`text-xs font-bold uppercase tracking-wide ${
-                                                  mine ? "text-primary-foreground/80" : "text-primary"
-                                                }`}
-                                              >
-                                                {m.kind === "task_request"
-                                                  ? "🧾 Task request"
-                                                  : m.kind === "handoff"
-                                                    ? "🤝 Handoff"
-                                                    : "🔍 Review"}
-                                              </p>
-                                              <div className="flex items-center gap-1.5 flex-wrap">
-                                                {m.kind === "review" ? (
-                                                  <>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                                        void answerCard(m, "approve")
-                                                      }
-                                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
-                                                      onKeyDown={(event) => event.stopPropagation()}
-                                                    >
-                                                      Approve
-                                                    </button>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => void answerCard(m, "reject")}
-                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
-                                                      onKeyDown={(event) => event.stopPropagation()}
-                                                    >
-                                                      Reject
-                                                    </button>
-                                                  </>
-                                                ) : (
-                                                  <>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => void answerCard(m, "accept")}
-                                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
-                                                      onKeyDown={(event) => event.stopPropagation()}
-                                                    >
-                                                      Accept
-                                                    </button>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => void answerCard(m, "decline")}
-                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
-                                                      onKeyDown={(event) => event.stopPropagation()}
-                                                    >
-                                                      Decline
-                                                    </button>
-                                                  </>
-                                                )}
-                                              </div>
-                                            </div>
-                                          )}
-
-                                          {/* A reply quotes its target. A target that is
-                                            gone says so instead of rendering an empty
-                                            quote box. */}
-                                          {m.replyTo && (
-                                            <div
-                                              className={`text-xs mb-1 pl-2 border-l-2 rounded-r ${
-                                                mine
-                                                  ? "border-primary-foreground/50 text-primary-foreground/80"
-                                                  : "border-primary/50 text-muted-foreground"
-                                              }`}
-                                            >
-                                              {replyQuote ? (
-                                                <>
-                                                  <span className="font-bold">
-                                                    {replyQuote.sender}
-                                                  </span>
-                                                  {": "}
-                                                  {replyQuote.deleted ? (
-                                                    <em>message deleted</em>
-                                                  ) : (
-                                                    replyQuote.content.slice(
-                                                      0,
-                                                      120,
-                                                    )
-                                                  )}
-                                                </>
-                                              ) : (
-                                                <em>
-                                                  original message not available
-                                                </em>
-                                              )}
-                                            </div>
-                                          )}
-
-                                          {m.kind !== "discussion" && (
-                                            <span
-                                              className={`inline-block text-xs font-bold px-1.5 py-0.5 rounded-md mt-0.5 mb-1 ${kindTone(m.kind) === "green" ? "bg-agent-status-online/15 text-agent-status-online" : kindTone(m.kind) === "amber" ? "bg-agent-status-attention/15 text-agent-status-attention" : kindTone(m.kind) === "blue" ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}
-                                            >
-                                              {m.kind
-                                                .replace(/_/g, " ")
-                                                .toUpperCase()}
-                                            </span>
-                                          )}
-
-                                          {m.deleted ? (
-                                            <p
-                                              className={`text-[13px] italic ${mine ? "text-primary-foreground/70" : "text-muted-foreground"}`}
-                                            >
-                                              This message was deleted.
-                                            </p>
-                                          ) : isEditing ? (
-                                            <div className="space-y-1.5">
-                                              <textarea
-                                                value={editing.text}
-                                                onChange={(e) =>
-                                                  setEditing({
-                                                    id: m.id,
-                                                    text: e.target.value,
-                                                  })
-                                                }
-                                                onKeyDown={(e) => {
-                                                  if (
-                                                    e.key === "Enter" &&
-                                                    (e.metaKey || e.ctrlKey)
-                                                  )
-                                                    onSaveEdit(m.id);
-                                                  if (e.key === "Escape") {
-                                                    // The editor owns
-                                                    // Escape: cancelling the
-                                                    // edit must not clear the
-                                                    // composer draft too.
-                                                    e.stopPropagation();
-                                                    setEditing(null);
-                                                  }
-                                                }}
-                                                rows={3}
-                                                aria-label="Edit message"
-                                                className="w-full text-[13px] rounded-lg border border-border bg-background p-2 focus:outline-none focus:ring-1 focus:ring-primary/40"
-                                              />
-                                              <div className="flex items-center gap-2 justify-end">
-                                                <Btn
-                                                  variant="ghost"
-                                                  onClick={() =>
-                                                    setEditing(null)
-                                                  }
-                                                >
-                                                  Cancel
-                                                </Btn>
-                                                <Btn
-                                                  onClick={() =>
-                                                    onSaveEdit(m.id)
-                                                  }
-                                                  disabled={
-                                                    savingEdit ||
-                                                    !editing.text.trim()
-                                                  }
-                                                >
-                                                  {savingEdit
-                                                    ? "Saving…"
-                                                    : "Save"}
-                                                </Btn>
-                                              </div>
-                                            </div>
-                                          ) : (
-                                            <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
-                                              {cleanContent}
-                                            </p>
-                                          )}
-
-                                          {/* Reactions render only what the server
-                                            returned. An absent set renders nothing at
-                                            all rather than an empty strip. */}
-                                          {reactionEntries.length > 0 && (
-                                            <div className="flex flex-wrap gap-1 mt-1.5">
-                                              {reactionEntries.map(
-                                                ([emoji, who]) => (
-                                                  <button
-                                                    key={emoji}
-                                                    type="button"
-                                                    onClick={() =>
-                                                      onReact(m, emoji)
-                                                    }
-                                                    disabled={busy}
-                                                    title={who.join(", ")}
-                                                    aria-label={`${emoji} reacted by ${who.join(", ")}`}
-                                                    className={`text-xs px-2 py-0.5 rounded-full border motion-safe:transition-colors motion-reduce:transition-none dur-fast disabled:opacity-50 ${
-                                                      who.includes(OPERATOR)
-                                                        ? "border-primary/60 bg-primary/15"
-                                                        : "border-border/60 bg-muted/40 hover:bg-muted"
-                                                    }`}
-                                                  >
-                                                    {emoji} {who.length}
-                                                  </button>
-                                                ),
-                                              )}
-                                            </div>
-                                          )}
-
-                                          {reactingTo === m.id &&
-                                            !m.deleted && (
-                                              <div className="flex flex-wrap gap-1 mt-1.5 p-1.5 rounded-lg bg-muted/60 border border-border/60">
-                                                {REACTION_EMOJI.map((emoji) => (
-                                                  <button
-                                                    key={emoji}
-                                                    type="button"
-                                                    onClick={() =>
-                                                      onReact(m, emoji)
-                                                    }
-                                                    disabled={busy}
-                                                    aria-label={`React with ${emoji}`}
-                                                    className="text-sm px-1 rounded hover:bg-muted disabled:opacity-50"
-                                                  >
-                                                    {emoji}
-                                                  </button>
-                                                ))}
-                                              </div>
-                                            )}
-
-                                          <p
-                                            className={`text-xs mt-1 flex items-center gap-1 justify-end ${mine ? "text-primary-foreground/70" : "text-muted-foreground"}`}
-                                          >
-                                            {/* Pin state comes from the server's
-                                              `pinned` boolean — a pinned message
-                                              must say so here, or the room's pin
-                                              is invisible in the transcript. */}
-                                            {m.pinned && (
-                                              <span
-                                                className="inline-flex items-center gap-0.5 text-agent-status-attention/90 font-medium"
-                                                title="Pinned to this room"
-                                              >
-                                                <Pin
-                                                  className="size-3"
-                                                  aria-hidden="true"
-                                                />
-                                                pinned
-                                              </span>
-                                            )}
-                                            {m.editedAt && !m.deleted && (
-                                              <span
-                                                title={`Edited ${absoluteStamp(m.editedAt) ?? ""}`}
-                                              >
-                                                edited
-                                              </span>
-                                            )}
-                                            <span
-                                              title={
-                                                absoluteStamp(m.at) ??
-                                                "no recorded time"
-                                              }
-                                            >
-                                              {fmtTime(m.at)}
-                                            </span>
-                                            {mine &&
-                                              !m.deleted &&
-                                              (m.read ? (
-                                                <CheckCheck className="size-3" />
-                                              ) : (
-                                                <Check className="size-3" />
-                                              ))}
-                                          </p>
-
-                                          {/* Per-message actions. Hover-revealed on
-                                            pointer devices, always present for keyboard
-                                            and touch so the control is reachable.
-                                            `max-w` + wrap on the strip: it is wider than a
-                                            narrow bubble, and without a bound it spilled
-                                            left over the bubble's own sender line. */}
-                                          {!m.deleted && (
-                                            <div className="flex flex-wrap justify-end gap-0.5 absolute -top-3 right-2 max-w-[calc(100%-0.5rem)] rounded-2xl border border-border/70 bg-popover/95 backdrop-blur px-1 py-0.5 elev-3 opacity-0 focus-within:opacity-100 group-hover/bubble:opacity-100 [@media(pointer:coarse)]:opacity-100 motion-safe:transition-opacity motion-reduce:transition-none">
-                                              <BubbleAction
-                                                title="Reply"
-                                                onClick={() => setReplyTo(m)}
-                                              >
-                                                <CornerUpLeft
-                                                  className="size-3"
-                                                  aria-hidden="true"
-                                                />
-                                                <span className="sr-only">
-                                                  Reply to {m.sender}
-                                                </span>
-                                              </BubbleAction>
-                                              <BubbleAction
-                                                title="React"
-                                                onClick={() =>
-                                                  setReactingTo((cur) =>
-                                                    cur === m.id ? null : m.id,
-                                                  )
-                                                }
-                                              >
-                                                <Smile
-                                                  className="size-3"
-                                                  aria-hidden="true"
-                                                />
-                                                <span className="sr-only">
-                                                  React to message from{" "}
-                                                  {m.sender}
-                                                </span>
-                                              </BubbleAction>
-                                              {sel.kind === "group" && (
-                                                <>
-                                                  <BubbleAction
-                                                    title="Edit"
-                                                    onClick={() =>
-                                                      setEditing({
-                                                        id: m.id,
-                                                        text: m.content,
-                                                      })
-                                                    }
-                                                  >
-                                                    <Pencil
-                                                      className="size-3"
-                                                      aria-hidden="true"
-                                                    />
-                                                    <span className="sr-only">
-                                                      Edit message from{" "}
-                                                      {m.sender}
-                                                    </span>
-                                                  </BubbleAction>
-                                                  <BubbleAction
-                                                    title="Forward"
-                                                    onClick={() => {
-                                                      setForwarding(m);
-                                                      setForwardRoom("");
-                                                    }}
-                                                  >
-                                                    <Forward
-                                                      className="size-3"
-                                                      aria-hidden="true"
-                                                    />
-                                                    <span className="sr-only">
-                                                      Forward message from{" "}
-                                                      {m.sender}
-                                                    </span>
-                                                  </BubbleAction>
-                                                  {sel?.kind === "group" && (
-                                                    <BubbleAction
-                                                      title="Make this a kanban card — the message becomes the card's description and evidence"
-                                                      onClick={() => {
-                                                        if (sel?.kind !== "group") return;
-                                                        const roomName = sel.name;
-                                                        const cardMsg = m;
-                                                        // File the card where the room lives: a
-                                                        // project-scoped room's company owns a board,
-                                                        // and the card carries the project binding so
-                                                        // the board's own filters find it.
-                                                        const boardId = roomBoardId(
-                                                          activeConv?.companyId ?? null,
-                                                        );
-                                                        void createPluginCard(boardId, {
-                                                          title:
-                                                            cardMsg.content.slice(0, 80) ||
-                                                            `From #${roomName}`,
-                                                          description: cardMsg.content,
-                                                          status: "todo",
-                                                          assignee: null,
-                                                          project_id: activeConv?.projectId ?? null,
-                                                          project_name: activeProject?.name ?? null,
-                                                          company_id: activeConv?.companyId ?? null,
-                                                        })
-                                                          .then((created) =>
-                                                            updatePluginCard(created.id, {
-                                                              evidence: `#${roomName} · by ${cardMsg.sender} · ${cardMsg.id}`,
-                                                            }),
-                                                          )
-                                                          .then(() => {
-                                                            setError(null);
-                                                            setCardNotice(
-                                                              `Card created on ${
-                                                                boardId === "default"
-                                                                  ? "the shared board"
-                                                                  : `${activeCompany?.name ?? boardId} board`
-                                                              }${activeProject ? ` · ${activeProject.name}` : ""}.`,
-                                                            );
-                                                          })
-                                                          .catch((e) =>
-                                                            setError(errMsg(e)),
-                                                          );
-                                                      }}
-                                                    >
-                                                      <span
-                                                        className="size-3 leading-none"
-                                                        aria-hidden="true"
-                                                      >
-                                                        🗂
-                                                      </span>
-                                                      <span className="sr-only">
-                                                        Make kanban card from message
-                                                        from {m.sender}
-                                                      </span>
-                                                    </BubbleAction>
-                                                  )}
-                                                  <BubbleAction
-                                                    title="Delete"
-                                                    danger
-                                                    onClick={() =>
-                                                      setDeletingMsg(m)
-                                                    }
-                                                  >
-                                                    <Trash2
-                                                      className="size-3"
-                                                      aria-hidden="true"
-                                                    />
-                                                    <span className="sr-only">
-                                                      Delete message from{" "}
-                                                      {m.sender}
-                                                    </span>
-                                                  </BubbleAction>
-                                                </>
-                                              )}
-                                              <BubbleAction
-                                                title={
-                                                  copied === m.id
-                                                    ? "Copied"
-                                                    : "Copy"
-                                                }
-                                                onClick={() => onCopy(m)}
-                                              >
-                                                <Copy
-                                                  className="size-3"
-                                                  aria-hidden="true"
-                                                />
-                                                <span className="sr-only">
-                                                  Copy message from {m.sender}
-                                                </span>
-                                              </BubbleAction>
-                                            </div>
-                                          )}
-                                        </div>
-                                      </div>
-                                    );
-                                  })()}
-                                </React.Fragment>
-                              );
-                              })}
-                            </div>
-                          </div>
-                        </React.Fragment>
-                      );
-                  })
-                )}
-                <div ref={bottomRef} />
-              </div>
+      <div
+        ref={transcriptRef}
+        onScroll={onTranscriptScroll}
+        className="flex-1 overflow-y-auto px-4 sm:px-8 py-4 space-y-1.5"
+      >
+        {pollRoom && pollsError && showPolls && (
+          <ErrorBox
+            message={`Polls could not be read: ${pollsError}`}
+            onRetry={() => void loadPolls(pollRoom)}
+          />
+        )}
+        {/* Three states. `activeMsgs` is `[]` for a FAILED read and for a
+            genuinely quiet room, so the empty state is gated on the read
+            having succeeded — otherwise a down Gateway or a renamed route
+            showed "No messages yet" for a room full of history the client
+            simply never fetched. */}
+        {sel.kind === "group" && roomRead?.state === "failed" ? (
+          <div className="h-full flex items-center justify-center p-4">
+            <ErrorBox
+              message={`Could not read this room. This is a fetch failure, not an empty room. The server said: ${roomReadError ?? "no reason given"}`}
+              onRetry={() => {
+                if (sel.kind === "group") void openRoom(sel.name);
+              }}
+            />
+          </div>
+        ) : sel.kind === "group" && roomRead?.state === "loading" ? (
+          <div className="h-full flex items-center justify-center">
+            <p className="text-xs text-muted-foreground">
+              Reading {sel.name}…
+            </p>
+          </div>
+        ) : timeline.length === 0 ? (
+          <div className="h-full flex items-center justify-center">
+            <EmptyState
+              title="No messages yet"
+              hint="Say hello below — agents reply here and the run history stays attached."
+            />
+          </div>
+        ) : (
+          <div
+            data-transcript-rows=""
+            style={{
+              height: `${rowVirtualizer.getTotalSize()}px`,
+              position: "relative",
+              width: "100%",
+            }}
+          >
+            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+              const item = timeline[virtualRow.index];
+              if (!item) return null;
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  ref={rowVirtualizer.measureElement}
+                  className="pb-1.5"
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
+                >
+                  {renderTimelineItem(item, virtualRow.index)}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div ref={bottomRef} />
+      </div>
     </>
   );
 }

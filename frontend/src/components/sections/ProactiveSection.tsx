@@ -467,9 +467,9 @@ export function ProactiveSection() {
           description="Evidence-backed proposals ranked for review."
           actions={
             <>
-              <span className="text-xs text-agent-ink-secondary" role="status">
+              <output className="text-xs text-agent-ink-secondary">
                 {refreshedAt ? `Last refresh ${when(refreshedAt)}` : "Waiting for current data"}
-              </span>
+              </output>
               <Btn variant="ghost" onClick={() => void load()} disabled={busy !== null}>
                 Refresh
               </Btn>

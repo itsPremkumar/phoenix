@@ -90,6 +90,7 @@ export function AgentHubTabs({
     <div
       role="tablist"
       aria-label="Agent hub sections"
+      tabIndex={-1}
       onKeyDown={handleKeyDown}
       className="flex flex-wrap items-center gap-1 rounded-xl border border-border/60 bg-card p-1"
     >

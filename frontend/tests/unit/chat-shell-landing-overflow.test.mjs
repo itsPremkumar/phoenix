@@ -90,8 +90,8 @@ test("the landing root keeps its vertical padding", () => {
 });
 
 test("the voice status span can actually shrink enough for truncate to apply", () => {
-  const statusSpan = voiceControls.match(/<span\s+role="status"[\s\S]*?>/)?.[0] ?? "";
-  assert.ok(statusSpan, "VoiceControls must render a span with role=\"status\"");
+  const statusSpan = voiceControls.match(/<output[\s\S]*?>/)?.[0] ?? "";
+  assert.ok(statusSpan, "VoiceControls must render the status as an output element");
   assert.match(
     statusSpan,
     /truncate/,

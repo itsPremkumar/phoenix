@@ -287,9 +287,9 @@ function Cluster({
 
   if (!onOpen) {
     return (
-      <div role="group" aria-label={label} title={title} className="inline-flex items-stretch divide-x divide-border/60 rounded-xl border border-border/60 bg-card/40">
+      <fieldset aria-label={label} title={title} className="m-0 min-w-0 p-0 inline-flex items-stretch divide-x divide-border/60 rounded-xl border border-border/60 bg-card/40">
         {body}
-      </div>
+      </fieldset>
     );
   }
 

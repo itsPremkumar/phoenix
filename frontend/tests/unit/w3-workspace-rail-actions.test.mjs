@@ -143,7 +143,7 @@ test("the shared row names every icon-only control", () => {
 test("the row actions are a labelled dialog with a labelled rename field", () => {
   // The panel holds ordinary buttons, so it must not claim role="menu": that
   // role promises an APG arrow-key model nothing here implements.
-  assert.match(rowComponent, /role="dialog"/);
+  assert.match(rowComponent, /<dialog/);
   assert.doesNotMatch(rowComponent, /role="menu"/);
   assert.doesNotMatch(rowComponent, /role="menuitem"/);
   assert.match(rowComponent, /aria-label=\{`Actions for \$\{displayTitle\}`\}/);

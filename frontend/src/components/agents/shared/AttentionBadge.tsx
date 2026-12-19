@@ -51,7 +51,6 @@ export function AttentionBadge(props: {
   const kindLabel = ATTENTION_KIND_LABELS[kind];
   return (
     <span
-      aria-label={`${shown} ${kindLabel}`}
       title={`${shown} ${kindLabel}`}
       data-kind={kind}
       className={cn(
@@ -62,6 +61,7 @@ export function AttentionBadge(props: {
       )}
     >
       {shown}
+      <span className="sr-only"> {kindLabel}</span>
     </span>
   );
 }

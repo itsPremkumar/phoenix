@@ -568,10 +568,14 @@ export function Composer({
   // stored mode on every parent render. A ref is the honest dependency here -
   // refs are stable - so the effect needs no lint suppression.
   const onDelegationModeChangeRef = useRef(onDelegationModeChange);
-  onDelegationModeChangeRef.current = onDelegationModeChange;
+  useEffect(() => {
+    onDelegationModeChangeRef.current = onDelegationModeChange;
+  }, [onDelegationModeChange]);
   /** The mode as of the latest render, so the restore can tell "still default". */
   const delegationModeRef = useRef(delegationMode);
-  delegationModeRef.current = delegationMode;
+  useEffect(() => {
+    delegationModeRef.current = delegationMode;
+  }, [delegationMode]);
   /** The value just restored, so it is not written straight back to the server. */
   const restoredDelegationModeRef = useRef<string | null>(null);
   /**
@@ -954,10 +958,13 @@ export function Composer({
 
   // A new filter changes which row index 0 points at; without a reset, Enter
   // would commit the row that *used* to be highlighted — a different command
-  // than the one on screen.
-  useEffect(() => {
+  // than the one on screen. Adjusted during render (React's "state from props"
+  // pattern) so the stale index never reaches a commit.
+  const [prevRunnableOnly, setPrevRunnableOnly] = useState(runnableOnly);
+  if (prevRunnableOnly !== runnableOnly) {
+    setPrevRunnableOnly(runnableOnly);
     setSelectedIndex(0);
-  }, [runnableOnly]);
+  }
 
   // ── `@` tag palette ────────────────────────────────────────────────────────
   //
@@ -990,7 +997,10 @@ export function Composer({
     return filterMentionRows(rosterRows, mentionTrigger);
   }, [rosterRows, mentionTrigger]);
 
-  const mentionRows: MentionRow[] = mentionFilter ? mentionFilter.visible : [];
+  const mentionRows: MentionRow[] = useMemo(
+    () => (mentionFilter ? mentionFilter.visible : []),
+    [mentionFilter],
+  );
 
   /** Rows grouped under their section heading, for the palette body. */
   const sections = useMemo(
@@ -1146,7 +1156,7 @@ export function Composer({
   };
 
   /** Put the caret where `applyMention` says it belongs, after React commits. */
-  const placeCaret = (position: number) => {
+  const placeCaret = useCallback((position: number) => {
     setCaret(position);
     // The value has not rendered yet inside this event, so setting
     // `selectionStart` synchronously would be overwritten by the commit.
@@ -1160,7 +1170,7 @@ export function Composer({
         /* a detached textarea is not worth failing the insertion over */
       }
     }, 0);
-  };
+  }, []);
 
   /**
    * Commit one tag.
@@ -1338,11 +1348,10 @@ export function Composer({
 
           <div className="max-h-64 overflow-y-auto p-1" role="listbox" aria-label="Tag a bot">
             {sections.map((section) => (
-              <div
+              <fieldset
                 key={section.id}
-                role="group"
                 aria-label={section.label}
-                className="mb-1 last:mb-0"
+                className="m-0 min-w-0 border-0 p-0 mb-1 last:mb-0"
               >
                 <div
                   aria-hidden="true"
@@ -1400,7 +1409,7 @@ export function Composer({
                     </button>
                   );
                 })}
-              </div>
+              </fieldset>
             ))}
           </div>
 
@@ -1535,11 +1544,10 @@ export function Composer({
           can be cancelled before that. The chip states both facts so a queued
           message never looks like a sent one. */}
       {queuedSends.length > 0 && (
-        <div className="mb-2 space-y-1" role="list" aria-label="Queued messages">
+        <ul className="mb-2 space-y-1" aria-label="Queued messages">
           {queuedSends.map((queued) => (
-            <div
+            <li
               key={queued.id}
-              role="listitem"
               className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-2 py-1 text-[11px]"
             >
               <Clock className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
@@ -1561,9 +1569,9 @@ export function Composer({
                   <X className="size-3.5" aria-hidden="true" />
                 </button>
               )}
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
 
       {/* The lion companion reads this rect to stay off the composer. Without a
@@ -1963,7 +1971,7 @@ export function Composer({
                 Run controls
               </span>
               {delegationMode !== "off" && onSubagentConcurrencyChange && onSubagentTotalChange && (
-                <div className="flex items-center gap-1" aria-label="Subagent capacity controls">
+                <fieldset className="m-0 min-w-0 border-0 p-0 flex items-center gap-1" aria-label="Subagent capacity controls">
                   <label className="sr-only" htmlFor="composer-subagent-concurrency">Concurrent subagents</label>
                   <select id="composer-subagent-concurrency" aria-label="Concurrent subagents" title="Maximum task workers at once; cannot exceed the total delegation cap, and the Gateway may apply a lower process limit" value={subagentConcurrency} disabled={isLoading} onChange={(event) => onSubagentConcurrencyChange(Number(event.target.value))} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50">
                     {concurrencyOptionsForTotal(subagentTotal).map((count) => <option key={count} value={count}>{count} at once</option>)}
@@ -1976,7 +1984,7 @@ export function Composer({
                   }} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50">
                     {[3, 6, 10, 15, 20, 30, 50].map((count) => <option key={count} value={count}>{count} total</option>)}
                   </select>
-                </div>
+                </fieldset>
               )}
               {onEffortChange && (
                 <ReasoningEffortPicker

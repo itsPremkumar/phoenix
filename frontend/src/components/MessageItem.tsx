@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bot,
   User,
@@ -153,11 +153,11 @@ export const MessageItem = React.memo(function MessageItem({
   const [speakError, setSpeakError] = useState<string | null>(null);
   const speechAbortRef = useRef<AbortController | null>(null);
 
-  const stopSpeech = () => {
+  const stopSpeech = useCallback(() => {
     speechAbortRef.current?.abort();
     setSpeaking(false);
     setSpeechLoading(false);
-  };
+  }, []);
 
   const playSpeech = async () => {
     if (speaking || speechLoading) {

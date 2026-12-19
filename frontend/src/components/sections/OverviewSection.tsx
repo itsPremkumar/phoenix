@@ -225,8 +225,8 @@ function ViewCard(props: {
           {detail ? <span className="font-mono text-[11px] text-agent-ink-tertiary">{detail}</span> : null}
           {preview.length > 0 ? (
             <span className="block space-y-0.5 text-[11px] text-agent-ink-tertiary">
-              {preview.map((item, index) => (
-                <span key={index} className="block truncate">
+              {preview.map((item) => (
+                <span key={item} className="block truncate">
                   · {item}
                 </span>
               ))}

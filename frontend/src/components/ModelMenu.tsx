@@ -112,7 +112,7 @@ export function ModelMenu(props: ModelMenuProps) {
   const [savingKey, setSavingKey] = useState(false);
   const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     setPortalReady(true);
@@ -218,10 +218,10 @@ export function ModelMenu(props: ModelMenuProps) {
 
       {open && portalReady
         ? createPortal(
-            <div
+            <dialog
+              open
               ref={panelRef}
               id={MENU_ID}
-              role="dialog"
               aria-label="Model picker, free-model probe and API key setup"
               style={{
                 position: "fixed",
@@ -231,7 +231,7 @@ export function ModelMenu(props: ModelMenuProps) {
                 maxHeight: panel?.maxHeight ?? undefined,
                 visibility: panel ? undefined : "hidden",
               }}
-              className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-2.5 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast"
+              className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-2.5 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
             >
               <button
                 type="button"
@@ -413,7 +413,7 @@ export function ModelMenu(props: ModelMenuProps) {
                   ) : null}
                 </div>
               ) : null}
-            </div>,
+            </dialog>,
             document.body,
           )
         : null}

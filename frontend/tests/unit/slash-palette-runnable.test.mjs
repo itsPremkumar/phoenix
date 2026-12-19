@@ -126,7 +126,7 @@ test("keyboard, scroll and render all follow the filtered list", () => {
 });
 
 test("toggling resets the highlight so Enter cannot commit a stale row", () => {
-  assert.match(composer, /setSelectedIndex\(0\);\s*\n\s*\}, \[runnableOnly\]\);/);
+  assert.match(composer, /if \(prevRunnableOnly !== runnableOnly\) \{[\s\S]{0,120}?setSelectedIndex\(0\);/);
 });
 
 test("the old bare match-count footer is not the only sentence", () => {

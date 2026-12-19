@@ -382,7 +382,7 @@ function WatchdogBlock() {
           {anomalies.slice(0, 8).map((a, i) => {
             const worker = String(a.worker_id ?? a.worker ?? "worker");
             return (
-              <div key={i} className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-2 flex-wrap">
+              <div key={`${worker}-${String(a.anomaly_type ?? a.type ?? a.description ?? "anomaly")}`} className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-2 flex-wrap">
                 <span className="text-xs font-mono font-semibold flex-1 min-w-32">{worker}</span>
                 <span className="text-xs text-muted-foreground flex-1 min-w-40">{String(a.anomaly_type ?? a.type ?? a.description ?? "anomaly").slice(0, 120)}</span>
                 <Btn variant="ghost" onClick={() => recoverWorker(worker).then(() => { setMsg(`Recovery started for ${worker}.`); setAnomalies((prev) => prev.filter((_, j) => j !== i)); }).catch((e) => setMsg(errMsg(e)))}>

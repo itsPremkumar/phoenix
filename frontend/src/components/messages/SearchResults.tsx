@@ -77,7 +77,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
   };
 
   return (
-    <div
+    <search
       className="flex h-full min-h-0 flex-col bg-background"
       data-messages-search-results
       aria-label="Search results"
@@ -231,6 +231,6 @@ export function SearchResults({ model }: { model: MessagesModel }) {
           </>
         )}
       </div>
-    </div>
+    </search>
   );
 }

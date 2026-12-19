@@ -108,7 +108,6 @@ export function AppRail({
       ref={railRef}
       aria-label="Workspace"
       data-slot="app-rail"
-      onKeyDown={onRailKeyDown}
       className={`relative flex h-full shrink-0 flex-col border-r border-agent-line-subtle bg-agent-surface-panel p-1.5 ${
         iconOnly ? "w-12" : "w-12 md:w-44"
       }`}
@@ -164,6 +163,7 @@ export function AppRail({
                       aria-describedby={iconOnly ? `rail-tip-${viewId}` : undefined}
                       aria-current={current ? "page" : undefined}
                       onClick={() => onOpen(viewId)}
+                      onKeyDown={onRailKeyDown}
                       className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs [@media(pointer:coarse)]:min-h-11 ${
                         iconOnly ? "[@media(pointer:coarse)]:min-w-11" : ""
                       } ${FOCUS_RING} ${

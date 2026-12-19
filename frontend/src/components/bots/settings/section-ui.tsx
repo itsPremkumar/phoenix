@@ -32,9 +32,9 @@ export function SettingsCard<T>(props: {
       </div>
 
       {props.read.state === "loading" && (
-        <p className="text-sm text-muted-foreground" role="status">
+        <output className="block text-sm text-muted-foreground">
           Loading this section…
-        </p>
+        </output>
       )}
 
       {props.read.state === "error" && (

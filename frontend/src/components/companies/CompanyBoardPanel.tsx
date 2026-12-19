@@ -143,8 +143,8 @@ function WorkBoard({ data, onReload }: { data: Overview; onReload: () => Promise
               </div>
               {item.definition_of_done.length > 0 ? (
                 <ul className="mt-1 space-y-0.5 text-xs text-agent-ink-secondary">
-                  {item.definition_of_done.map((entry, index) => (
-                    <li key={`${item.task_id}-dod-${index}`}>• {entry}</li>
+                  {item.definition_of_done.map((entry) => (
+                    <li key={`${item.task_id}-dod-${entry}`}>• {entry}</li>
                   ))}
                 </ul>
               ) : null}

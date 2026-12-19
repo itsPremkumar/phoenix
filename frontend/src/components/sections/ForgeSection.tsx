@@ -366,8 +366,8 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                         {p.evidence.length === 0 ? (
                           <span className="text-xs text-muted-foreground">No evidence references recorded.</span>
                         ) : (
-                          p.evidence.map((e, i) => (
-                            <Badge key={`${e.ref}-${i}`} tone="cyan">
+                          p.evidence.map((e) => (
+                            <Badge key={e.ref || JSON.stringify(e)} tone="cyan">
                               {e.ref || "(evidence without ref)"}
                             </Badge>
                           ))
@@ -400,8 +400,8 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                           {p.evaluation.error && (
                             <p className="text-xs text-destructive">Evaluation error: {p.evaluation.error}</p>
                           )}
-                          {(p.evaluation.findings ?? []).map((f, i) => (
-                            <p key={i} className="text-xs text-muted-foreground">
+                          {(p.evaluation.findings ?? []).map((f) => (
+                            <p key={f} className="text-xs text-muted-foreground">
                               {f}
                             </p>
                           ))}
@@ -424,8 +424,8 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
 
                       {(p.notes ?? []).length > 0 && (
                         <ul className="space-y-0.5">
-                          {(p.notes ?? []).map((n, i) => (
-                            <li key={i} className="text-xs text-muted-foreground">
+                          {(p.notes ?? []).map((n) => (
+                            <li key={n} className="text-xs text-muted-foreground">
                               • {n}
                             </li>
                           ))}
@@ -795,8 +795,8 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
               onRetry={load}
             >
               <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
-                {events.map((ev, i) => (
-                  <div key={i} className="rounded-lg bg-muted/40 px-2 py-1.5 text-xs flex items-start gap-2 flex-wrap">
+                {events.map((ev) => (
+                  <div key={`${ev.event}-${ev.candidate_id ?? ""}-${ev.at ?? ""}`} className="rounded-lg bg-muted/40 px-2 py-1.5 text-xs flex items-start gap-2 flex-wrap">
                     <Badge tone={statusTone(ev.event)}>{ev.event}</Badge>
                     {ev.candidate_id && <span className="font-mono text-muted-foreground">{ev.candidate_id}</span>}
                     <span className="text-muted-foreground ml-auto">{fmtEpoch(ev.at)}</span>

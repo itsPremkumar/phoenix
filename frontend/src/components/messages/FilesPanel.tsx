@@ -85,9 +85,9 @@ function ThreadUploads(props: { threadId: string; filesView: ReactNode }) {
         conversation lives in, not to one agent.
       </p>
       <ul className="space-y-1">
-        {read.value.map((file, index) => (
+        {read.value.map((file) => (
           <li
-            key={`${file.name}-${index}`}
+            key={`${file.name}-${file.size}`}
             className="flex items-center gap-2 rounded-lg border border-border/50 bg-card/40 px-2 py-1.5"
           >
             <FolderOpen

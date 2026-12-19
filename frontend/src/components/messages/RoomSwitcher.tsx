@@ -8,7 +8,7 @@
 // the active option with `aria-activedescendant`: Arrow keys move, Enter opens,
 // Esc closes. Focus trapping and restore are the shared overlay hooks.
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Search } from "lucide-react";
@@ -26,13 +26,15 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
   const { allConvs, openConversation, setSwitcherOpen, switcherOpen } = model;
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const pressedOnBackdrop = useRef(false);
   const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const listboxId = `${baseId}-rooms`;
-  const optionId = (entry: PaletteEntry) =>
-    `${baseId}-${entry.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+  const optionId = useCallback(
+    (entry: PaletteEntry) => `${baseId}-${entry.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`,
+    [baseId],
+  );
 
   // Escape, the focus trap and focus restore are the shared overlay behaviour;
   // the input is focused by the effect below, so auto-focus stays off.
@@ -75,7 +77,7 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
     setSwitcherOpen(false);
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (
       (event.metaKey || event.ctrlKey) &&
       !event.altKey &&
@@ -145,13 +147,12 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
       }}
       className="fixed inset-0 z-50 flex items-start justify-center bg-agent-surface-canvas/80 p-4 pt-[12vh] backdrop-blur-sm motion-safe:animate-in motion-safe:fade-in motion-reduce:animate-none"
     >
-      <div
+      <dialog
+        open
         ref={panelRef}
-        role="dialog"
         aria-modal="true"
         aria-label="Room switcher"
-        onKeyDown={onKeyDown}
-        className="flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-border/70 bg-popover elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-reduce:animate-none max-sm:fixed max-sm:inset-0 max-sm:h-full max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none"
+        className="static m-0 flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-border/70 bg-popover p-0 text-inherit elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-reduce:animate-none max-sm:fixed max-sm:inset-0 max-sm:h-full max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none"
       >
         <div className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
           <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -167,6 +168,7 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
             placeholder="Search rooms and threads"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={onKeyDown}
             className={`min-w-0 flex-1 rounded-md bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none ${FOCUS_RING}`}
           />
           <kbd className="rounded border border-border/70 px-1.5 py-0.5 text-xs text-muted-foreground">
@@ -181,13 +183,13 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
           className="min-h-0 flex-1 overflow-y-auto p-2"
         >
           {options.length === 0 ? (
-            <p role="status" className="px-2 py-6 text-center text-sm text-muted-foreground">
+            <output className="block px-2 py-6 text-center text-sm text-muted-foreground">
               No room or thread matches "{query.trim()}".
-            </p>
+            </output>
           ) : (
             <>
               {groups.rooms.length > 0 && (
-                <div role="group" aria-label="Rooms">
+                <fieldset className="m-0 min-w-0 border-0 p-0" aria-label="Rooms">
                   <p
                     aria-hidden="true"
                     className="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
@@ -195,10 +197,10 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
                     Rooms
                   </p>
                   {groups.rooms.map(renderOption)}
-                </div>
+                </fieldset>
               )}
               {groups.threads.length > 0 && (
-                <div role="group" aria-label="Threads">
+                <fieldset className="m-0 min-w-0 border-0 p-0" aria-label="Threads">
                   <p
                     aria-hidden="true"
                     className="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
@@ -206,7 +208,7 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
                     Threads
                   </p>
                   {groups.threads.map(renderOption)}
-                </div>
+                </fieldset>
               )}
             </>
           )}
@@ -215,7 +217,7 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
         <p className="border-t border-border/60 px-4 py-2 text-xs text-muted-foreground">
           ↑↓ to move · Enter to open · Esc to close
         </p>
-      </div>
+      </dialog>
     </div>,
     document.body,
   );

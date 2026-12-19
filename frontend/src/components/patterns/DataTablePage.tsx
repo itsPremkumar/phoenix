@@ -92,14 +92,14 @@ export function DataTablePage<T>({
                 </td>
               </tr>
             ) : loading ? (
-              Array.from({ length: SKELETON_ROWS }, (_, rowIndex) => (
+              Array.from({ length: SKELETON_ROWS }, (_, row) => row).map((row) => (
                 <tr
-                  key={`skeleton-${rowIndex}`}
+                  key={`skeleton-${row}`}
                   data-slot="data-table-skeleton"
                   className="border-b border-agent-line-subtle last:border-0"
                 >
                   {columns.map((column) => (
-                    <td key={column.id} className="px-4 py-3">
+                    <td key={column.id} aria-hidden="true" className="px-4 py-3">
                       <span className="block h-3 w-full max-w-40 animate-pulse rounded bg-agent-surface-raised" />
                     </td>
                   ))}

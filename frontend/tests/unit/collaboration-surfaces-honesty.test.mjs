@@ -1121,7 +1121,7 @@ test("an unrecognised swarm status is not given the full verb set", async () => 
 
 test("every Team Ops read is inside an allSettled or its own try, so no list is silently empty", () => {
   const body = codeOnly(teamopsSrc).match(
-    /const load = async \(\) => \{[\s\S]*?\n {2}\};/,
+    /const load = useCallback\(async \(\) => \{[\s\S]*?\n {2}\}, \[/,
   )[0];
   assert.ok(body, "TeamOpsSection must still have load()");
   for (const call of [
@@ -1573,7 +1573,7 @@ test("the details pane's action forms are staged, not live", () => {
   );
   assert.match(
     code,
-    /setSupervising\(false\);\s*\n\s*setOpenCouncil\(false\);\s*\n\s*\}, \[paneSelKey\]\);/,
+    /if \(prevPaneSelKey !== paneSelKey\) \{\s*\n\s*setPrevPaneSelKey\(paneSelKey\);\s*\n\s*setSupervising\(false\);\s*\n\s*setOpenCouncil\(false\);/,
     "switching rooms must close both forms",
   );
 });

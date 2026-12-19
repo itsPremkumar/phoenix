@@ -1,4 +1,4 @@
-import type { JSX, KeyboardEvent, ReactNode } from "react";
+import type { JSX, ReactNode } from "react";
 import { MoreHorizontal, Pin } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AgentAvatar } from "./AgentAvatar";
@@ -13,14 +13,12 @@ import type { AgentRosterItem } from "./types";
 /**
  * A roster row for one agent.
  *
- * The row is a wrapper, not one big button: the card body carries
- * `role="button"`, `tabIndex={0}` and an Enter/Space handler, while the unread
- * badge and the menu button are siblings. ARIA treats descendants of a button
- * as presentational, so nesting them would hide the menu action and the badge
- * from assistive technology. The body is not a native `<button>` for the same
- * reason a nested menu button would be invalid markup.
+ * The row is a wrapper, not one big button: the card body is a native
+ * `<button>`, while the unread badge and the menu button are siblings. ARIA
+ * treats descendants of a button as presentational, so nesting them would hide
+ * the menu action and the badge from assistive technology.
  *
- * `children` renders inside the button-role body, so it must stay
+ * `children` renders inside the button body, so it must stay
  * non-interactive; actions belong in `onMenu`.
  */
 export function AgentCard(props: {
@@ -41,13 +39,6 @@ export function AgentCard(props: {
     : `, ${formatAttentionCount(unread)} ${ATTENTION_KIND_LABELS[attentionKind]}`;
   const accessibleName = `Open ${agent.displayName}, ${statusLabel}${unreadLabel}`;
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    onOpen(agent);
-  };
-
   return (
     <div
       className={cn(
@@ -57,16 +48,14 @@ export function AgentCard(props: {
         agent.hidden && "opacity-60",
       )}
     >
-      <div
-        role="button"
-        tabIndex={0}
+      <button
+        type="button"
         aria-label={accessibleName}
         aria-current={active ? "true" : undefined}
         data-agent-name={agent.name}
         data-status={agent.status}
         data-status-reported={agent.statusReported ? "true" : "false"}
         onClick={() => onOpen(agent)}
-        onKeyDown={handleKeyDown}
         className={cn(
           "flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-md border border-transparent text-left",
           "focus-visible:border-agent-line-focus",
@@ -98,7 +87,7 @@ export function AgentCard(props: {
           ) : null}
           {children}
         </div>
-      </div>
+      </button>
 
       {unread !== null ? <AttentionBadge count={unread} kind={attentionKind} /> : null}
 

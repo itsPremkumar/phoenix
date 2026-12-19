@@ -146,7 +146,7 @@ test("a thread switch renders a checking strip, never a premature no-goal claim"
   // recorded: an error plus "Checking…" together would let the panel claim the
   // Gateway is being asked while it has already answered negatively.
   assert.match(panelSource, /loading && !readError/);
-  assert.match(panelSource, /role="status"/);
+  assert.match(panelSource, /<output/);
   assert.match(panelSource, /Checking this conversation&rsquo;s goal on the Gateway&hellip;/);
 
   // ChatView owns the flag: true on switch, cleared on every exit path.
@@ -187,7 +187,7 @@ test("the persistent goal strip opens full details and labels evaluator output h
   assert.match(source, /<ConversationGoalPanel/);
   assert.match(source, /detailsOpen=\{goalDetailsOpen\}/);
   assert.match(panelSource, /aria-haspopup="dialog"/);
-  assert.match(panelSource, /role="dialog"/);
+  assert.match(panelSource, /<dialog/);
   assert.match(panelSource, /aria-modal="true"/);
   assert.match(panelSource, /Open goal details:/);
   assert.match(panelSource, /Edit conversation goal/);

@@ -300,8 +300,8 @@ export function ProjectCrewPanel(props: {
                     <h3 className="text-[11px] font-semibold inline-flex items-center gap-1.5">
                       <Lock className="size-3.5 text-primary" /> Active locks ({crew.active_locks.length})
                     </h3>
-                    {crew.active_locks.map((held, index) => (
-                      <p key={index} className="text-[11px] text-muted-foreground">
+                    {crew.active_locks.map((held) => (
+                      <p key={`${held.resource ?? ""}-${held.holder ?? ""}`} className="text-[11px] text-muted-foreground">
                         <span className="font-mono break-all">{held.resource || "resource not reported"}</span>
                         {" — by "}
                         {held.holder ?? "holder not reported"}
@@ -316,8 +316,8 @@ export function ProjectCrewPanel(props: {
                       Recent crew events ({crew.recent_events.length})
                     </summary>
                     <div className="mt-2 space-y-1">
-                      {crew.recent_events.slice(0, 12).map((event, index) => (
-                        <p key={index} className="text-[11px] text-muted-foreground font-mono">
+                      {crew.recent_events.slice(0, 12).map((event) => (
+                        <p key={`${String(event.type ?? "event")}-${String(event.actor ?? "system")}-${event.detail ? JSON.stringify(event.detail) : ""}`} className="text-[11px] text-muted-foreground font-mono">
                           {String(event.type ?? "event")} · {String(event.actor ?? "system")}
                           {event.detail ? ` · ${JSON.stringify(event.detail).slice(0, 120)}` : ""}
                         </p>
@@ -428,8 +428,8 @@ function MemoryPanel(props: {
                     Earlier: {memory.transcript_digest.summary}
                   </p>
                 )}
-                {memory.transcript_digest.messages.map((message, index) => (
-                  <p key={index} className="text-[11px]">
+                {memory.transcript_digest.messages.map((message) => (
+                  <p key={`${message.from}-${message.intent}-${message.text}`} className="text-[11px]">
                     <strong>{message.from}</strong>
                     <span className="text-muted-foreground"> ({message.intent})</span>
                     <span className="text-muted-foreground"> — {message.text}</span>
@@ -475,8 +475,8 @@ function MemoryPanel(props: {
               className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5"
             >
               <h3 className="text-[11px] font-semibold">Open questions ({memory.open_questions.length})</h3>
-              {memory.open_questions.map((question, index) => (
-                <p key={index} className="text-[11px] text-muted-foreground">
+              {memory.open_questions.map((question) => (
+                <p key={String(question.text ?? question.question ?? JSON.stringify(question))} className="text-[11px] text-muted-foreground">
                   {String(question.text ?? question.question ?? JSON.stringify(question).slice(0, 160))}
                 </p>
               ))}
@@ -489,8 +489,8 @@ function MemoryPanel(props: {
               className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5"
             >
               <h3 className="text-[11px] font-semibold">Recent decisions ({memory.recent_decisions.length})</h3>
-              {memory.recent_decisions.map((decision, index) => (
-                <p key={index} className="text-[11px] text-muted-foreground">
+              {memory.recent_decisions.map((decision) => (
+                <p key={String(decision.title ?? decision.summary ?? JSON.stringify(decision))} className="text-[11px] text-muted-foreground">
                   {String(decision.title ?? decision.summary ?? JSON.stringify(decision).slice(0, 160))}
                 </p>
               ))}

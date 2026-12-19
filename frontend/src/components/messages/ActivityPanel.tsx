@@ -60,11 +60,14 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
   const room = sel && sel.kind === "group" ? sel.name : null;
   const paneSelKey = sel ? (sel.kind === "group" ? sel.name : sel.peer) : "";
 
-  // A new selection arrives with its action forms closed.
-  useEffect(() => {
+  // A new selection arrives with its action forms closed. Adjusted during
+  // render (React's "state from props" pattern) instead of in an effect.
+  const [prevPaneSelKey, setPrevPaneSelKey] = useState(paneSelKey);
+  if (prevPaneSelKey !== paneSelKey) {
+    setPrevPaneSelKey(paneSelKey);
     setSupervising(false);
     setOpenCouncil(false);
-  }, [paneSelKey]);
+  }
 
   // The run history is its own read, settled apart from the forms above.
   useEffect(() => {
@@ -408,7 +411,6 @@ function CouncilPanel(props: {
           </p>
           <div
             className="text-xs whitespace-pre-wrap rounded-lg bg-muted/40 p-2 max-h-48 overflow-y-auto"
-            aria-label="Council verdict text"
           >
             {props.council.result.slice(0, 2000)}
           </div>

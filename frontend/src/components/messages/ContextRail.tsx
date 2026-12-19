@@ -66,6 +66,7 @@ export function ContextRail(props: {
     <div className="flex min-h-0 flex-1 flex-col">
       <div
         role="tablist"
+        tabIndex={-1}
         aria-orientation="horizontal"
         aria-label="Room context"
         onKeyDown={onTabKeyDown}

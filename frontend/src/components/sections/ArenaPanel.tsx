@@ -104,7 +104,7 @@ export function ArenaPanel() {
       </Field>
       <p className="mt-2 text-[11px] text-muted-foreground">Safe preset: standard uses 5 competitors. Operator ceiling and run budgets are enforced by the Gateway; estimates are not execution verification.</p>
     </div>
-    {notice && <p role="status" className="rounded-lg bg-muted p-3 text-xs">{notice}</p>}
+    {notice && <output className="block rounded-lg bg-muted p-3 text-xs">{notice}</output>}
     {error && <ErrorBox message={`Arena action or read failed: ${error}`} onRetry={() => void refresh()} />}
     <div className="flex items-center justify-between"><h3 className="text-xs font-semibold">Arena runs</h3><Btn variant="ghost" onClick={() => void refresh()}><RefreshCw className="size-3.5"/>Refresh</Btn></div>
     {loading ? <p className="text-xs text-muted-foreground">Loading arena state…</p> : runs.length === 0 ? <EmptyState title="No arena runs" hint="Create a draft above to compare solutions." /> : runs.map((run) => <div key={run.run_id} className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-card p-3">

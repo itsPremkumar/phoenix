@@ -204,9 +204,11 @@ export function KanbanSection(props: {
   const [editing, setEditing] = useState<Card | null>(null);
   // The refresh effects are installed once per board scope, so they would
   // otherwise test the `editing` value captured by that first render. Keep the
-  // live flag in a ref, updated on every render, and test the ref instead.
+  // live flag in a ref, synced after commit, and test the ref instead.
   const editingRef = useRef(editing);
-  editingRef.current = editing;
+  useEffect(() => {
+    editingRef.current = editing;
+  }, [editing]);
   const interactionRef = useRef(false);
   const [dragId, setDragId] = useState<string | null>(null);
   /** Card whose move is in flight. See `move()` for what this prevents. */
@@ -1617,7 +1619,6 @@ export function KanbanSection(props: {
                     draggable
                     onDragStart={() => { interactionRef.current = true; setDragId(identity); }}
                     onDragEnd={() => { setDragId(null); interactionRef.current = false; }}
-                    onClick={() => setEditing({ ...c })}
                     className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all ${dragId === identity ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-agent-status-attention" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(identity) ? "ring-2 ring-primary/60" : ""}`}
                   >
                     {(
@@ -2125,8 +2126,8 @@ export function KanbanSection(props: {
                   <ListChecks className="size-3" /> Card timeline
                 </div>
                 <ol className="space-y-0.5">
-                  {[...editing.history].reverse().slice(0, 30).map((entry, index) => (
-                    <li key={index} className="text-xs text-muted-foreground flex gap-2">
+                  {[...editing.history].reverse().slice(0, 30).map((entry) => (
+                    <li key={`${entry.at ?? ""}-${entry.text}`} className="text-xs text-muted-foreground flex gap-2">
                       <span className="shrink-0 tabular-nums">
                         {entry.at ? new Date(entry.at).toLocaleString() : ""}
                       </span>

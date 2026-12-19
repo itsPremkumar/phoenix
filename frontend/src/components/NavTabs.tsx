@@ -73,7 +73,7 @@ export function NavTabs(props: {
   // server rendering.
   const [portalReady, setPortalReady] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     setPortalReady(true);
@@ -269,7 +269,8 @@ export function NavTabs(props: {
       {dropdownOpen &&
         portalReady &&
         createPortal(
-          <div
+          <dialog
+            open
             ref={panelRef}
             id={MENU_ID}
             aria-label="All workspace views"
@@ -282,7 +283,7 @@ export function NavTabs(props: {
               // Positioned in a layout effect before paint, so never seen.
               visibility: panel ? undefined : "hidden",
             }}
-            className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-2 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast"
+            className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-2 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
           >
             {/* The finder. 28 views behind one button is not discovery, it is a
                 memory test: the panel's real content is the list of blurbs, and
@@ -381,7 +382,7 @@ export function NavTabs(props: {
                 </div>
               ))
             )}
-          </div>,
+          </dialog>,
           document.body,
         )}
     </nav>

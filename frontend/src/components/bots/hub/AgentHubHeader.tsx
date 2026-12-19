@@ -246,6 +246,7 @@ export function AgentHubHeader({
                 ref={menuListRef}
                 role="menu"
                 aria-label="More bot actions"
+                tabIndex={-1}
                 onKeyDown={onMenuKeyDown}
                 className="absolute right-0 top-full z-20 mt-1 w-64 space-y-0.5 rounded-xl border border-border/70 bg-popover p-1 elev-3"
               >
@@ -267,7 +268,7 @@ export function AgentHubHeader({
                   }}
                 />
 
-                <div className="my-1 border-t border-border/60" role="separator" />
+                <hr className="my-1 border-t border-border/60" />
 
                 {confirmingArchive ? (
                   <div className="space-y-1 px-1 py-1">

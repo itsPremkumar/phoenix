@@ -85,7 +85,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   // is not 10/10, so the filter is a toggle rather than a filter applied silently.
   const [healthyOnly, setHealthyOnly] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
 
   // The durable free-router state: ranked eligible candidates under the
   // current cooldowns, read live when the panel opens and after every sync.
@@ -167,10 +167,10 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
 
       {open && portalReady
         ? createPortal(
-            <div
+            <dialog
+              open
               ref={panelRef}
               id={MENU_ID}
-              role="dialog"
               aria-label="Free model providers and model IDs"
               style={{
                 position: "fixed",
@@ -180,7 +180,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                 maxHeight: panel?.maxHeight ?? undefined,
                 visibility: panel ? undefined : "hidden",
               }}
-              className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-3 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast"
+              className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-3 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
             >
               {/* The headline counts, spelled out per state rather than as one
                   healthy/total fraction: "8/10 healthy" alone cannot say whether
@@ -430,7 +430,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                 {props.selectionMethod ? `${props.selectionMethod} ` : ""}
                 {props.disclaimer ?? ""}
               </p>
-            </div>,
+            </dialog>,
             document.body,
           )
         : null}

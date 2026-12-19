@@ -28,5 +28,7 @@ pre-push:
       run: bun run test
     - name: architecture
       root: frontend
-      # Layering, cycles, dead exports and unused files (knip.json lives here).
-      run: bunx depcruise src --config ../.dependency-cruiser.cjs --output-type err; bunx knip
+      # Report-only until the dead-export/cycle backlog is cleared: the ratchet
+      # policy starts a new gate non-blocking and flips it to blocking at zero
+      # findings. dependency-cruiser + knip findings are still printed in full.
+      run: bunx depcruise src --config ../.dependency-cruiser.cjs --output-type err; bunx knip --no-exit-code

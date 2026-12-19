@@ -76,7 +76,6 @@ export function MessagesSection(props: {
             totalUnread > 0 ? (
               <span
                 className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-bold text-primary-foreground"
-                aria-label={`${totalUnread} unread messages`}
               >
                 {totalUnread}
               </span>

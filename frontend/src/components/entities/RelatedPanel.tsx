@@ -48,9 +48,9 @@ export function RelatedPanel({
                 {GROUP_LABEL[kind]} <span className="tabular-nums">({items.length})</span>
               </h4>
               <ul className="mt-1 flex flex-wrap gap-1.5">
-                {items.map((item, index) => (
-                  <li key={`${item.kind}:${item.id}:${index}`}>
-                    <EntityChip ref={item} context={context} />
+                {items.map((item) => (
+                  <li key={`${item.kind}:${item.id}`}>
+                    <EntityChip entity={item} context={context} />
                   </li>
                 ))}
               </ul>

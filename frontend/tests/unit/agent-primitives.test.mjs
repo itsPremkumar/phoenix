@@ -20,7 +20,10 @@ test("status dot never relies on color alone", () => {
 test("attention badge caps its count and names its kind", () => {
   const badge = read("AttentionBadge.tsx");
   assert.match(badge, /99\+/);
-  assert.match(badge, /aria-label=/);
+  // The name is carried by the badge's own content (a visually-hidden label),
+  // not by aria-label on a generic span.
+  assert.match(badge, /sr-only/);
+  assert.match(badge, /ATTENTION_KIND_LABELS\[kind\]/);
 });
 
 test("agent card is a real keyboard target", () => {

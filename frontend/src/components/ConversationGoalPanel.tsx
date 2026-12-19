@@ -70,7 +70,7 @@ export function ConversationGoalPanel({
   onClear,
 }: ConversationGoalPanelProps) {
   const open = detailsOpen || editing;
-  const dialogRef = useRef<HTMLElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [now, setNow] = useState<number | null>(null);
   const age = elapsedLabel(details?.created_at, now);
@@ -162,9 +162,9 @@ export function ConversationGoalPanel({
             </button>
           </div>
         ) : loading && !readError ? (
-          <p role="status" className="inline-flex items-center gap-1.5 rounded-lg px-1 py-1 text-[11px] text-muted-foreground">
+          <output className="inline-flex items-center gap-1.5 rounded-lg px-1 py-1 text-[11px] text-muted-foreground">
             <Target className="size-3.5 animate-pulse" aria-hidden="true" /> Checking this conversation&rsquo;s goal on the Gateway&hellip;
-          </p>
+          </output>
         ) : (
           <button
             ref={triggerRef}
@@ -177,9 +177,9 @@ export function ConversationGoalPanel({
         )}
 
         {readError ? (
-          <p role="status" className="mt-1 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-[11px] text-destructive">
+          <output className="mt-1 block rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-[11px] text-destructive">
             Live goal status is unavailable: {readError}. Any displayed goal text is a saved local copy; Gateway status is unknown.
-          </p>
+          </output>
         ) : null}
 
         {open ? (
@@ -187,12 +187,12 @@ export function ConversationGoalPanel({
             className="fixed inset-0 z-[90] flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-6"
             onMouseDown={(event) => { if (event.target === event.currentTarget) { onEditingChange(false); onDetailsOpenChange(false); } }}
           >
-            <figure
+            <dialog
+              open
               ref={dialogRef}
-              role="dialog"
               aria-modal="true"
               aria-labelledby="conversation-goal-title"
-              className="max-h-[min(86vh,48rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border/70 bg-background shadow-2xl"
+              className="static m-0 max-h-[min(86vh,48rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border/70 bg-background p-0 text-inherit shadow-2xl"
             >
               <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-border/60 bg-background/95 px-5 py-4 backdrop-blur">
                 <span className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary"><Target className="size-4" aria-hidden="true" /></span>
@@ -278,7 +278,7 @@ export function ConversationGoalPanel({
                   </>
                 )}
               </div>
-            </figure>
+            </dialog>
           </div>
         ) : null}
       </div>

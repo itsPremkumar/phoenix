@@ -153,7 +153,7 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
             >
               {busy ? "Saving…" : "Save preset"}
             </button>
-            {notice && <p role="status" className="text-[11px] text-muted-foreground">{notice}</p>}
+            {notice && <output className="block text-[11px] text-muted-foreground">{notice}</output>}
           </div>
         </>
       )}

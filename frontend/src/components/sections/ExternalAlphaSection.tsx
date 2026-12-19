@@ -260,8 +260,8 @@ function TurnForensics({ conversationId, runId }: { conversationId: string; runI
               }
             >
               <div className="space-y-1.5">
-                {turn.messages.map((entry, index) => (
-                  <TranscriptRow key={`${entry.entry_id || "entry"}-${index}`} entry={entry} />
+                {turn.messages.map((entry) => (
+                  <TranscriptRow key={entry.entry_id || JSON.stringify(entry)} entry={entry} />
                 ))}
               </div>
             </StateBoundary>
@@ -338,8 +338,8 @@ function TracePanel({ conversationId, runId }: { conversationId: string; runId: 
             <EmptyState title="No behaviour traces recorded" hint={data.note} />
           ) : (
             <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
-              {data.trace.map((event, index) => (
-                <div key={`${event.event_id ?? event.seq ?? "t"}-${index}`} className="rounded-lg border border-border/60 bg-card/30 px-2 py-1.5">
+              {data.trace.map((event) => (
+                <div key={String(event.event_id ?? event.seq ?? JSON.stringify(event))} className="rounded-lg border border-border/60 bg-card/30 px-2 py-1.5">
                   <div className="flex items-center gap-2 flex-wrap text-xs">
                     <Badge tone="gray">{event.kind ?? "kind not reported"}</Badge>
                     {event.seq != null && <span className="text-muted-foreground ml-auto">#{event.seq}</span>}
@@ -742,9 +742,9 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                           </p>
                         )}
                         <div className="space-y-1.5 max-h-[30rem] overflow-y-auto pr-1">
-                          {searchResults.hits.map((hit, index) => (
+                          {searchResults.hits.map((hit) => (
                             <div
-                              key={`${hit.message_id ?? "hit"}-${index}`}
+                              key={hit.message_id ?? JSON.stringify(hit)}
                               className="rounded-xl border border-border/60 bg-card/30 px-3 py-2 text-xs"
                               data-testid="search-hit"
                             >
@@ -924,8 +924,8 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                     {events
                       .slice()
                       .reverse()
-                      .map((event, position) => (
-                        <div key={`${event.id ?? position}-${position}`} className="rounded-xl border border-border/60 bg-card/30 px-3 py-1.5">
+                      .map((event) => (
+                        <div key={event.id ?? JSON.stringify(event)} className="rounded-xl border border-border/60 bg-card/30 px-3 py-1.5">
                           <div className="flex items-center gap-2 flex-wrap text-xs">
                             <Badge tone="blue">{event.state ?? "state not reported"}</Badge>
                             {event.id && <span className="font-mono text-muted-foreground">{event.id}</span>}

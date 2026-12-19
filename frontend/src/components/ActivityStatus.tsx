@@ -68,7 +68,7 @@ export function ActivityStatus({
 
   return (
     <div className="text-xs">
-      <div className="flex items-center gap-2 px-4 py-2" role="status">
+      <output className="flex items-center gap-2 px-4 py-2">
         <Activity
           className="size-4 shrink-0 animate-spin text-primary"
           aria-hidden="true"
@@ -93,7 +93,7 @@ export function ActivityStatus({
             {elapsed}
           </span>
         )}
-      </div>
+      </output>
 
       {/* Past two missed heartbeats the connection, not the phase, is what
           changed — so this says only the measured number. It never claims the
@@ -112,9 +112,8 @@ export function ActivityStatus({
         </div>
       )}
       {reconnect && (
-        <div
+        <output
           className="flex items-center gap-2 px-4 pb-2 pl-8 text-[11px] text-amber-700 dark:text-amber-300"
-          role="status"
           aria-live="polite"
           data-stream-reconnect={`${reconnect.phase}:${reconnect.attempt}`}
         >
@@ -143,7 +142,7 @@ export function ActivityStatus({
               Reload history
             </button>
           )}
-        </div>
+        </output>
       )}
     </div>
   );

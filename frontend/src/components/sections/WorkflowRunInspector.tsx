@@ -348,8 +348,8 @@ export function WorkflowRunInspector(props: {
                 </Badge>
               ))}
             </div>
-            {simulation.notes.map((n, i) => (
-              <Notice key={i} message={n} />
+            {simulation.notes.map((n) => (
+              <Notice key={n} message={n} />
             ))}
           </div>
         )}

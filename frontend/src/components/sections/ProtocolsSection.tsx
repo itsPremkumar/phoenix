@@ -392,8 +392,8 @@ function A2APanel(_props: { refreshKey: number }) {
             )}
             {delegation.evidence.length > 0 && (
               <ul className="list-disc pl-4 text-agent-ink-secondary">
-                {delegation.evidence.map((e, i) => (
-                  <li key={i}>{e}</li>
+                {delegation.evidence.map((e) => (
+                  <li key={e}>{e}</li>
                 ))}
               </ul>
             )}

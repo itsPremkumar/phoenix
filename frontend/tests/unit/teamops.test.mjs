@@ -139,6 +139,28 @@ test("the blackboard window copy states the server's real default and ceiling", 
   assert.doesNotMatch(component, /newest 50/);
 });
 
+// UX6-5 regression guard (source pin, not a render proof): an effect whose
+// dependency is a bare function identifier recreated on every render loops
+// forever - the effect runs, sets state, re-renders, and the dependency is new
+// again. `[load]` on an unmemoized `load` did exactly that (React: "Maximum
+// update depth exceeded"). A loader is only a legal dependency when it is
+// wrapped in useCallback, so no `const X = async (` identifier may appear in
+// any dependency array, and the dependency must never be silenced.
+test("effect dependencies are stable inputs, never an unmemoized loader", () => {
+  const component = readFileSync(new URL("../../src/components/sections/TeamOpsSection.tsx", import.meta.url), "utf8");
+  const unmemoized = new Set([...component.matchAll(/const (\w+) = async \(/g)].map((m) => m[1]));
+  for (const [, deps] of component.matchAll(/\}, \[([^\]]+)\]\);/g)) {
+    for (const dep of deps.split(",").map((d) => d.trim())) {
+      assert.ok(!unmemoized.has(dep), `${dep} is recreated on every render and cannot be an effect dependency`);
+    }
+  }
+  assert.doesNotMatch(
+    component,
+    /eslint-disable-next-line react-hooks\/exhaustive-deps/,
+    "a dependency is fixed at the cause, never silenced",
+  );
+});
+
 test("blackboard rows map the route's real fields, not the old invented ones", async () => {
   setHttpHandler(() => ({
     data: [

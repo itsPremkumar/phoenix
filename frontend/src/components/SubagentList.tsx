@@ -1,10 +1,56 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Bot, CheckCircle2, CircleDashed, CircleSlash, Clock, XCircle } from "lucide-react";
 import type { SubagentTask, SubagentTaskStatus } from "@/lib/sse-reducer";
 import type { ToolTiming } from "@/lib/activity";
 import { formatDuration, openTiming, settleTiming } from "@/lib/activity";
+
+/** One row's height before it is measured: a status line plus one meta line. */
+const SUBAGENT_ROW_ESTIMATE = 44;
+/** Rows kept mounted above and below the viewport while scrolling. */
+const SUBAGENT_OVERSCAN = 4;
+
+/**
+ * The nearest scrollable ancestor of `ref`.
+ *
+ * `undefined` until the first layout pass resolves it, then the element, or
+ * `null` when there is none. This list lives inside a transcript scroller its
+ * parent owns, so the virtualizer reads that element instead of opening a
+ * second scroll region here - nested scrollers steal each other's wheel
+ * events.
+ */
+function useScrollParent(
+  ref: RefObject<HTMLElement | null>,
+): HTMLElement | null | undefined {
+  const [element, setElement] = useState<HTMLElement | null | undefined>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    let node = ref.current?.parentElement ?? null;
+    while (node) {
+      const overflowY = window.getComputedStyle(node).overflowY;
+      if (
+        overflowY === "auto" ||
+        overflowY === "scroll" ||
+        overflowY === "overlay"
+      ) {
+        setElement(node);
+        return;
+      }
+      node = node.parentElement;
+    }
+    setElement(null);
+  }, [ref]);
+  return element;
+}
 
 interface SubagentListProps {
   tasks: SubagentTask[];
@@ -23,10 +69,42 @@ interface SubagentListProps {
  * as zero: an absent usage block means "not reported", never "0 tokens".
  * Durations are client-observed (see `ToolTiming`), so a task restored from
  * history shows no duration rather than an invented one.
+ *
+ * A swarm can delegate hundreds of tasks, so the rows are virtualized against
+ * the surrounding transcript scroller: only the visible window (plus overscan)
+ * is mounted, and each row is measured so multi-line rows keep their height.
  */
 export function SubagentList({ tasks }: SubagentListProps) {
   const [timings, setTimings] = useState<Record<string, ToolTiming>>({});
   const [now, setNow] = useState(() => Date.now());
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const scrollElement = useScrollParent(rowsRef);
+  const [scrollMargin, setScrollMargin] = useState(0);
+
+  const rowVirtualizer = useVirtualizer({
+    count: tasks.length,
+    getScrollElement: () => scrollElement ?? null,
+    estimateSize: () => SUBAGENT_ROW_ESTIMATE,
+    overscan: SUBAGENT_OVERSCAN,
+    scrollMargin,
+    getItemKey: (index) => tasks[index]?.id ?? String(index),
+  });
+
+  // The rows sit partway down a long transcript: their offset from the
+  // scroller's top changes as messages above are added, so it is re-read after
+  // every render. `scrollMargin` is what maps the virtualizer's scroller-space
+  // offsets back onto this container.
+  useLayoutEffect(() => {
+    const rows = rowsRef.current;
+    if (!rows || !scrollElement) return;
+    const margin =
+      rows.getBoundingClientRect().top -
+      scrollElement.getBoundingClientRect().top +
+      scrollElement.scrollTop;
+    setScrollMargin((previous) =>
+      Math.abs(previous - margin) < 0.5 ? previous : margin,
+    );
+  });
 
   // Record first sighting and settlement. The `changed` guard keeps frames with
   // no subagent news from producing a new object (and therefore a re-render).
@@ -60,6 +138,17 @@ export function SubagentList({ tasks }: SubagentListProps) {
 
   if (tasks.length === 0) return null;
   const running = tasks.filter((task) => task.status === "running").length;
+  const renderRow = (task: SubagentTask) => {
+    const timing = timings[task.id];
+    return (
+      <SubagentRow
+        key={task.id}
+        task={task}
+        {...(timing !== undefined ? { timing } : {})}
+        now={now}
+      />
+    );
+  };
 
   return (
     <div className="my-2 space-y-1" data-subagent-count={tasks.length}>
@@ -71,12 +160,41 @@ export function SubagentList({ tasks }: SubagentListProps) {
         </span>
       </div>
 
-      {tasks.map((task) => {
-        const timing = timings[task.id];
-        return (
-          <SubagentRow key={task.id} task={task} {...(timing !== undefined ? { timing } : {})} now={now} />
-        );
-      })}
+      {scrollElement === null ? (
+        <div ref={rowsRef}>{tasks.map(renderRow)}</div>
+      ) : (
+        <div
+          ref={rowsRef}
+          data-subagent-rows=""
+          style={{
+            height: `${rowVirtualizer.getTotalSize() - scrollMargin}px`,
+            position: "relative",
+            width: "100%",
+          }}
+        >
+          {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+            const task = tasks[virtualRow.index];
+            if (!task) return null;
+            return (
+              <div
+                key={virtualRow.key}
+                data-index={virtualRow.index}
+                ref={rowVirtualizer.measureElement}
+                className="pb-1"
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  left: 0,
+                  width: "100%",
+                  transform: `translateY(${virtualRow.start - scrollMargin}px)`,
+                }}
+              >
+                {renderRow(task)}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

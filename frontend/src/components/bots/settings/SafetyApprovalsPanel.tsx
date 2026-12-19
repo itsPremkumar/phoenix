@@ -120,9 +120,9 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
 
   if (phase.kind === "loading") {
     return (
-      <p className="flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
+      <output className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <Loader2 className="size-3.5 animate-spin" /> Loading safety settings…
-      </p>
+      </output>
     );
   }
 

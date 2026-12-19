@@ -31,10 +31,10 @@ test("mixed-content popovers are labelled dialogs, not menus", () => {
     const source = stripComments(read(relative));
     assert.doesNotMatch(source, /role="menu"/, `${relative}: the panel holds non-menuitem rows`);
     assert.doesNotMatch(source, /role="menuitem"/, `${relative}: a plain button is not a menu item`);
-    assert.match(source, /role="dialog"/, `${relative}: the popover needs an honest role`);
+    assert.match(source, /<dialog/, `${relative}: the popover needs an honest dialog element`);
     assert.match(
       source,
-      /role="dialog"\s+aria-label=/,
+      /<dialog[\s\S]{0,120}?aria-label=/,
       `${relative}: a dialog must be named`,
     );
   }

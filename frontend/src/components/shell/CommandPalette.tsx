@@ -34,7 +34,7 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const baseId = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const pressedOnBackdrop = useRef(false);
 
@@ -94,7 +94,7 @@ export function CommandPalette({
     onOpenChange(false);
   };
 
-  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (
       (event.metaKey || event.ctrlKey) &&
       !event.shiftKey &&
@@ -146,13 +146,12 @@ export function CommandPalette({
       }}
       className="fixed inset-0 z-50 flex items-start justify-center bg-agent-surface-canvas/80 p-4 pt-[12vh] backdrop-blur-sm motion-safe:animate-in motion-safe:fade-in motion-safe:[animation-duration:240ms] motion-reduce:animate-none"
     >
-      <div
+      <dialog
+        open
         ref={panelRef}
-        role="dialog"
         aria-modal="true"
         aria-label="Search views"
-        onKeyDown={onKeyDown}
-        className="flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-agent-line-subtle bg-agent-surface-panel elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:ease-emphasised motion-safe:[animation-duration:240ms] motion-reduce:animate-none max-sm:fixed max-sm:inset-0 max-sm:h-full max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none"
+        className="static m-0 flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-agent-line-subtle bg-agent-surface-panel p-0 text-inherit elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:ease-emphasised motion-safe:[animation-duration:240ms] motion-reduce:animate-none max-sm:fixed max-sm:inset-0 max-sm:h-full max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none"
       >
         <div className="flex items-center gap-2 border-b border-agent-line-subtle px-4 py-3">
           <Search aria-hidden="true" className="size-4 shrink-0 text-agent-ink-tertiary" />
@@ -168,6 +167,7 @@ export function CommandPalette({
             placeholder="Search views"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={onKeyDown}
             className="min-w-0 flex-1 rounded-md bg-transparent text-sm text-agent-ink-primary placeholder:text-agent-ink-tertiary focus:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-panel"
           />
           <kbd className="rounded border border-agent-line-subtle px-1.5 py-0.5 text-xs text-agent-ink-tertiary">
@@ -187,7 +187,7 @@ export function CommandPalette({
             </p>
           ) : (
             groups.map((group) => (
-              <div key={group.id} role="group" aria-label={group.label}>
+              <fieldset key={group.id} aria-label={group.label} className="m-0 min-w-0 border-0 p-0">
                 <p
                   aria-hidden="true"
                   className="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary"
@@ -224,11 +224,11 @@ export function CommandPalette({
                     </button>
                   );
                 })}
-              </div>
+              </fieldset>
             ))
           )}
         </div>
-      </div>
+      </dialog>
     </div>,
     document.body,
   );

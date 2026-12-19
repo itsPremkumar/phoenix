@@ -32,9 +32,14 @@ export function ThreadBatchRunBoard(props: {
   const [loaded, setLoaded] = useState(false);
   const inFlight = useRef<string | null>(null);
   const threadIdRef = useRef(props.threadId);
-  threadIdRef.current = props.threadId;
   const expandedBatchRef = useRef<string | null>(expandedBatchId);
-  expandedBatchRef.current = expandedBatchId;
+  // Latest-value refs read by async reads; synced after commit, never during render.
+  useEffect(() => {
+    threadIdRef.current = props.threadId;
+  }, [props.threadId]);
+  useEffect(() => {
+    expandedBatchRef.current = expandedBatchId;
+  }, [expandedBatchId]);
   const itemReads = useRef(new Set<string>());
   const hasActiveRef = useRef(false);
   const hasErrorRef = useRef(false);
@@ -149,9 +154,9 @@ export function ThreadBatchRunBoard(props: {
         )}
       </div>
       {error && (
-        <p role="status" className="mt-1 text-[11px] text-amber-600">
+        <output className="mt-1 block text-[11px] text-amber-600">
           The batch list could not be refreshed ({error}); shown rows are the last read state.
-        </p>
+        </output>
       )}
       {batchTotal !== null && batchTotal > batches.length && (
         <p className="mt-1 text-[11px] text-muted-foreground">
@@ -184,9 +189,9 @@ export function ThreadBatchRunBoard(props: {
           {expandedBatchId === batch.id && (
             <div className="mt-1 border-t border-border/50 pt-1">
               {itemErrors[batch.id] ? (
-                <p role="status" className="text-amber-600">
+                <output className="block text-amber-600">
                   Task details could not be read ({itemErrors[batch.id]}).
-                </p>
+                </output>
               ) : !batchItems ? (
                 <p className="text-muted-foreground">
                   {loadingItemBatch === batch.id ? "Loading task details…" : "No task details loaded."}

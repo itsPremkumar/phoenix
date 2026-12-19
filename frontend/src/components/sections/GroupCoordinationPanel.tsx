@@ -584,8 +584,8 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
 
           {loading && !snapshot ? (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="h-16 rounded-xl border border-border/60 bg-card/60 animate-pulse" />
+              {Array.from({ length: 4 }, (_, i) => `skeleton-${i}`).map((slot) => (
+                <div key={slot} className="h-16 rounded-xl border border-border/60 bg-card/60 animate-pulse" />
               ))}
             </div>
           ) : null}
@@ -751,7 +751,7 @@ function AssignWorkForm(props: {
           />
           <datalist id="assign-holder-options">
             {props.roster.map((name) => (
-              <option key={name} value={name} />
+              <option key={name} value={name}>{name}</option>
             ))}
           </datalist>
           {problemFor("holder") && <p className="text-[11px] text-destructive">{problemFor("holder")}</p>}

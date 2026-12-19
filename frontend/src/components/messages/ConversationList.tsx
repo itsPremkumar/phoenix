@@ -4,8 +4,9 @@
 // into attention-ordered sections. The filter chips live at the top of the
 // page in `MessagesFilterBar`, not in this column.
 
-import { useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { KeyboardEvent, ReactNode, RefObject } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ChevronDown,
   AtSign,
@@ -69,6 +70,11 @@ const GROUP_TAB_CLASS = `text-xs font-bold uppercase tracking-wider px-2 py-1 ro
 /** The GROUPS tablist's one panel (the lens and the sections below it). */
 const GROUP_VIEWS_PANEL_ID = "messages-groups-panel";
 const groupTabId = (key: GroupsTab) => `messages-groups-tab-${key}`;
+
+/** One conversation row's height before it is measured. */
+const CONV_ROW_ESTIMATE = 64;
+/** Rows kept mounted above and below the viewport while scrolling. */
+const CONV_OVERSCAN = 5;
 
 export function ConversationList({
   model,
@@ -1049,7 +1055,11 @@ export function ConversationList({
                           role="group"
                           aria-labelledby={sectionHeadingId(section.key)}
                         >
-                          {section.rows.map((row) => renderConvRow(row.conv))}
+                          <VirtualConvRows
+                            rows={section.rows.map((row) => row.conv)}
+                            renderRow={renderConvRow}
+                            scrollRef={convListRef}
+                          />
                         </div>
                       )}
                     </section>
@@ -1082,6 +1092,147 @@ function GroupViewsPanel(props: {
       aria-labelledby={props.labelledBy}
     >
       {props.children}
+    </div>
+  );
+}
+
+/**
+ * One inbox section's rows, virtualized against the inbox scroller.
+ *
+ * The scroller belongs to the workspace (`convListRef`) and this list sits
+ * partway down it, so rows are laid out in the scroller's coordinate space -
+ * `scrollMargin` is this list's offset from the scroller's top, re-read after
+ * every render because the sections above fold and unfold. Each row is
+ * measured: a group row with a member strip is taller than a one-line DM.
+ *
+ * Keyboard roving stays the workspace's (`onConvKeyDown` walks the
+ * `[data-conv-row]` buttons that exist). When the focused row is the edge of
+ * the mounted window this continues into the neighbouring row that is not
+ * mounted: scroll it in, then focus it once it renders.
+ */
+function VirtualConvRows({
+  rows,
+  renderRow,
+  scrollRef,
+}: {
+  rows: Conv[];
+  renderRow: (conv: Conv) => ReactNode;
+  scrollRef: RefObject<HTMLDivElement | null>;
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  /** Row index to focus once it is mounted. */
+  const pendingFocusRef = useRef<number | null>(null);
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => CONV_ROW_ESTIMATE,
+    overscan: CONV_OVERSCAN,
+    scrollMargin,
+    getItemKey: (index) => rows[index]?.id ?? String(index),
+  });
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const scroller = scrollRef.current;
+    if (!list || !scroller) return;
+    const margin =
+      list.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top +
+      scroller.scrollTop;
+    setScrollMargin((previous) =>
+      Math.abs(previous - margin) < 0.5 ? previous : margin,
+    );
+  });
+
+  const virtualRows = virtualizer.getVirtualItems();
+  const renderedKey =
+    virtualRows.length > 0
+      ? `${virtualRows[0]?.index}:${virtualRows.at(-1)?.index}`
+      : "";
+
+  useEffect(() => {
+    const index = pendingFocusRef.current;
+    if (index === null || renderedKey === "") return;
+    const row = listRef.current?.querySelector<HTMLElement>(
+      `[data-conv-index="${index}"] [data-conv-row]`,
+    );
+    if (!row) return;
+    pendingFocusRef.current = null;
+    row.focus();
+  }, [renderedKey]);
+
+  const focusRow = (index: number) => {
+    virtualizer.scrollToIndex(index, { align: "auto" });
+    const row = listRef.current?.querySelector<HTMLElement>(
+      `[data-conv-index="${index}"] [data-conv-row]`,
+    );
+    if (row) {
+      row.focus();
+      return;
+    }
+    pendingFocusRef.current = index;
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Alt+Arrow is the workspace's previous/next chord and Ctrl/Cmd+Arrow
+    // belongs to the platform: only a bare arrow is continued here.
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !active.matches("[data-conv-row]")) {
+      return;
+    }
+    const index = Number(
+      active.closest("[data-conv-index]")?.getAttribute("data-conv-index") ??
+        Number.NaN,
+    );
+    if (!Number.isInteger(index)) return;
+    const first = virtualRows[0]?.index ?? 0;
+    const last = virtualRows.at(-1)?.index ?? rows.length - 1;
+    if (event.key === "ArrowDown" && index >= last && last < rows.length - 1) {
+      event.preventDefault();
+      event.stopPropagation();
+      focusRow(last + 1);
+    } else if (event.key === "ArrowUp" && index <= first && first > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      focusRow(first - 1);
+    }
+  };
+
+  return (
+    <div ref={listRef} onKeyDown={onKeyDown}>
+      <div
+        data-conv-rows=""
+        style={{
+          height: `${virtualizer.getTotalSize() - scrollMargin}px`,
+          position: "relative",
+          width: "100%",
+        }}
+      >
+        {virtualRows.map((virtualRow) => {
+          const conv = rows[virtualRow.index];
+          if (!conv) return null;
+          return (
+            <div
+              key={virtualRow.key}
+              data-conv-index={virtualRow.index}
+              data-index={virtualRow.index}
+              ref={virtualizer.measureElement}
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                width: "100%",
+                transform: `translateY(${virtualRow.start - scrollMargin}px)`,
+              }}
+            >
+              {renderRow(conv)}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

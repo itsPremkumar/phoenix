@@ -398,7 +398,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                     <p className="text-sm font-semibold text-agent-ink-primary">{selectedTask?.title ?? runsFor}</p>
                     <Btn variant="ghost" onClick={() => setTab("schedules")}>Back to schedules</Btn>
                   </div>
-                  <div className="space-y-2" aria-label={`Run history for ${selectedTask?.title ?? runsFor}`}>
+                  <div className="space-y-2">
                     <StateBoundary
                       loading={loadingRunsFor === runsFor}
                       error={runsError}

@@ -165,10 +165,9 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
       </h2>
 
       {onPickStarter && (
-        <div
-          role="group"
+        <fieldset
           aria-label="Suggested starters"
-          className="grid w-full max-w-xl gap-2 sm:grid-cols-3"
+          className="m-0 min-w-0 border-0 p-0 grid w-full max-w-xl gap-2 sm:grid-cols-3"
         >
           {LANDING_STARTERS.map((starter) => (
             <button
@@ -180,7 +179,7 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
               {starter.label}
             </button>
           ))}
-        </div>
+        </fieldset>
       )}
     </div>
   );

@@ -49,7 +49,7 @@ export function Dialog({
   footer,
   size = "md",
 }: DialogProps): React.ReactElement | null {
-  const panelRef = React.useRef<HTMLDivElement>(null);
+  const panelRef = React.useRef<HTMLDialogElement>(null);
   const pressedOnBackdrop = React.useRef(false);
   const titleId = React.useId();
   const descriptionId = React.useId();
@@ -74,15 +74,15 @@ export function Dialog({
       onClick={closeFromBackdrop}
       className="fixed inset-0 z-50 flex items-center justify-center bg-agent-surface-canvas/80 p-4 backdrop-blur-sm animate-in fade-in"
     >
-      <div
+      <dialog
+        open
         ref={panelRef}
-        role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
         className={cn(
-          "relative flex max-h-full w-full flex-col overflow-hidden rounded-2xl border border-agent-line-subtle bg-agent-surface-panel text-agent-ink-primary elev-3 animate-in fade-in zoom-in-95 focus:outline-none",
+          "relative m-0 flex max-h-full w-full flex-col overflow-hidden rounded-2xl border border-agent-line-subtle bg-agent-surface-panel p-0 text-agent-ink-primary elev-3 animate-in fade-in zoom-in-95 focus:outline-none",
           SIZE[size],
         )}
       >
@@ -115,7 +115,7 @@ export function Dialog({
             {footer}
           </footer>
         ) : null}
-      </div>
+      </dialog>
     </div>,
     document.body,
   );

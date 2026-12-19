@@ -142,6 +142,7 @@ export function Tabs({
     <div
       data-slot="tabs"
       role="tablist"
+      tabIndex={-1}
       aria-label={label}
       aria-labelledby={labelledBy}
       onKeyDown={handleKeyDown}

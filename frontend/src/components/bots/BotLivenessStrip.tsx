@@ -112,14 +112,10 @@ export function BotLivenessStrip({
 }: BotLivenessStripProps) {
   if (state === "loading") {
     return (
-      <div
-        className="grid grid-cols-2 sm:grid-cols-7 gap-2"
-        aria-busy="true"
-        aria-label="Fleet liveness report loading"
-      >
-        {Array.from({ length: 7 }).map((_, i) => (
+      <div className="grid grid-cols-2 sm:grid-cols-7 gap-2" aria-busy="true">
+        {Array.from({ length: 7 }, (_, slot) => slot).map((slot) => (
           <div
-            key={i}
+            key={slot}
             className="rounded-xl border border-border/60 bg-card px-3 py-2.5 animate-pulse"
           >
             <div className="h-4 rounded bg-muted w-10" />

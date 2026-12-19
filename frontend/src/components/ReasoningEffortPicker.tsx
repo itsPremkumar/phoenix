@@ -144,7 +144,7 @@ export function ReasoningEffortPicker({
   };
 
   return (
-    <div ref={rootRef} className="relative" onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -169,6 +169,7 @@ export function ReasoningEffortPicker({
           ref={listRef}
           role="listbox"
           tabIndex={-1}
+          onKeyDown={onKeyDown}
           aria-label="Reasoning effort"
           className="absolute bottom-full right-0 z-50 mb-2 min-w-64 overflow-hidden rounded-xl border border-border bg-popover p-1 text-popover-foreground elev-3 focus:outline-none"
         >

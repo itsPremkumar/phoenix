@@ -77,7 +77,11 @@ export function useSwarmPreferenceSync({
   // The mount-only restore must call the LATEST setters without re-running when
   // their identity changes; a ref is the honest dependency there.
   const setters = useRef({ onEnabledChange, onModeChange, onConcurrencyChange });
-  setters.current = { onEnabledChange, onModeChange, onConcurrencyChange };
+  // Latest-setter ref; synced after commit so the mount-only restore below
+  // still calls the newest callbacks without re-running.
+  useEffect(() => {
+    setters.current = { onEnabledChange, onModeChange, onConcurrencyChange };
+  });
 
   useEffect(() => {
     const stored = readStoredSwarmPreference(defaultStorage());
@@ -126,8 +130,8 @@ export function SwarmModeControl({
   const swarmModes = chatModesByGroup("swarm");
 
   return (
-    <div
-      className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] transition-colors ${
+    <fieldset
+      className={`m-0 min-w-0 flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] transition-colors ${
         enabled
           ? "border-emerald-500/40 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400"
           : "border-border/70 bg-muted/60 text-muted-foreground"
@@ -185,7 +189,7 @@ export function SwarmModeControl({
           <Settings2 className="size-3 opacity-50" aria-hidden="true" />
         </>
       )}
-    </div>
+    </fieldset>
   );
 }
 

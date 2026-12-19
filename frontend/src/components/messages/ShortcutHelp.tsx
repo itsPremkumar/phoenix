@@ -6,6 +6,7 @@
 // touch - but a real button with `aria-expanded`/`aria-controls` and a labelled
 // region listing the same chords `keymap.ts` resolves.
 
+import type { KeyboardEvent } from "react";
 import { SHORTCUT_MAP } from "./keymap";
 import { FOCUS_RING } from "./shared";
 import type { MessagesModel } from "./useMessagesWorkspace";
@@ -14,23 +15,22 @@ const MAP_ID = "messages-shortcut-map";
 
 export function ShortcutHelp({ model }: { model: MessagesModel }) {
   const { setShortcutsOpen, shortcutsOpen } = model;
+  const onEscape = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || !shortcutsOpen) return;
+    // The map is the topmost thing this control opened: close it before
+    // the global Esc order (search -> rail -> composer) runs.
+    event.stopPropagation();
+    setShortcutsOpen(false);
+  };
   return (
-    <div
-      className="relative"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !shortcutsOpen) return;
-        // The map is the topmost thing this control opened: close it before
-        // the global Esc order (search -> rail -> composer) runs.
-        event.stopPropagation();
-        setShortcutsOpen(false);
-      }}
-    >
+    <div className="relative">
       <button
         type="button"
         aria-expanded={shortcutsOpen}
         aria-controls={MAP_ID}
         aria-label="Keyboard shortcuts"
         onClick={() => setShortcutsOpen(!shortcutsOpen)}
+        onKeyDown={onEscape}
         className={`inline-flex size-8 items-center justify-center rounded-lg border border-border/70 text-xs font-bold text-muted-foreground hover:bg-muted hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
       >
         ?
@@ -48,6 +48,7 @@ export function ShortcutHelp({ model }: { model: MessagesModel }) {
             <button
               type="button"
               onClick={() => setShortcutsOpen(false)}
+              onKeyDown={onEscape}
               aria-label="Close keyboard shortcuts"
               className={`rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground ${FOCUS_RING}`}
             >

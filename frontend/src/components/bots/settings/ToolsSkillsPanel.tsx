@@ -108,10 +108,10 @@ export function ToolsSkillsPanel({
 
   if (phase.kind === "loading") {
     return (
-      <section className="rounded-xl border border-border/60 bg-card/40 p-4" role="status" data-panel="tools-skills">
+      <output className="block rounded-xl border border-border/60 bg-card/40 p-4" data-panel="tools-skills">
         <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tools &amp; skills</h2>
         <p className="text-sm text-muted-foreground">Loading the tools and skills settings…</p>
-      </section>
+      </output>
     );
   }
 
@@ -276,16 +276,13 @@ export function ToolsSkillsPanel({
           </p>
 
           {!install.available && (
-            <div
-              className="flex items-start gap-2 rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention"
-              role="status"
-            >
+            <output className="flex items-start gap-2 rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
               <span>
                 <span className="font-medium">Installing skills is unavailable.</span> {install.reason} Nothing will be
                 installed.
               </span>
-            </div>
+            </output>
           )}
 
           <div className="relative">
@@ -340,9 +337,9 @@ export function ToolsSkillsPanel({
         </div>
       )}
       {notice && (
-        <p className="rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs text-muted-foreground" role="status">
+        <output className="block rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs text-muted-foreground">
           {notice}
-        </p>
+        </output>
       )}
     </section>
   );

@@ -65,7 +65,10 @@ export function ConfirmDialog({
   // the dialog: a rejection from a dismissed attempt must not paint its error
   // on the next open.
   const openRef = React.useRef(open);
-  openRef.current = open;
+  // Synced after commit, never during render: the promise's finally reads it.
+  React.useEffect(() => {
+    openRef.current = open;
+  }, [open]);
 
   const requestCancel = React.useCallback(() => {
     if (pendingRef.current) return;

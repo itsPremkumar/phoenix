@@ -118,7 +118,11 @@ test("a stale next_run_at is not called the next run", () => {
 
 test("a schedule's Run history action still reads that schedule's runs", () => {
   assert.match(section, /onClick=\{\(\) => onRuns\(t\.id\)\}/);
-  assert.match(section, /aria-label=\{`Run history for \$\{selectedTask\?\.title \?\? runsFor\}`\}/);
+  assert.match(
+    section,
+    /\{selectedTask\?\.title \?\? runsFor\}/,
+    "the history panel names the schedule it is reading",
+  );
 });
 
 test("no raw palette class, no suppressed check and no non-null assertion", () => {

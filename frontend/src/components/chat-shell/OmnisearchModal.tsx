@@ -54,7 +54,7 @@ export function OmnisearchModal({
 }: OmnisearchModalProps) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
   // Focus belongs back on whatever opened the palette: without this the
   // keyboard user is dropped on <body> every time they dismiss it.
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -155,18 +155,22 @@ export function OmnisearchModal({
   if (!isOpen) return null;
 
   return (
-    <div
-      role="presentation"
-      className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-background/80 backdrop-blur-sm animate-in fade-in dur-fast"
-      onClick={onClose}
-    >
-      <div
+    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 animate-in fade-in dur-fast">
+      {/* The backdrop is its own control instead of a click handler on the
+          overlay: a real button is reachable from the keyboard, and the panel
+          no longer needs to stop propagation because it is a sibling. */}
+      <button
+        type="button"
+        aria-label="Close search"
+        className="absolute inset-0 bg-background/80 backdrop-blur-sm"
+        onClick={onClose}
+      ></button>
+      <dialog
         ref={panelRef}
-        role="dialog"
+        open
         aria-modal="true"
         aria-label="Search agents, projects and conversations"
-        className="w-full max-w-2xl rounded-2xl border border-border bg-card elev-3 overflow-hidden flex flex-col max-h-[75vh] animate-in zoom-in-95 dur-fast"
-        onClick={(e) => e.stopPropagation()}
+        className="relative m-0 w-full max-w-2xl rounded-2xl border border-border bg-card elev-3 overflow-hidden flex flex-col max-h-[75vh] animate-in zoom-in-95 dur-fast text-inherit"
       >
         {/* Search header input */}
         <div className="flex items-center gap-3 px-4 py-3 border-b border-border/60 bg-muted/20">
@@ -370,7 +374,7 @@ export function OmnisearchModal({
             </div>
           )}
         </div>
-      </div>
+      </dialog>
     </div>
   );
 }

@@ -213,7 +213,10 @@ export function VoiceControls({
   const listening = state === "listening";
   const processing = state === "processing";
   const speaking = state === "speaking";
-  const reportRows = report && Array.isArray(report.rows) ? report.rows : [];
+  const reportRows = useMemo(
+    () => (report && Array.isArray(report.rows) ? report.rows : []),
+    [report],
+  );
   const voiceBlock = report?.voice && typeof report.voice === "object" ? report.voice : null;
   const voiceEnabled = report ? voiceBlock?.enabled === true : true;
   const sttAvailable = reportRows.some((row) => row.capability === "stt" && row.status === "available");
@@ -339,7 +342,7 @@ export function VoiceControls({
     if (speakerTesting) return "testing local speaker output…";
     if (realTimeSetupUnavailable) return "real-time voice unavailable — run `make voice-setup`, then check Voice & Speakers";
     if (ttsSetupUnavailable && !conversationActive) return "local TTS unavailable — run `make voice-setup`; responses will stay on screen";
-    if (conversationActive || sessionRef.current?.mode === "conversation") {
+    if (conversationActive) {
       if (conversationMuted && !speaking) return "microphone muted · click mic to resume";
       if (ttsSetupUnavailable && !speaking) {
         const phaseLabel = phase === "thinking" ? "thinking…" : phase === "waiting" ? "waiting for speech…" : "listening";
@@ -416,7 +419,7 @@ export function VoiceControls({
   const autoplayDisabled = report !== null && !ttsAvailable;
 
   return (
-    <div className={`flex items-center gap-1 ${className ?? ""}`} role="group" aria-label="Voice and wake word controls">
+    <fieldset className={`m-0 min-w-0 border-0 p-0 flex items-center gap-1 ${className ?? ""}`} aria-label="Voice and wake word controls">
       <button
         type="button"
         onClick={toggleMic}
@@ -481,19 +484,18 @@ export function VoiceControls({
           <RotateCcw className="size-3.5" />
         </button>
       )}
-      <span
-        role="status"
+      <output
         aria-live="polite"
         className={`text-[11px] truncate max-w-[240px] min-w-0 ${terminal ? "text-destructive" : conversationActive || armed || listening ? "text-primary" : "text-muted-foreground"}`}
         title={statusText}
       >
         {statusText}
-      </span>
+      </output>
       {interimTranscript && (
-        <span className="max-w-[220px] truncate text-[11px] italic text-primary/80" title={interimTranscript} aria-label="Interim voice transcript" aria-live="polite">
+        <span className="max-w-[220px] truncate text-[11px] italic text-primary/80" title={interimTranscript} aria-live="polite">
           “{interimTranscript}”
         </span>
       )}
-    </div>
+    </fieldset>
   );
 }

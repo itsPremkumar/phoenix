@@ -72,7 +72,7 @@ export function MemoryContextPanel({ name }: { name: string }) {
             <ul className="space-y-1">
               {files.map((file, index) => (
                 <li
-                  key={`${file}-${index}`}
+                  key={file}
                   className="flex items-center gap-2 rounded-lg border border-border/60 px-2 py-1.5 text-xs"
                 >
                   <span className="min-w-0 flex-1 truncate font-mono">{file}</span>

@@ -68,9 +68,9 @@ export function Section<T>({
       </div>
 
       {state.state === "loading" && (
-        <p className="text-sm text-muted-foreground" role="status">
+        <output className="block text-sm text-muted-foreground">
           Loading…
-        </p>
+        </output>
       )}
 
       {state.state === "error" && (

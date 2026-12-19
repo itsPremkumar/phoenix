@@ -108,7 +108,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     input?.focus();
     input?.setSelectionRange(focusCaret, focusCaret);
     setFocusCaret(null);
-  }, [focusCaret, composerRef.current]);
+  }, [focusCaret, composerRef]);
 
   // An open composer menu owns Escape and a click outside closes it. Escape is
   // stopped here so the workspace dispatcher cannot also clear the draft.
@@ -416,14 +416,13 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
               overflow on the right. Neither is part of the core row. */}
           <div className="flex items-center gap-2 px-2 pt-1.5">
             {composer.observeOnly && (
-              <p
+              <output
                 data-composer-observe
-                role="status"
                 className="inline-flex items-center gap-1 rounded-full border border-agent-status-attention/40 bg-agent-status-attention/10 px-2 py-0.5 text-xs font-semibold text-agent-status-attention"
               >
                 <Eye className="size-3" aria-hidden="true" />
                 {composer.notice}
-              </p>
+              </output>
             )}
             <span className="flex-1" />
             <button

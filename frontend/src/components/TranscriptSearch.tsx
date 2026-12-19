@@ -50,9 +50,8 @@ export function TranscriptSearch({
   const active = current >= 0 && current < total ? matches[current] : null;
 
   return (
-    <div
+    <search
       className="mx-auto w-full max-w-4xl px-4"
-      role="search"
       aria-label="Search conversation"
       data-transcript-search
     >
@@ -120,6 +119,6 @@ export function TranscriptSearch({
           matched in {matchFieldLabel(active)}
         </div>
       )}
-    </div>
+    </search>
   );
 }

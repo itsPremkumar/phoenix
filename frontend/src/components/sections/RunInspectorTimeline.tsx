@@ -288,7 +288,7 @@ export function RunInspectorTimeline(props: { timeline: Timeline | null; error: 
           </p>
           <SummaryLine summary={summary} />
 
-          <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filter this run's events">
+          <fieldset className="m-0 min-w-0 border-0 p-0 flex items-center gap-1.5 flex-wrap" aria-label="Filter this run's events">
             {TIMELINE_FILTERS.map((option) => (
               <FilterButton
                 key={option.id}
@@ -298,14 +298,14 @@ export function RunInspectorTimeline(props: { timeline: Timeline | null; error: 
                 onSelect={setFilter}
               />
             ))}
-          </div>
+          </fieldset>
 
           {visible.length === 0 ? (
             <p className="text-[11px] text-muted-foreground">{timelineNoMatchMessage(filter, summary)}</p>
           ) : (
             <ol className="space-y-1.5 max-h-[28rem] overflow-y-auto pr-1">
-              {visible.map((event, i) => (
-                <EventRow key={`${event.seq ?? "?"}-${i}`} event={event} />
+              {visible.map((event) => (
+                <EventRow key={event.seq ?? JSON.stringify(event)} event={event} />
               ))}
             </ol>
           )}

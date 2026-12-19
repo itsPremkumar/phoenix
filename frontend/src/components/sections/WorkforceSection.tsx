@@ -410,8 +410,8 @@ function CuratorTab(props: { refreshToken: number }) {
           skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
         >
           <ul className="space-y-1 text-xs">
-            {(usage.data ?? []).slice(0, 20).map((u, i) => (
-              <li key={`${u.skill_name}-${i}`} className="flex items-center gap-2">
+            {(usage.data ?? []).slice(0, 20).map((u) => (
+              <li key={u.skill_name || u.last_used_at || "unnamed-skill"} className="flex items-center gap-2">
                 <span className="font-mono">{u.skill_name || "(unnamed skill)"}</span>
                 <span className="text-muted-foreground">{u.count === null ? "count not reported" : `×${u.count}`}</span>
                 <span className="ml-auto text-muted-foreground">
@@ -612,8 +612,8 @@ function InsightsTab(props: { refreshToken: number }) {
           >
             {advice.data && (
               <div className="text-xs space-y-1">
-                {advice.data.map((row, i) => (
-                  <p key={i} className="flex items-start gap-1.5">
+                {advice.data.map((row) => (
+                  <p key={`${row.severity ?? ""}-${row.advice ?? ""}`} className="flex items-start gap-1.5">
                     <Badge tone={row.severity === "error" || row.severity === "critical" ? "red" : row.severity === "warning" ? "amber" : "blue"}>
                       {row.severity ?? "severity not reported"}
                     </Badge>
@@ -676,6 +676,10 @@ function WarRoomTab(props: {
   const [checkpointBusy, setCheckpointBusy] = useState<boolean>(false);
   const [pendingRestore, setPendingRestore] = useState<string | null>(null);
   const [canaryBusy, setCanaryBusy] = useState<boolean>(false);
+  const inferGoalInputId = React.useId();
+  const tuneBudgetId = React.useId();
+  const tuneCompactionId = React.useId();
+  const newGoalTitleId = React.useId();
 
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [projectsNonce, setProjectsNonce] = useState(0);
@@ -1204,8 +1208,8 @@ function WarRoomTab(props: {
                       <span>Critical Path Blockers ({standup.blockers.length})</span>
                     </div>
                     <ul className="list-disc list-inside space-y-0.5 text-muted-foreground text-xs">
-                      {standup.blockers.map((b, idx) => (
-                        <li key={idx}>{b}</li>
+                      {standup.blockers.map((b) => (
+                        <li key={b}>{b}</li>
                       ))}
                     </ul>
                   </div>
@@ -1327,8 +1331,8 @@ function WarRoomTab(props: {
 
                       {isExpanded && c.evidence_receipts && (
                         <div className="pt-1.5 border-t border-border/50 space-y-1 font-mono text-xs">
-                          {c.evidence_receipts.map((rec, rIdx) => (
-                            <div key={rIdx} className="p-1.5 rounded bg-muted/50 flex items-center justify-between text-muted-foreground">
+                          {c.evidence_receipts.map((rec) => (
+                            <div key={`${rec.kind}-${rec.reference}-${rec.verified_by}`} className="p-1.5 rounded bg-muted/50 flex items-center justify-between text-muted-foreground">
                               <span><strong>[{rec.kind}]</strong> {rec.reference}</span>
                               <span className="text-agent-status-online flex items-center gap-1">
                                 <ShieldCheck className="size-3" /> verified by @{rec.verified_by}
@@ -1826,11 +1830,12 @@ function WarRoomTab(props: {
             <div className="space-y-3 text-xs">
               {/* Intent Analysis Input */}
               <div className="p-3 rounded-xl border border-border/60 bg-muted/20 space-y-2">
-                <label className="font-semibold text-foreground flex items-center gap-1.5">
+                <label htmlFor={inferGoalInputId} className="font-semibold text-foreground flex items-center gap-1.5">
                   <Sparkles className="size-3.5 text-primary" /> Autonomous Goal Intent & Complexity Analyzer
                 </label>
                 <div className="flex items-center gap-2">
                   <input
+                    id={inferGoalInputId}
                     type="text"
                     value={inferGoalInput}
                     onChange={(e) => setInferGoalInput(e.target.value)}
@@ -1875,17 +1880,18 @@ function WarRoomTab(props: {
               {/* Dynamic In-Flight Tuner */}
               <div className="p-3 rounded-xl border border-border/60 bg-muted/20 space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="font-semibold text-foreground flex items-center gap-1.5">
+                  <div className="font-semibold text-foreground flex items-center gap-1.5">
                     <SlidersHorizontal className="size-3.5 text-primary" /> Dynamic In-Flight Parameter Tuner
-                  </label>
+                  </div>
                   <Btn variant="ghost" disabled={tuneBusy} onClick={handleTuneConfig}>
                     {tuneBusy ? "Applying..." : "Apply Dynamic Tuning"}
                   </Btn>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs text-muted-foreground">Reasoning Budget (Tokens): {tuneBudget}</label>
+                    <label htmlFor={tuneBudgetId} className="text-xs text-muted-foreground">Reasoning Budget (Tokens): {tuneBudget}</label>
                     <input
+                      id={tuneBudgetId}
                       type="range"
                       min={1024}
                       max={32768}
@@ -1896,8 +1902,9 @@ function WarRoomTab(props: {
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-muted-foreground">Context Compaction Threshold (Chars): {tuneCompaction}</label>
+                    <label htmlFor={tuneCompactionId} className="text-xs text-muted-foreground">Context Compaction Threshold (Chars): {tuneCompaction}</label>
                     <input
+                      id={tuneCompactionId}
                       type="range"
                       min={10000}
                       max={120000}
@@ -2102,11 +2109,12 @@ function WarRoomTab(props: {
 
               {/* Add New Perpetual Goal Form */}
               <div className="p-2.5 rounded-xl border border-border/60 bg-muted/10 space-y-1.5">
-                <label className="font-semibold text-foreground text-xs flex items-center gap-1.5">
+                <label htmlFor={newGoalTitleId} className="font-semibold text-foreground text-xs flex items-center gap-1.5">
                   <Plus className="size-3 text-primary" /> Queue New Continuous Perpetual Goal
                 </label>
                 <div className="flex items-center gap-2">
                   <input
+                    id={newGoalTitleId}
                     type="text"
                     value={newGoalTitle}
                     onChange={(e) => setNewGoalTitle(e.target.value)}

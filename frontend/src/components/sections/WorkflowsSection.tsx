@@ -1363,9 +1363,9 @@ function WorkflowsPanel(props: {
               {activeRun.history.length > 0 && (
                 <div className="space-y-0.5">
                   <p className="text-xs font-semibold">History</p>
-                  {activeRun.history.map((h, i) => (
+                  {activeRun.history.map((h) => (
                     <p
-                      key={i}
+                      key={`${String(h.from ?? "?")}-${String(h.to ?? "?")}-${String(h.timestamp ?? "")}`}
                       className="text-xs font-mono text-muted-foreground break-all"
                     >
                       {String(h.from ?? "?")} → {String(h.to ?? "?")}
@@ -1435,9 +1435,9 @@ function WorkflowsPanel(props: {
                     Durable log: {durableEvents.count} record(s)
                   </p>
                   {durableEvents.corrupt_tail.length > 0 &&
-                    durableEvents.corrupt_tail.map((c, i) => (
+                    durableEvents.corrupt_tail.map((c) => (
                       <p
-                        key={i}
+                        key={`${c.line_number ?? "line"}-${String(c.error ?? JSON.stringify(c))}`}
                         className="text-xs text-destructive break-all"
                       >
                         corrupt tail
@@ -1450,9 +1450,9 @@ function WorkflowsPanel(props: {
                   {[...durableEvents.events]
                     .reverse()
                     .slice(0, 50)
-                    .map((e, i) => (
+                    .map((e) => (
                       <p
-                        key={i}
+                        key={JSON.stringify(e)}
                         className="text-xs font-mono text-muted-foreground break-all"
                         title={JSON.stringify(e)}
                       >
@@ -1967,18 +1967,18 @@ function GoalsPanel(props: {
                     {report.audited_subtasks_count} subtask(s)
                   </span>
                 </p>
-                {report.findings.map((f, i) => (
-                  <p key={`f${i}`} className="text-muted-foreground">
+                {report.findings.map((f) => (
+                  <p key={f} className="text-muted-foreground">
                     • {f}
                   </p>
                 ))}
-                {report.recommendations.map((r, i) => (
-                  <p key={`r${i}`} className="text-agent-status-attention">
+                {report.recommendations.map((r) => (
+                  <p key={r} className="text-agent-status-attention">
                     → {r}
                   </p>
                 ))}
-                {report.flagged_tasks.map((t, i) => (
-                  <p key={`t${i}`} className="text-destructive break-all">
+                {report.flagged_tasks.map((t) => (
+                  <p key={t.task_id} className="text-destructive break-all">
                     {t.task_id}: {t.reason} — “{t.description}”
                   </p>
                 ))}

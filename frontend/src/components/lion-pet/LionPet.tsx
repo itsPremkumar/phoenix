@@ -397,7 +397,10 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const motionRef = useRef<MotionSession | null>(null);
   const settingsRef = useRef(settings);
-  settingsRef.current = settings;
+  // Latest settings for timer callbacks; synced after commit, never during render.
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
 
   useEffect(() => {
     setSettings(readLionPetSettings(browserStorage()));
@@ -890,10 +893,10 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
       data-lion-skin={settings.skin}
     >
       {bubble && (
-        <div className="lion-pet-bubble" role="status" aria-live="polite">
+        <output className="lion-pet-bubble" aria-live="polite">
           <span className="lion-pet-state-dot" aria-hidden="true">{action === "idle" ? stateEmoji(state) : actionEmoji(action)}</span>
           <span>{bubble}</span>
-        </div>
+        </output>
       )}
       {showHeart && <span className="lion-pet-heart" aria-hidden="true"><Heart className="size-4 fill-current" /></span>}
       <button
@@ -946,7 +949,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
       </button>
 
       {menuOpen && (
-        <div className="lion-pet-menu" role="dialog" aria-label="Lion companion settings" onPointerDown={(event) => event.stopPropagation()}>
+        <dialog open className="lion-pet-menu m-0 max-h-none max-w-none text-inherit left-auto" aria-label="Lion companion settings" onPointerDown={(event) => event.stopPropagation()}>
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-bold text-foreground">Milo the lion</p>
@@ -959,7 +962,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
             <span className="flex items-center gap-2 text-[11px] font-semibold text-foreground"><Palette className="size-3.5" /> Lion look</span>
             <span className="text-[11px] text-muted-foreground">{skin.description}</span>
           </div>
-          <div className="lion-pet-skin-grid" role="group" aria-label="Choose lion look">
+          <fieldset className="m-0 min-w-0 border-0 p-0 lion-pet-skin-grid" aria-label="Choose lion look">
             {SKIN_OPTIONS.map((skinId) => {
               const option = LION_PET_SKINS[skinId];
               return (
@@ -976,13 +979,13 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
                 </button>
               );
             })}
-          </div>
+          </fieldset>
           <div className="lion-pet-menu-divider" />
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 text-[11px] font-semibold text-foreground"><Sparkles className="size-3.5" /> Try an action</span>
             <span className="text-[11px] text-muted-foreground">walk/run roam</span>
           </div>
-          <div className="lion-pet-action-grid" role="group" aria-label="Lion actions">
+          <fieldset className="m-0 min-w-0 border-0 p-0 lion-pet-action-grid" aria-label="Lion actions">
             {ACTION_OPTIONS.map((actionOption) => (
               <button
                 key={actionOption}
@@ -994,7 +997,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
                 <span>{lionPetActionLabel(actionOption)}</span>
               </button>
             ))}
-          </div>
+          </fieldset>
           <label className="mt-1 flex items-center justify-between gap-3 text-[11px] text-foreground">
             <span className="flex items-center gap-2"><Play className="size-3.5" /> Automatic actions</span>
             <input type="checkbox" checked={settings.autonomousActions} onChange={(event) => updateSettings({ autonomousActions: event.target.checked })} aria-label="Enable automatic lion actions" />
@@ -1003,14 +1006,14 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
             <span className="flex items-center gap-2">{settings.sound ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />} Sound cues</span>
             <input type="checkbox" checked={settings.sound} onChange={(event) => updateSettings({ sound: event.target.checked })} aria-label="Enable lion sound cues" />
           </label>
-          <label className="flex items-center justify-between gap-3 text-[11px] text-foreground">
+          <div className="flex items-center justify-between gap-3 text-[11px] text-foreground">
             <span className="flex items-center gap-2"><Maximize2 className="size-3.5" /> Size</span>
             <span className="flex items-center gap-1">
               <button type="button" className="icon-button" onClick={() => updateSettings({ scale: Math.max(0.7, settings.scale - 0.1) })} aria-label="Make lion smaller"><Minus className="size-3" /></button>
               <span className="w-7 text-center font-mono text-[11px]">{Math.round(settings.scale * 100)}%</span>
               <button type="button" className="icon-button" onClick={() => updateSettings({ scale: Math.min(1.35, settings.scale + 0.1) })} aria-label="Make lion larger"><Plus className="size-3" /></button>
             </span>
-          </label>
+          </div>
           <div className="flex items-center justify-between gap-3 text-[11px] text-foreground">
             <span className="flex items-center gap-2"><Monitor className="size-3.5" /> Desktop overlay</span>
             {desktopBridge()?.setLionPetVisible ? (
@@ -1035,7 +1038,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
             </button>
           )}
           <p className="text-[9px] leading-relaxed text-muted-foreground">Try the action board for walk, run, jump, roar, pounce, play, sleep, stretch, prowl, hunt, shake, and spin. Click for a pet reaction, double-click for a roar, drag to move, or use walk/run to roam.</p>
-        </div>
+        </dialog>
       )}
     </div>
   );

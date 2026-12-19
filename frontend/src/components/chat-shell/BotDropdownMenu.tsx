@@ -66,30 +66,20 @@ export function BotDropdownMenu({
          *
          * This was a bare `<div onClick>`, which is not a control: it is not
          * focusable, it cannot be opened from the keyboard, and a screen reader
-         * announces it as an unnamed group. The `else` branch below already does
-         * this correctly with a real `<button>` carrying `aria-haspopup` and
-         * `aria-expanded`, so the trigger now mirrors it.
-         *
-         * `role`/`tabIndex`/the key handler are what make Enter and Space work
-         * here; `aria-expanded` is what tells assistive technology the menu is
-         * currently closed, so this is not decoration. */
-        <div
-          role="button"
-          tabIndex={0}
+         * announces it as an unnamed group. It is a real `<button>` now, with
+         * `aria-haspopup` and `aria-expanded` like the `else` branch below.
+         * Tailwind's preflight leaves buttons chrome-free, so the trigger
+         * markup passed in still decides the look. */
+        <button
+          type="button"
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-label={`Choose agent: ${botTitle}`}
           onClick={() => setOpen((v) => !v)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setOpen((v) => !v);
-            }
-          }}
-          className="cursor-pointer"
+          className="block cursor-pointer text-left"
         >
           {children}
-        </div>
+        </button>
       ) : (
         <button
           type="button"
@@ -118,10 +108,10 @@ export function BotDropdownMenu({
       )}
 
       {open && (
-        <div
-          role="dialog"
+        <dialog
+          open
           aria-label={`Options for ${botTitle}`}
-          className="absolute left-0 mt-1.5 w-72 rounded-2xl border border-border bg-card elev-3 p-2 z-50 animate-in fade-in zoom-in-95 dur-fast divide-y divide-border/40"
+          className="absolute left-0 mt-1.5 m-0 w-72 max-h-none max-w-none rounded-2xl border border-border bg-card elev-3 p-2 z-50 animate-in fade-in zoom-in-95 dur-fast divide-y divide-border/40 text-inherit"
         >
           {/* Active Bot Summary Header */}
           <div className="px-2.5 py-2 flex items-center gap-2.5">
@@ -316,7 +306,7 @@ export function BotDropdownMenu({
             </button>
           </div>
 
-        </div>
+        </dialog>
       )}
     </div>
   );

@@ -467,7 +467,7 @@ export function GroupProfilePanel(props: {
                     />
                     <datalist id={`cats-${room}`}>
                       {(profile.valid_categories ?? []).map((c) => (
-                        <option key={c} value={c} />
+                        <option key={c} value={c}>{c}</option>
                       ))}
                     </datalist>
                   </Field>

@@ -72,7 +72,7 @@ export function CompanyReadState({
 }): ReactElement {
   if (loading) {
     return (
-      <div role="status" aria-live="polite" aria-busy="true" className="space-y-2">
+      <output aria-live="polite" aria-busy="true" className="block space-y-2">
         <p className="text-xs text-agent-ink-tertiary">Reading {what}…</p>
         {[0, 1, 2].map((row) => (
           <div
@@ -83,7 +83,7 @@ export function CompanyReadState({
             <div className="h-2.5 w-2/3 rounded bg-agent-line-subtle" />
           </div>
         ))}
-      </div>
+      </output>
     );
   }
   if (error) {

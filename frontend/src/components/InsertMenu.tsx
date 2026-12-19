@@ -70,7 +70,7 @@ export function InsertMenu(props: InsertMenuProps) {
   const [open, setOpen] = useState(false);
   const [portalReady, setPortalReady] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
   /** One input per file class — sharing one is what made the old pair identical. */
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -165,10 +165,10 @@ export function InsertMenu(props: InsertMenuProps) {
 
       {open && portalReady
         ? createPortal(
-            <div
+            <dialog
+              open
               ref={panelRef}
               id={MENU_ID}
-              role="dialog"
               aria-label="Attach a file or insert content"
               style={{
                 position: "fixed",
@@ -178,7 +178,7 @@ export function InsertMenu(props: InsertMenuProps) {
                 maxHeight: panel?.maxHeight ?? undefined,
                 visibility: panel ? undefined : "hidden",
               }}
-              className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-2.5 space-y-1.5 focus:outline-none animate-in fade-in zoom-in-95 dur-fast"
+              className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-2.5 space-y-1.5 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
             >
               {sections.map((section) => (
                 <div key={section.key} className="space-y-0.5">
@@ -205,7 +205,7 @@ export function InsertMenu(props: InsertMenuProps) {
                   </ul>
                 </div>
               ))}
-            </div>,
+            </dialog>,
             document.body,
           )
         : null}

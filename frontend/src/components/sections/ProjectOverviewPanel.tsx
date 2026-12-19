@@ -197,8 +197,8 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
             Open risks ({s.open_risks.length})
           </p>
           <ul className="mt-1 space-y-0.5">
-            {s.open_risks.map((risk, i) => (
-              <li key={i} className="text-[11px] text-agent-status-attention/90">
+            {s.open_risks.map((risk) => (
+              <li key={risk} className="text-[11px] text-agent-status-attention/90">
                 {risk || <span className="italic text-muted-foreground">the server sent a risk with no text</span>}
               </li>
             ))}

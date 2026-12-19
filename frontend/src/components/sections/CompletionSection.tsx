@@ -584,9 +584,9 @@ function FinalReportPanel(props: { report: FinalReport; label: string }) {
         </p>
       ) : (
         <ul className="space-y-1">
-          {blockers.map((blocker, index) => (
+          {blockers.map((blocker) => (
             <li
-              key={`${blocker.code}-${blocker.subject_id}-${index}`}
+              key={`${blocker.code}-${blocker.subject_id}-${blocker.kind ?? ""}`}
               className="text-xs text-agent-status-attention"
             >
               <span className="font-mono">{blocker.code}</span>
@@ -1357,9 +1357,9 @@ function DetailPane(props: {
           </p>
           {p.contract.findings !== null && p.contract.findings.length > 0 && (
             <ul className="space-y-1">
-              {p.contract.findings.map((finding, index) => (
+              {p.contract.findings.map((finding) => (
                 <li
-                  key={`${finding.code}-${index}`}
+                  key={`${finding.code}-${finding.subject_id}-${finding.severity}`}
                   className={`text-xs ${finding.severity === "error" ? "text-agent-status-attention" : "text-muted-foreground"}`}
                 >
                   <span className="font-mono">{finding.code}</span> (

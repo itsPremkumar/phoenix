@@ -281,7 +281,7 @@ test("the room query parameter path still resolves a room", () => {
   // …and the section opens that room through its own openRoom.
   assert.match(
     MESSAGES_SRC,
-    /const request = props\.openRoomRequest;[\s\S]{0,200}void openRoom\(request\.name\)/,
+    /const openRoomRequest = props\.openRoomRequest;[\s\S]{0,200}void openRoom\(openRoomRequest\.name\)/,
     "the request opens the named room",
   );
 });

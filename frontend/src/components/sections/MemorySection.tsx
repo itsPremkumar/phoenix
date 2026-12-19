@@ -1242,9 +1242,9 @@ export function MemorySection() {
         {error && <ErrorBox message={error} onRetry={loadAll} />}
         {notice && <Notice message={notice} />}
         {statusError && (
-          <p role="status" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
+          <output className="block rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
             Memory status is unavailable: {statusError}. Retrieval settings and tier counts stay unknown until the status read succeeds.
-          </p>
+          </output>
         )}
 
         {loading ? (
@@ -1304,7 +1304,7 @@ export function MemorySection() {
                   title="Reminders & Commitments"
                   description="Rows returned by GET /api/memory/prospective. The server's state word is shown verbatim."
                 >
-                  <div className="space-y-3 py-3" role="group" aria-label="Manage reminders and commitments">
+                  <fieldset className="m-0 min-w-0 border-0 p-0 space-y-3 py-3" aria-label="Manage reminders and commitments">
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-xs font-semibold">Stored reminders</span>
                       <Btn variant="ghost" onClick={() => void loadProspective()} disabled={actionBusy}>
@@ -1358,7 +1358,7 @@ export function MemorySection() {
                         })}
                       </div>
                     </StateBoundary>
-                  </div>
+                  </fieldset>
                 </SettingsCard>
               </MemoryTabPanel>
             )}
@@ -1424,11 +1424,11 @@ export function MemorySection() {
                       onRetry={onRunRecall}
                     >
                       <div className="space-y-2">
-                        {recallResult?.hits.map((item, index) => {
+                        {recallResult?.hits.map((item) => {
                           const title = item.title ?? (item.content || item.id || "Untitled hit");
                           const detail = item.content && item.content !== title ? item.content : null;
                           return (
-                            <div key={`${item.tier}-${item.id}-${index}`} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                            <div key={`${item.tier}-${item.id ?? title}`} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
                               <div className="flex items-start justify-between gap-2">
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span className="text-xs font-semibold text-foreground">{title}</span>
@@ -1511,6 +1511,7 @@ export function MemorySection() {
                               <div className="flex items-center gap-1.5">
                                 <Badge tone={semanticTone(node.state)}>{node.state}</Badge>
                                 <button
+                                  type="button"
                                   onClick={() => onDeleteBelief(node.id)}
                                   className="text-muted-foreground/60 hover:text-agent-status-error transition-colors p-0.5 rounded"
                                   aria-label="Delete belief"
@@ -1652,6 +1653,7 @@ export function MemorySection() {
                                     {rate === null ? "no outcomes recorded" : `${Math.round(rate * 100)}% success`}
                                   </Badge>
                                   <button
+                                    type="button"
                                     onClick={() => onDeleteSkill(skill.skill_id)}
                                     className="text-muted-foreground/60 hover:text-agent-status-error transition-colors p-0.5 rounded"
                                     aria-label="Delete skill"
@@ -1667,8 +1669,8 @@ export function MemorySection() {
                               </div>
                               {skill.steps.length > 0 && (
                                 <ol className="list-decimal list-inside text-xs text-muted-foreground space-y-0.5">
-                                  {skill.steps.map((step, index) => (
-                                    <li key={index}>{step}</li>
+                                  {skill.steps.map((step) => (
+                                    <li key={step}>{step}</li>
                                   ))}
                                 </ol>
                               )}
@@ -1898,8 +1900,8 @@ export function MemorySection() {
                           )}
                           {substrateDetail.recent_traces.length > 0 ? (
                             <ul className="space-y-1">
-                              {substrateDetail.recent_traces.slice(0, 8).map((trace, index) => (
-                                <li key={`${trace.at}-${index}`} className="text-xs text-muted-foreground">
+                              {substrateDetail.recent_traces.slice(0, 8).map((trace) => (
+                                <li key={`${trace.at}-${trace.rank}-${trace.query}`} className="text-xs text-muted-foreground">
                                   #{trace.rank} “{trace.query}” {trace.at ? `· ${timeText(trace.at)}` : ""}
                                 </li>
                               ))}
@@ -1909,8 +1911,8 @@ export function MemorySection() {
                           )}
                           {substrateDetail.associations.length > 0 && (
                             <ul className="space-y-1">
-                              {substrateDetail.associations.slice(0, 8).map((edge, index) => (
-                                <li key={`${edge.to}-${index}`} className="text-xs text-muted-foreground">
+                              {substrateDetail.associations.slice(0, 8).map((edge) => (
+                                <li key={`${edge.to}-${edge.kind}`} className="text-xs text-muted-foreground">
                                   {edge.kind} → {edge.to} ({edge.confidence.toFixed(2)})
                                 </li>
                               ))}
@@ -2456,8 +2458,8 @@ export function MemorySection() {
                               <span>Recall@K: {(benchmarkReport.recall_at_k * 100).toFixed(0)}%</span>
                             </div>
                             <div className="space-y-1 pt-1">
-                              {benchmarkReport.entries.map((entry, idx) => (
-                                <div key={idx} className="rounded-xl border border-border/50 bg-background/50 p-2 text-xs">
+                              {benchmarkReport.entries.map((entry) => (
+                                <div key={entry.strategy} className="rounded-xl border border-border/50 bg-background/50 p-2 text-xs">
                                   <div className="flex items-center justify-between">
                                     <span className="font-semibold text-foreground capitalize">{entry.strategy}</span>
                                     <span className="text-xs text-muted-foreground">{entry.latency_ms.toFixed(1)}ms</span>

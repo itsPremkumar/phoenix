@@ -447,8 +447,8 @@ function RunDetailPanel(props: {
       {notes.length > 0 && (
         <div className="space-y-0.5 text-xs text-muted-foreground">
           <p className="font-medium text-xs">Notes</p>
-          {notes.map((note, index) => (
-            <p key={`${index}-${note}`}>{note}</p>
+          {notes.map((note) => (
+            <p key={note}>{note}</p>
           ))}
         </div>
       )}
@@ -457,8 +457,8 @@ function RunDetailPanel(props: {
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer text-xs font-medium text-foreground">Stage history ({history.length})</summary>
           <div className="mt-1 space-y-0.5">
-            {history.slice(-12).map((row, index) => (
-              <p key={`${index}-${row.event ?? "event"}`} className="font-mono break-all">
+            {history.slice(-12).map((row) => (
+              <p key={`${row.at ?? "at"}-${row.event ?? "event"}-${row.stage ?? "stage"}-${row.reason ?? ""}`} className="font-mono break-all">
                 {row.at ?? "no timestamp reported"} · {row.event ?? "event not reported"} · {row.stage ?? "stage not reported"}
                 {row.reason !== null && row.reason !== "" ? ` — ${row.reason}` : ""}
               </p>
@@ -484,8 +484,8 @@ function JournalTail({ detail }: { detail: HarnessRunDetail }) {
         <p className="text-xs text-muted-foreground">The journal is empty.</p>
       ) : (
         <div className="space-y-0.5">
-          {events.slice(-12).map((row, index) => (
-            <p key={`${index}-${row.at ?? "at"}`} className="text-xs text-muted-foreground font-mono break-all">
+          {events.slice(-12).map((row) => (
+            <p key={`${row.at ?? "at"}-${row.event ?? "event"}-${row.stage ?? "stage"}`} className="text-xs text-muted-foreground font-mono break-all">
               {row.at ?? "no timestamp reported"} · {row.event ?? "event not reported"} · {row.stage ?? "stage not reported"}
               {row.reason !== null && row.reason !== "" ? ` — ${row.reason}` : ""}
               {row.extra !== null ? ` · ${JSON.stringify(row.extra)}` : ""}
@@ -605,8 +605,8 @@ function BundleDetailPanel(props: { detail: HarnessBundleDetail | null; loading:
       {detail.redactions !== null && detail.redactions.length > 0 && (
         <div className="text-xs text-muted-foreground space-y-0.5">
           <p className="font-medium">Redacted before this read left the server:</p>
-          {detail.redactions.map((finding, index) => (
-            <p key={`${index}-${finding}`} className="font-mono break-all">{finding}</p>
+          {detail.redactions.map((finding) => (
+            <p key={finding} className="font-mono break-all">{finding}</p>
           ))}
         </div>
       )}
@@ -1402,8 +1402,8 @@ export function HarnessLabSection() {
                     <EmptyState title="No promotion decisions recorded yet" hint="Approvals, activations and rollbacks appear here in the durable log." />
                   ) : (
                     <div className="divide-y divide-border/50">
-                      {promotions.events.map((event, index) => (
-                        <PromotionEventRow key={`${index}-${event.at ?? "at"}-${event.bundle_id ?? "bundle"}`} event={event} />
+                      {promotions.events.map((event) => (
+                        <PromotionEventRow key={`${event.at ?? "at"}-${event.bundle_id ?? "bundle"}`} event={event} />
                       ))}
                     </div>
                   )}
@@ -1482,8 +1482,8 @@ export function HarnessLabSection() {
                     <EmptyState title="The ledger is empty" hint="Nothing has been measured yet; the next run records its stage charges here." />
                   ) : (
                     <div className="divide-y divide-border/50">
-                      {budgets.ledger.map((row, index) => (
-                        <BudgetRow key={`${index}-${row.run_id ?? "run"}-${row.stage ?? "stage"}`} row={row} />
+                      {budgets.ledger.map((row) => (
+                        <BudgetRow key={`${row.run_id ?? "run"}-${row.stage ?? "stage"}`} row={row} />
                       ))}
                     </div>
                   )}

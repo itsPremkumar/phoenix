@@ -434,14 +434,10 @@ export function BotGallery({
           already had a skeleton for exactly the reason; this strip did not,
           because it sat outside that branch. */}
       {isLoading ? (
-        <div
-          className="grid grid-cols-2 sm:grid-cols-5 gap-2"
-          aria-busy="true"
-          aria-label="Fleet health loading"
-        >
-          {Array.from({ length: 5 }).map((_, i) => (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2" aria-busy="true">
+          {Array.from({ length: 5 }, (_, slot) => slot).map((slot) => (
             <div
-              key={i}
+              key={slot}
               className="rounded-xl border border-border/60 bg-card px-3 py-2.5 animate-pulse"
             >
               <div className="h-4 rounded bg-muted w-10" />
@@ -687,9 +683,9 @@ export function BotGallery({
 
       {isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {Array.from({ length: 6 }).map((_, i) => (
+          {Array.from({ length: 6 }, (_, slot) => slot).map((slot) => (
             <div
-              key={i}
+              key={slot}
               className="rounded-2xl border border-border/60 bg-card p-4 space-y-3 animate-pulse"
             >
               <div className="flex gap-3">

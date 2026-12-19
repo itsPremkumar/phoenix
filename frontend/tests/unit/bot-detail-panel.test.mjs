@@ -105,7 +105,7 @@ test("the existing bot editor mounts the plugin-owned subagent preset control", 
   assert.match(presetControl, /fetchBotSubagentPreset\(botId\)/);
   assert.match(presetControl, /saveBotSubagentPreset\(/);
   assert.match(presetControl, /role="alert"/);
-  assert.match(presetControl, /role="status"/);
+  assert.match(presetControl, /<output/);
 });
 
 /** The keys `BotPatch` deserializes - the only keys the update route accepts. */
