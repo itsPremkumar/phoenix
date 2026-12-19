@@ -204,13 +204,32 @@ function checkConfigBypasses() {
     ...trackedFiles(".cmd"),
     ...trackedFiles(".bat"),
   ];
-  const compilerBypass = /(?:\b(?:RUSTFLAGS|rustflags)\s*[:=][\s\S]{0,200}?(?:-A\s*(?:warnings|clippy::(?:all|pedantic|nursery|restriction))|--cap-lints(?:=|\s+)allow)|(?:^|\s)-A\s*warnings\b|--cap-lints(?:=|\s+)allow|\b(?:warnings|clippy::(?:all|pedantic|nursery|restriction))\s*=\s*["']?allow\b)/im;
   for (const file of [...new Set(configFiles)]) {
     const source = fs.readFileSync(path.join(ROOT, file), "utf8");
-    const match = compilerBypass.exec(source);
-    if (match) {
-      const line = source.slice(0, match.index).split("\n").length;
-      violations.push(`${file}:${line}: compiler lint suppression/cap override is forbidden`);
+    const lines = source.split(/\r?\n/);
+    let findingLine = null;
+    for (let index = 0; index < lines.length && findingLine === null; index += 1) {
+      const line = lines[index];
+      const setting = /\b(?:CARGO_BUILD_WARNINGS|build\.warnings|warnings)\s*[:=]\s*["']?(?:allow|warn)\b|\bclippy::(?:all|pedantic|nursery|restriction)\s*=\s*["']?allow\b/i.test(line);
+      const rustFlagsAssignment = /\b(?:RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|rustflags)\s*[:=]/i.test(line);
+      let compilerArgs = rustFlagsAssignment ? line : "";
+      if (rustFlagsAssignment && /\[/.test(line) && !/\]/.test(line)) {
+        let end = index + 1;
+        while (end < lines.length && !/\]/.test(lines[end])) {
+          compilerArgs += `\n${lines[end]}`;
+          end += 1;
+        }
+        if (end < lines.length) compilerArgs += `\n${lines[end]}`;
+      }
+      const rustcInvocation = /(?:^|[;|&:]\s*)(?:&\s*)?rustc(?:\.exe)?\b/i.test(line);
+      const cargoRustcArguments = /\bcargo(?:\.exe)?\s+(?:rustc|clippy|check|build|test)\b/i.test(line)
+        && /(?:^|\s)--(?:\s|$)/.test(line);
+      if (!rustFlagsAssignment && (rustcInvocation || cargoRustcArguments)) compilerArgs = line;
+      const bypassFlag = /(?:^|[\s,"'])-A(?:\s*["']?\s*,\s*["']?\s*|\s+|)[\w:-]+|--cap-lints(?:=|\s+)(?:allow|warn)\b|--force-warn\b/i.test(compilerArgs);
+      if (setting || bypassFlag) findingLine = index + 1;
+    }
+    if (findingLine !== null) {
+      violations.push(`${file}:${findingLine}: compiler lint suppression/cap override is forbidden`);
     }
   }
 }

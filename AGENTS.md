@@ -278,7 +278,8 @@ crates. Restriction lints are opted in one by one (below), never wholesale.
 `too_many_arguments`, `too_many_lines`, `indexing_slicing`, `integer_division`,
 `exit`, `print_stdout`, `print_stderr`.
 
-**Rustdoc gate**: `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 1`
+**Rustdoc gate** (PowerShell):
+`$env:RUSTDOCFLAGS = "-D warnings"; cargo doc --workspace --no-deps --locked -j 1`
 (broken/private intra-doc links are denied by the `-D warnings` flag; no
 workspace-table rustdoc lint entry exists today).
 
@@ -288,13 +289,19 @@ inline allows. A lint level lives in exactly one place: the workspace table.
 **Exact gates (one Cargo command at a time, with a short space-free
 `CARGO_TARGET_DIR` and `-j 1`; this host uses `C:\phx-t`)**:
 ```powershell
-cargo check --workspace --all-targets -j 1
-cargo rustc --workspace --all-targets -j 1 -- -D warnings
+$env:CARGO_BUILD_WARNINGS = "deny"
+cargo check --workspace --all-targets --locked -j 1
 cargo clippy --workspace --all-targets -j 1 -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 1
+$env:RUSTDOCFLAGS = "-D warnings"
+cargo doc --workspace --no-deps --locked -j 1
+cargo check -p phoenix-cli --no-default-features --locked -j 1
 ```
-plus `cargo check -p phoenix-cli --no-default-features -j 1` so the strict gate
-covers every feature configuration, not just the default.
+`CARGO_BUILD_WARNINGS=deny` uses Cargo's warning-denial setting, supported by
+the pinned Cargo version; it applies to workspace crates while Cargo continues
+to cap dependency lints. `cargo rustc` is package/target scoped and does not
+accept `--workspace`; the workspace `cargo check` above is the supported
+warning-denying rustc gate. The final command keeps the CLI's no-default-feature
+configuration in the strict matrix.
 
 ## Phoenix Guard
 
