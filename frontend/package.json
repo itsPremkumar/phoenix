@@ -42,6 +42,7 @@
     "verify:release": "bun run verify && bun run test:e2e"
   },
   "overrides": {
+    "oxc-parser": "0.163.0",
     "postcss-selector-parser@<7.1.6": "^7.1.6",
     "postcss@<8.5.10": "^8.5.10",
     "postcss@<=8.5.11": "^8.5.12",
