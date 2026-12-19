@@ -66,6 +66,7 @@ import { BotMemoryTab } from "./BotMemoryTab";
 import { BotSkillsTab } from "./BotSkillsTab";
 import { loadBotDetail } from "./bot-detail-loader";
 import { Btn, Modal } from "@/components/ui";
+import { followVisibility } from "@/lib/visibility";
 import { BotSubagentPresetControl } from "@/components/chat-shell/BotSubagentPresetControl";
 import {
   CountRow,
@@ -503,7 +504,6 @@ function BotDetailContent({ name }: { name: string }) {
     // Nothing to poll for a handle that names no bot.
     if (missing !== null) return;
     const tick = () => {
-      if (typeof document === "undefined" || document.visibilityState !== "visible") return;
       const token = generation.current;
       fetchBotEvents(name)
         .then((events) => {
@@ -518,8 +518,12 @@ function BotDetailContent({ name }: { name: string }) {
           // Keep the last good log.
         });
     };
-    const timer = window.setInterval(tick, 10_000);
-    return () => window.clearInterval(timer);
+    // The event log is only useful on screen: the poll is cleared in a hidden
+    // window and catches up when it is shown again.
+    return followVisibility(
+      () => window.setInterval(tick, 10_000),
+      tick,
+    );
   }, [name, missing]);
 
   if (loading && !bundle && missing === null) {

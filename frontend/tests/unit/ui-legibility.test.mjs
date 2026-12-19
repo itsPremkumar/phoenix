@@ -128,6 +128,10 @@ const vitalsCode = transpile(read("../../src/components/WorkspaceVitals.tsx"), {
   // entry therefore fails the rule below exactly like every other dash here.
   .replace(/from\s+"@\/lib\/http"/, `from "${NET_HTTP_URL}"`)
   .replace(/from\s+"@\/lib\/network"/, `from "${NET_URL}"`)
+  // The strip's auto-refresh follows the shared visibility helper. Its timer
+  // contract has its own suite (visibility.test.mjs); here the real module
+  // only has to resolve so the pure strip can render.
+  .replace(/from\s+"@\/lib\/visibility"/, `from "${moduleUrl("visibility")}"`)
   // The memory formatter is shared with the System screen now; load the real
   // module so the unit assertions below still describe shipping behaviour.
   .replace(/from\s+"@\/lib\/vitals-format"/, `from "${moduleUrl("vitals-format")}"`);

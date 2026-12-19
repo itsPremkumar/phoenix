@@ -55,6 +55,7 @@ import {
   SettingsRow,
   StateBoundary,
 } from "@/components/patterns";
+import { followVisibility } from "@/lib/visibility";
 import { errMsg } from "@/lib/http";
 import { absoluteStamp, relTime } from "@/lib/time";
 import {
@@ -776,14 +777,20 @@ export function ProjectsSection(props: {
       if (!editingRef.current && !creatingProjectRef.current) void load({ background: true });
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible" && !editingRef.current && !creatingProjectRef.current) {
+    // The poll is cleared in a hidden window and catches up on show. An open
+    // editor or the create sheet still suppresses the refresh either way.
+    const poll = () => {
+      if (!editingRef.current && !creatingProjectRef.current) {
         void load({ background: true });
       }
-    }, PROJECT_REFRESH_MS);
+    };
+    const stopPoll = followVisibility(
+      () => window.setInterval(poll, PROJECT_REFRESH_MS),
+      poll,
+    );
     return () => {
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
-      window.clearInterval(timer);
+      stopPoll();
     };
   }, [load]);
 

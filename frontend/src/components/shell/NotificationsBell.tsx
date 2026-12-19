@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, BellOff, Check, Monitor, ShieldCheck, Sparkles, Users, Volume2, X, Send } from "lucide-react";
 
 import { Btn, ErrorBox } from "@/components/ui";
+import { followVisibility } from "@/lib/visibility";
 import { EntityLink } from "@/components/common/EntityLink";
 import { errMsg } from "@/lib/http";
 import {
@@ -198,20 +199,33 @@ export function NotificationsBell(props: {
       void loadUnread();
     })();
 
-    const handle = window.setInterval(() => {
+    // The bell is always mounted, so its poll is the one that must never run
+    // in a hidden window: cleared while hidden, with an immediate catch-up
+    // read when the window is shown again.
+    const poll = () => {
       void loadList()
         .then(() => void loadUnread())
         .catch((e) => setItemsError(errMsg(e)));
-    }, POLL_MS);
-    return () => window.clearInterval(handle);
+    };
+    return followVisibility(
+      () => window.setInterval(poll, POLL_MS),
+      poll,
+    );
   }, [loadUnread, loadPrefs, loadList]);
 
   // Toast expiry: the stack is newest-first, so one tick retires the oldest —
   // the same order each toast's own timer would have used.
   useEffect(() => {
     if (toasts.visible.length === 0) return;
-    const handle = window.setInterval(() => setToasts((state) => popToast(state)), TOAST_MS);
-    return () => window.clearInterval(handle);
+    // A hidden window cannot see a toast, so retiring one there would spend
+    // its lifetime unseen. Pause while hidden; on show the interval restarts
+    // and the stack gets its full period again. There is nothing to re-read,
+    // so the catch-up is deliberately empty - popping on show would retire
+    // exactly the toast the return to the window was meant to reveal.
+    return followVisibility(
+      () => window.setInterval(() => setToasts((state) => popToast(state)), TOAST_MS),
+      () => undefined,
+    );
   }, [toasts.visible.length]);
 
   const setPreference = async (patch: Partial<NotificationPreferences>) => {

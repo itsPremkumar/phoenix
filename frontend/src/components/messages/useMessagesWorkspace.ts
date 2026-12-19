@@ -54,6 +54,7 @@ import { listCompanies, type CompanySummary } from "@/lib/company";
 import { listProjects, type Project } from "@/lib/projects";
 import { botFaceDataUrl } from "@/lib/bot-face";
 import { rosterBuckets } from "@/lib/groups-tree";
+import { boundedRecord, DEFAULT_ROOM_CACHE_LIMIT } from "@/lib/bounded-cache";
 import { fetchRoster } from "@/lib/inbox";
 import { sendAgentMessage } from "@/lib/inbox";
 import { fetchBots } from "@/lib/bots";
@@ -118,6 +119,7 @@ import { layoutFlags, messagesLayout, type MessagesLayout } from "./layout";
 import type { ContextTabId } from "./context-rail";
 import { hasOpenOverlay } from "@/lib/a11y";
 import { skipFirstOpen } from "@/lib/sse-channel";
+import { followVisibility } from "@/lib/visibility";
 import type { Conv, Filter, GroupsTab, Selection } from "./types";
 
 /**
@@ -545,7 +547,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    */
   const [groupsTab, setGroupsTab] = useState<GroupsTab>("all");
   const bottomRef = useRef<HTMLDivElement>(null);
-  const timer = useRef<number | null>(null);
   /**
    * The conversation scroller, for arrow-key roving focus.
    *
@@ -726,16 +727,21 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       : "discussion";
 
   useEffect(() => {
-    if (live)
-      timer.current = window.setInterval(() => {
-        void load(true);
-      }, 10000);
     const onRefresh = () => {
       if (live) void load(true);
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
+    // The 10s workspace poll follows the window: a hidden tab cannot show its
+    // result, so the interval is paused there and one immediate quiet read
+    // catches up the moment it is shown again.
+    const stopPolling = live
+      ? followVisibility(
+          () => window.setInterval(() => void load(true), 10000),
+          () => void load(true),
+        )
+      : null;
     return () => {
-      if (timer.current) window.clearInterval(timer.current);
+      stopPolling?.();
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
     };
   }, [live, load]);
@@ -819,18 +825,18 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   }, [loadPresence]);
 
   // External sync: the open room's activity is read from the Gateway on open
-  // and re-polled every 10s while the workspace is live; the interval is
-  // cleared with the room, so a crash notice is at most one poll late - the
-  // same latency the presence dots already have.
+  // and re-polled every 10s while the workspace is live; the poll is cleared
+  // with the room, so a crash notice is at most one poll late - the same
+  // latency the presence dots already have. It also pauses in a hidden tab and
+  // re-reads immediately on show, so the first frame back is current.
   const activityRoom = sel?.kind === "group" ? sel.name : null;
   useEffect(() => {
     if (!activityRoom || !live) return;
     void loadActivity(activityRoom);
-    const handle = window.setInterval(
+    return followVisibility(
+      () => window.setInterval(() => void loadActivity(activityRoom), 10000),
       () => void loadActivity(activityRoom),
-      10000,
     );
-    return () => window.clearInterval(handle);
   }, [activityRoom, live, loadActivity]);
 
   const openRoom = useCallback(async (name: string) => {
@@ -849,12 +855,23 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     // settles (a failed re-read still reports its failure).
     setRoomRead((prev) => reReadRoomState(prev, name));
     setRoomReadError(null);
+    // The open room is never the evicted one: re-touch its cached entry on
+    // selection, so the LRU order puts it newest even when this read is slow
+    // or fails and a later room insert has to choose an entry to drop.
+    setRoomMsgs((prev) => {
+      const cached = prev[name];
+      return cached === undefined
+        ? prev
+        : boundedRecord(prev, name, cached, DEFAULT_ROOM_CACHE_LIMIT);
+    });
     // The roster is fetched alongside the transcript, and settles on its own:
     // a failed member read must not blank a room whose messages arrived fine.
     void loadMembers(name);
     try {
       const room = await getRoom(name);
-      setRoomMsgs((prev) => ({ ...prev, [name]: room.messages }));
+      setRoomMsgs((prev) =>
+        boundedRecord(prev, name, room.messages, DEFAULT_ROOM_CACHE_LIMIT),
+      );
       setRoomRead({ name, state: "ok" });
       // Read receipts are not written here: the gated effect below owns them,
       // so an SSE-driven re-read while the tab is hidden or the reader is
@@ -2598,7 +2615,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     tagStripFromMirror,
     tagStripFromRoom,
     templates,
-    timer,
     totalUnread,
     transcriptRef,
     tree,

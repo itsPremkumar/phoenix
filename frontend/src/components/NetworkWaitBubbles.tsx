@@ -6,6 +6,8 @@ import type { ThreadNetworkWaits } from "@/lib/network-wait";
 import { fetchThreadNetworkWaits } from "@/lib/network-wait";
 import { recheckConnectivity } from "@/lib/network";
 import { DURATION_UNMEASURED, networkWaitTimeline } from "@/lib/network-wait-view";
+import { subscribeClock } from "@/lib/clock";
+import { followVisibility } from "@/lib/visibility";
 
 /**
  * The in-chat network bubble.
@@ -40,9 +42,11 @@ import { DURATION_UNMEASURED, networkWaitTimeline } from "@/lib/network-wait-vie
  * this thread is exactly the thing that parks, and the bubble has to be on screen
  * while it is happening — a bubble that only materialises after a reload is not
  * the live wait notice this exists to be. So the interval runs for the life of the
- * mounted thread. It is one cheap, bounded, owner-scoped read of a per-thread row,
- * and the alternative — missing the wait entirely — is the failure mode that
- * matters here.
+ * mounted thread while the document is visible; it is suspended only while the
+ * window is hidden (nothing can see a bubble there) and re-reads immediately when
+ * the window is shown again. It is one cheap, bounded, owner-scoped read of a
+ * per-thread row, and the alternative — missing the wait entirely — is the
+ * failure mode that matters here.
  */
 
 const POLL_MS = 5_000;
@@ -87,8 +91,10 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
   React.useEffect(() => {
     if (!threadId) return;
     void load();
-    const id = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(id);
+    return followVisibility(
+      () => window.setInterval(() => void load(), POLL_MS),
+      () => void load(),
+    );
   }, [threadId, load]);
 
   // The recheck measures the link, not the timeline, so the timeline is
@@ -105,18 +111,19 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
     }
   };
 
-  // The open-wait counter is client-observed, so it needs a tick of its own.
-  // Region discipline mirrors ActivityStatus: the clock sits outside
-  // `role="status"` so a screen reader is not interrupted every second.
+  // The open-wait counter is client-observed, so it needs a tick: it rides the
+  // shared heartbeat, which sleeps while the window is hidden and ticks once
+  // immediately on show. Region discipline mirrors ActivityStatus: the clock
+  // sits outside `role="status"` so a screen reader is not interrupted every
+  // second.
   //
   // Keyed on the BOOLEAN, not on `data.open_wait`. The poll returns a freshly
   // parsed object every time, so an object-typed dependency would tear down and
-  // rebuild this interval on every poll and make the counter stutter.
+  // rebuild this subscription on every poll and make the counter stutter.
   const hasOpenWait = data?.open_wait != null;
   React.useEffect(() => {
     if (!hasOpenWait) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
+    return subscribeClock(setNowMs);
   }, [hasOpenWait]);
 
   // `null` with no error is the initial/in-flight state, not an unreported

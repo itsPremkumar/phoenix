@@ -80,6 +80,7 @@ import {
   Badge,
 } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { followVisibility } from "@/lib/visibility";
 import { errMsg } from "@/lib/http";
 import { relTime } from "@/lib/time";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
@@ -882,8 +883,12 @@ export function MemorySection() {
     if (tab !== "substrate") return;
     void loadersRef.current.loadSubstrate();
     void loadersRef.current.loadSubstrateAuxiliary();
-    const timer = window.setInterval(() => void loadersRef.current.loadSubstrate(), 5000);
-    return () => window.clearInterval(timer);
+    // Only the open tab needs the 5 s re-read; a hidden window cannot show
+    // it, so the poll pauses and catches up on show.
+    return followVisibility(
+      () => window.setInterval(() => void loadersRef.current.loadSubstrate(), 5000),
+      () => { void loadersRef.current.loadSubstrate(); },
+    );
   }, [tab]);
 
   const loadProspective = async () => {

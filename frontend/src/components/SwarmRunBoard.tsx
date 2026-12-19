@@ -39,6 +39,7 @@ import { listSwarms, swarmDetails, swarmMetrics, hasRefreshableSwarms, isTermina
 import { subscribeSwarmEvents } from "@/lib/swarm-events";
 import { swarmRunRows, swarmRecoveryBanner, type SwarmRunRow, type SwarmRecoveryBanner } from "@/lib/swarm-run-board";
 import { pick } from "@/lib/http";
+import { followVisibility } from "@/lib/visibility";
 import { SwarmOpsStrip } from "@/components/swarm-ops/SwarmOpsStrip";
 import {
   swarmStructureView,
@@ -210,10 +211,12 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
     // clock. The sweep runs only as a disclosed fallback once the stream has
     // failed (or in list mode, where there is no single swarm to stream).
     if (swarmId && streaming && !streamFallbackReason) return;
-    const timer = window.setInterval(() => {
-      void loadList();
-    }, 3_000);
-    return () => window.clearInterval(timer);
+    // The sweep follows the window: paused while it is hidden (no row can be
+    // seen), with one immediate re-read on show before the 3s cadence resumes.
+    return followVisibility(
+      () => window.setInterval(() => void loadList(), 3_000),
+      () => void loadList(),
+    );
   }, [active, refreshable, loadList, swarmId, streaming, streamFallbackReason]);
 
   const openId = expandedId;

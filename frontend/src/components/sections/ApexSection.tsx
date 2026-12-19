@@ -26,6 +26,7 @@ import {
   StateBoundary,
   type PageTabItem,
 } from "@/components/patterns";
+import { followVisibility } from "@/lib/visibility";
 import {
   APEX_PROFILES,
   ENABLE_PROFILES,
@@ -613,10 +614,16 @@ function SessionControlCard({
     void (async () => {
       await reload();
     })();
-    const timer = window.setInterval(() => void reload(), 30_000);
+    // The mode and approval cards are only useful while they are on screen:
+    // the poll is cleared in a hidden window and catches up as soon as it is
+    // shown again.
+    const stopPoll = followVisibility(
+      () => window.setInterval(() => void reload(), 30_000),
+      () => { void reload(); },
+    );
     return () => {
       mountedRef.current = false;
-      window.clearInterval(timer);
+      stopPoll();
     };
   }, [reload]);
 

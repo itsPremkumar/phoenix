@@ -304,6 +304,14 @@ const swarmOpsStripStubUrl = makeStubUrl(`
 export function SwarmOpsStrip() { return null; }
 `);
 
+// This harness has no DOM, so the visibility-aware sweep cannot arm real
+// timers here. Its pause/catch-up contract is driven for real in
+// visibility.test.mjs and visible-poll.test.mjs; this stub keeps the binding
+// inert for the render assertions below.
+const visibilityStubUrl = makeStubUrl(`
+export function followVisibility() { return () => {}; }
+`);
+
 const httpPickStubUrl = makeStubUrl(`
 export function pick(obj, keys, fallback) {
   if (obj && typeof obj === "object") {
@@ -343,6 +351,7 @@ const boardUrl = componentUrl({
   "@/lib/swarm-events": swarmEventsStubUrl,
   "@/lib/swarm-run-board": moduleUrl("swarm-run-board", { stubs: { "@/lib/teamops": teamopsUrl } }),
   "@/lib/http": httpPickStubUrl,
+  "@/lib/visibility": visibilityStubUrl,
   "@/components/swarm-ops/SwarmOpsStrip": swarmOpsStripStubUrl,
   "@/lib/swarm-structure-view": structureViewStubUrl,
 });

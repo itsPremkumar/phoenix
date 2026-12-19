@@ -193,6 +193,7 @@ import {
   inspectorShortcutTab,
 } from "@/lib/chat-experience";
 import { subscribeClock } from "@/lib/clock";
+import { followVisibility } from "@/lib/visibility";
 import { Btn, ErrorBox } from "@/components/ui";
 import { errMsg, pick, send } from "@/lib/http";
 import {
@@ -1268,20 +1269,21 @@ export default function ChatView({
     // first answer arrives.
     const earlyId = window.setTimeout(probeGateway, 2_500);
     const settleId = window.setTimeout(probeGateway, 8_000);
-    const id = window.setInterval(probeGateway, 30_000);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") probeGateway();
-    };
+    // The 30 s probe also follows the window: a hidden window cannot show the
+    // banner or the pill, and the show event probes immediately, so nothing is
+    // lost by not waking up behind it.
+    const stopProbing = followVisibility(
+      () => window.setInterval(probeGateway, 30_000),
+      probeGateway,
+    );
     window.addEventListener("online", probeGateway);
     window.addEventListener("offline", probeGateway);
-    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.clearTimeout(earlyId);
       window.clearTimeout(settleId);
-      window.clearInterval(id);
+      stopProbing();
       window.removeEventListener("online", probeGateway);
       window.removeEventListener("offline", probeGateway);
-      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
 
@@ -1317,15 +1319,13 @@ export default function ChatView({
         setFreeTone("unknown");
       }
     };
-    const interval = window.setInterval(() => void refreshSnapshot(), 30_000);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void refreshSnapshot();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
+    const stopRefreshing = followVisibility(
+      () => window.setInterval(() => void refreshSnapshot(), 30_000),
+      () => void refreshSnapshot(),
+    );
     return () => {
       disposed = true;
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisibility);
+      stopRefreshing();
     };
   }, []);
 

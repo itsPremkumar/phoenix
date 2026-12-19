@@ -70,6 +70,7 @@ import {
   SettingsCard,
   StateBoundary,
 } from "@/components/patterns";
+import { followVisibility } from "@/lib/visibility";
 import { errMsg } from "@/lib/http";
 import { subscribeClock } from "@/lib/clock";
 import { isNoCompanyConfigured, serverReason } from "@/lib/server-reasons";
@@ -373,14 +374,20 @@ export function KanbanSection(props: {
       if (!editingRef.current && !interactionRef.current) void loadRef.current(boardScope, { refresh: true });
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible" && !editingRef.current && !interactionRef.current) {
+    // The poll is cleared in a hidden window and catches up on show. An open
+    // editor or an in-flight drag still suppresses the refresh either way.
+    const poll = () => {
+      if (!editingRef.current && !interactionRef.current) {
         void loadRef.current(boardScope, { refresh: true });
       }
-    }, 12000);
+    };
+    const stopPoll = followVisibility(
+      () => window.setInterval(poll, 12000),
+      poll,
+    );
     return () => {
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
-      window.clearInterval(timer);
+      stopPoll();
     };
   }, [boardScope]);
 

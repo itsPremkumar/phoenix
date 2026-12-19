@@ -12,6 +12,7 @@ import { Bot, CheckCircle2, CircleDashed, CircleSlash, Clock, XCircle } from "lu
 import type { SubagentTask, SubagentTaskStatus } from "@/lib/sse-reducer";
 import type { ToolTiming } from "@/lib/activity";
 import { formatDuration, openTiming, settleTiming } from "@/lib/activity";
+import { subscribeClock } from "@/lib/clock";
 
 /** One row's height before it is measured: a status line plus one meta line. */
 const SUBAGENT_ROW_ESTIMATE = 44;
@@ -118,11 +119,12 @@ export function SubagentList({ tasks }: SubagentListProps) {
 
   const openWork = tasks.some((task) => task.status === "running" && timings[task.id]?.end === undefined && timings[task.id]?.observedRunning);
 
-  // Tick only while a duration is genuinely being measured.
+  // Tick only while a duration is genuinely being measured, and then on the
+  // shared heartbeat instead of a private interval: it is the same one-second
+  // wall clock, and it sleeps while the window is hidden.
   useEffect(() => {
     if (!openWork) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
+    return subscribeClock(setNow);
   }, [openWork]);
 
   const renderRow = (task: SubagentTask) => {

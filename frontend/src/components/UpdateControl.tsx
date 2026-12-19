@@ -1,19 +1,19 @@
 "use client";
-import { useNoticeTimer } from "@/lib/use-notice";
+import { AlertTriangle, ArrowUpCircle, RefreshCw, Wrench } from "lucide-react";
 
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  canApplyUpdate,
+  checkForEvolutionUpdate,
   type EvolutionUpdateState,
   getEvolutionUpdateState,
-  checkForEvolutionUpdate,
+  recoverEvolutionUpdate,
   requestEvolutionUpdate,
   skipEvolutionUpdate,
-  recoverEvolutionUpdate,
-  canApplyUpdate,
 } from "@/lib/evolution";
 import { errMsg } from "@/lib/http";
-import { RefreshCw, ArrowUpCircle, AlertTriangle, Wrench } from "lucide-react";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 /**
  * A small always-visible update control.
@@ -39,6 +39,7 @@ export function UpdateControl() {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -48,6 +49,7 @@ export function UpdateControl() {
   const loadPersisted = useCallback(async () => {
     try {
       setState(await getEvolutionUpdateState());
+      setCheckError(null);
       setError(null);
     } catch (err) {
       setError(`The update status could not be read. ${errMsg(err)}`);
@@ -90,6 +92,7 @@ export function UpdateControl() {
     if (busy) return;
     setBusy(true);
     setError(null);
+    setCheckError(null);
     try {
       const result = await checkForEvolutionUpdate();
       setState(result);
@@ -102,7 +105,11 @@ export function UpdateControl() {
         setError(result.error);
       }
     } catch (err) {
-      setError(`The update check did not run. ${errMsg(err)}`);
+      // The request never produced a server answer. The last persisted state
+      // is now stale, so it must not keep reading as freshly confirmed.
+      const reason = errMsg(err);
+      setCheckError(reason);
+      setError(`The update check did not run. ${reason}`);
     } finally {
       setBusy(false);
     }
@@ -119,7 +126,11 @@ export function UpdateControl() {
       // canApply, a clean worktree, ancestry, and post-restart health checks.
       const result = await requestEvolutionUpdate(true);
       const id = typeof result["transaction_id"] === "string" ? result["transaction_id"] : "";
-      flash(id ? `Update transaction ${id} queued. Phoenix will restart and verify it.` : "The update was queued.");
+      flash(
+        id
+          ? `Update transaction ${id} queued. Phoenix will restart and verify it.`
+          : "The update was queued.",
+      );
       await loadPersisted();
     } catch (err) {
       setError(`The update was not applied. ${errMsg(err)}`);
@@ -150,7 +161,12 @@ export function UpdateControl() {
 
   const recover = async () => {
     if (busy) return;
-    if (!window.confirm("Restore the backup ref from the last update attempt? The current checkout will be verified.")) return;
+    if (
+      !window.confirm(
+        "Restore the backup ref from the last update attempt? The current checkout will be verified.",
+      )
+    )
+      return;
     setBusy(true);
     setError(null);
     try {
@@ -166,31 +182,37 @@ export function UpdateControl() {
 
   const current = state?.state ?? (loaded ? "unknown" : "loading");
   const available = current === "UPDATE_AVAILABLE";
-  const failed = current === "CHECK_FAILED";
+  // A check that threw after the last good read is still a failed check: the
+  // stale state must not keep presenting as if it had just been confirmed.
+  const failed = current === "CHECK_FAILED" || checkError !== null;
   const needsRecovery = current === "RECOVERY_REQUIRED";
   const applicable = canApplyUpdate(state);
   const installed = state?.installedVersion || null;
   const skipped = state?.skippedVersions ?? [];
 
-  const tone = available || needsRecovery ? "text-amber-600 dark:text-amber-400" : failed ? "text-destructive" : "text-muted-foreground";
+  const tone = failed
+    ? "text-destructive"
+    : available || needsRecovery
+      ? "text-amber-600 dark:text-amber-400"
+      : "text-muted-foreground";
   const label = !loaded
     ? "…"
-    : available
-      ? `Update ${state?.availableVersion || state?.latestTag || ""}`
-      : needsRecovery
-        ? "Update interrupted"
-        : failed
-          ? "Update check failed"
+    : failed
+      ? "Update check failed"
+      : available
+        ? `Update ${state?.availableVersion || state?.latestTag || ""}`
+        : needsRecovery
+          ? "Update interrupted"
           : installed
             ? `v${installed}`
             : "Update";
 
-  const title = available
-    ? applicable
-      ? `${installed || "installed"} → ${state?.availableVersion || state?.latestTag}. Click for update options.`
-      : `${installed || "installed"} → ${state?.availableVersion || state?.latestTag}, but not applicable yet: ${state?.reason || "the server's safety checks have not passed"}.`
-    : failed
-      ? state?.error || "The last update check failed."
+  const title = failed
+    ? checkError || state?.error || "The last update check failed."
+    : available
+      ? applicable
+        ? `${installed || "installed"} → ${state?.availableVersion || state?.latestTag}. Click for update options.`
+        : `${installed || "installed"} → ${state?.availableVersion || state?.latestTag}, but not applicable yet: ${state?.reason || "the server's safety checks have not passed"}.`
       : needsRecovery
         ? "An update stopped after staging. Recovery restores the previous checkout."
         : installed
@@ -214,7 +236,7 @@ export function UpdateControl() {
         aria-label={`${label} - ${title}`}
         className={`inline-flex items-center justify-center gap-1 min-h-6 px-1.5 py-0.5 rounded-md hover:bg-muted transition-colors disabled:opacity-50 whitespace-nowrap ${tone}`}
       >
-        {available ? (
+        {available && !failed ? (
           <ArrowUpCircle className={`size-3 ${busy ? "animate-spin" : ""}`} />
         ) : failed || needsRecovery ? (
           <AlertTriangle className="size-3" />
@@ -237,7 +259,9 @@ export function UpdateControl() {
             <Row label="Installed" value={installed || "not reported"} />
             <Row label="Latest tag" value={state?.latestTag || "not reported"} />
             <Row label="State" value={current} />
-            {state?.checkedAt && <Row label="Checked" value={new Date(state.checkedAt).toLocaleString()} />}
+            {state?.checkedAt && (
+              <Row label="Checked" value={new Date(state.checkedAt).toLocaleString()} />
+            )}
             {state?.deploymentMode && <Row label="Deployment" value={state.deploymentMode} />}
             {state?.source && <Row label="Source" value={state.source} />}
             {skipped.length > 0 && <Row label="Skipped" value={skipped.join(", ")} />}
@@ -251,7 +275,8 @@ export function UpdateControl() {
           {state?.error && <p className="text-[11px] text-destructive">{state.error}</p>}
           {state?.stateCorrupt === true && (
             <p className="text-[11px] text-destructive">
-              The persisted update state is corrupt and was not trusted, so no update state is claimed.
+              The persisted update state is corrupt and was not trusted, so no update state is
+              claimed.
             </p>
           )}
           {error && <p className="text-[11px] text-destructive">{error}</p>}
@@ -288,8 +313,8 @@ export function UpdateControl() {
 
           {!applicable && available && (
             <p className="text-[11px] text-muted-foreground">
-              Apply stays disabled until the server&apos;s own safety checks pass. A newer tag on its own is
-              not permission to change the checkout.
+              Apply stays disabled until the server&apos;s own safety checks pass. A newer tag on
+              its own is not permission to change the checkout.
             </p>
           )}
         </div>

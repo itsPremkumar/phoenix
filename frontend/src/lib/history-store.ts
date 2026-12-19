@@ -1,5 +1,5 @@
-import type { ChatMessage, Thread } from "@/types/chat";
 import { HISTORY_STORAGE_KEY } from "@/lib/generated/protocol";
+import type { ChatMessage, Thread } from "@/types/chat";
 
 /**
  * Bounded, IndexedDB-backed chat archive.
@@ -56,13 +56,17 @@ let limits: HistoryArchiveLimits = { ...DEFAULT_HISTORY_ARCHIVE_LIMITS };
 /** Clamp every limit to a finite positive value so a bad config cannot unbound the archive. */
 export function configureHistoryArchive(overrides: Partial<HistoryArchiveLimits>): void {
   const positive = (value: number | undefined, fallback: number) =>
-    typeof value === "number" && Number.isFinite(value) && value > 0
-      ? Math.floor(value)
-      : fallback;
+    typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
   limits = {
     maxThreads: positive(overrides.maxThreads, DEFAULT_HISTORY_ARCHIVE_LIMITS.maxThreads),
-    maxMessagesPerThread: positive(overrides.maxMessagesPerThread, DEFAULT_HISTORY_ARCHIVE_LIMITS.maxMessagesPerThread),
-    maxTotalMessages: positive(overrides.maxTotalMessages, DEFAULT_HISTORY_ARCHIVE_LIMITS.maxTotalMessages),
+    maxMessagesPerThread: positive(
+      overrides.maxMessagesPerThread,
+      DEFAULT_HISTORY_ARCHIVE_LIMITS.maxMessagesPerThread,
+    ),
+    maxTotalMessages: positive(
+      overrides.maxTotalMessages,
+      DEFAULT_HISTORY_ARCHIVE_LIMITS.maxTotalMessages,
+    ),
     ttlMs: positive(overrides.ttlMs, DEFAULT_HISTORY_ARCHIVE_LIMITS.ttlMs),
   };
   // Re-evaluate cached projections against the new caps.
@@ -133,7 +137,8 @@ function getOwnerState(owner: string | null): OwnerState {
 
 /** Separate human account archives without deleting or adopting legacy data. */
 export function historyDatabaseName(owner: string | null): string {
-  if (owner !== null && !/^[A-Za-z0-9_-]{1,160}$/.test(owner)) throw new Error("Invalid local history owner.");
+  if (owner !== null && !/^[A-Za-z0-9_-]{1,160}$/.test(owner))
+    throw new Error("Invalid local history owner.");
   return owner === null ? DB_NAME : `${DB_NAME}.${owner}`;
 }
 
@@ -175,7 +180,11 @@ function openDatabase(owner: string | null): Promise<IDBDatabase | null> {
   return opened;
 }
 
-function idbRequest<T>(db: IDBDatabase, mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+function idbRequest<T>(
+  db: IDBDatabase,
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const tx = db.transaction(ARCHIVE_STORE, mode);
     const request = run(tx.objectStore(ARCHIVE_STORE));
@@ -216,10 +225,12 @@ async function clearRecords(owner: string | null): Promise<boolean> {
 function isValidRecord(value: unknown): value is ArchiveRecord {
   if (!value || typeof value !== "object") return false;
   const record = value as ArchiveRecord;
-  return typeof record.threadId === "string"
-    && !!record.thread
-    && typeof record.thread.thread_id === "string"
-    && Array.isArray(record.messages);
+  return (
+    typeof record.threadId === "string" &&
+    !!record.thread &&
+    typeof record.thread.thread_id === "string" &&
+    Array.isArray(record.messages)
+  );
 }
 
 function enforceLimits(state: OwnerState, owner: string | null): void {
@@ -256,14 +267,22 @@ async function hydrate(state: OwnerState, owner: string | null): Promise<void> {
   state.hydrating = (async () => {
     const rows = await readRecords(owner);
     if (rows === null) {
-      state.warning = "IndexedDB is unavailable — this archive is bounded but only lasts for this browser session.";
+      state.warning =
+        "IndexedDB is unavailable — this archive is bounded but only lasts for this browser session.";
     } else {
+      const valid = rows.filter(isValidRecord);
+      const unreadable = rows.length - valid.length;
       state.records = new Map(
-        rows
-          .filter(isValidRecord)
+        valid
           .sort((a, b) => b.touchedAt - a.touchedAt)
           .map((record) => [record.threadId, record] as const),
       );
+      if (unreadable > 0) {
+        // Unreadable records are never deleted or rewritten: they stay on disk
+        // exactly as found so a later repair can still read them. The operator
+        // is told instead of the archive quietly looking smaller than it was.
+        state.warning = `Local archive: ${unreadable} unreadable record${unreadable === 1 ? "" : "s"} kept on disk, ${valid.length} recovered.`;
+      }
       enforceLimits(state, owner);
     }
     state.hydrated = true;
@@ -395,7 +414,8 @@ async function save(state: OwnerState, owner: string | null, record: ArchiveReco
   try {
     const persisted = await putRecord(owner, record);
     if (!persisted) {
-      state.warning = "IndexedDB is unavailable — this archive is bounded but only lasts for this browser session.";
+      state.warning =
+        "IndexedDB is unavailable — this archive is bounded but only lasts for this browser session.";
     }
   } catch (error) {
     state.failedWrites += 1;
@@ -417,7 +437,9 @@ export async function loadStore(): Promise<StoreShape> {
   return {
     version: 1,
     threads: records.map((record) => record.thread),
-    messages: Object.fromEntries(records.map((record) => [record.threadId, record.messages.slice()])),
+    messages: Object.fromEntries(
+      records.map((record) => [record.threadId, record.messages.slice()]),
+    ),
     meta: Object.fromEntries(records.map((record) => [record.threadId, { ...record.meta }])),
     ...(state.warning ? { warning: state.warning } : {}),
   };
@@ -447,7 +469,10 @@ export async function remapThreadId(oldId: string, next: Thread): Promise<Thread
   return current?.meta ?? null;
 }
 
-export async function appendLocalMessages(threadId: string, messages: ChatMessage[]): Promise<void> {
+export async function appendLocalMessages(
+  threadId: string,
+  messages: ChatMessage[],
+): Promise<void> {
   if (messages.length === 0) return;
   const owner = historyOwner;
   const state = getOwnerState(owner);
@@ -462,7 +487,11 @@ export async function setLocalMessages(threadId: string, messages: ChatMessage[]
   await appendLocalMessages(threadId, messages);
 }
 
-export async function updateLocalMessage(threadId: string, messageId: string, patch: Partial<ChatMessage>): Promise<void> {
+export async function updateLocalMessage(
+  threadId: string,
+  messageId: string,
+  patch: Partial<ChatMessage>,
+): Promise<void> {
   const owner = historyOwner;
   const state = getOwnerState(owner);
   await hydrate(state, owner);
@@ -490,16 +519,20 @@ export async function setThreadMeta(threadId: string, patch: Partial<ThreadMeta>
   const current = record.meta;
   record.meta = {
     ...current,
-    botName: patch.botName !== undefined ? patch.botName : current.botName ?? null,
-    goal: patch.goal !== undefined ? patch.goal : current.goal ?? null,
-    ...(patch.archivedUpdatedAt !== undefined ? { archivedUpdatedAt: patch.archivedUpdatedAt } : {}),
+    botName: patch.botName !== undefined ? patch.botName : (current.botName ?? null),
+    goal: patch.goal !== undefined ? patch.goal : (current.goal ?? null),
+    ...(patch.archivedUpdatedAt !== undefined
+      ? { archivedUpdatedAt: patch.archivedUpdatedAt }
+      : {}),
     ...(patch.archivedCount !== undefined ? { archivedCount: patch.archivedCount } : {}),
   };
   await save(state, owner, record);
 }
 
 /** What the background archiver has already copied for a server revision. */
-export async function archiveMarker(threadId: string): Promise<{ updatedAt: string | null; count: number } | null> {
+export async function archiveMarker(
+  threadId: string,
+): Promise<{ updatedAt: string | null; count: number } | null> {
   const store = await loadStore();
   const meta = store.meta[threadId];
   if (!meta?.archivedUpdatedAt) return null;
@@ -507,7 +540,11 @@ export async function archiveMarker(threadId: string): Promise<{ updatedAt: stri
 }
 
 /** Record a successful archive pass so later loads do not re-copy every thread. */
-export async function markThreadArchived(threadId: string, updatedAt: string, count: number): Promise<void> {
+export async function markThreadArchived(
+  threadId: string,
+  updatedAt: string,
+  count: number,
+): Promise<void> {
   await setThreadMeta(threadId, { archivedUpdatedAt: updatedAt, archivedCount: count });
 }
 
@@ -609,7 +646,9 @@ export async function exportStoreJson(): Promise<string> {
 }
 
 /** Merge an exported file into the session store. Returns real import counts. */
-export async function importStoreJson(text: string): Promise<{ threads: number; messages: number }> {
+export async function importStoreJson(
+  text: string,
+): Promise<{ threads: number; messages: number }> {
   const parsed = JSON.parse(text) as Partial<StoreShape>;
   if (!parsed || !Array.isArray(parsed.threads)) {
     throw new Error("That file is not a valid chat history export.");
@@ -618,8 +657,8 @@ export async function importStoreJson(text: string): Promise<{ threads: number; 
   let threadCount = 0;
   let messageCount = 0;
   const current = await loadStore();
-  const incomingThreads = parsed.threads.filter(
-    (thread): thread is Thread => Boolean(thread && typeof thread.thread_id === "string"),
+  const incomingThreads = parsed.threads.filter((thread): thread is Thread =>
+    Boolean(thread && typeof thread.thread_id === "string"),
   );
   for (const thread of incomingThreads) {
     if (current.threads.some((known) => known.thread_id === thread.thread_id)) continue;
@@ -627,18 +666,22 @@ export async function importStoreJson(text: string): Promise<{ threads: number; 
     threadCount += 1;
   }
 
-  for (const [threadId, messages] of Object.entries((parsed.messages ?? {}) as Record<string, ChatMessage[]>)) {
+  for (const [threadId, messages] of Object.entries(
+    (parsed.messages ?? {}) as Record<string, ChatMessage[]>,
+  )) {
     if (!Array.isArray(messages)) continue;
     const knownIds = new Set((current.messages[threadId] ?? []).map((message) => message.id));
-    const fresh = messages.filter(
-      (message): message is ChatMessage => Boolean(message && typeof message.id === "string" && !knownIds.has(message.id)),
+    const fresh = messages.filter((message): message is ChatMessage =>
+      Boolean(message && typeof message.id === "string" && !knownIds.has(message.id)),
     );
     if (fresh.length === 0) continue;
     await setLocalMessages(threadId, fresh);
     messageCount += fresh.length;
   }
 
-  for (const [threadId, value] of Object.entries((parsed.meta ?? {}) as Record<string, ThreadMeta>)) {
+  for (const [threadId, value] of Object.entries(
+    (parsed.meta ?? {}) as Record<string, ThreadMeta>,
+  )) {
     if (current.meta[threadId] || !value || typeof value !== "object") continue;
     await setThreadMeta(threadId, {
       botName: typeof value.botName === "string" ? value.botName : null,

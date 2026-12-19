@@ -499,14 +499,22 @@ test("the poll keeps running when nothing is parked", () => {
   // because "the timeline cannot change without a new run" — is wrong: the next
   // run in this thread is exactly the thing that parks. A stopped poll means the
   // bubble appears only after a reload, which is not the live notice this is.
+  // Only a hidden window may suspend it, and the show event re-reads at once
+  // (the timer-driven proof lives in visibility.test.mjs).
   const component = readComponent("../../src/components/NetworkWaitBubbles.tsx");
-  const at = component.indexOf("setInterval(() => void load()");
+  const at = component.indexOf("followVisibility(");
   assert.ok(at > 0, "the timeline poll must exist");
-  const effect = component.slice(at - 200, at + 200);
-  assert.match(effect, /return \(\) => window\.clearInterval\(id\)/);
+  const effect = component.slice(at, at + 400);
+  assert.match(effect, /window\.setInterval\(\(\) => void load\(\), POLL_MS\)/);
   assert.doesNotMatch(
     effect,
     /open_wait/,
     "the poll interval must not be gated on an open wait existing",
   );
+});
+
+test("the open-wait counter rides the shared clock instead of a private interval", () => {
+  const component = readComponent("../../src/components/NetworkWaitBubbles.tsx");
+  assert.match(component, /return subscribeClock\(setNowMs\)/);
+  assert.doesNotMatch(component, /setInterval\(\(\) => setNowMs/);
 });

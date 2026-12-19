@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { Badge, Btn, EmptyState, ErrorBox, Notice, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
+import { followVisibility } from "@/lib/visibility";
 import {
   exportTranscript,
   getTranscript,
@@ -446,12 +447,12 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
     void (async () => {
       await refresh();
     })();
-    // The conversation index is polled every 10 s; the read is paused while the
-    // document is hidden so a backgrounded tab is not polling.
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refresh(true);
-    }, 10000);
-    return () => window.clearInterval(timer);
+    // The conversation index is polled every 10 s; the poll is cleared while
+    // the document is hidden and catches up when it is shown again.
+    return followVisibility(
+      () => window.setInterval(() => void refresh(true), 10000),
+      () => { void refresh(true); },
+    );
   }, [refresh]);
 
   // Analytics is loaded lazily on first use of the Overview tab, so opening the
@@ -528,10 +529,12 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
       await refreshEvents();
     })();
     if (!live) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refreshEvents();
-    }, 10000);
-    return () => window.clearInterval(timer);
+    // Auto-refresh polls every 10 s while its tab is open; the poll is cleared
+    // while the document is hidden and catches up when it is shown again.
+    return followVisibility(
+      () => window.setInterval(() => void refreshEvents(), 10000),
+      () => { void refreshEvents(); },
+    );
   }, [live, refreshEvents, tab]);
 
   const filtered = useMemo(() => {

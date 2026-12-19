@@ -21,6 +21,7 @@ import {
   SettingsRow,
   StateBoundary,
 } from "@/components/patterns";
+import { followVisibility } from "@/lib/visibility";
 import { errMsg } from "@/lib/http";
 import {
   type ProactiveCandidate,
@@ -242,8 +243,12 @@ export function ProactiveSection() {
     void (async () => {
       await load();
     })();
-    const timer = window.setInterval(() => void load(), 30_000);
-    return () => window.clearInterval(timer);
+    // The agenda and engine cards are only useful on screen: the poll is
+    // cleared in a hidden window and catches up when it is shown again.
+    return followVisibility(
+      () => window.setInterval(() => void load(), 30_000),
+      () => { void load(); },
+    );
   }, [load]);
 
   /** Run one mutation, then reload the agenda it changed. */

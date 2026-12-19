@@ -92,15 +92,17 @@ test("orphaned subjects are surfaced as available work", () => {
 });
 
 test("activity is read on the existing poll, not a second timer", () => {
-  // One cadence, one place, no second interval to leak on unmount.
+  // One cadence, one place, no second interval to leak on unmount: the poll is
+  // the shared visibility-aware helper now, so it owns both the interval and
+  // its teardown (proven by visibility.test.mjs and visible-poll.test.mjs).
   assert.match(section, /void loadActivity\(activityRoom\)/);
+  assert.match(section, /import \{ followVisibility \} from "@\/lib\/visibility"/);
   // `\s+`: the pre-commit prettier hook splits a long call across lines, and a
   // pin written for one wrapping would fail on formatting, not on cadence.
   assert.match(
     section,
-    /window\.setInterval\(\s*\(\) => void loadActivity\(activityRoom\),\s*10000,?\s*\)/,
+    /return followVisibility\(\s*\(\) => window\.setInterval\(\(\) => void loadActivity\(activityRoom\), 10000\),\s*\(\) => void loadActivity\(activityRoom\),\s*\)/,
   );
-  assert.match(section, /window\.clearInterval\(handle\)/);
 });
 
 test("activity settles separately from the roster read", () => {

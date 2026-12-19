@@ -5,6 +5,7 @@ import { Clock3, Edit3, PauseCircle, Target, X } from "lucide-react";
 import { stampOr } from "@/lib/time";
 import type { ThreadGoal } from "@/lib/threads-ext";
 import { budgetPairLabel } from "@/lib/goal-view";
+import { followVisibility } from "@/lib/visibility";
 
 interface ConversationGoalPanelProps {
   threadId: string | null;
@@ -77,8 +78,12 @@ export function ConversationGoalPanel({
 
   useEffect(() => {
     if (!details?.created_at) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
+    // The age label only changes once a minute, and a hidden window cannot
+    // read it: pause there, then re-stamp immediately on show.
+    return followVisibility(
+      () => window.setInterval(() => setNow(Date.now()), 60_000),
+      () => setNow(Date.now()),
+    );
   }, [details?.created_at]);
 
   // An effect event: the dialog effect only calls it from its key handler, and

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 
 import { Badge, Btn, EmptyState, ErrorBox, SkeletonList, inputCls } from "@/components/ui";
+import { followVisibility } from "@/lib/visibility";
 import { errMsg } from "@/lib/http";
 import {
   fetchThreadDelegations,
@@ -113,8 +114,12 @@ export function DelegatedWorkPanel({ threadId }: { threadId: string | null }) {
   const hasActive = items?.some((item) => isActiveDelegation(item.status)) ?? false;
   useEffect(() => {
     if (!hasActive) return;
-    const timer = window.setInterval(() => void load(true), 5000);
-    return () => window.clearInterval(timer);
+    // Only an in-flight delegation needs the 5 s re-read; a hidden window
+    // cannot show it, so the poll pauses and catches up on show.
+    return followVisibility(
+      () => window.setInterval(() => void load(true), 5000),
+      () => { void load(true); },
+    );
   }, [hasActive, load]);
 
   const visible = useMemo(() => {

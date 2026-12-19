@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { commonJsModule } from "../support/test-modules.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -27,11 +28,17 @@ test("opening New Chat is ephemeral and only the first real action creates a thr
   assert.doesNotMatch(newChat, /createThread\(/);
   assert.doesNotMatch(newChat, /upsertLocalThread\(/);
 
-  const send = source.slice(source.indexOf("const sendMessage"), source.indexOf("const handleVoiceTranscript"));
+  const send = source.slice(
+    source.indexOf("const sendMessage"),
+    source.indexOf("const handleVoiceTranscript"),
+  );
   assert.match(send, /if \(!threadId\)/);
   assert.match(send, /createThread\(content\.slice/);
 
-  const attach = source.slice(source.indexOf("const handleAttach"), source.indexOf("const handleSaveGoal"));
+  const attach = source.slice(
+    source.indexOf("const handleAttach"),
+    source.indexOf("const handleSaveGoal"),
+  );
   assert.match(attach, /deleteThread\(draftServerId\)/);
   assert.match(attach, /empty draft was removed/);
 });
@@ -114,9 +121,17 @@ test("local history writes mutate an owner-scoped projection, then await persist
     const start = source.indexOf(fn);
     assert.ok(start > 0, `missing ${fn}`);
     const body = source.slice(start, source.indexOf("\nexport ", start + 10));
-    assert.match(body, /getOwnerState\(owner\)/, `${fn} must read-modify-write the owner projection`);
+    assert.match(
+      body,
+      /getOwnerState\(owner\)/,
+      `${fn} must read-modify-write the owner projection`,
+    );
     assert.match(body, /await hydrate\(state, owner\)/, `${fn} must hydrate before mutating`);
-    assert.match(body, /await save\(state, owner, record\)/, `${fn} must await durable confirmation`);
+    assert.match(
+      body,
+      /await save\(state, owner, record\)/,
+      `${fn} must await durable confirmation`,
+    );
   }
 });
 
@@ -155,7 +170,10 @@ test("thread metadata merges field-wise, distinguishing an omitted field from an
   // server actually sent the field, and "" is the documented omission sentinel.
   const api = read("../../src/lib/api.ts");
   assert.match(api, /Empty optional strings let mergeThreads preserve a known local/);
-  assert.match(api, /Object\.hasOwn\(metadata, "alpha_project_id"\) \|\| Object\.hasOwn\(row, "project_id"\)/);
+  assert.match(
+    api,
+    /Object\.hasOwn\(metadata, "alpha_project_id"\) \|\| Object\.hasOwn\(row, "project_id"\)/,
+  );
 });
 
 test("the whole server history is archived on this computer in bounded background batches", () => {
@@ -165,7 +183,10 @@ test("the whole server history is archived on this computer in bounded backgroun
     archiveModule.indexOf("async function archiveServerHistory"),
     archiveModule.indexOf("export function startHistoryArchive"),
   );
-  assert.match(archive, /for \(const thread of threads\)|for \(let offset = 0; offset < threads\.length/);
+  assert.match(
+    archive,
+    /for \(const thread of threads\)|for \(let offset = 0; offset < threads\.length/,
+  );
   assert.match(archive, /ARCHIVE_BATCH_SIZE/);
   // Partial pages are real history and are archived, with the truncation stated.
   assert.match(archive, /archived partially/);
@@ -211,7 +232,10 @@ test("a Gateway outage is one banner, not two disagreeing ones", () => {
   // Suppressing the amber banner must not lose its information: the
   // outage banner itself discloses that the visible list is the local
   // copy rather than a confirmed empty history.
-  assert.match(chatView, /the\s+conversation list below is the complete local copy, not a\s+confirmed empty history/);
+  assert.match(
+    chatView,
+    /the\s+conversation list below is the complete local copy, not a\s+confirmed empty history/,
+  );
   // The history error is never force-cleared by the outage path: the
   // probe's success handler re-arms only its own dismissal, so the
   // amber banner re-renders the moment the Gateway answers again.
@@ -233,8 +257,14 @@ test("a Gateway outage is one banner, not two disagreeing ones", () => {
 test("a stream that outlives its conversation and rapid duplicate uploads are both fenced", () => {
   const chatView = read("../../src/components/ChatView.tsx");
   // Run generation: navigation invalidates the run's React state writes.
-  assert.match(chatView, /const runIsCurrent = \(\) => runGenerationRef\.current === runGeneration;/);
-  assert.match(chatView, /const stopVoiceForNavigation = \(\) => \{\s*\n\s*\/\/[\s\S]*?runGenerationRef\.current \+= 1;/);
+  assert.match(
+    chatView,
+    /const runIsCurrent = \(\) => runGenerationRef\.current === runGeneration;/,
+  );
+  assert.match(
+    chatView,
+    /const stopVoiceForNavigation = \(\) => \{\s*\n\s*\/\/[\s\S]*?runGenerationRef\.current \+= 1;/,
+  );
   // The workspace-wide in-flight flag always clears, or the composer wedges.
   assert.match(chatView, /finally \{\s*\n[^}]*setIsLoading\(false\);/);
   // Attachment lock: two rapid drops must not each create a draft thread.
@@ -247,4 +277,218 @@ test("sidebar search drops stale responses so a slow query cannot overwrite a ne
   const sidebar = read("../../src/components/ThreadSidebar.tsx");
   assert.match(sidebar, /searchGenerationRef/);
   assert.match(sidebar, /if \(searchGenerationRef\.current !== generation\) return;/);
+});
+
+// ── Executable durability tests ─────────────────────────────────────────
+//
+// These run the real `history-store` module (transpiled, no IndexedDB global
+// unless a test installs one), so the archive behaviour is exercised instead
+// of pinned as source text. Each `loadHistoryStore()` call is a fresh module
+// instance: owner projections and limits never leak between cases.
+
+const PROTOCOL_STUB = { HISTORY_STORAGE_KEY: "alpha-chat-history" };
+
+function loadHistoryStore(globals = {}) {
+  return commonJsModule("history-store", {
+    require: (specifier) => {
+      if (specifier === "@/lib/generated/protocol") return PROTOCOL_STUB;
+      throw new Error(`history-store required an unexpected module: ${specifier}`);
+    },
+    globals,
+  });
+}
+
+const chatThread = (id, title) => ({
+  thread_id: id,
+  title,
+  created_at: "2026-12-20T00:00:00.000Z",
+  updated_at: "2026-12-20T00:00:00.000Z",
+});
+
+const chatMessage = (id, content) => ({
+  id,
+  role: "user",
+  content,
+  createdAt: "2026-12-20T00:00:00.000Z",
+});
+
+/**
+ * Minimal IndexedDB double: one object store, request callbacks fired on a
+ * microtask (after the caller assigned onsuccess/onerror), optional failures.
+ */
+function fakeIndexedDb({ rows = [], putError = null } = {}) {
+  const request = (run) => {
+    const req = { result: undefined, error: null, onsuccess: null, onerror: null };
+    queueMicrotask(() => {
+      try {
+        req.result = run();
+        req.onsuccess?.();
+      } catch (error) {
+        req.error = error;
+        req.onerror?.();
+      }
+    });
+    return req;
+  };
+  const store = {
+    getAll: () => request(() => rows),
+    put: (record) =>
+      request(() => {
+        if (putError) throw putError;
+        return record.threadId;
+      }),
+    delete: () => request(() => undefined),
+    clear: () => request(() => undefined),
+  };
+  const db = {
+    objectStoreNames: { contains: () => true },
+    transaction: () => ({ objectStore: () => store }),
+  };
+  return {
+    open: () => {
+      const req = {
+        result: db,
+        error: null,
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+      };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    },
+  };
+}
+
+test("a corrupt or truncated backup file surfaces an error and never resets the archive", async () => {
+  const store = loadHistoryStore();
+  await store.upsertLocalThread(chatThread("t-keep", "Keep this conversation"));
+  await store.appendLocalMessages("t-keep", [
+    chatMessage("m-keep", "the only copy of this answer"),
+  ]);
+  await store.setThreadMeta("t-keep", { botName: "Aster", goal: "keep the archive" });
+
+  const cases = [
+    ["garbage JSON", "definitely not json at all", Error],
+    [
+      "truncated JSON",
+      '{"app":"alpha-chat-history","version":1,"threads":[{"thread_id":"t-x"',
+      Error,
+    ],
+    [
+      "wrong shape (threads is not a list)",
+      JSON.stringify({ app: "alpha-chat-history", version: 1, threads: "not-a-list" }),
+      /not a valid chat history export/,
+    ],
+    ["null body", "null", /not a valid chat history export/],
+    ["array body", "[]", /not a valid chat history export/],
+  ];
+
+  for (const [label, text, expected] of cases) {
+    await assert.rejects(store.importStoreJson(text), expected, `${label} must surface an error`);
+    const after = await store.loadStore();
+    assert.deepEqual(
+      after.threads.map((thread) => thread.thread_id),
+      ["t-keep"],
+      `${label} must not remove the thread`,
+    );
+    assert.deepEqual(
+      after.messages["t-keep"].map((message) => message.id),
+      ["m-keep"],
+      `${label} must not remove the messages`,
+    );
+    assert.equal(after.meta["t-keep"].botName, "Aster", `${label} must not remove the metadata`);
+  }
+});
+
+test("Backup output restores through Restore", async () => {
+  const store = loadHistoryStore();
+  await store.upsertLocalThread(chatThread("t-1", "First conversation"));
+  await store.appendLocalMessages("t-1", [
+    chatMessage("m-1", "hello"),
+    chatMessage("m-2", "world"),
+  ]);
+  await store.setThreadMeta("t-1", { botName: "Aster", goal: "ship it" });
+
+  const backup = await store.exportStoreJson();
+  const parsed = JSON.parse(backup);
+  assert.equal(parsed.app, "alpha-chat-history");
+  assert.equal(parsed.version, 1);
+  assert.ok(Array.isArray(parsed.threads));
+  assert.equal(typeof parsed.exportedAt, "string");
+
+  await store.clearLocalStore();
+  assert.deepEqual((await store.loadStore()).threads, []);
+
+  const counts = await store.importStoreJson(backup);
+  assert.deepEqual(counts, { threads: 1, messages: 2 });
+
+  const restored = await store.loadStore();
+  assert.deepEqual(
+    restored.threads.map((thread) => thread.thread_id),
+    ["t-1"],
+  );
+  assert.equal(restored.threads[0].title, "First conversation");
+  assert.deepEqual(
+    restored.messages["t-1"].map((message) => message.content),
+    ["hello", "world"],
+  );
+  assert.equal(restored.meta["t-1"].botName, "Aster");
+  assert.equal(restored.meta["t-1"].goal, "ship it");
+
+  // A second Restore of the same file is additive, never destructive.
+  assert.deepEqual(await store.importStoreJson(backup), { threads: 0, messages: 0 });
+  assert.deepEqual(
+    (await store.loadStore()).messages["t-1"].map((message) => message.id),
+    ["m-1", "m-2"],
+  );
+});
+
+test("a corrupt durable archive is reported and its readable records still load", async () => {
+  const good = {
+    threadId: "t-good",
+    thread: chatThread("t-good", "Survivor"),
+    messages: [chatMessage("m-1", "kept")],
+    meta: { botName: null, goal: null },
+    touchedAt: Date.now(),
+  };
+  const store = loadHistoryStore({
+    indexedDB: fakeIndexedDb({
+      rows: [
+        good,
+        null,
+        42,
+        { threadId: "t-bad" },
+        { threadId: "t-bad2", thread: {}, messages: "not-a-list" },
+      ],
+    }),
+  });
+
+  const loaded = await store.loadStore();
+  assert.deepEqual(
+    loaded.threads.map((thread) => thread.thread_id),
+    ["t-good"],
+  );
+  assert.deepEqual(
+    loaded.messages["t-good"].map((message) => message.id),
+    ["m-1"],
+  );
+  // The four unreadable rows are disclosed, never silently dropped.
+  assert.match(loaded.warning, /4 unreadable records kept on disk, 1 recovered/);
+});
+
+test("a failed durable write is reported and counted, not swallowed", async () => {
+  const store = loadHistoryStore({
+    indexedDB: fakeIndexedDb({ putError: new Error("QuotaExceededError") }),
+  });
+
+  await assert.rejects(
+    store.upsertLocalThread(chatThread("t-1", "Write me")),
+    /QuotaExceededError/,
+  );
+  const stats = await store.historyArchiveStats();
+  assert.equal(stats.failedWrites, 1);
+  assert.equal(stats.backend, "indexeddb");
+  const loaded = await store.loadStore();
+  assert.match(loaded.warning, /Local archive write failed: QuotaExceededError/);
 });

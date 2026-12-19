@@ -842,6 +842,10 @@ const arenaPanelUrl = toUrl("export function ArenaPanel() { return null; }");
 const confirmDialogUrl = confirmDialogStubUrl(resolveUrl("react"));
 // Team Ops now builds its header and tab strip from the shared page patterns.
 // Those components are presentational and are not what this suite measures.
+// The visibility-aware poll is real code with its own timer suite
+// (visibility.test.mjs); this render harness only needs the binding to link,
+// so the section's import points at the real module rather than a copy.
+const visibilityUrl = toUrl(transpile(read("../../src/lib/visibility.ts")));
 const patternsUrl = toUrl(`
 export function PageHeader() { return null; }
 export function PageTabs() { return null; }
@@ -869,6 +873,7 @@ const loadSection = async (file) => {
     .replace(/from\s+"lucide-react"/, `from "${LUCIDE}"`)
     .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
     .replace(/from\s+"@\/components\/patterns"/, `from "${patternsUrl}"`)
+    .replace(/from\s+"@\/lib\/visibility"/, `from "${visibilityUrl}"`)
     .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
     .replace(/from\s+"@\/lib\/server-reasons"/, `from "${serverReasonsUrl}"`)
     .replace(/from\s+"@\/lib\/use-notice"/, `from "${useNoticeStubUrl}"`)
@@ -924,6 +929,7 @@ const loadAgentsSection = async () => {
     // The page is built from the shared patterns now; they are presentational
     // and are not what this suite measures.
     .replace(/from\s+"@\/components\/patterns"/, `from "${patternsUrl}"`)
+    .replace(/from\s+"@\/lib\/visibility"/, `from "${visibilityUrl}"`)
     .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
     .replace(/from\s+"@\/lib\/server-reasons"/, `from "${serverReasonsUrl}"`)
     .replace(/from\s+"@\/lib\/use-notice"/, `from "${useNoticeStubUrl}"`)

@@ -5,12 +5,20 @@
 // its owner, and two clocks showing the same wall time could disagree by up
 // to a second. This module owns exactly one interval while at least one
 // listener is subscribed, and every listener receives the same timestamp.
+//
+// The heartbeat follows the window: while the document is hidden nothing can
+// see it, so the interval is cleared, and the moment the window is shown again
+// every listener gets an immediate tick before the cadence resumes. Durations
+// are derived from timestamps, so that catch-up tick is all a resumed view
+// needs to be correct - no subscriber sees a clock that lagged the hidden
+// period.
 import { useEffect, useState } from "react";
+import { followVisibility } from "./visibility";
 
 type Listener = (now: number) => void;
 
 const listeners = new Set<Listener>();
-let timer: ReturnType<typeof setInterval> | null = null;
+let stopFollowing: (() => void) | null = null;
 let current = Date.now();
 
 function tick(): void {
@@ -19,19 +27,23 @@ function tick(): void {
   for (const listener of Array.from(listeners)) listener(current);
 }
 
+function start(): void {
+  if (stopFollowing !== null || listeners.size === 0) return;
+  current = Date.now();
+  // `window` rather than the bare global: the app's timer is the DOM one
+  // (returns a numeric id), not whatever a test runner's global exposes.
+  stopFollowing = followVisibility(() => window.setInterval(tick, 1000), tick);
+}
+
 /** Subscribe to the shared second tick; returns the unsubscribe. */
 export function subscribeClock(listener: Listener): () => void {
   listeners.add(listener);
-  if (timer === null) {
-    current = Date.now();
-    timer = setInterval(tick, 1000);
-  }
+  start();
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0 && timer !== null) {
-      clearInterval(timer);
-      timer = null;
-    }
+    if (listeners.size > 0 || stopFollowing === null) return;
+    stopFollowing();
+    stopFollowing = null;
   };
 }
 

@@ -242,8 +242,10 @@ test("empty states state what they are not proof of", () => {
 test("the events poll is torn down on unmount", () => {
   // The events route is a snapshot, so the live control is an interval, not an
   // SSE reader; the interval must be cleared when the tab unmounts or stops.
+  // The teardown now belongs to followVisibility (which clears the interval in
+  // a hidden window too), so the effect must return it.
   assert.match(section, /listPeerEvents/);
-  assert.match(section, /return \(\) => window\.clearInterval\(timer\)/);
+  assert.match(section, /return followVisibility\(\s*\(\) => window\.setInterval/);
   assert.doesNotMatch(section, /subscribePeerEvents/);
 });
 

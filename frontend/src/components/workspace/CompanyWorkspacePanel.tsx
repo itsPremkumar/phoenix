@@ -6,6 +6,7 @@ import { Button } from "../../components/primitives/Button";
 import { EmptyState, ErrorBox, Field, inputCls } from "../../components/ui";
 import { PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "../../components/patterns";
 import { workspaceCompanyEntry } from "../../lib/company-directory";
+import { followVisibility } from "../../lib/visibility";
 import {
   createWorkspaceApi,
   type Bot,
@@ -356,14 +357,16 @@ export function CompanyWorkspacePanel({
       void syncSelected();
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
-    const timer = window.setInterval(() => {
-      if (typeof document === "undefined" || document.visibilityState === "visible") {
-        void syncSelected();
-      }
-    }, 15_000);
+    // The 15s board sync follows the window: paused while hidden (nothing can
+    // be read there), with one immediate sync on show before the cadence
+    // resumes.
+    const stopSyncing = followVisibility(
+      () => window.setInterval(() => void syncSelected(), 15_000),
+      () => void syncSelected(),
+    );
     return () => {
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
-      window.clearInterval(timer);
+      stopSyncing();
     };
   }, [refresh, client, selected, tab, boardProject]);
 

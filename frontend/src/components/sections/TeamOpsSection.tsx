@@ -32,6 +32,7 @@ import { MentionComposer } from "@/components/groups/MentionComposer";
 import { ArenaPanel } from "@/components/sections/ArenaPanel";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, StateBoundary } from "@/components/patterns";
+import { followVisibility } from "@/lib/visibility";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { isNoCompanyConfigured, serverReason, NO_COMPANY_CONFIGURED_VIEW } from "@/lib/server-reasons";
@@ -1274,54 +1275,6 @@ export function OpsConsole(props: OpsConsoleProps) {
  * The pre-existing group, swarm, job, inbox and company surfaces. They keep
  * their own reads and actions below the console.
  * ═══════════════════════════════════════════════════════════════════════ */
-
-/** The slice of `document` the visibility-aware refresh depends on. */
-export interface VisibilityHost {
-  readonly hidden: boolean;
-  addEventListener(type: "visibilitychange", listener: () => void): void;
-  removeEventListener(type: "visibilitychange", listener: () => void): void;
-}
-
-/** The slice of `window` timers the visibility-aware refresh depends on. */
-export interface IntervalHost {
-  setInterval(handler: () => void, delay: number): number;
-  clearInterval(id: number): void;
-}
-
-/**
- * Keep one interval running only while the document is visible.
- *
- * `start` creates the interval and returns its id; `onShow` runs once when a
- * hidden tab becomes visible again, before the interval resumes. A hidden tab
- * cannot show the result, so its interval is cleared instead of fetching (and
- * re-rendering) unseen.
- *
- * Returns the teardown. It clears the interval it currently owns and removes
- * the listener with the same references it added, so a StrictMode replay
- * (setup -> cleanup -> setup) leaves exactly one of each.
- */
-export function followVisibility(
-  start: () => number,
-  onShow: () => void,
-  host: VisibilityHost = document,
-  timers: IntervalHost = window,
-): () => void {
-  let timer: number | null = host.hidden ? null : start();
-  const onVisibilityChange = () => {
-    if (timer !== null) {
-      timers.clearInterval(timer);
-      timer = null;
-    }
-    if (host.hidden) return;
-    onShow();
-    timer = start();
-  };
-  host.addEventListener("visibilitychange", onVisibilityChange);
-  return () => {
-    if (timer !== null) timers.clearInterval(timer);
-    host.removeEventListener("visibilitychange", onVisibilityChange);
-  };
-}
 
 /**
  * One failure flag per read, so a failed read names itself.

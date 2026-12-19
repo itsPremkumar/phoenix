@@ -82,6 +82,10 @@ export function Field() { return null; }
 export function SkeletonList() { return null; }
 `);
 const confirmUrl = toUrl("export function ConfirmDialog() { return null; }");
+// The visibility-aware poll is the shared lib helper; the section under test
+// imports the REAL module so the timer tests below exercise production code.
+const visibilityUrl = moduleUrl("visibility");
+const { followVisibility } = await import(visibilityUrl);
 const patternsUrl = toUrl(`
 export function PageHeader() { return null; }
 export function PageTabs() { return null; }
@@ -112,6 +116,7 @@ for (const [from, to] of [
   ['from "@/lib/server-reasons"', `from "${serverReasonsUrl}"`],
   ['from "@/lib/time"', `from "${timeUrl}"`],
   ['from "@/lib/use-notice"', `from "${useNoticeUrl}"`],
+  ['from "@/lib/visibility"', `from "${visibilityUrl}"`],
   ['from "@/components/ui"', `from "${uiUrl}"`],
   ['from "@/components/patterns"', `from "${patternsUrl}"`],
   ['from "@/components/primitives/overlays/ConfirmDialog"', `from "${confirmUrl}"`],
@@ -331,7 +336,7 @@ test("the swarm refresh runs every 3 s while visible, none while hidden, and onc
   const host = fakeVisibilityHost();
   let refreshes = 0;
   const start = () => globalThis.setInterval(() => { refreshes += 1; }, 3_000);
-  const stop = section.followVisibility(start, () => { refreshes += 1; }, host, globalThis);
+  const stop = followVisibility(start, () => { refreshes += 1; }, host, globalThis);
 
   // Visible: exactly one refresh per 3 s period.
   assert.equal(refreshes, 0);
@@ -373,7 +378,7 @@ test("a tab hidden at mount starts no swarm interval until it is shown", (t) => 
   host.hidden = true;
   let refreshes = 0;
   const start = () => globalThis.setInterval(() => { refreshes += 1; }, 3_000);
-  const stop = section.followVisibility(start, () => { refreshes += 1; }, host, globalThis);
+  const stop = followVisibility(start, () => { refreshes += 1; }, host, globalThis);
 
   t.mock.timers.tick(9_000);
   assert.equal(refreshes, 0, "a hidden tab must never poll");

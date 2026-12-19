@@ -24,6 +24,7 @@ import { LoadIndicator } from "@/components/common/LoadIndicator";
 import { type Probe, probeAll } from "@/lib/system";
 import { type Connectivity, connectivityView, fetchConnectivity, recheckConnectivity } from "@/lib/network";
 import { errMsg } from "@/lib/http";
+import { followVisibility } from "@/lib/visibility";
 import { formatGiB } from "@/lib/vitals-format";
 import { type ConsoleStats, fetchConsoleStats, fetchOpsVersion } from "@/lib/workspace";
 import { type SystemVitals, fetchSystemVitals } from "@/lib/systemMonitor";
@@ -387,13 +388,16 @@ export function WorkspaceVitals({
         if (live) setLoading(false);
       },
     );
-    // Auto-refresh the strip (host RAM included) while the tab is visible.
-    const id = window.setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, 10000);
+    // Auto-refresh the strip (host RAM included) while the tab is visible:
+    // the interval pauses in a hidden window and one immediate refresh catches
+    // up when it is shown again.
+    const stopRefreshing = followVisibility(
+      () => window.setInterval(() => void refresh(), 10000),
+      () => void refresh(),
+    );
     return () => {
       live = false;
-      window.clearInterval(id);
+      stopRefreshing();
     };
   }, [refresh]);
 

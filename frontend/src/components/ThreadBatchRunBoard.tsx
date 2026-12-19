@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { batchItems, listBatches, type Batch, type BatchItem } from "@/lib/batches";
+import { followVisibility } from "@/lib/visibility";
 
 const ACTIVE_BATCH_STATES = new Set(["queued", "running", "cancelling"]);
 
@@ -30,6 +31,11 @@ export function ThreadBatchRunBoard(props: {
   const [loadingItemBatch, setLoadingItemBatch] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  /**
+   * Whether the 3s sweep has anything to do: an active batch or a failed read
+   * to retry. Terminated, cleanly read lists stop the interval entirely.
+   */
+  const [sweep, setSweep] = useState(false);
   const inFlight = useRef<string | null>(null);
   const threadIdRef = useRef(props.threadId);
   const expandedBatchRef = useRef<string | null>(expandedBatchId);
@@ -73,8 +79,10 @@ export function ThreadBatchRunBoard(props: {
       if (threadIdRef.current !== threadId) return;
       setBatches(result.slice(0, MAX_BOARD_BATCHES));
       setBatchTotal(result.length);
-      hasActiveRef.current = result.some(isActiveBatch);
+      const active = result.some(isActiveBatch);
+      hasActiveRef.current = active;
       hasErrorRef.current = false;
+      setSweep(active);
       setError(null);
       const expanded = expandedBatchRef.current;
       if (expanded && result.some((batch) => batch.id === expanded && isActiveBatch(batch))) {
@@ -89,6 +97,8 @@ export function ThreadBatchRunBoard(props: {
     // Preserve previous rows and disclose the failed refresh instead of
     // presenting an unavailable read as an empty task list.
     hasErrorRef.current = true;
+    // A failed read keeps the sweep armed: the 3s retry is how it recovers.
+    setSweep(true);
     setError(cause instanceof Error ? cause.message : String(cause));
   }, []);
 
@@ -132,6 +142,7 @@ export function ThreadBatchRunBoard(props: {
     setLoadingItemBatch(null);
     setError(null);
     setLoaded(false);
+    setSweep(false);
   }
 
   useEffect(() => {
@@ -152,14 +163,25 @@ export function ThreadBatchRunBoard(props: {
         setLoaded(true);
       },
     );
-    const timer = window.setInterval(() => {
-      if (hasActiveRef.current || hasErrorRef.current) void load();
-    }, 3_000);
     return () => {
       live = false;
-      window.clearInterval(timer);
     };
-  }, [props.threadId, load, landBatches, failBatches]);
+  }, [props.threadId, landBatches, failBatches]);
+
+  // The 3s sweep is armed only while there is something to refresh, and it
+  // follows the window: a hidden board can show nothing, so the interval is
+  // cleared there and one immediate retry runs when it is shown again.
+  useEffect(() => {
+    if (!props.threadId || !sweep) return undefined;
+    return followVisibility(
+      () => window.setInterval(() => {
+        if (hasActiveRef.current || hasErrorRef.current) void load();
+      }, 3_000),
+      () => {
+        if (hasActiveRef.current || hasErrorRef.current) void load();
+      },
+    );
+  }, [props.threadId, sweep, load]);
 
   if (!props.threadId || (!loaded && !error) || (loaded && batches.length === 0 && !error)) {
     return null;

@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { Badge, Btn, EmptyState, ErrorBox, Field, Notice, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { followVisibility } from "@/lib/visibility";
 import {
   createPeerConversation,
   discoverPeers,
@@ -165,8 +166,12 @@ export function PeerNetworkSection() {
     void (async () => {
       await refresh();
     })();
-    const timer = window.setInterval(() => void refresh(true), 7000);
-    return () => window.clearInterval(timer);
+    // The roster and conversation lists are only useful on screen: the poll
+    // is cleared in a hidden window and catches up when it is shown again.
+    return followVisibility(
+      () => window.setInterval(() => void refresh(true), 7000),
+      () => { void refresh(true); },
+    );
   }, [refresh]);
 
   /**

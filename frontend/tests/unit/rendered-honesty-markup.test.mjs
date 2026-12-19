@@ -95,6 +95,13 @@ const tabsStubUrl = stub(
 // passes (header title/description/actions/tabs, tablist items, the boundary
 // states, card and row content) so the pre-load markup assertions below still
 // see the real tree instead of an empty one.
+// The visibility-aware poll is real code with its own timer suite
+// (visibility.test.mjs); this markup harness only needs the binding to link,
+// so the section's import points at the real module rather than a copy.
+const visibilityStubUrl = stub(
+  "visibility",
+  transpile(read("../../src/lib/visibility.ts")),
+);
 const patternsStubUrl = stub(
   "patterns",
   `
@@ -185,6 +192,7 @@ function loadComponent(rel, extraRewrites = {}) {
     'from "@/types/bots"': `from "${typesBotsStubUrl}"`,
     'from "@/types/chat"': `from "${typesChatStubUrl}"`,
     'from "@/components/patterns"': `from "${patternsStubUrl}"`,
+    'from "@/lib/visibility"': `from "${visibilityStubUrl}"`,
     'from "@/components/primitives/overlays/ConfirmDialog"': `from "${confirmDialog}"`,
     'from "./api-client"': `from "${apiClientStubUrl}"`,
     ...extraRewrites,

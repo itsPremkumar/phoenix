@@ -4,6 +4,7 @@ import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Btn, EmptyState, Notice, SkeletonList, StatCard } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { followVisibility } from "@/lib/visibility";
 import { fetchReliability, matrixHeadline, verdictTone, type ReliabilityMatrix } from "@/lib/reliability";
 import { errMsg } from "@/lib/http";
 import { stampOr } from "@/lib/time";
@@ -135,8 +136,12 @@ export function ReliabilitySection() {
     void (async () => {
       await load();
     })();
-    const id = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(id);
+    // The matrix is only useful on screen: the poll is cleared in a hidden
+    // window and catches up when it is shown again.
+    return followVisibility(
+      () => window.setInterval(() => void load(), POLL_MS),
+      () => { void load(); },
+    );
   }, [load]);
 
   const headline = matrix ? matrixHeadline(matrix) : null;

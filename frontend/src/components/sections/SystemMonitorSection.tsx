@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Activity, Cpu, Globe, HardDrive, MemoryStick, MonitorSmartphone, RefreshCw, TriangleAlert } from "lucide-react";
 import { Badge, EmptyState, ErrorBox, SkeletonList, StatCard } from "@/components/ui";
+import { followVisibility } from "@/lib/visibility";
 import { LoadIndicator } from "@/components/common/LoadIndicator";
 import { errMsg } from "@/lib/http";
 import { formatGiB, formatUptime, loadTone, loadToneClass } from "@/lib/vitals-format";
@@ -102,7 +103,6 @@ export function SystemMonitorSection() {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [alertsError, setAlertsError] = useState<string | null>(null);
   const [procError, setProcError] = useState<string | null>(null);
-  const timer = useRef<number | null>(null);
 
   const refresh = useCallback(async (initial = false) => {
     if (initial) setLoading(true);
@@ -150,12 +150,12 @@ export function SystemMonitorSection() {
     void (async () => {
       await refresh(true);
     })();
-    timer.current = window.setInterval(() => {
-      if (!document.hidden) void refresh(false);
-    }, 5000);
-    return () => {
-      if (timer.current) window.clearInterval(timer.current);
-    };
+    // Host metrics are only useful on screen: the poll is cleared in a hidden
+    // window and catches up when it is shown again.
+    return followVisibility(
+      () => window.setInterval(() => { void refresh(false); }, 5000),
+      () => { void refresh(false); },
+    );
   }, [refresh]);
 
   if (loading && !vitals) {

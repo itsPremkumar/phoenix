@@ -7,6 +7,7 @@ import { orgChart, fleetHealth, killSwitchState, setKillSwitch, pauseBot, resume
 import type { BotProfile } from "@/types/bots";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { followVisibility } from "@/lib/visibility";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { OctagonAlert, Play, Pause, RefreshCw } from "lucide-react";
@@ -197,14 +198,15 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
       onRefreshBots();
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
-    const timer = window.setInterval(() => {
-      if (typeof document === "undefined" || document.visibilityState === "visible") {
-        void loadAll({ refresh: true });
-      }
-    }, 15_000);
+    // The fleet cards are only useful while they are on screen: the poll is
+    // cleared in a hidden window and catches up as soon as it is shown again.
+    const stopPoll = followVisibility(
+      () => window.setInterval(() => { void loadAll({ refresh: true }); }, 15_000),
+      () => { void loadAll({ refresh: true }); },
+    );
     return () => {
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
-      window.clearInterval(timer);
+      stopPoll();
     };
   }, [onRefreshBots, loadAll]);
 

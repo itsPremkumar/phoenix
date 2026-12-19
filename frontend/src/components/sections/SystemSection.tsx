@@ -2,13 +2,14 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { probeAll, type Probe } from "@/lib/system";
 import { listCommands, searchCommands, commandCategories, executeCommand, type SlashCommand } from "@/lib/commands";
 import { fetchMcpConfig, setMcpServerEnabled, addMcpServer, deleteMcpServer, resetMcpCache, type McpServer } from "@/lib/mcp";
 import { evaluatePlan, dispatchPlan, navigateBrowser } from "@/lib/plan";
 import { EmptyState, ErrorBox, NOT_REPORTED, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
+import { followVisibility } from "@/lib/visibility";
 import { SystemMonitorSection } from "@/components/sections/SystemMonitorSection";
 import { AuditLogPanel } from "@/components/sections/AuditLogPanel";
 import { errMsg } from "@/lib/http";
@@ -70,7 +71,6 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
   // stay page-level: they are not the state of any read above.
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const timer = useRef<number | null>(null);
 
   const [cmdSearch, setCmdSearch] = useState("");
   const [cmdResult, setCmdResult] = useState<string | null>(null);
@@ -143,12 +143,12 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
 
   useEffect(() => {
     if (!auto) return;
-    timer.current = window.setInterval(() => {
-      void refreshProbes();
-    }, 15000);
-    return () => {
-      if (timer.current) window.clearInterval(timer.current);
-    };
+    // Auto-refresh is only useful on screen: the poll is cleared in a hidden
+    // window and catches up when it is shown again.
+    return followVisibility(
+      () => window.setInterval(() => { void refreshProbes(); }, 15000),
+      () => { void refreshProbes(); },
+    );
   }, [auto, refreshProbes]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
