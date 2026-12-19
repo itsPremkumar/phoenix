@@ -1,7 +1,8 @@
 # Phoenix performance baseline
 
-No measurements exist yet. Nothing in this file is a claim until a command and its context are
-recorded next to the number.
+This file contains narrowly scoped measurements. Each result applies only to its recorded
+workload. Full Phoenix startup and real tray-to-window timing remain unmeasured until recorded
+below.
 
 ## Method (from the plan, section 11 R05)
 
@@ -25,6 +26,13 @@ local and associate regression points with redacted trace IDs.
 | Model calls and tokens per successful task | usage records | TBD |
 
 ## Recorded results
+
+### Tray startup readiness detection (loopback fixture)
+
+| Date | Command / profile | Workload | Observed | Result |
+|---|---|---|---|---|
+| 2026-12-19 | `powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\powershell\tests\Measure-TrayReadiness.ps1 -Samples 3`; Windows PowerShell; source revision `58c2a7ce46c8059e9de58276d19294cd42b729c0`; one local fixture, no Phoenix process or database | The current `Test-PhoenixHealth` function receives HTTP 503, then the loopback fixture switches to 200. Probe calls follow the tray's 1,000 ms timer cadence. | Ready detection: 3 samples; median 11,402 ms, minimum 11,197 ms, maximum 12,446 ms. | Exit 0. This measures tray readiness polling only, not browser launch or rendering. It is the before result for the tray poll change. |
+| 2026-12-19 | Same command and fixture; modified working tree based on `58c2a7ce46c8059e9de58276d19294cd42b729c0` | Same controlled 503-to-200 transition after unready polling moved to the existing 1,000 ms WinForms timer cadence | Ready detection: 3 samples; median 1,038 ms, minimum 1,036 ms, maximum 1,139 ms. Median fell by 10,364 ms (90.9%). Isolated open-function checks observed one direct URL launch and zero Phoenix CLI launches for a ready default URL; two consecutive requests coalesced to one launch; local-frontend, unready, and missing-URL cases retained the CLI fallback. | Exit 0. Readiness and open-function behavior only; real click-to-window and render latency remain unmeasured. |
 
 ### Storage dashboard query budget (functional integration check)
 

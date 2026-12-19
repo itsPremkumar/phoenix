@@ -38,7 +38,7 @@ pub(crate) fn stop_marker() -> PathBuf {
     tray_dir().join("tray.stop")
 }
 
-fn frontend_url() -> Result<String> {
+fn frontend_url(server_port: u16) -> Result<String> {
     if let Ok(value) = std::env::var("PHOENIX_FRONTEND_URL") {
         let url =
             reqwest::Url::parse(value.trim()).context("PHOENIX_FRONTEND_URL is not a valid URL")?;
@@ -59,8 +59,20 @@ fn frontend_url() -> Result<String> {
     Ok(format!(
         "http://{}:{}",
         phoenix_config::ports::host(),
-        server_port()
+        server_port
     ))
+}
+
+fn frontend_needs_preparation(url: &str, server_port: u16) -> Result<bool> {
+    let address = reqwest::Url::parse(url)?;
+    let host = phoenix_config::ports::host();
+    if !matches!(address.host_str(), Some(value) if value == host || value == "localhost") {
+        return Ok(false);
+    }
+    let port = address
+        .port_or_known_default()
+        .unwrap_or_else(phoenix_config::ports::dev_ui_port);
+    Ok(port != server_port)
 }
 
 fn prepare_workspace(exe: &std::path::Path) -> Result<PathBuf> {
@@ -117,12 +129,12 @@ pub fn run(options: Options) -> Result<i32> {
         );
         println!("icon:     {}", tray_state());
         println!("server:   {}", health_summary(port));
-        println!("ui:       {}", frontend_url()?);
+        println!("ui:       {}", frontend_url(port)?);
         println!("tray log: {}", tray_dir().join("stderr.log").display());
         return Ok(0);
     }
     if options.open {
-        open_ui()?;
+        open_ui(port)?;
         return Ok(0);
     }
     if options.install || options.uninstall {
@@ -293,7 +305,8 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
 
     let log_dir = phoenix_supervisor::state::state_home().join("logs");
     let working_dir = std::env::current_dir()?;
-    let ui_url = frontend_url()?;
+    let ui_url = frontend_url(port)?;
+    let ensure_frontend = frontend_needs_preparation(&ui_url, port)?;
 
     let mut host_command = format!(
         "& {} -Exe {} -Port {} -UiUrl {} -StateDir {} -WorkingDir {} -LogDir {} -IconPath {}",
@@ -309,6 +322,9 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     let switches = host_switches(quiet);
     host_command.push(' ');
     host_command.push_str(switches);
+    if ensure_frontend {
+        host_command.push_str(" -EnsureFrontend");
+    }
     host_command.push_str(&format!(
         " >> {} 2>> {}",
         ps_quote(&dir.join("stdout.log").to_string_lossy()),
@@ -599,9 +615,9 @@ fn health_summary(port: u16) -> String {
     }
 }
 
-fn open_ui() -> Result<()> {
-    let url = frontend_url()?;
-    ensure_frontend(&url)?;
+fn open_ui(server_port: u16) -> Result<()> {
+    let url = frontend_url(server_port)?;
+    ensure_frontend(&url, server_port)?;
     let mut open = Command::new("cmd");
     open.args(["/C", "start", "", &url])
         .stdout(Stdio::null())
@@ -610,7 +626,7 @@ fn open_ui() -> Result<()> {
     Ok(())
 }
 
-fn ensure_frontend(url: &str) -> Result<()> {
+fn ensure_frontend(url: &str, server_port: u16) -> Result<()> {
     let address = reqwest::Url::parse(url)?;
     let host = phoenix_config::ports::host();
     if !matches!(address.host_str(), Some(value) if value == host || value == "localhost") {
@@ -627,7 +643,7 @@ fn ensure_frontend(url: &str) -> Result<()> {
     {
         return Ok(());
     }
-    if port == server_port() {
+    if port == server_port {
         return Ok(());
     }
     // This workspace ships a Vite frontend in `frontend/`, not the old
@@ -647,7 +663,7 @@ fn ensure_frontend(url: &str) -> Result<()> {
         .current_dir(&frontend)
         .env(
             "PHOENIX_API_URL",
-            format!("http://{}:{}", phoenix_config::ports::host(), server_port()),
+            format!("http://{}:{server_port}", phoenix_config::ports::host()),
         )
         .env("NODE_OPTIONS", "--max-old-space-size=512")
         .stdin(Stdio::null())
@@ -679,6 +695,22 @@ mod tests {
     fn watchdog_restarts_stay_quiet_and_never_open_the_ui() {
         assert_eq!(host_switches(true), "-Quiet");
         assert_eq!(host_switches(false), "-OpenUi");
+    }
+
+    #[test]
+    fn only_local_non_api_frontends_need_preparation() -> Result<(), Box<dyn std::error::Error>> {
+        let server_port = phoenix_config::ports::phoenix_port();
+        let host = phoenix_config::ports::host();
+        let api_url = format!("http://{host}:{server_port}");
+        let dev_url = format!("http://{host}:{}", phoenix_config::ports::dev_ui_port());
+
+        assert!(!frontend_needs_preparation(&api_url, server_port)?);
+        assert!(frontend_needs_preparation(&dev_url, server_port)?);
+        assert!(!frontend_needs_preparation(
+            "https://phoenix.example",
+            server_port
+        )?);
+        Ok(())
     }
 
     #[test]

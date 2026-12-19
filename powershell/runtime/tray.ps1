@@ -14,7 +14,8 @@ param(
     [Parameter(Mandatory = $false)][string]$LogDir = "",
     [Parameter(Mandatory = $false)][string]$IconPath = "",
     [Parameter(Mandatory = $false)][switch]$Quiet,
-    [Parameter(Mandatory = $false)][switch]$OpenUi
+    [Parameter(Mandatory = $false)][switch]$OpenUi,
+    [Parameter(Mandatory = $false)][switch]$EnsureFrontend
 )
 
 $ErrorActionPreference = 'Stop'
@@ -301,6 +302,7 @@ $httpClient = [System.Net.Http.HttpClient]::new($httpHandler)
 $httpClient.Timeout = [TimeSpan]::FromSeconds(2)
 $script:healthTask = $null
 $script:nextProbe = [DateTime]::MinValue
+$script:lastOpenRequestTicks = 0
 
 # Keep HTTP off the WinForms thread: a slow backend must not freeze the icon/menu.
 function Test-PhoenixHealth {
@@ -315,10 +317,13 @@ function Test-PhoenixHealth {
         return $null
     }
     if (-not $script:healthTask.IsCompleted) { return $null }
+    $healthy = $false
+    $response = $null
     try {
         $response = $script:healthTask.GetAwaiter().GetResult()
         if ($response.IsSuccessStatusCode) {
             $payload = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+            $healthy = $true
             return [pscustomobject]@{ Up = $true; Detail = ("running ({0})" -f $payload.version) }
         }
         return [pscustomobject]@{ Up = $false; Detail = ("HTTP {0}" -f $response.StatusCode) }
@@ -327,7 +332,10 @@ function Test-PhoenixHealth {
     } finally {
         if ($response) { $response.Dispose() }
         $script:healthTask = $null
-        $script:nextProbe = [DateTime]::UtcNow.AddSeconds(10)
+        # The WinForms timer is the bounded retry cadence while the service
+        # starts; adding another delay here would stack two polling intervals.
+        $probeDelaySeconds = if ($healthy) { 10 } else { 0 }
+        $script:nextProbe = [DateTime]::UtcNow.AddSeconds($probeDelaySeconds)
     }
 }
 
@@ -341,6 +349,16 @@ function Get-AutostartEnabled {
 }
 
 function Open-PhoenixUi {
+    $now = [System.Diagnostics.Stopwatch]::GetTimestamp()
+    if ($script:lastOpenRequestTicks -gt 0) {
+        $elapsedMilliseconds = (($now - $script:lastOpenRequestTicks) * 1000.0) / [System.Diagnostics.Stopwatch]::Frequency
+        if ($elapsedMilliseconds -lt [System.Windows.Forms.SystemInformation]::DoubleClickTime) { return }
+    }
+    $script:lastOpenRequestTicks = $now
+    if ($script:healthy -and -not $EnsureFrontend -and -not [string]::IsNullOrWhiteSpace($UiUrl)) {
+        Start-Process -FilePath $UiUrl | Out-Null
+        return
+    }
     Start-Process -FilePath $Exe -ArgumentList @('tray', '--open') -WorkingDirectory $WorkingDir -WindowStyle Hidden | Out-Null
 }
 
@@ -489,7 +507,11 @@ $refresh = {
     if ($OpenUi -and $health.Up -and -not $script:uiOpened) {
         $script:uiOpened = $true
         try {
-            Start-Process -FilePath $UiUrl | Out-Null
+            if ($EnsureFrontend) {
+                Start-Process -FilePath $Exe -ArgumentList @('tray', '--open') -WorkingDirectory $WorkingDir -WindowStyle Hidden | Out-Null
+            } else {
+                Start-Process -FilePath $UiUrl | Out-Null
+            }
             Write-Host ("opened the Phoenix UI at {0}" -f $UiUrl)
         } catch {
             [Console]::Error.WriteLine(("the Phoenix UI could not be opened: {0}" -f $_.Exception.Message))
