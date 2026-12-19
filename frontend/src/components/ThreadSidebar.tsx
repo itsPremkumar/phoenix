@@ -110,7 +110,7 @@ interface ThreadSidebarProps {
    */
   threadsError?: string | null;
   /** Re-read the project list. Used by the rail after it creates a project. */
-  onProjectsChanged: () => void | Promise<void>;
+  onProjectsChanged: () => void;
   /**
    * Open a project's full read (the Projects view's drill-down).
    *
@@ -330,7 +330,7 @@ export function ThreadSidebar({
     // never overwrite the results of the query the user is actually looking at.
     const generation = searchGenerationRef.current + 1;
     searchGenerationRef.current = generation;
-    const t = window.setTimeout(async () => {
+    const runSearch = async () => {
       const [serverResult, localResult] = await Promise.allSettled([
         searchThreads(search.trim()),
         searchLocalMessages(search),
@@ -347,6 +347,9 @@ export function ThreadSidebar({
           `Server conversation search failed. ${errMsg(serverResult.reason)}`,
         );
       }
+    };
+    const t = window.setTimeout(() => {
+      void runSearch().catch((err: unknown) => setError(errMsg(err)));
     }, 350);
     return () => window.clearTimeout(t);
   }, [search]);
@@ -422,7 +425,7 @@ export function ThreadSidebar({
                   setRenaming({ id: t.thread_id, title: e.target.value })
                 }
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") doRename();
+                  if (e.key === "Enter") void doRename();
                   if (e.key === "Escape") setRenaming(null);
                 }}
                 onClick={(e) => e.stopPropagation()}
@@ -445,7 +448,9 @@ export function ThreadSidebar({
           {renaming?.id === t.thread_id ? (
             <button
               type="button"
-              onClick={doRename}
+              onClick={() => {
+                void doRename();
+              }}
               className="text-xs font-semibold text-primary px-1.5"
               aria-label="Save name"
             >
@@ -478,7 +483,9 @@ export function ThreadSidebar({
             <MenuBtn
               icon={<GitBranch className="size-3.5" />}
               label="Branch off (safe copy)"
-              onClick={() => doBranch(t.thread_id)}
+              onClick={() => {
+                void doBranch(t.thread_id);
+              }}
             />
             {moving === t.thread_id ? (
               <div className="p-1.5 space-y-1">
@@ -487,7 +494,9 @@ export function ThreadSidebar({
                 </p>
                 <select
                   defaultValue=""
-                  onChange={(e) => doMove(t.thread_id, e.target.value)}
+                  onChange={(e) => {
+                    void doMove(t.thread_id, e.target.value);
+                  }}
                   className="w-full text-xs bg-muted/60 border border-border rounded-lg px-2 py-1.5"
                   aria-label="Move to project"
                 >
@@ -848,9 +857,9 @@ export function ThreadSidebar({
                 ) : (
                   serverHits !== null
                       ? serverHits.slice(0, 15).map((h, i) => {
-                          const id = String(h.thread_id ?? h.id ?? i);
+                          const id = String(h["thread_id"] ?? h["id"] ?? i);
                           const title = String(
-                            h.title ?? h.display_name ?? "Untitled",
+                            h["title"] ?? h["display_name"] ?? "Untitled",
                           );
                           return (
                             <button
@@ -1012,22 +1021,24 @@ export function ThreadSidebar({
                 type="file"
                 accept="application/json,.json"
                 className="hidden"
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!f) return;
-                  try {
-                    setImportMsg(await onImportHistory(f));
-                  } catch (err) {
-                    setError(
-                      err instanceof Error ? err.message : "Import failed.",
-                    );
-                  }
-                  if (importMsgTimerRef.current !== null) window.clearTimeout(importMsgTimerRef.current);
-                  importMsgTimerRef.current = window.setTimeout(() => {
-                    importMsgTimerRef.current = null;
-                    setImportMsg(null);
-                  }, 5000);
+                onChange={(e) => {
+                  void (async () => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!f) return;
+                    try {
+                      setImportMsg(await onImportHistory(f));
+                    } catch (err) {
+                      setError(
+                        err instanceof Error ? err.message : "Import failed.",
+                      );
+                    }
+                    if (importMsgTimerRef.current !== null) window.clearTimeout(importMsgTimerRef.current);
+                    importMsgTimerRef.current = window.setTimeout(() => {
+                      importMsgTimerRef.current = null;
+                      setImportMsg(null);
+                    }, 5000);
+                  })();
                 }}
               />
             </div>

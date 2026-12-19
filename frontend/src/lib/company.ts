@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { text } from "./api-envelope";
 
 /**
  * Company OS client.
@@ -325,7 +326,7 @@ export async function listCompanies(): Promise<CompanySummary[]> {
       throw new Error("The server returned an unreadable company list.");
     }
     const rec = rows as Record<string, unknown>;
-    const nested = [rec.companies, rec.data].find((v) => Array.isArray(v));
+    const nested = [rec["companies"], rec["data"]].find((v) => Array.isArray(v));
     if (!nested) throw new Error("The server returned an unreadable company list.");
     rows = nested;
   }
@@ -337,7 +338,7 @@ export async function listCompanies(): Promise<CompanySummary[]> {
       archetype: String(pick(rec, ["archetype"], "unknown")),
       description: String(pick(rec, ["description"], "")),
       state: String(pick(rec, ["state"], "unknown")),
-      charter: (rec.charter ?? {}) as Charter,
+      charter: (rec["charter"] ?? {}) as Charter,
       created_at: Number(pick(rec, ["created_at"], 0)),
       updated_at: Number(pick(rec, ["updated_at"], 0)),
     };
@@ -347,7 +348,7 @@ export async function listCompanies(): Promise<CompanySummary[]> {
 /** Read a company's owner-scoped work board. Failures are never returned as an empty board. */
 export async function getCompanyWork(companyId: string): Promise<WorkItem[]> {
   const body = await get<unknown>(`/companies/${encodeURIComponent(companyId)}/work`);
-  if (!body || typeof body !== "object" || !Array.isArray((body as Record<string, unknown>).items)) {
+  if (!body || typeof body !== "object" || !Array.isArray((body as Record<string, unknown>)["items"])) {
     throw new Error("The server returned an unreadable company work board.");
   }
   return (body as { items: unknown[] }).items.map((value) => {
@@ -360,7 +361,7 @@ export async function getCompanyWork(companyId: string): Promise<WorkItem[]> {
       column: String(pick(item, ["column"], "")),
       priority: String(pick(item, ["priority"], "medium")),
       definition_of_done: asList(item, ["definition_of_done"]).map(String),
-      cost_usd: numOrNull(item.cost_usd),
+      cost_usd: numOrNull(item["cost_usd"]),
       cost_basis: String(pick(item, ["cost_basis"], "unmeasured")),
     };
   });
@@ -368,35 +369,35 @@ export async function getCompanyWork(companyId: string): Promise<WorkItem[]> {
 
 export async function getCompany(companyId: string): Promise<Overview> {
   const d = await get<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/overview`);
-  const rawHealth = (d.health ?? {}) as Record<string, unknown>;
-  const rawCost = (d.cost ?? {}) as Record<string, unknown>;
-  const rawMetrics = (d.metrics ?? {}) as Record<string, unknown>;
+  const rawHealth = (d["health"] ?? {}) as Record<string, unknown>;
+  const rawCost = (d["cost"] ?? {}) as Record<string, unknown>;
+  const rawMetrics = (d["metrics"] ?? {}) as Record<string, unknown>;
   return {
-    company: (d.company ?? {}) as Overview["company"],
+    company: (d["company"] ?? {}) as Overview["company"],
     metrics: {
       ...(rawMetrics as unknown as Metrics),
-      health_percent: numOrNull(rawMetrics.health_percent),
+      health_percent: numOrNull(rawMetrics["health_percent"]),
     },
     // Every optional number is normalised so an absent figure can never reach the
     // UI as `undefined` and be rendered as zero.
     health: {
-      health_percent: numOrNull(rawHealth.health_percent),
+      health_percent: numOrNull(rawHealth["health_percent"]),
       basis: String(pick(rawHealth, ["basis"], "unmeasured")),
       reason: pick(rawHealth, ["reason"], null) as string | null,
     },
-    work: (d.work ?? { reachable: false }) as WorkSummary,
-    workforce: (d.workforce ?? {}) as RosterDrift,
+    work: (d["work"] ?? { reachable: false }) as WorkSummary,
+    workforce: (d["workforce"] ?? {}) as RosterDrift,
     cost: {
       ...(rawCost as unknown as CostStatus),
-      spent_today_usd: numOrNull(rawCost.spent_today_usd),
-      budget_daily_usd: numOrNull(rawCost.budget_daily_usd),
-      budget_total_usd: numOrNull(rawCost.budget_total_usd),
-      utilization_percent: numOrNull(rawCost.utilization_percent),
+      spent_today_usd: numOrNull(rawCost["spent_today_usd"]),
+      budget_daily_usd: numOrNull(rawCost["budget_daily_usd"]),
+      budget_total_usd: numOrNull(rawCost["budget_total_usd"]),
+      utilization_percent: numOrNull(rawCost["utilization_percent"]),
       basis: String(pick(rawCost, ["basis"], "unmeasured")),
     },
-    loop: (d.loop ?? {}) as LoopState,
-    rituals: (d.rituals ?? { due: [], ran: [], last_ritual_at: {}, cadence: {} }) as Rituals,
-    approvals: asList({ approvals: d.approvals }, ["approvals"]).map((a) => ({
+    loop: (d["loop"] ?? {}) as LoopState,
+    rituals: (d["rituals"] ?? { due: [], ran: [], last_ritual_at: {}, cadence: {} }) as Rituals,
+    approvals: asList({ approvals: d["approvals"] }, ["approvals"]).map((a) => ({
       approval_id: String(pick(a, ["approval_id"], "")),
       kind: String(pick(a, ["kind"], "")),
       title: String(pick(a, ["title"], "")),
@@ -405,8 +406,8 @@ export async function getCompany(companyId: string): Promise<Overview> {
       requested_at: Number(pick(a, ["requested_at"], 0)),
       decision_note: String(pick(a, ["decision_note"], "")),
     })) as Approval[],
-    invariants_ok: rec_bool(d.invariants_ok),
-    invariant_problems: Array.isArray(d.invariant_problems) ? (d.invariant_problems as string[]) : [],
+    invariants_ok: rec_bool(d["invariants_ok"]),
+    invariant_problems: Array.isArray(d["invariant_problems"]) ? (d["invariant_problems"] as string[]) : [],
   };
 }
 
@@ -439,8 +440,8 @@ export async function createCompany(payload: {
     hire: payload.hire ?? false,
   });
   return {
-    company: (d.company ?? {}) as CompanySummary,
-    hire: (d.hire ?? {}) as Record<string, unknown>,
+    company: (d["company"] ?? {}) as CompanySummary,
+    hire: (d["hire"] ?? {}) as Record<string, unknown>,
   };
 }
 
@@ -536,30 +537,30 @@ export async function listTicks(companyId: string, limit = 25): Promise<TickReco
     reason: String(pick(t, ["reason"], "")),
     started_at: Number(pick(t, ["started_at"], 0)),
     duration_ms: pick(t, ["duration_ms"], null) as number | null,
-    dispatched: Array.isArray(t.dispatched) ? (t.dispatched as Array<Record<string, unknown>>) : [],
-    deferred: Array.isArray(t.deferred) ? (t.deferred as Array<Record<string, unknown>>) : [],
-    failures: Array.isArray(t.failures) ? (t.failures as Array<Record<string, unknown>>) : [],
+    dispatched: Array.isArray(t["dispatched"]) ? (t["dispatched"] as Array<Record<string, unknown>>) : [],
+    deferred: Array.isArray(t["deferred"]) ? (t["deferred"] as Array<Record<string, unknown>>) : [],
+    failures: Array.isArray(t["failures"]) ? (t["failures"] as Array<Record<string, unknown>>) : [],
     cost_usd: pick(t, ["cost_usd"], null) as number | null,
     cost_basis: String(pick(t, ["cost_basis"], "unmeasured")),
-    observed: (t.observed ?? {}) as Record<string, number>,
+    observed: (t["observed"] ?? {}) as Record<string, number>,
   }));
 }
 
 export async function runTick(companyId: string): Promise<TickRecord> {
   const d = await send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/loop/tick`, "POST", {});
-  const t = (d.tick ?? {}) as Record<string, unknown>;
+  const t = (d["tick"] ?? {}) as Record<string, unknown>;
   return {
     tick_id: String(pick(t, ["tick_id"], "")),
     outcome: String(pick(t, ["outcome"], "unknown")),
     reason: String(pick(t, ["reason"], "")),
     started_at: Number(pick(t, ["started_at"], 0)),
     duration_ms: pick(t, ["duration_ms"], null) as number | null,
-    dispatched: Array.isArray(t.dispatched) ? (t.dispatched as Array<Record<string, unknown>>) : [],
-    deferred: Array.isArray(t.deferred) ? (t.deferred as Array<Record<string, unknown>>) : [],
-    failures: Array.isArray(t.failures) ? (t.failures as Array<Record<string, unknown>>) : [],
+    dispatched: Array.isArray(t["dispatched"]) ? (t["dispatched"] as Array<Record<string, unknown>>) : [],
+    deferred: Array.isArray(t["deferred"]) ? (t["deferred"] as Array<Record<string, unknown>>) : [],
+    failures: Array.isArray(t["failures"]) ? (t["failures"] as Array<Record<string, unknown>>) : [],
     cost_usd: pick(t, ["cost_usd"], null) as number | null,
     cost_basis: String(pick(t, ["cost_basis"], "unmeasured")),
-    observed: (t.observed ?? {}) as Record<string, number>,
+    observed: (t["observed"] ?? {}) as Record<string, number>,
   };
 }
 
@@ -631,8 +632,8 @@ export async function deleteCompany(companyId: string): Promise<{ deleted: boole
     "DELETE",
   );
   return {
-    deleted: d.deleted === true,
-    company_id: String(d.company_id ?? companyId),
+    deleted: d["deleted"] === true,
+    company_id: text(d["company_id"], companyId),
   };
 }
 

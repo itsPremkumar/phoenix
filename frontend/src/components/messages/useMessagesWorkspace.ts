@@ -9,6 +9,7 @@
 
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { objectOr } from "@/lib/api-envelope";
 import {
   listRooms,
   getRoom,
@@ -160,6 +161,15 @@ const FILTER_TO_INBOX: Partial<Record<Filter, InboxFilter>> = {
 /** One organized row: the attention model's fields plus its conversation. */
 interface InboxRow extends InboxItem {
   conv: Conv;
+}
+
+/**
+ * The `data` block of a typing frame. `is_typing` is the one key read; the
+ * index signature keeps any other frame key readable.
+ */
+interface TypingFrameData {
+  is_typing?: unknown;
+  [key: string]: unknown;
 }
 
 export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
@@ -644,8 +654,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         try {
           const thrRes = await get<Record<string, unknown>>("/threads");
           const list = asList(thrRes, ["data", "threads"]);
-          if (list.length > 0 && (list[0] as Record<string, unknown>)?.id) {
-            tid = String((list[0] as Record<string, unknown>).id);
+          if (list.length > 0 && (list[0] as Record<string, unknown>)?.["id"]) {
+            tid = String((list[0] as Record<string, unknown>)["id"]);
           }
         } catch {
           tid = "default";
@@ -694,7 +704,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     setRoomReadError(null);
   }
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   /**
@@ -715,7 +725,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       : "discussion";
 
   useEffect(() => {
-    if (live) timer.current = window.setInterval(() => load(true), 10000);
+    if (live)
+      timer.current = window.setInterval(() => {
+        void load(true);
+      }, 10000);
     const onRefresh = () => {
       if (live) void load(true);
     };
@@ -904,23 +917,20 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     // needs the refetch.
     const reloadAfterReconnect = skipFirstOpen(reloadRoom);
     const close = subscribeRoomEvents(name, (event) => {
-      const kind = String(event.type ?? "");
+      const kind = String(event["type"] ?? "");
       if (kind === "resync") {
         reloadRoom();
         return;
       }
       if (kind === "typing") {
-        const actor = String(event.actor ?? "");
+        const actor = String(event["actor"] ?? "");
         if (actor && actor !== OPERATOR) {
           // The frame is {type:"typing", actor, data:{is_typing}}. A
           // retraction is the actor saying they stopped; showing them for
           // another 3 seconds contradicts it. Only an explicit false
           // retracts - a legacy frame without the field still means typing.
-          const payload = event.data;
-          const isTyping =
-            payload && typeof payload === "object"
-              ? (payload as Record<string, unknown>).is_typing
-              : undefined;
+          const payload: TypingFrameData = objectOr(event["data"]);
+          const isTyping = payload.is_typing;
           if (isTyping === false) {
             setTypingWho((prev) => (prev === actor ? null : prev));
             if (typingTimer.current) {
@@ -1057,9 +1067,16 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     parentName: string,
     body: { name: string; topic: string; summary: string; inherit: boolean },
   ) => {
-    await createSubgroup(parentName, body);
-    setSubgroupFor(null);
-    await load(true);
+    // The form's handlers are void-typed, so a refusal is reported here (the
+    // same error line the merge path below uses) instead of rejecting out of
+    // them; the form stays open with its fields intact.
+    try {
+      await createSubgroup(parentName, body);
+      setSubgroupFor(null);
+      await load(true);
+    } catch (e) {
+      setError(errMsg(e));
+    }
   };
 
   const onMergeSubgroups = async (roomName: string) => {
@@ -1070,9 +1087,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     setSubgroupFor(null);
     try {
       const result = await mergeGroups(roomName);
-      const merged = Number(result.merged_count ?? 0);
-      const total = Number(result.children_total ?? 0);
-      const failed = Array.isArray(result.failed) ? result.failed.length : 0;
+      const merged = Number(result["merged_count"] ?? 0);
+      const total = Number(result["children_total"] ?? 0);
+      const failed = Array.isArray(result["failed"]) ? result["failed"].length : 0;
       if (merged === 0 && total === 0) {
         setError(`"${roomName}" has no subgroups to merge.`);
       } else if (merged < total || failed > 0) {
@@ -1990,7 +2007,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         return;
       }
     }
-    if (e.key === "Enter") send();
+    if (e.key === "Enter") void send();
   };
 
   /** Open (or reuse) a direct thread with a named agent. */

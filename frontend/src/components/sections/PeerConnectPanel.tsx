@@ -260,14 +260,16 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
             {invite.includes_pairing_code && (
               <div className="flex items-center gap-2 flex-wrap">
                 <Btn
-                  onClick={async () => {
-                    const ok = await fullCopy.copy(invite.invite);
-                    setShowQr(true);
-                    if (!ok) {
-                      // The QR is showing either way, so the operator has a way
-                      // forward even when the clipboard was blocked.
+                  onClick={() => {
+                    void (async () => {
+                      const ok = await fullCopy.copy(invite.invite);
                       setShowQr(true);
-                    }
+                      if (!ok) {
+                        // The QR is showing either way, so the operator has a way
+                        // forward even when the clipboard was blocked.
+                        setShowQr(true);
+                      }
+                    })();
                   }}
                   disabled={busy || fullCopy.busy}
                 >
@@ -738,9 +740,13 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
               // A frame that does not decode is the normal case, not an error.
             }
           }
-          frame = window.requestAnimationFrame(tick);
+          frame = window.requestAnimationFrame(() => {
+            void tick().catch((cause) => setError(errMsg(cause)));
+          });
         };
-        frame = window.requestAnimationFrame(tick);
+        frame = window.requestAnimationFrame(() => {
+          void tick().catch((cause) => setError(errMsg(cause)));
+        });
       } catch (cause) {
         stream?.getTracks().forEach((track) => {
           track.stop();

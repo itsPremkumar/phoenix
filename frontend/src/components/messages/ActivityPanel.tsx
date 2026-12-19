@@ -285,8 +285,8 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
                   {runs.length > 5 ? " — showing the 5 most recent" : ""}
                 </p>
                 {runs.slice(0, 5).map((r, i) => {
-                  const rid = String(r.run_id ?? r.id ?? `run-${i}`);
-                  const st = String(r.status ?? r.state ?? "");
+                  const rid = String(r["run_id"] ?? r["id"] ?? `run-${i}`);
+                  const st = String(r["status"] ?? r["state"] ?? "");
                   const live = st === "running" || st === "pending";
                   return (
                     <div
@@ -327,8 +327,12 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
             setOpen={setOpenCouncil}
             council={council}
             setCouncil={setCouncil}
-            onCouncil={onCouncil}
-            onPostVerdict={postVerdict}
+            onCouncil={() => {
+              void onCouncil();
+            }}
+            onPostVerdict={() => {
+              void postVerdict();
+            }}
             postingVerdict={postingVerdict}
           />
         </>

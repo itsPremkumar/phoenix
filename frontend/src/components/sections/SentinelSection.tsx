@@ -209,7 +209,7 @@ function AnalyticsPanel(_props: { refreshKey: number }) {
   }, [load]);
 
   const highSeverity = analytics
-    ? (analytics.by_severity.high ?? 0) + (analytics.by_severity.critical ?? 0)
+    ? (analytics.by_severity["high"] ?? 0) + (analytics.by_severity["critical"] ?? 0)
     : 0;
   const kindEntries = analytics
     ? Object.entries(analytics.by_kind)
@@ -232,13 +232,13 @@ function AnalyticsPanel(_props: { refreshKey: number }) {
           loading={loading && !analytics}
           skeleton={<SkeletonList rows={5} />}
           error={!analytics && error ? `Sentinel analytics unavailable: ${error}` : null}
-          onRetry={load}
+          onRetry={() => void load()}
         >
           {analytics ? (
             <div className="space-y-3">
               <HealthBadge analytics={analytics} />
 
-              {error && <ErrorBox message={`The overview could not be refreshed: ${error}`} onRetry={load} />}
+              {error && <ErrorBox message={`The overview could not be refreshed: ${error}`} onRetry={() => void load()} />}
 
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <StatCard
@@ -362,11 +362,11 @@ function KindRegistryPanel(_props: { refreshKey: number }) {
           loading={!kinds && !error}
           skeleton={<SkeletonList rows={2} />}
           error={!kinds && error ? `Fault-kind registry unavailable: ${error}` : null}
-          onRetry={load}
+          onRetry={() => void load()}
         >
           {kinds ? (
             <div className="space-y-2">
-              {error && <ErrorBox message={`The registry could not be refreshed: ${error}`} onRetry={load} />}
+              {error && <ErrorBox message={`The registry could not be refreshed: ${error}`} onRetry={() => void load()} />}
               <DataTablePage
                 caption={`Fault-kind registry (${kinds.kinds.length} declared)`}
                 rows={kinds.kinds}
@@ -463,12 +463,12 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
           loading={!rows && !error}
           skeleton={<SkeletonList rows={2} />}
           error={!rows && error ? `Sentinel handoffs unavailable: ${error}` : null}
-          onRetry={load}
+          onRetry={() => void load()}
         >
           {rows ? (
             <div className="space-y-2">
               {rows.truncated && <Badge tone="amber">showing {rows.returned} of {rows.total}</Badge>}
-              {error && <ErrorBox message={`The handoff queue could not be refreshed: ${error}`} onRetry={load} />}
+              {error && <ErrorBox message={`The handoff queue could not be refreshed: ${error}`} onRetry={() => void load()} />}
 
               <DataTablePage
                 caption={`Human handoffs (${rows.total} returned by this read, in store order)`}
@@ -616,7 +616,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
       <SettingsRow label="Run Sentinel pass (observe-only)" description="POST /api/autonomy/sentinel/run with auto_heal=false">
         <Btn
           disabled={running}
-          onClick={runPass}
+          onClick={() => void runPass()}
           ariaLabel={`${running ? "Running" : "Run Sentinel pass"}: POST /api/autonomy/sentinel/run with auto_heal=false - runs observe-only on a worker thread and is journaled at the same choke point the supervisor loop uses. The server refuses auto_heal=true with 422; there is no repair mode.`}
         >
           <Activity className="size-3.5" /> {running ? "Running…" : "Run Sentinel pass (observe-only)"}
@@ -702,11 +702,11 @@ function HistoryPanel(_props: { refreshKey: number }) {
           loading={!reports && !error}
           skeleton={<SkeletonList rows={2} />}
           error={!reports && error ? `Sentinel report journal unreadable: ${error}` : null}
-          onRetry={load}
+          onRetry={() => void load()}
         >
           {reports ? (
             <div className="space-y-2">
-              {error && <ErrorBox message={`The journal could not be refreshed: ${error}`} onRetry={load} />}
+              {error && <ErrorBox message={`The journal could not be refreshed: ${error}`} onRetry={() => void load()} />}
               {reports.reports.length === 0 ? (
                 <EmptyState
                   title="No passes recorded yet"
@@ -802,18 +802,18 @@ function SignalsPanel() {
       description="What the Sentinel recorded. This read collects nothing new; a pass is the only route that acts."
     >
       <div className="space-y-2 py-3">
-        <Btn variant="ghost" disabled={loading} onClick={observe}>
+        <Btn variant="ghost" disabled={loading} onClick={() => void observe()}>
           <Radar className="size-3.5" /> {loading ? "Reading…" : "Read signals"}
         </Btn>
         <StateBoundary
           loading={loading}
           skeleton={<SkeletonList rows={2} />}
           error={!signals && error ? `Signal collection failed: ${error}` : null}
-          onRetry={observe}
+          onRetry={() => void observe()}
         >
           {signals ? (
             <div className="space-y-1.5">
-              {error && <ErrorBox message={`Signal collection failed: ${error}`} onRetry={observe} />}
+              {error && <ErrorBox message={`Signal collection failed: ${error}`} onRetry={() => void observe()} />}
               <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-agent-ink-secondary">
                 <span>Observed signals ({signals.count})</span>
               </div>

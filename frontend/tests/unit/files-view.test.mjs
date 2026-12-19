@@ -87,7 +87,7 @@ test("the list read owns its states and a failed action does not hide the list",
   assert.match(section, /<StateBoundary[\s\S]*?loading=\{loading\}/);
   assert.match(section, /<StateBoundary[\s\S]*?error=\{listError\}/);
   assert.match(section, /<StateBoundary[\s\S]*?empty=\{files\.length === 0\}/);
-  assert.match(section, /<StateBoundary[\s\S]*?onRetry=\{load\}/);
+  assert.match(section, /<StateBoundary[\s\S]*?onRetry=\{\(\) => void load\(\)\}/);
   // An upload/preview/delete failure keeps its own box; only the read owns the
   // boundary, so a failed action never replaces a good list with an error.
   assert.match(section, /const \[actionError, setActionError\]/);

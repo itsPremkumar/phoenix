@@ -74,8 +74,8 @@ async function readRecord<T>(path: string, namespace: string, event: string): Pr
 function isStoredPreference<T>(value: unknown): value is PreferenceRecord<T> {
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
-  return typeof record.owner_id === "string"
-    && typeof record.namespace === "string"
+  return typeof record["owner_id"] === "string"
+    && typeof record["namespace"] === "string"
     && "payload" in record;
 }
 
@@ -94,7 +94,7 @@ function isWrappedPayload<T>(value: unknown): value is { value: T } {
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
   if (keys.length !== 1 || keys[0] !== "value") return false;
-  const inner = record.value;
+  const inner = record["value"];
   return inner === null || typeof inner !== "object" || Array.isArray(inner);
 }
 

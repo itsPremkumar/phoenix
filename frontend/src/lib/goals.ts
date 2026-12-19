@@ -20,7 +20,7 @@ export interface GoalContract {
   created_at: number;
   updated_at: number;
   objective: string;
-  status: GoalContractStatus | string;
+  status: GoalContractStatus | (string & {});
 }
 
 function toContract(c: Record<string, unknown>): GoalContract {
@@ -60,7 +60,7 @@ export interface PlanVersion {
   contract_id: string;
   version: number;
   content: Record<string, unknown>;
-  status: PlanStatus | string;
+  status: PlanStatus | (string & {});
 }
 
 function toPlan(p: Record<string, unknown>): PlanVersion {
@@ -74,7 +74,7 @@ function toPlan(p: Record<string, unknown>): PlanVersion {
     updated_at: Number.isFinite(updated) ? updated : 0,
     contract_id: String(pick(p, ["contract_id"], "")),
     version: Number.isFinite(version) ? version : 0,
-    content: p.content && typeof p.content === "object" ? (p.content as Record<string, unknown>) : {},
+    content: p["content"] && typeof p["content"] === "object" ? (p["content"] as Record<string, unknown>) : {},
     status: String(pick(p, ["status"], "unknown")),
   };
 }
@@ -116,7 +116,7 @@ export interface TaskAttempt {
   updated_at: number;
   plan_id: string;
   intent: string;
-  status: AttemptStatus | string;
+  status: AttemptStatus | (string & {});
 }
 
 function toAttempt(a: Record<string, unknown>): TaskAttempt {
@@ -195,18 +195,18 @@ export async function auditGoalIntegrity(missionGoal: string, subtasks: string[]
     mission_goal: String(pick(d, ["mission_goal"], missionGoal)),
     audited_subtasks_count: Number.isFinite(count) ? count : 0,
     drift_score: Number.isFinite(drift) ? drift : 0,
-    is_aligned: d.is_aligned === true,
-    scope_creep_detected: d.scope_creep_detected === true,
-    overengineering_detected: d.overengineering_detected === true,
-    flagged_tasks: Array.isArray(d.flagged_tasks)
-      ? (d.flagged_tasks as Array<Record<string, unknown>>).map((t) => ({
+    is_aligned: d["is_aligned"] === true,
+    scope_creep_detected: d["scope_creep_detected"] === true,
+    overengineering_detected: d["overengineering_detected"] === true,
+    flagged_tasks: Array.isArray(d["flagged_tasks"])
+      ? (d["flagged_tasks"] as Array<Record<string, unknown>>).map((t) => ({
           task_id: String(pick(t, ["task_id"], "")),
           description: String(pick(t, ["description"], "")),
           reason: String(pick(t, ["reason"], "")),
         }))
       : [],
-    findings: toStringArray(d.findings),
-    recommendations: toStringArray(d.recommendations),
+    findings: toStringArray(d["findings"]),
+    recommendations: toStringArray(d["recommendations"]),
     timestamp: Number.isFinite(timestamp) ? timestamp : 0,
   };
 }
@@ -228,7 +228,7 @@ export interface Mission {
   objective: string;
   constraints: Record<string, unknown>;
   budget: Record<string, unknown>;
-  status: MissionStatus | string;
+  status: MissionStatus | (string & {});
   thread_ids: string[];
   artifacts: string[];
   created_at: number;
@@ -239,7 +239,7 @@ function toMission(m: Record<string, unknown>): Mission {
   // The Rust ledger returns { id, state, body, created_at, ... } where the
   // mission fields live inside `body`. Older builds flattened them; accept
   // both so cards are never blank.
-  const body = (m.body && typeof m.body === "object" ? m.body : {}) as Record<string, unknown>;
+  const body = (m["body"] && typeof m["body"] === "object" ? m["body"] : {}) as Record<string, unknown>;
   const field = (key: string, fallback: unknown) => pick(m, [key], pick(body, [key], fallback));
   const created = Number(field("created_at", 0));
   const updated = Number(field("updated_at", 0));

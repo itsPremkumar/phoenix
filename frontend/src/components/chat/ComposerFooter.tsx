@@ -16,6 +16,7 @@ import { SwarmRunCard } from "@/components/chat/swarm/SwarmRunCard";
 import { SwarmRunBoard } from "@/components/SwarmRunBoard";
 import { SwarmPreflight } from "@/components/chat/swarm/SwarmPreflight";
 import { DEFAULT_EFFORT, reconcileEffortForModel, type EffortChoice } from "@/lib/reasoning-effort";
+import { errMsg } from "@/lib/http";
 import { fetchAvailableModels } from "@/lib/api";
 import { cancelSpeech } from "@/lib/speech";
 import type { AIModel } from "@/types/chat";
@@ -164,6 +165,12 @@ export function ComposerFooter({
   queuedSends,
   onCancelQueuedSend,
 }: ComposerFooterProps) {
+  // The composer's attach props are void-typed, so the upload's rejection is
+  // routed to the same flash line the upload path already reports through.
+  const attachFiles = (files: FileList | File[]) => {
+    void handleAttach(files).catch((error: unknown) => flash(errMsg(error)));
+  };
+
   return (
     <>
                           {/* Composer */}
@@ -240,7 +247,9 @@ export function ComposerFooter({
                         input={input}
                         setInput={setInput}
                         onSubmit={handleSubmit}
-                        onStop={handleStop}
+                        onStop={() => {
+                          void handleStop();
+                        }}
                         isLoading={isLoading}
                         delegationMode={delegationMode}
                         onDelegationModeChange={setDelegationMode}
@@ -289,15 +298,19 @@ export function ComposerFooter({
                         }}
                         effortLadder={effortLadder}
                         effortLabels={effortLabels}
-                        onPolish={handlePolish}
+                        onPolish={() => {
+                          void handlePolish();
+                        }}
                         polishing={polishing}
-                        onAttach={handleAttach}
+                        onAttach={attachFiles}
                         uploading={uploading}
-                        onPasteFiles={(files) => handleAttach(files)}
+                        onPasteFiles={attachFiles}
                         onDictate={() =>
                           flash("Dictation inserted — review and send.")
                         }
-                        onVoiceTranscript={handleVoiceTranscript}
+                        onVoiceTranscript={(text) => {
+                          void handleVoiceTranscript(text);
+                        }}
                         voiceConversationEnabled={voiceConversationEnabled}
                         voiceConversationScopeKey={`${view}:${activeThreadId || "new"}`}
                         voiceConversationTurnActive={voiceTurnActive}

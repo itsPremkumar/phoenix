@@ -370,7 +370,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
             description="Type /help in chat, or run one here. Shortcuts do multi-step chores in one tap."
           >
             <div className="py-3">
-              <input value={cmdSearch} onChange={(e) => onSearchCmds(e.target.value)} placeholder="Search shortcuts… e.g. goal, swarm, plan" className={inputCls} aria-label="Search shortcut commands" />
+              <input value={cmdSearch} onChange={(e) => void onSearchCmds(e.target.value)} placeholder="Search shortcuts… e.g. goal, swarm, plan" className={inputCls} aria-label="Search shortcut commands" />
             </div>
             {categories.length > 0 && (
               <div className="flex gap-1.5 flex-wrap py-3">
@@ -396,7 +396,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-64 overflow-y-auto">
                   {commands.slice(0, 40).map((c) => (
-                    <button key={c.name} type="button" onClick={() => onRunCmd(c.name)} className="text-left rounded-xl bg-agent-surface-raised hover:bg-agent-surface-overlay px-3 py-2 transition-colors" aria-label={`${c.name}: ${c.usage || c.description}`}>
+                    <button key={c.name} type="button" onClick={() => void onRunCmd(c.name)} className="text-left rounded-xl bg-agent-surface-raised hover:bg-agent-surface-overlay px-3 py-2 transition-colors" aria-label={`${c.name}: ${c.usage || c.description}`}>
                       <span className="text-xs font-mono font-semibold text-agent-accent-1">/{c.name}</span>
                       <span className="text-xs text-agent-ink-secondary"> — {c.description || `description ${NOT_REPORTED}`}</span>
                     </button>

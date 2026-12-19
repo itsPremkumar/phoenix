@@ -30,6 +30,7 @@ import {
   type WarRoomAggregate,
 } from "@/lib/project-inspector";
 import { errMsg } from "@/lib/http";
+import { optStr } from "@/lib/api-envelope";
 import { useAsyncRead } from "@/lib/use-async-read";
 import { absoluteStamp, parseTime } from "@/lib/time";
 import { Badge, Btn, SkeletonList } from "@/components/ui";
@@ -976,11 +977,14 @@ function MemoryPanel(props: { section: InspectorSection<ProjectMemory> }) {
                 <div key={bot}>
                   <p className="text-[11px] font-semibold">{bot} ({mentions.length})</p>
                   <ul className="space-y-0.5">
-                    {mentions.map((mention) => (
-                      <li key={String(mention.text ?? JSON.stringify(mention))} className="text-[11px] text-muted-foreground break-words">
-                        {String(mention.text ?? JSON.stringify(mention))}
-                      </li>
-                    ))}
+                    {mentions.map((mention) => {
+                      const text = optStr(mention["text"]) ?? JSON.stringify(mention);
+                      return (
+                        <li key={text} className="text-[11px] text-muted-foreground break-words">
+                          {text}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               );
@@ -1031,11 +1035,14 @@ function MemoryPanel(props: { section: InspectorSection<ProjectMemory> }) {
       <Panel title="Open questions" icon={<GitBranch className="size-3.5 text-primary" />}>
         <List2 empty="No open questions recorded." count={m.open_questions.length}>
           <ul className="space-y-1">
-            {m.open_questions.map((question) => (
-              <li key={String(question.text ?? question.question ?? JSON.stringify(question))} className="text-[11px] text-muted-foreground break-words">
-                {String(question.text ?? question.question ?? JSON.stringify(question))}
-              </li>
-            ))}
+            {m.open_questions.map((question) => {
+              const text = optStr(question["text"]) ?? optStr(question["question"]) ?? JSON.stringify(question);
+              return (
+                <li key={text} className="text-[11px] text-muted-foreground break-words">
+                  {text}
+                </li>
+              );
+            })}
           </ul>
         </List2>
       </Panel>
@@ -1043,11 +1050,14 @@ function MemoryPanel(props: { section: InspectorSection<ProjectMemory> }) {
       <Panel title="Recent decisions in memory" icon={<Gavel className="size-3.5 text-primary" />}>
         <List2 empty="No decisions folded into memory." count={m.recent_decisions.length}>
           <ul className="space-y-1">
-            {m.recent_decisions.map((row) => (
-              <li key={String(row.title ?? JSON.stringify(row))} className="text-[11px] text-muted-foreground break-words">
-                {String(row.title ?? JSON.stringify(row))}
-              </li>
-            ))}
+            {m.recent_decisions.map((row) => {
+              const title = optStr(row["title"]) ?? JSON.stringify(row);
+              return (
+                <li key={title} className="text-[11px] text-muted-foreground break-words">
+                  {title}
+                </li>
+              );
+            })}
           </ul>
         </List2>
       </Panel>
@@ -1843,12 +1853,17 @@ function TrajectoriesPanel(props: { trajectories: TrajectoryTrace[] }) {
                 <p className="text-[11px] text-muted-foreground mt-1">No steps recorded.</p>
               ) : (
                 <ol className="mt-1 space-y-1">
-                  {t.steps.map((step, i) => (
-                    <li key={String(step.step_id ?? JSON.stringify(step))} className="rounded border border-border/50 bg-muted/30 px-2 py-1 text-[11px]">
-                      <span className="font-medium">{String(step.tool_name || step.thought || `step ${i + 1}`)}</span>
-                      {step.status ? <span className="ml-1.5 text-muted-foreground">{String(step.status)}</span> : null}
-                    </li>
-                  ))}
+                  {t.steps.map((step, i) => {
+                    const stepId = optStr(step["step_id"]) ?? JSON.stringify(step);
+                    const tool = optStr(step["tool_name"]) || optStr(step["thought"]) || `step ${i + 1}`;
+                    const status = optStr(step["status"]);
+                    return (
+                      <li key={stepId} className="rounded border border-border/50 bg-muted/30 px-2 py-1 text-[11px]">
+                        <span className="font-medium">{tool}</span>
+                        {status ? <span className="ml-1.5 text-muted-foreground">{status}</span> : null}
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
             </details>

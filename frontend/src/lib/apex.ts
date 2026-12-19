@@ -208,11 +208,11 @@ function positiveNumber(value: unknown): number {
 /** Apply only well-formed served numbers; a bad field leaves the budget unloaded. */
 function applyMissionBudgets(raw: unknown): void {
   const root = raw && typeof raw === "object" ? (raw as Rec) : {};
-  const apex = rec(root.apex);
-  const budgets = rec(apex.missionBudgets);
-  const tokens = positiveNumber(budgets.tokens);
-  const toolCalls = positiveNumber(budgets.toolCalls);
-  const minutes = positiveNumber(budgets.minutes);
+  const apex = rec(root["apex"]);
+  const budgets = rec(apex["missionBudgets"]);
+  const tokens = positiveNumber(budgets["tokens"]);
+  const toolCalls = positiveNumber(budgets["toolCalls"]);
+  const minutes = positiveNumber(budgets["minutes"]);
   if (tokens === 0 || toolCalls === 0 || minutes === 0) return;
   APEX_MISSION_BUDGET.tokens = tokens;
   APEX_MISSION_BUDGET.toolCalls = toolCalls;
@@ -386,10 +386,10 @@ export interface ApexCycleResult {
 
 function mapContract(v: unknown): ApexContract {
   const r = rec(v);
-  const budget = rec(r.budget);
-  const controls = rec(r.controls);
-  const protectedActions = rec(r.protected_actions);
-  const sites = rec(r.policy_sites);
+  const budget = rec(r["budget"]);
+  const controls = rec(r["controls"]);
+  const protectedActions = rec(r["protected_actions"]);
+  const sites = rec(r["policy_sites"]);
   const policySites: ApexPolicySite[] = Object.entries(sites).map(
     ([name, dotted]) => ({
       name,
@@ -397,9 +397,9 @@ function mapContract(v: unknown): ApexContract {
     }),
   );
   return {
-    profile: (optStr(r.profile) ?? "off") as ApexProfile,
-    enabled: bool(r.enabled),
-    digest: str(r.digest),
+    profile: (optStr(r["profile"]) ?? "off") as ApexProfile,
+    enabled: bool(r["enabled"]),
+    digest: str(r["digest"]),
     budget: {
       max_active_agents: budgetNum(budget, "max_active_agents"),
       max_parallel_tasks: budgetNum(budget, "max_parallel_tasks"),
@@ -413,21 +413,21 @@ function mapContract(v: unknown): ApexContract {
       max_tool_calls: budgetNum(budget, "max_tool_calls"),
       max_total_tokens: budgetNum(budget, "max_total_tokens"),
     },
-    emergency_stop: bool(controls.emergency_stop),
-    authority_granted: Array.isArray(r.authority_granted)
-      ? (r.authority_granted as unknown[]).map(String)
+    emergency_stop: bool(controls["emergency_stop"]),
+    authority_granted: Array.isArray(r["authority_granted"])
+      ? (r["authority_granted"] as unknown[]).map(String)
       : [],
     protected_actions: Object.fromEntries(
       Object.entries(protectedActions).map(([k, v]) => [k, String(v)]),
     ),
     policy_sites: policySites,
-    policy_sites_live: Array.isArray(r.policy_sites_live)
-      ? (r.policy_sites_live as unknown[]).map(String)
+    policy_sites_live: Array.isArray(r["policy_sites_live"])
+      ? (r["policy_sites_live"] as unknown[]).map(String)
       : [],
-    policy_sites_missing: Array.isArray(r.policy_sites_missing)
-      ? (r.policy_sites_missing as unknown[]).map(String)
+    policy_sites_missing: Array.isArray(r["policy_sites_missing"])
+      ? (r["policy_sites_missing"] as unknown[]).map(String)
       : [],
-    note: str(r.note),
+    note: str(r["note"]),
   };
 }
 
@@ -443,17 +443,17 @@ function budgetNum(source: Rec, key: string): number | null | undefined {
 function mapFleet(v: unknown): ApexFleet {
   const r = rec(v);
   return {
-    mode: str(r.mode),
-    generation: optNum(r.generation),
-    reason: str(r.reason),
-    estop_sentinel: bool(r.estop_sentinel),
-    admits_work: bool(r.admits_work),
+    mode: str(r["mode"]),
+    generation: optNum(r["generation"]),
+    reason: str(r["reason"]),
+    estop_sentinel: bool(r["estop_sentinel"]),
+    admits_work: bool(r["admits_work"]),
   };
 }
 
 function mapSessions(v: unknown): ApexSessions {
   const r = rec(v);
-  const byState = rec(r.by_state);
+  const byState = rec(r["by_state"]);
   const mapCounts = (value: unknown): Record<string, number | null> | null =>
     value === null || value === undefined
       ? null
@@ -461,15 +461,15 @@ function mapSessions(v: unknown): ApexSessions {
           Object.entries(rec(value)).map(([key, count]) => [key, optNum(count)]),
         );
   return {
-    total: optNum(r.total),
+    total: optNum(r["total"]),
     by_state: Object.fromEntries(
       Object.entries(byState).map(([k, n]) => [k, optNum(n)]),
     ),
-    by_dispatch_state: mapCounts(r.by_dispatch_state),
-    by_run_status: mapCounts(r.by_run_status),
-    needs_attention: optNum(r.needs_attention),
-    active: optNum(r.active),
-    terminal: optNum(r.terminal),
+    by_dispatch_state: mapCounts(r["by_dispatch_state"]),
+    by_run_status: mapCounts(r["by_run_status"]),
+    needs_attention: optNum(r["needs_attention"]),
+    active: optNum(r["active"]),
+    terminal: optNum(r["terminal"]),
   };
 }
 
@@ -482,10 +482,10 @@ function block<T>(
   map: (inner: Rec) => T,
 ): ({ available: true } & T) | ApexUnavailable {
   const r = rec(v);
-  if (r.available !== true) {
+  if (r["available"] !== true) {
     return {
       available: false,
-      reason: optStr(r.reason) ?? "the Gateway did not say why",
+      reason: optStr(r["reason"]) ?? "the Gateway did not say why",
     };
   }
   return { available: true, ...map(r) };
@@ -494,54 +494,54 @@ function block<T>(
 export function mapStatus(v: unknown): ApexStatus {
   const r = rec(v);
   const out: ApexStatus = {
-    schema: str(r.schema),
-    contract: block(r.contract, (c) => mapContract(c)),
-    fleet: block(r.fleet, (f) => mapFleet(f)),
-    sessions: block(r.sessions, (s) => mapSessions(s)),
+    schema: str(r["schema"]),
+    contract: block(r["contract"], (c) => mapContract(c)),
+    fleet: block(r["fleet"], (f) => mapFleet(f)),
+    sessions: block(r["sessions"], (s) => mapSessions(s)),
   };
-  if (r.invariants !== undefined && r.invariants !== null) {
-    const inv = rec(r.invariants);
+  if (r["invariants"] !== undefined && r["invariants"] !== null) {
+    const inv = rec(r["invariants"]);
     out.invariants = {
-      declared: optNum(inv.declared) ?? 0,
-      live: optNum(inv.live) ?? 0,
-      all_live: bool(inv.all_live),
-      probe_scope: str(inv.probe_scope) || "module_symbol_presence",
-      runtime_enforcement_verified: bool(inv.runtime_enforcement_verified),
-      invariants: (Array.isArray(inv.invariants) ? inv.invariants : []).map(
+      declared: optNum(inv["declared"]) ?? 0,
+      live: optNum(inv["live"]) ?? 0,
+      all_live: bool(inv["all_live"]),
+      probe_scope: str(inv["probe_scope"]) || "module_symbol_presence",
+      runtime_enforcement_verified: bool(inv["runtime_enforcement_verified"]),
+      invariants: (Array.isArray(inv["invariants"]) ? inv["invariants"] : []).map(
         (row) => {
           const item = rec(row);
           return {
-            id: str(item.id),
-            statement: str(item.statement),
-            live: bool(item.live),
-            module: str(item.module),
-            symbol: str(item.symbol),
-            reason: str(item.reason),
-            probe_scope: str(item.probe_scope) || "module_symbol_presence",
+            id: str(item["id"]),
+            statement: str(item["statement"]),
+            live: bool(item["live"]),
+            module: str(item["module"]),
+            symbol: str(item["symbol"]),
+            reason: str(item["reason"]),
+            probe_scope: str(item["probe_scope"]) || "module_symbol_presence",
             runtime_enforcement_verified: bool(
-              item.runtime_enforcement_verified,
+              item["runtime_enforcement_verified"],
             ),
           };
         },
       ),
     };
   }
-  if (r.session !== undefined && r.session !== null) {
-    const s = rec(r.session);
+  if (r["session"] !== undefined && r["session"] !== null) {
+    const s = rec(r["session"]);
     out.session = block(s, (inner) => ({
-      session_id: str(inner.session_id),
-      objective: str(inner.objective),
-      state: str(inner.state),
-      profile: str(inner.profile),
-      contract_digest: str(inner.contract_digest),
-      mission_id: str(inner.mission_id),
-      contract_drift: bool(inner.contract_drift),
-      blocked_reason: str(inner.blocked_reason),
-      cycle_count: optNum(inner.cycle_count),
-      acceptance_criteria: Array.isArray(inner.acceptance_criteria)
-        ? (inner.acceptance_criteria as unknown[]).map(String)
+      session_id: str(inner["session_id"]),
+      objective: str(inner["objective"]),
+      state: str(inner["state"]),
+      profile: str(inner["profile"]),
+      contract_digest: str(inner["contract_digest"]),
+      mission_id: str(inner["mission_id"]),
+      contract_drift: bool(inner["contract_drift"]),
+      blocked_reason: str(inner["blocked_reason"]),
+      cycle_count: optNum(inner["cycle_count"]),
+      acceptance_criteria: Array.isArray(inner["acceptance_criteria"])
+        ? (inner["acceptance_criteria"] as unknown[]).map(String)
         : [],
-      updated_at: optNum(inner.updated_at),
+      updated_at: optNum(inner["updated_at"]),
     }));
   }
   return out;
@@ -549,26 +549,26 @@ export function mapStatus(v: unknown): ApexStatus {
 
 function mapCycle(v: unknown): ApexCycleResult {
   const r = rec(v);
-  const d = rec(r.decision);
+  const d = rec(r["decision"]);
   return {
-    session_id: str(r.session_id),
+    session_id: str(r["session_id"]),
     decision: {
-      action: str(d.action),
-      reason: str(d.reason),
-      confidence: optNum(d.confidence) ?? 0,
-      blocked: bool(d.blocked),
+      action: str(d["action"]),
+      reason: str(d["reason"]),
+      confidence: optNum(d["confidence"]) ?? 0,
+      blocked: bool(d["blocked"]),
     },
-    steps: (Array.isArray(r.steps) ? r.steps : []).map((row) => {
+    steps: (Array.isArray(r["steps"]) ? r["steps"] : []).map((row) => {
       const item = rec(row);
       return {
-        name: str(item.name),
-        outcome: str(item.outcome),
-        detail: str(item.detail),
+        name: str(item["name"]),
+        outcome: str(item["outcome"]),
+        detail: str(item["detail"]),
       };
     }),
-    state_before: str(r.state_before),
-    state_after: str(r.state_after),
-    changed: bool(r.changed),
+    state_before: str(r["state_before"]),
+    state_after: str(r["state_after"]),
+    changed: bool(r["changed"]),
   };
 }
 
@@ -618,7 +618,7 @@ export async function createApexSession(
     profile: "autonomous",
     ...input,
   });
-  return { session_id: str(rec(body.session).session_id) };
+  return { session_id: str(rec(body["session"])["session_id"]) };
 }
 
 export interface ApexDispatchResult {
@@ -641,23 +641,23 @@ export async function dispatchApexSession(
       "POST",
     ),
   );
-  const errors = Array.isArray(raw.errors)
-    ? raw.errors
+  const errors = Array.isArray(raw["errors"])
+    ? raw["errors"]
         .filter((item): item is Rec =>
           Boolean(item && typeof item === "object"),
         )
         .map((item) => ({
-          session_id: str(item.session_id),
-          error: str(item.error),
+          session_id: str(item["session_id"]),
+          error: str(item["error"]),
         }))
     : [];
   return {
-    sessions: optNum(raw.sessions),
-    dispatched: optNum(raw.dispatched),
-    running: optNum(raw.running),
-    awaiting_verification: optNum(raw.awaiting_verification),
-    failed: optNum(raw.failed),
-    budget_exhausted: optNum(raw.budget_exhausted),
+    sessions: optNum(raw["sessions"]),
+    dispatched: optNum(raw["dispatched"]),
+    running: optNum(raw["running"]),
+    awaiting_verification: optNum(raw["awaiting_verification"]),
+    failed: optNum(raw["failed"]),
+    budget_exhausted: optNum(raw["budget_exhausted"]),
     errors,
   };
 }
@@ -687,13 +687,13 @@ export async function submitApexAcceptance(
       { results },
     ),
   );
-  const report = rec(raw.report);
-  const session = rec(raw.session);
+  const report = rec(raw["report"]);
+  const session = rec(raw["session"]);
   return {
-    reportId: str(report.report_id),
-    passed: bool(report.passed),
-    sessionState: str(session.state),
-    decision: mapCycle(raw.cycle).decision,
+    reportId: str(report["report_id"]),
+    passed: bool(report["passed"]),
+    sessionState: str(session["state"]),
+    decision: mapCycle(raw["cycle"]).decision,
   };
 }
 
@@ -714,9 +714,9 @@ export async function requestApexReplan(
     ),
   );
   return {
-    replanned: raw.replanned === true,
-    session: mapSessionRecord(raw.session),
-    note: str(raw.note),
+    replanned: raw["replanned"] === true,
+    session: mapSessionRecord(raw["session"]),
+    note: str(raw["note"]),
   };
 }
 
@@ -862,10 +862,10 @@ export async function fetchApexSessions(opts?: {
   const suffix = queryString ? `?${queryString}` : "";
   const r = rec(await get<Rec>(`/apex/sessions${suffix}`));
   return {
-    available: bool(r.available),
-    reason: optStr(r.reason) ?? "",
-    count: optNum(r.count),
-    sessions: (Array.isArray(r.sessions) ? r.sessions : []).map(mapSessionRecord),
+    available: bool(r["available"]),
+    reason: optStr(r["reason"]) ?? "",
+    count: optNum(r["count"]),
+    sessions: (Array.isArray(r["sessions"]) ? r["sessions"] : []).map(mapSessionRecord),
   };
 }
 
@@ -913,65 +913,65 @@ export function apexAcceptanceEvaluatorLabel(evaluator: string | null | undefine
 
 function mapSessionRecord(v: unknown): ApexSessionRecord {
   const r = rec(v);
-  const usage = rec(r.usage);
-  const budget = rec(rec(r.contract_snapshot).budget);
-  const acceptance = r.acceptance && typeof r.acceptance === "object"
-    ? rec(r.acceptance)
+  const usage = rec(r["usage"]);
+  const budget = rec(rec(r["contract_snapshot"])["budget"]);
+  const acceptance = r["acceptance"] && typeof r["acceptance"] === "object"
+    ? rec(r["acceptance"])
     : null;
   return {
-    session_id: str(r.session_id),
-    owner: str(r.owner),
-    objective: str(r.objective),
-    state: str(r.state),
-    profile: str(r.profile),
-    contract_digest: str(r.contract_digest),
+    session_id: str(r["session_id"]),
+    owner: str(r["owner"]),
+    objective: str(r["objective"]),
+    state: str(r["state"]),
+    profile: str(r["profile"]),
+    contract_digest: str(r["contract_digest"]),
     dispatch_state:
-      typeof r.dispatch_state === "string" ? r.dispatch_state : null,
-    run_id: str(r.run_id),
-    run_status: typeof r.run_status === "string" ? r.run_status : null,
-    mission_id: str(r.mission_id),
-    thread_id: str(r.thread_id),
-    blocked_reason: str(r.blocked_reason),
-    cycle_count: optNum(r.cycle_count),
+      typeof r["dispatch_state"] === "string" ? r["dispatch_state"] : null,
+    run_id: str(r["run_id"]),
+    run_status: typeof r["run_status"] === "string" ? r["run_status"] : null,
+    mission_id: str(r["mission_id"]),
+    thread_id: str(r["thread_id"]),
+    blocked_reason: str(r["blocked_reason"]),
+    cycle_count: optNum(r["cycle_count"]),
     replan_limit: budgetNum(budget, "max_replans"),
     token_limit: budgetNum(budget, "max_total_tokens"),
     tool_call_limit: budgetNum(budget, "max_tool_calls"),
     runtime_limit_minutes: budgetNum(budget, "max_runtime_minutes"),
     usage: {
-      tool_calls: optNum(usage.tool_calls),
-      llm_calls: optNum(usage.llm_calls),
-      input_tokens: optNum(usage.input_tokens),
-      output_tokens: optNum(usage.output_tokens),
-      total_tokens: optNum(usage.total_tokens),
-      replans: optNum(usage.replans),
+      tool_calls: optNum(usage["tool_calls"]),
+      llm_calls: optNum(usage["llm_calls"]),
+      input_tokens: optNum(usage["input_tokens"]),
+      output_tokens: optNum(usage["output_tokens"]),
+      total_tokens: optNum(usage["total_tokens"]),
+      replans: optNum(usage["replans"]),
     },
-    acceptance_criteria: Array.isArray(r.acceptance_criteria)
-      ? (r.acceptance_criteria as unknown[]).map(String)
+    acceptance_criteria: Array.isArray(r["acceptance_criteria"])
+      ? (r["acceptance_criteria"] as unknown[]).map(String)
       : [],
     acceptance: acceptance
       ? {
-          report_id: optStr(acceptance.report_id),
-          passed: typeof acceptance.passed === "boolean" ? acceptance.passed : null,
-          all_evaluated: typeof acceptance.all_evaluated === "boolean" ? acceptance.all_evaluated : null,
-          all_hold: typeof acceptance.all_hold === "boolean" ? acceptance.all_hold : null,
-          evaluator: optStr(acceptance.evaluator),
-          generated_at: optNum(acceptance.generated_at),
-          criteria: Array.isArray(acceptance.criteria)
-            ? acceptance.criteria.map((item) => {
+          report_id: optStr(acceptance["report_id"]),
+          passed: typeof acceptance["passed"] === "boolean" ? acceptance["passed"] : null,
+          all_evaluated: typeof acceptance["all_evaluated"] === "boolean" ? acceptance["all_evaluated"] : null,
+          all_hold: typeof acceptance["all_hold"] === "boolean" ? acceptance["all_hold"] : null,
+          evaluator: optStr(acceptance["evaluator"]),
+          generated_at: optNum(acceptance["generated_at"]),
+          criteria: Array.isArray(acceptance["criteria"])
+            ? acceptance["criteria"].map((item) => {
                 const criterion = rec(item);
                 return {
-                  criterion: str(criterion.criterion),
-                  verdict: str(criterion.verdict),
-                  evidence: str(criterion.evidence),
-                  evaluated: typeof criterion.evaluated === "boolean" ? criterion.evaluated : null,
-                  holds: typeof criterion.holds === "boolean" ? criterion.holds : null,
+                  criterion: str(criterion["criterion"]),
+                  verdict: str(criterion["verdict"]),
+                  evidence: str(criterion["evidence"]),
+                  evaluated: typeof criterion["evaluated"] === "boolean" ? criterion["evaluated"] : null,
+                  holds: typeof criterion["holds"] === "boolean" ? criterion["holds"] : null,
                 };
               })
             : [],
         }
       : null,
-    created_at: optNum(r.created_at),
-    updated_at: optNum(r.updated_at),
+    created_at: optNum(r["created_at"]),
+    updated_at: optNum(r["updated_at"]),
   };
 }
 
@@ -991,10 +991,10 @@ export interface ApexControlOutcome {
 function mapControlOutcome(v: unknown): ApexControlOutcome {
   const r = rec(v);
   return {
-    applied: bool(r.applied),
-    reason: optStr(r.reason) ?? "",
-    session: mapSessionRecord(r.session),
-    note: optStr(r.note),
+    applied: bool(r["applied"]),
+    reason: optStr(r["reason"]) ?? "",
+    session: mapSessionRecord(r["session"]),
+    note: optStr(r["note"]),
   };
 }
 
@@ -1011,7 +1011,7 @@ export async function setApexControl(
   opts?: { scopeKey?: string },
 ): Promise<ApexControlOutcome> {
   const body: Record<string, string> = {};
-  if (opts?.scopeKey) body.scope_key = opts.scopeKey;
+  if (opts?.scopeKey) body["scope_key"] = opts.scopeKey;
   return mapControlOutcome(await send<Rec>(`/apex/${action}`, "POST", body));
 }
 
@@ -1025,6 +1025,19 @@ export async function setApexControl(
 // keeps that asymmetry visible — a rejection is not a "close" that makes the
 // row disappear into success.
 
+/**
+ * Exact approved operation metadata. The named keys are the ones the approval
+ * card renders; the index signature keeps any other server-provided detail
+ * readable without inventing a key.
+ */
+export interface ApexAction {
+  tool_name?: string;
+  action_class?: string;
+  arguments_digest?: string;
+  contract_digest?: string;
+  [key: string]: string | undefined;
+}
+
 interface ApexApprovalRecord {
   approval_id: string;
   session_id: string;
@@ -1036,7 +1049,7 @@ interface ApexApprovalRecord {
   /** The deciding operator; empty while the ask is pending. */
   operator: string;
   /** Exact approved operation metadata; raw tool arguments are intentionally not exposed. */
-  action: Record<string, string> | null;
+  action: ApexAction | null;
   requested_at: number | null;
   decided_at: number | null;
 }
@@ -1044,22 +1057,22 @@ interface ApexApprovalRecord {
 function mapApprovalRecord(v: unknown): ApexApprovalRecord {
   const r = rec(v);
   return {
-    approval_id: str(r.approval_id),
-    session_id: str(r.session_id),
-    status: str(r.status),
-    note: str(r.note),
-    requester: str(r.requester),
-    operator: str(r.operator),
+    approval_id: str(r["approval_id"]),
+    session_id: str(r["session_id"]),
+    status: str(r["status"]),
+    note: str(r["note"]),
+    requester: str(r["requester"]),
+    operator: str(r["operator"]),
     action:
-      r.action && typeof r.action === "object" && !Array.isArray(r.action)
+      r["action"] && typeof r["action"] === "object" && !Array.isArray(r["action"])
         ? Object.fromEntries(
-            Object.entries(r.action as Record<string, unknown>).map(
+            Object.entries(r["action"] as Record<string, unknown>).map(
               ([key, value]) => [key, String(value)],
             ),
           )
         : null,
-    requested_at: optNum(r.requested_at),
-    decided_at: optNum(r.decided_at),
+    requested_at: optNum(r["requested_at"]),
+    decided_at: optNum(r["decided_at"]),
   };
 }
 
@@ -1093,21 +1106,21 @@ export interface ApexApprovals {
  */
 export async function fetchApexApprovals(): Promise<ApexApprovals> {
   const r = rec(await get<Rec>("/apex/approvals"));
-  const count = optNum(r.count);
-  const returned = optNum(r.returned);
+  const count = optNum(r["count"]);
+  const returned = optNum(r["returned"]);
   return {
-    available: bool(r.available),
-    reason: optStr(r.reason) ?? "",
+    available: bool(r["available"]),
+    reason: optStr(r["reason"]) ?? "",
     count,
-    pending: optNum(r.pending),
+    pending: optNum(r["pending"]),
     returned,
     // Derived as well as declared: a Gateway that bounds the list but omits
     // the flag would otherwise render a 200-row panel with no mention of the
     // 300 it hid. Absent bounds on both sides mean "not bounded" → false.
     truncated:
-      r.truncated === true ||
+      r["truncated"] === true ||
       (returned !== null && count !== null && returned < count),
-    approvals: (Array.isArray(r.approvals) ? r.approvals : []).map((row) =>
+    approvals: (Array.isArray(r["approvals"]) ? r["approvals"] : []).map((row) =>
       mapApprovalRecord(row),
     ),
   };
@@ -1136,12 +1149,12 @@ export async function decideApexApproval(
   const path = `/apex/approvals/${encodeURIComponent(approvalId)}/${verdict === "approve" ? "approve" : "reject"}`;
   const r = rec(await send<Rec>(path, "POST", { note: opts?.note ?? "" }));
   return {
-    approval: mapApprovalRecord(r.approval),
-    resumed: bool(r.resumed),
+    approval: mapApprovalRecord(r["approval"]),
+    resumed: bool(r["resumed"]),
     session:
-      r.session === undefined || r.session === null
+      r["session"] === undefined || r["session"] === null
         ? null
-        : mapSessionRecord(r.session),
+        : mapSessionRecord(r["session"]),
   };
 }
 
@@ -1171,26 +1184,26 @@ interface ApexGoalRecord {
 function mapGoalRecord(v: unknown): ApexGoalRecord {
   const r = rec(v);
   return {
-    goal_id: str(r.goal_id),
-    objective: str(r.objective),
-    parent_goal_id: str(r.parent_goal_id),
-    state: str(r.state),
-    owner: str(r.owner),
-    priority: optNum(r.priority),
-    risk: str(r.risk),
-    plan_version: optNum(r.plan_version),
-    success_criteria: Array.isArray(r.success_criteria)
-      ? (r.success_criteria as unknown[]).map(String)
+    goal_id: str(r["goal_id"]),
+    objective: str(r["objective"]),
+    parent_goal_id: str(r["parent_goal_id"]),
+    state: str(r["state"]),
+    owner: str(r["owner"]),
+    priority: optNum(r["priority"]),
+    risk: str(r["risk"]),
+    plan_version: optNum(r["plan_version"]),
+    success_criteria: Array.isArray(r["success_criteria"])
+      ? (r["success_criteria"] as unknown[]).map(String)
       : [],
-    constraints: Array.isArray(r.constraints)
-      ? (r.constraints as unknown[]).map(String)
+    constraints: Array.isArray(r["constraints"])
+      ? (r["constraints"] as unknown[]).map(String)
       : [],
-    session_id: str(r.session_id),
-    mission_id: str(r.mission_id),
-    current_strategy: str(r.current_strategy),
-    blocked_reason: str(r.blocked_reason),
-    created_at: optNum(r.created_at),
-    updated_at: optNum(r.updated_at),
+    session_id: str(r["session_id"]),
+    mission_id: str(r["mission_id"]),
+    current_strategy: str(r["current_strategy"]),
+    blocked_reason: str(r["blocked_reason"]),
+    created_at: optNum(r["created_at"]),
+    updated_at: optNum(r["updated_at"]),
   };
 }
 
@@ -1206,10 +1219,10 @@ interface ApexGoals {
 export async function fetchApexGoals(): Promise<ApexGoals> {
   const r = rec(await get<Rec>("/apex/goals"));
   return {
-    available: bool(r.available),
-    reason: optStr(r.reason) ?? "",
-    count: optNum(r.count),
-    goals: (Array.isArray(r.goals) ? r.goals : []).map((row) =>
+    available: bool(r["available"]),
+    reason: optStr(r["reason"]) ?? "",
+    count: optNum(r["count"]),
+    goals: (Array.isArray(r["goals"]) ? r["goals"] : []).map((row) =>
       mapGoalRecord(row),
     ),
   };
@@ -1233,13 +1246,13 @@ export async function createApexGoal(
   input: CreateApexGoal,
 ): Promise<ApexGoalRecord> {
   const body = await send<Rec>("/apex/goals", "POST", input);
-  return mapGoalRecord(rec(body.goal));
+  return mapGoalRecord(rec(body["goal"]));
 }
 
 /** `GET /apex/goals/{id}` — the stored record. */
 export async function fetchApexGoal(goalId: string): Promise<ApexGoalRecord> {
   const body = rec(await get<Rec>(`/apex/goals/${encodeURIComponent(goalId)}`));
-  return mapGoalRecord(body.goal);
+  return mapGoalRecord(body["goal"]);
 }
 
 // --------------------------------------------------------------------------- //
@@ -1262,7 +1275,7 @@ export interface ApexMode {
   enabled: boolean;
   /** What the contract actually grants. This is what gates work. */
   contract_enabled: boolean;
-  profile: ApexProfile | string;
+  profile: ApexProfile | (string & {});
   scope_key: string;
   /** Whether *this* call changed anything. A second enable is `false`. */
   changed: boolean;
@@ -1290,23 +1303,23 @@ export interface ApexMode {
 function mapMode(v: unknown): ApexMode {
   const r = rec(v);
   return {
-    enabled: bool(r.enabled),
-    contract_enabled: bool(r.contract_enabled),
-    profile: str(r.profile) || "off",
-    scope_key: str(r.scope_key),
-    changed: bool(r.changed),
-    contract_digest: str(r.contract_digest),
+    enabled: bool(r["enabled"]),
+    contract_enabled: bool(r["contract_enabled"]),
+    profile: str(r["profile"]) || "off",
+    scope_key: str(r["scope_key"]),
+    changed: bool(r["changed"]),
+    contract_digest: str(r["contract_digest"]),
     durable:
-      r.durable === undefined || r.durable === null ? null : bool(r.durable),
-    reason: str(r.reason),
-    enabled_at: optNum(r.enabled_at),
-    updated_at: optNum(r.updated_at),
-    load_note: optStr(r.load_note),
-    load_error: optStr(r.load_error),
+      r["durable"] === undefined || r["durable"] === null ? null : bool(r["durable"]),
+    reason: str(r["reason"]),
+    enabled_at: optNum(r["enabled_at"]),
+    updated_at: optNum(r["updated_at"]),
+    load_note: optStr(r["load_note"]),
+    load_error: optStr(r["load_error"]),
     active_session:
-      r.active_session === undefined || r.active_session === null
+      r["active_session"] === undefined || r["active_session"] === null
         ? null
-        : mapSessionRecord(r.active_session),
+        : mapSessionRecord(r["active_session"]),
   };
 }
 
@@ -1440,7 +1453,7 @@ export async function setApexMode(
 ): Promise<ApexMode> {
   const path = enabled ? "/apex/enable" : "/apex/disable";
   const body: Record<string, string> = {};
-  if (enabled && opts?.profile) body.profile = opts.profile;
-  if (opts?.scopeKey) body.scope_key = opts.scopeKey;
+  if (enabled && opts?.profile) body["profile"] = opts.profile;
+  if (opts?.scopeKey) body["scope_key"] = opts.scopeKey;
   return mapMode(await send<Rec>(path, "POST", body));
 }

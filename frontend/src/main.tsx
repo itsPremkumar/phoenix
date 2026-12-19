@@ -5,7 +5,7 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { BrowserSessionGate } from "./components/BrowserSessionGate";
-import { installDebugLog } from "./lib/debug-log";
+import { installGlobalErrorCapture } from "./lib/debug-log";
 import { installPerfReporting } from "./lib/perf";
 import { phoenixFetch } from "./lib/phoenix/client";
 import { shouldRegisterServiceWorker } from "./lib/pwa";
@@ -20,7 +20,7 @@ import "./components/lion-pet/lion-pet.css";
 // (idempotent; a no-op outside a browser). The panel itself only appears
 // when the page is opened with `?debug`, so it is loaded on demand instead
 // of shipping its UI to every visitor.
-installDebugLog();
+installGlobalErrorCapture(window);
 
 // The PWA service worker is browser-only: the Tauri desktop webview injects
 // __TAURI_INTERNALS__, has no real HTTP origin to cache, and a stale worker

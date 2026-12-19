@@ -1,5 +1,5 @@
 import { get } from "./http";
-import { optNum as envelopeOptNum } from "./api-envelope";
+import { optNum as envelopeOptNum, text } from "./api-envelope";
 
 /** RAM snapshot — the primary metric of the system monitor. */
 interface SystemRam {
@@ -169,165 +169,165 @@ const optNum = (v: unknown): number | null => envelopeOptNum(v, { coerce: true }
 function toNetworkInterface(x: unknown): SystemNetworkInterface {
   const r = rec(x);
   return {
-    name: String(r.name ?? "?"),
-    is_up: Boolean(r.is_up),
-    speed_mbps: optNum(r.speed_mbps),
-    ipv4: Array.isArray(r.ipv4) ? (r.ipv4 as unknown[]).map(String) : [],
-    ipv6: Array.isArray(r.ipv6) ? (r.ipv6 as unknown[]).map(String) : [],
-    bytes_sent: num(r.bytes_sent),
-    bytes_recv: num(r.bytes_recv),
-    packets_sent: num(r.packets_sent),
-    packets_recv: num(r.packets_recv),
+    name: text(r["name"], "?"),
+    is_up: Boolean(r["is_up"]),
+    speed_mbps: optNum(r["speed_mbps"]),
+    ipv4: Array.isArray(r["ipv4"]) ? (r["ipv4"] as unknown[]).map(String) : [],
+    ipv6: Array.isArray(r["ipv6"]) ? (r["ipv6"] as unknown[]).map(String) : [],
+    bytes_sent: num(r["bytes_sent"]),
+    bytes_recv: num(r["bytes_recv"]),
+    packets_sent: num(r["packets_sent"]),
+    packets_recv: num(r["packets_recv"]),
   };
 }
 
 function toAlert(a: unknown): SystemAlert {
   const r = rec(a);
   return {
-    key: String(r.key ?? ""),
-    severity: String(r.severity ?? ""),
-    category: String(r.category ?? "system"),
-    message: String(r.message ?? ""),
-    value: optNum(r.value),
-    threshold: optNum(r.threshold),
-    timestamp: optNum(r.timestamp),
+    key: text(r["key"]),
+    severity: text(r["severity"]),
+    category: text(r["category"], "system"),
+    message: text(r["message"]),
+    value: optNum(r["value"]),
+    threshold: optNum(r["threshold"]),
+    timestamp: optNum(r["timestamp"]),
   };
 }
 
 /** Latest snapshot: RAM (primary), disk, CPU, GPU, network, internet, host info, alerts. */
 export async function fetchSystemVitals(): Promise<SystemVitals> {
   const d = await get<Rec>("/system/vitals");
-  const memory = rec(d.memory);
-  const ram = rec(memory.ram ?? d.ram);
-  const swap = rec(memory.swap);
-  const cpu = rec(d.cpu);
-  const network = rec(d.network);
-  const internet = rec(d.internet);
-  const system = rec(d.system);
+  const memory = rec(d["memory"]);
+  const ram = rec(memory["ram"] ?? d["ram"]);
+  const swap = rec(memory["swap"]);
+  const cpu = rec(d["cpu"]);
+  const network = rec(d["network"]);
+  const internet = rec(d["internet"]);
+  const system = rec(d["system"]);
   return {
-    timestamp: num(d.timestamp),
-    health: String(d.health ?? "unknown"),
+    timestamp: num(d["timestamp"]),
+    health: text(d["health"], "unknown"),
     ram: {
-      total_mb: num(ram.total_mb),
-      used_mb: num(ram.used_mb),
-      available_mb: num(ram.available_mb ?? ram.free_mb),
-      free_mb: num(ram.free_mb),
-      percent: optNum(ram.percent),
+      total_mb: num(ram["total_mb"]),
+      used_mb: num(ram["used_mb"]),
+      available_mb: num(ram["available_mb"] ?? ram["free_mb"]),
+      free_mb: num(ram["free_mb"]),
+      percent: optNum(ram["percent"]),
     },
     swap: {
-      total_mb: num(swap.total_mb),
-      used_mb: num(swap.used_mb),
-      free_mb: num(swap.free_mb),
-      percent: optNum(swap.percent),
+      total_mb: num(swap["total_mb"]),
+      used_mb: num(swap["used_mb"]),
+      free_mb: num(swap["free_mb"]),
+      percent: optNum(swap["percent"]),
     },
-    disks: Array.isArray(d.disks)
-      ? d.disks.map((x) => {
+    disks: Array.isArray(d["disks"])
+      ? d["disks"].map((x) => {
           const r = rec(x);
           return {
-            mount: String(r.mount ?? "?"),
-            device: String(r.device ?? ""),
-            filesystem: String(r.filesystem ?? ""),
-            total_mb: num(r.total_mb),
-            used_mb: num(r.used_mb),
-            free_mb: num(r.free_mb),
-            percent: num(r.percent),
-            read_only: typeof r.read_only === "boolean" ? (r.read_only as boolean) : null,
+            mount: text(r["mount"], "?"),
+            device: text(r["device"]),
+            filesystem: text(r["filesystem"]),
+            total_mb: num(r["total_mb"]),
+            used_mb: num(r["used_mb"]),
+            free_mb: num(r["free_mb"]),
+            percent: num(r["percent"]),
+            read_only: typeof r["read_only"] === "boolean" ? (r["read_only"] as boolean) : null,
           };
         })
       : [],
     cpu: {
-      percent: num(cpu.percent),
-      cores: num(cpu.cores),
-      physical_cores: optNum(cpu.physical_cores),
-      frequency_mhz: optNum(cpu.frequency_mhz ?? cpu.freq_mhz),
-      min_frequency_mhz: optNum(cpu.min_frequency_mhz),
-      max_frequency_mhz: optNum(cpu.max_frequency_mhz),
+      percent: num(cpu["percent"]),
+      cores: num(cpu["cores"]),
+      physical_cores: optNum(cpu["physical_cores"]),
+      frequency_mhz: optNum(cpu["frequency_mhz"] ?? cpu["freq_mhz"]),
+      min_frequency_mhz: optNum(cpu["min_frequency_mhz"]),
+      max_frequency_mhz: optNum(cpu["max_frequency_mhz"]),
       // The runtime reports load only where the OS actually measures it
       // (null on Windows), and per-core readings come straight from the
       // sampler; an absent array is "not reported", never "no cores".
       load:
-        cpu.load && typeof cpu.load === "object"
+        cpu["load"] && typeof cpu["load"] === "object"
           ? {
-              one_minute: num((cpu.load as Rec).one_minute),
-              five_minutes: num((cpu.load as Rec).five_minutes),
-              fifteen_minutes: num((cpu.load as Rec).fifteen_minutes),
+              one_minute: num((cpu["load"] as Rec)["one_minute"]),
+              five_minutes: num((cpu["load"] as Rec)["five_minutes"]),
+              fifteen_minutes: num((cpu["load"] as Rec)["fifteen_minutes"]),
             }
           : null,
-      per_core: Array.isArray(cpu.per_core)
-        ? cpu.per_core.map((x, i) => {
+      per_core: Array.isArray(cpu["per_core"])
+        ? cpu["per_core"].map((x, i) => {
             const r = rec(x);
             return {
-              core: num(r.core, i),
-              percent: num(r.percent),
-              frequency_mhz: optNum(r.frequency_mhz),
+              core: num(r["core"], i),
+              percent: num(r["percent"]),
+              frequency_mhz: optNum(r["frequency_mhz"]),
             };
           })
         : [],
     },
-    gpus: Array.isArray(d.gpus)
-      ? d.gpus.map((x, i) => {
+    gpus: Array.isArray(d["gpus"])
+      ? d["gpus"].map((x, i) => {
           const r = rec(x);
           return {
-            index: num(r.index, i),
-            name: String(r.name ?? "GPU"),
-            vendor: String(r.vendor ?? ""),
-            utilization_percent: optNum(r.utilization_percent),
-            memory_used_mb: optNum(r.memory_used_mb),
-            memory_total_mb: optNum(r.memory_total_mb),
-            memory_percent: optNum(r.memory_percent),
-            temperature_c: optNum(r.temperature_c),
-            source: String(r.source ?? ""),
+            index: num(r["index"], i),
+            name: text(r["name"], "GPU"),
+            vendor: text(r["vendor"]),
+            utilization_percent: optNum(r["utilization_percent"]),
+            memory_used_mb: optNum(r["memory_used_mb"]),
+            memory_total_mb: optNum(r["memory_total_mb"]),
+            memory_percent: optNum(r["memory_percent"]),
+            temperature_c: optNum(r["temperature_c"]),
+            source: text(r["source"]),
           };
         })
       : [],
     network: {
-      bytes_sent: num(network.bytes_sent),
-      bytes_recv: num(network.bytes_recv),
-      upload_mbps: num(network.upload_mbps ?? network.up_mbps),
-      download_mbps: num(network.download_mbps ?? network.down_mbps),
+      bytes_sent: num(network["bytes_sent"]),
+      bytes_recv: num(network["bytes_recv"]),
+      upload_mbps: num(network["upload_mbps"] ?? network["up_mbps"]),
+      download_mbps: num(network["download_mbps"] ?? network["down_mbps"]),
       // Map the interfaces the vitals snapshot actually carries — a
       // hardcoded [] would claim "measured: no interfaces" from real data.
       // (Degraded disclosure for interface enumeration lives on the dedicated
       // /system/network/interfaces endpoint — see fetchNetworkInterfaces.)
-      interfaces: Array.isArray(network.interfaces)
-        ? (network.interfaces as unknown[]).map(toNetworkInterface)
+      interfaces: Array.isArray(network["interfaces"])
+        ? (network["interfaces"] as unknown[]).map(toNetworkInterface)
         : [],
     },
     internet: {
-      reachable: Boolean(internet.reachable),
-      rtt_ms: optNum(internet.rtt_ms),
-      host: String(internet.host ?? ""),
+      reachable: Boolean(internet["reachable"]),
+      rtt_ms: optNum(internet["rtt_ms"]),
+      host: text(internet["host"]),
     },
     system: {
-      hostname: String(system.hostname ?? ""),
-      os: String(system.os ?? ""),
-      os_version: String(system.os_version ?? ""),
-      uptime_seconds: num(system.uptime_seconds),
+      hostname: text(system["hostname"]),
+      os: text(system["os"]),
+      os_version: text(system["os_version"]),
+      uptime_seconds: num(system["uptime_seconds"]),
     },
-    psutil_available: Boolean(d.psutil_available),
-    alerts: Array.isArray(d.alerts) ? d.alerts.map(toAlert) : [],
+    psutil_available: Boolean(d["psutil_available"]),
+    alerts: Array.isArray(d["alerts"]) ? d["alerts"].map(toAlert) : [],
   };
 }
 
 /** Recent time series for the requested window (default last 5 minutes). */
 export async function fetchSystemHistory(minutes = 5): Promise<SystemHistory> {
   const d = await get<Rec>(`/system/history?minutes=${minutes}`);
-  const points = Array.isArray(d.points) ? d.points : [];
+  const points = Array.isArray(d["points"]) ? d["points"] : [];
   return {
-    minutes: num(d.minutes, minutes),
+    minutes: num(d["minutes"], minutes),
     points: points.map((p) => {
       const r = rec(p);
       return {
-        timestamp: num(r.timestamp),
-        ram_percent: num(r.ram_percent),
-        swap_percent: num(r.swap_percent),
-        cpu_percent: num(r.cpu_percent),
-        disk_percent: num(r.disk_percent),
-        upload_mbps: num(r.upload_mbps),
-        download_mbps: num(r.download_mbps),
-        gpu_percent: optNum(r.gpu_percent),
-        internet_reachable: typeof r.internet_reachable === "boolean" ? (r.internet_reachable as boolean) : null,
-        internet_rtt_ms: optNum(r.internet_rtt_ms),
+        timestamp: num(r["timestamp"]),
+        ram_percent: num(r["ram_percent"]),
+        swap_percent: num(r["swap_percent"]),
+        cpu_percent: num(r["cpu_percent"]),
+        disk_percent: num(r["disk_percent"]),
+        upload_mbps: num(r["upload_mbps"]),
+        download_mbps: num(r["download_mbps"]),
+        gpu_percent: optNum(r["gpu_percent"]),
+        internet_reachable: typeof r["internet_reachable"] === "boolean" ? (r["internet_reachable"] as boolean) : null,
+        internet_rtt_ms: optNum(r["internet_rtt_ms"]),
       };
     }),
   };
@@ -336,7 +336,7 @@ export async function fetchSystemHistory(minutes = 5): Promise<SystemHistory> {
 /** Currently active alerts. */
 export async function fetchSystemAlerts(): Promise<SystemAlert[]> {
   const d = await get<Rec>("/system/alerts");
-  const list = Array.isArray(d.alerts) ? d.alerts : [];
+  const list = Array.isArray(d["alerts"]) ? d["alerts"] : [];
   return (list as unknown[]).map(toAlert);
 }
 
@@ -356,24 +356,24 @@ export interface SystemProcessesResponse {
 /** Top host processes (safe telemetry only — no command lines or env). */
 export async function fetchSystemProcesses(limit = 10, sort: "cpu" | "memory" = "cpu"): Promise<SystemProcessesResponse> {
   const d = await get<Rec>(`/system/processes?limit=${limit}&sort=${sort}`);
-  const degraded = Boolean(d.degraded);
-  const reason = typeof d.reason === "string" && d.reason ? d.reason : null;
-  if (d.processes === null || d.processes === undefined) {
+  const degraded = Boolean(d["degraded"]);
+  const reason = typeof d["reason"] === "string" && d["reason"] ? d["reason"] : null;
+  if (d["processes"] === null || d["processes"] === undefined) {
     return { processes: null, degraded, reason };
   }
-  const procs = rec(d.processes);
+  const procs = rec(d["processes"]);
   const key = sort === "memory" ? "top_memory" : "top_cpu";
   const list = Array.isArray(procs[key]) ? (procs[key] as unknown[]) : [];
   return {
     processes: list.map((p) => {
       const r = rec(p);
       return {
-        pid: num(r.pid),
-        name: String(r.name ?? "unknown"),
-        status: String(r.status ?? ""),
-        cpu_percent: num(r.cpu_percent),
-        memory_percent: num(r.memory_percent),
-        memory_mb: num(r.memory_mb),
+        pid: num(r["pid"]),
+        name: text(r["name"], "unknown"),
+        status: text(r["status"]),
+        cpu_percent: num(r["cpu_percent"]),
+        memory_percent: num(r["memory_percent"]),
+        memory_mb: num(r["memory_mb"]),
       };
     }),
     degraded,
@@ -397,12 +397,12 @@ export interface SystemNetworkInterfacesResponse {
 /** Per-interface network state and counters. */
 export async function fetchNetworkInterfaces(): Promise<SystemNetworkInterfacesResponse> {
   const d = await get<Rec>("/system/network/interfaces");
-  const degraded = Boolean(d.degraded);
-  const reason = typeof d.reason === "string" && d.reason ? d.reason : null;
-  if (d.interfaces === null || d.interfaces === undefined) {
+  const degraded = Boolean(d["degraded"]);
+  const reason = typeof d["reason"] === "string" && d["reason"] ? d["reason"] : null;
+  if (d["interfaces"] === null || d["interfaces"] === undefined) {
     // Backend disclosed a host limitation: null, never a fabricated [].
     return { interfaces: null, degraded, reason };
   }
-  const list = Array.isArray(d.interfaces) ? (d.interfaces as unknown[]) : [];
+  const list = Array.isArray(d["interfaces"]) ? (d["interfaces"] as unknown[]) : [];
   return { interfaces: list.map(toNetworkInterface), degraded, reason };
 }

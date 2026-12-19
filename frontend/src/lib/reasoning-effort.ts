@@ -46,7 +46,7 @@ export const DEFAULT_EFFORT = "default" as const;
 type DefaultEffort = typeof DEFAULT_EFFORT;
 
 /** A selected effort: the default choice, or a canonical rung. */
-export type EffortChoice = DefaultEffort | string;
+export type EffortChoice = DefaultEffort | (string & {});
 
 /** One row in the picker. */
 export interface EffortOption {
@@ -100,7 +100,10 @@ const ALIASES: Readonly<Record<string, string>> = {
 /** Resolve any accepted spelling to a canonical rung, or `null`. */
 export function normalizeEffort(value: unknown): string | null {
   if (value === null || value === undefined || typeof value === "boolean") return null;
-  const text = String(value).trim().toLowerCase().replace(/_/g, "-");
+  let spelling = "";
+  if (typeof value === "string") spelling = value;
+  else if (typeof value === "number" || typeof value === "bigint") spelling = `${value}`;
+  const text = spelling.trim().toLowerCase().replace(/_/g, "-");
   if (UNSET_SPELLINGS.has(text)) return null;
   const resolved = ALIASES[text] ?? text;
   return FALLBACK_LADDER.includes(resolved) ? resolved : null;

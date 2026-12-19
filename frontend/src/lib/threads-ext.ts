@@ -36,9 +36,9 @@ interface ThreadGoalEvaluation {
  * took down the whole app on load.
  */
 export function threadTitle(t: Record<string, unknown>): string {
-  const meta = (t.metadata ?? {}) as Record<string, unknown>;
-  const values = (t.values ?? {}) as Record<string, unknown>;
-  const title = t.title ?? meta.title ?? values.title;
+  const meta = (t["metadata"] ?? {}) as Record<string, unknown>;
+  const values = (t["values"] ?? {}) as Record<string, unknown>;
+  const title = t["title"] ?? meta["title"] ?? values["title"];
   return typeof title === "string" && title ? title : "Untitled";
 }
 
@@ -106,7 +106,7 @@ function threadGoalFromResponse(value: unknown): ThreadGoal {
   if (!value || typeof value !== "object" || !("goal" in value)) {
     throw new Error("Gateway returned a malformed goal response.");
   }
-  const raw = (value as Record<string, unknown>).goal;
+  const raw = (value as Record<string, unknown>)["goal"];
   if (raw === null) {
     return {
       goal: null,
@@ -138,8 +138,8 @@ function threadGoalFromResponse(value: unknown): ThreadGoal {
     throw new Error("Gateway returned a malformed goal response.");
   }
   const record = raw as Record<string, unknown>;
-  const objective = record.objective ?? record.text ?? record.goal;
-  const evaluation = record.last_evaluation;
+  const objective = record["objective"] ?? record["text"] ?? record["goal"];
+  const evaluation = record["last_evaluation"];
   const lastEvaluation = evaluation && typeof evaluation === "object" && !Array.isArray(evaluation)
     ? evaluation as Record<string, unknown>
     : null;
@@ -148,21 +148,21 @@ function threadGoalFromResponse(value: unknown): ThreadGoal {
   const text = (field: unknown): string | null => typeof field === "string" ? field : null;
   return {
     goal: typeof objective === "string" && objective ? objective : null,
-    status: text(record.status),
-    created_at: text(record.created_at),
-    updated_at: text(record.updated_at),
-    continuation_count: finiteNumber(record.continuation_count),
-    max_continuations: finiteNumber(record.max_continuations),
-    no_progress_count: finiteNumber(record.no_progress_count),
-    max_no_progress_continuations: finiteNumber(record.max_no_progress_continuations),
+    status: text(record["status"]),
+    created_at: text(record["created_at"]),
+    updated_at: text(record["updated_at"]),
+    continuation_count: finiteNumber(record["continuation_count"]),
+    max_continuations: finiteNumber(record["max_continuations"]),
+    no_progress_count: finiteNumber(record["no_progress_count"]),
+    max_no_progress_continuations: finiteNumber(record["max_no_progress_continuations"]),
     last_evaluation: lastEvaluation ? {
-      satisfied: typeof lastEvaluation.satisfied === "boolean" ? lastEvaluation.satisfied : null,
-      blocker: text(lastEvaluation.blocker),
-      reason: text(lastEvaluation.reason),
-      evidence_summary: text(lastEvaluation.evidence_summary),
-      run_id: text(lastEvaluation.run_id),
-      evaluated_at: text(lastEvaluation.evaluated_at),
-      stand_down_reason: text(lastEvaluation.stand_down_reason),
+      satisfied: typeof lastEvaluation["satisfied"] === "boolean" ? lastEvaluation["satisfied"] : null,
+      blocker: text(lastEvaluation["blocker"]),
+      reason: text(lastEvaluation["reason"]),
+      evidence_summary: text(lastEvaluation["evidence_summary"]),
+      run_id: text(lastEvaluation["run_id"]),
+      evaluated_at: text(lastEvaluation["evaluated_at"]),
+      stand_down_reason: text(lastEvaluation["stand_down_reason"]),
     } : null,
   };
 }
@@ -195,14 +195,14 @@ export async function compactThread(threadId: string): Promise<string> {
     {}
   );
   const compacted =
-    typeof d.compacted === "number" && Number.isFinite(d.compacted)
-      ? d.compacted
-      : d.compacted === true ? 1 : null;
+    typeof d["compacted"] === "number" && Number.isFinite(d["compacted"])
+      ? d["compacted"]
+      : d["compacted"] === true ? 1 : null;
   if (compacted !== null && compacted > 0) {
     const removed = compacted;
     const kept =
-      typeof d.preserved_message_count === "number" && Number.isFinite(d.preserved_message_count)
-        ? d.preserved_message_count
+      typeof d["preserved_message_count"] === "number" && Number.isFinite(d["preserved_message_count"])
+        ? d["preserved_message_count"]
         : null;
     return `Context compacted: summarized ${removed} older message${removed === 1 ? "" : "s"}${kept === null ? "" : `, kept ${kept} recent`}.`;
   }
@@ -231,11 +231,11 @@ export async function fetchTokenUsage(threadId: string): Promise<TokenUsage | nu
         || !Number.isSafeInteger(output) || input < 0 || output < 0) return null;
     const total = pick(d, ["total_tokens"], input + output);
     if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) return null;
-    const ctx = d.context_usage;
+    const ctx = d["context_usage"];
     const pct =
       ctx && typeof ctx === "object"
-        ? (ctx as Record<string, unknown>).percent ?? (ctx as Record<string, unknown>).percentage
-        : d.context_percent;
+        ? (ctx as Record<string, unknown>)["percent"] ?? (ctx as Record<string, unknown>)["percentage"]
+        : d["context_percent"];
     return {
       inputTokens: input,
       outputTokens: output,

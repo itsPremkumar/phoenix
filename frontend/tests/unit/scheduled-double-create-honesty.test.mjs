@@ -43,7 +43,7 @@ test("saving is set before the POST and cleared in a finally", () => {
 });
 
 test("the Save control is disabled while a create is in flight", () => {
-  assert.match(src, /<Btn onClick=\{onCreate\} disabled=\{saving\}>/);
+  assert.match(src, /<Btn onClick=\{\(\) => void onCreate\(\)\} disabled=\{saving\}>/);
   // The label itself must change, so a wedged request is visible rather than
   // looking like a button that simply stopped responding.
   assert.match(src, /\{saving \? "Saving…" : "Save schedule"\}/);

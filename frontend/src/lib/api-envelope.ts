@@ -112,8 +112,25 @@ export function optStr(value: unknown): string | null
 export function optStr(value: unknown, options: OptScalarOptions<""> & { fallback: "" }): string
 export function optStr(value: unknown, options?: OptScalarOptions<string | null>): string | null {
   if (typeof value === "string") return value
-  if (value !== null && value !== undefined && options?.coerce) return String(value)
+  if (options?.coerce) {
+    const coerced = text(value, "")
+    if (coerced !== "") return coerced
+  }
   return options?.fallback ?? null
+}
+
+/**
+ * A display string from an unknown scalar: strings pass through, the other
+ * stringifiable primitives are converted, and everything else (objects,
+ * arrays, symbols, null, undefined) yields `fallback`.
+ *
+ * This is `String(value)` without the "[object Object]" trap the
+ * `no-base-to-string` lint exists to catch.
+ */
+export function text(value: unknown, fallback = ""): string {
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value)
+  return fallback
 }
 
 export function optNum(value: unknown): number | null

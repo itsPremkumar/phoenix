@@ -94,6 +94,7 @@ import {
   StateBoundary,
 } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
+import { optStr } from "@/lib/api-envelope";
 import { branding } from "@/lib/branding";
 import { getCapabilities, type CapabilitiesReport } from "@/lib/multimodal";
 import { useAsyncRead } from "@/lib/use-async-read";
@@ -538,7 +539,7 @@ export function SettingsSection({
       // enforces canApply, clean-worktree, fast-forward, and health checks.
       const result = await requestEvolutionUpdate(true);
       setUpdateDetails((current) => (current ? { ...current, state: "APPLY_REQUESTED", canApply: false } : current));
-      setNotice(`Update transaction ${String(result.transaction_id ?? "")} queued; Phoenix will restart and verify it.`);
+      setNotice(`Update transaction ${optStr(result["transaction_id"]) ?? ""} queued; Phoenix will restart and verify it.`);
     } catch (err) {
       setError(errMsg(err));
     } finally {
@@ -657,7 +658,7 @@ export function SettingsSection({
                 <Server className="size-3" />
                 {gatewayLabel}
               </Badge>
-              <Btn variant="ghost" onClick={loadData} disabled={probing}>
+              <Btn variant="ghost" onClick={() => void loadData()} disabled={probing}>
                 <RefreshCw className={`size-3.5 ${probing ? "animate-spin" : ""}`} />
                 Refresh status
               </Btn>
@@ -676,7 +677,7 @@ export function SettingsSection({
 
         {notice && <Notice message={notice} />}
         {actionError && <ErrorBox message={actionError} />}
-        {error && <ErrorBox message={error} onRetry={loadData} />}
+        {error && <ErrorBox message={error} onRetry={() => void loadData()} />}
 
         {/* TAB CONTENT: GENERAL */}
         {activeTab === "general" && (
@@ -703,15 +704,15 @@ export function SettingsSection({
                       placeholder="Optional"
                       onChange={(e) => setOperatorDraft(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") saveOperatorName();
+                        if (e.key === "Enter") void saveOperatorName();
                       }}
                       aria-label="Your display name"
                     />
-                    <Btn variant="primary" onClick={saveOperatorName}>
+                    <Btn variant="primary" onClick={() => void saveOperatorName()}>
                       Save name
                     </Btn>
                     {operatorDraft.trim() && (
-                      <Btn variant="ghost" onClick={clearOperatorName} ariaLabel="Clear: remove your name and return to the anonymous identity">
+                      <Btn variant="ghost" onClick={() => void clearOperatorName()} ariaLabel="Clear: remove your name and return to the anonymous identity">
                         Clear
                       </Btn>
                     )}
@@ -737,7 +738,7 @@ export function SettingsSection({
                     {opsVersion === "unknown" ? `version ${NOT_REPORTED}` : `v${opsVersion}`}
                   </Badge>
                   <Badge tone={updateBadgeTone}>{updateState}</Badge>
-                  <Btn variant="ghost" onClick={handleUpdateCheck} disabled={updateBusy} ariaLabel="Check update: check the configured GitHub release/branch">
+                  <Btn variant="ghost" onClick={() => void handleUpdateCheck()} disabled={updateBusy} ariaLabel="Check update: check the configured GitHub release/branch">
                     <RefreshCw className={`size-3.5 ${updateBusy ? "animate-spin" : ""}`} />
                     Check update
                   </Btn>
@@ -795,7 +796,7 @@ export function SettingsSection({
                       ? "Feature flags could not be read from the Gateway. This is a failed read, not a build with no features."
                       : null
                   }
-                  onRetry={loadData}
+                  onRetry={() => void loadData()}
                   skeleton={<SkeletonList rows={2} />}
                 >
                   {features ? (
@@ -864,7 +865,7 @@ export function SettingsSection({
                 <SelectableGroup label="Colour theme" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <SelectableCard
                     selected={themeMode === "dark"}
-                    onSelect={() => handleThemeChange("dark")}
+                    onSelect={() => void handleThemeChange("dark")}
                     ariaLabel="Dark theme"
                   >
                     <div className="flex items-center justify-between">
@@ -876,7 +877,7 @@ export function SettingsSection({
 
                   <SelectableCard
                     selected={themeMode === "light"}
-                    onSelect={() => handleThemeChange("light")}
+                    onSelect={() => void handleThemeChange("light")}
                     ariaLabel="Light theme"
                   >
                     <div className="flex items-center justify-between">
@@ -888,7 +889,7 @@ export function SettingsSection({
 
                   <SelectableCard
                     selected={themeMode === "system"}
-                    onSelect={() => handleThemeChange("system")}
+                    onSelect={() => void handleThemeChange("system")}
                     ariaLabel="Match system theme"
                   >
                     <div className="flex items-center justify-between">
@@ -906,7 +907,7 @@ export function SettingsSection({
                 <input
                   type="checkbox"
                   checked={compactDensity}
-                  onChange={(e) => handleDensityChange(e.target.checked)}
+                  onChange={(e) => void handleDensityChange(e.target.checked)}
                   aria-label="Compact Density"
                   className="size-4 text-primary rounded border-border focus:ring-primary/40 cursor-pointer"
                 />
@@ -962,27 +963,29 @@ export function SettingsSection({
                 <div className="flex items-center gap-2 flex-wrap">
                   <Btn
                     variant="ghost"
-                    onClick={async () => {
-                      setProbingFree(true);
-                      setProbeSummary(null);
-                      try {
-                        const result = await probeFreeModels();
-                        // `probes` is `Record<string, any>` on the wire; treat each
-                        // value as unknown and only count one that measurably says ok.
-                        const probedEndpoints: unknown[] = Object.values(result.probes ?? {});
-                        const online = probedEndpoints.filter(
-                          (p) => typeof p === "object" && p !== null && "ok" in p && p.ok === true,
-                        ).length;
-                        const totalCount = probedEndpoints.length;
-                        setProbeSummary(`⚡ Probed ${totalCount} endpoints: ${online} online & ready today.`);
-                        flash(`Free catalog probed: ${result.synced_models_count} models synced.`);
-                        await loadData();
-                        if (onModelsUpdated) await onModelsUpdated();
-                      } catch (e) {
-                        setActionError(actionFailureText(e, "Free probe failed"));
-                      } finally {
-                        setProbingFree(false);
-                      }
+                    onClick={() => {
+                      void (async () => {
+                        setProbingFree(true);
+                        setProbeSummary(null);
+                        try {
+                          const result = await probeFreeModels();
+                          // `probes` is `Record<string, any>` on the wire; treat each
+                          // value as unknown and only count one that measurably says ok.
+                          const probedEndpoints: unknown[] = Object.values(result.probes ?? {});
+                          const online = probedEndpoints.filter(
+                            (p) => typeof p === "object" && p !== null && "ok" in p && p.ok === true,
+                          ).length;
+                          const totalCount = probedEndpoints.length;
+                          setProbeSummary(`⚡ Probed ${totalCount} endpoints: ${online} online & ready today.`);
+                          flash(`Free catalog probed: ${result.synced_models_count} models synced.`);
+                          await loadData();
+                          if (onModelsUpdated) await onModelsUpdated();
+                        } catch (e) {
+                          setActionError(actionFailureText(e, "Free probe failed"));
+                        } finally {
+                          setProbingFree(false);
+                        }
+                      })();
                     }}
                     disabled={probingFree}
                     className="text-agent-status-attention border-agent-status-attention/30 hover:bg-agent-status-attention/10"
@@ -990,7 +993,7 @@ export function SettingsSection({
                     <Zap className={`size-3.5 ${probingFree ? "animate-spin text-agent-status-attention" : ""}`} />
                     {probingFree ? "Probing Free Models…" : "⚡ Probe Today's Free Models"}
                   </Btn>
-                  <Btn variant="ghost" onClick={loadData}>
+                  <Btn variant="ghost" onClick={() => void loadData()}>
                     <RefreshCw className="size-3.5" /> Refresh
                   </Btn>
                   {onOpenView && (
@@ -1082,7 +1085,7 @@ export function SettingsSection({
                   <div className="pb-3">
                     <ErrorBox
                       message="The model catalog could not be read from the Gateway, so the models it offers are unknown rather than none. Any cards still shown are from an earlier read and may be stale."
-                      onRetry={loadData}
+                      onRetry={() => void loadData()}
                     />
                   </div>
                 )}
@@ -1363,22 +1366,24 @@ export function SettingsSection({
                                 <button
                                   type="button"
                                   disabled={!keyVal.trim() || isSavingThis}
-                                  onClick={async () => {
-                                    setSavingProvider(prov.id);
-                                    try {
-                                      await configureProviderCredentials({
-                                        provider: prov.id,
-                                        api_key: keyVal.trim(),
-                                      });
-                                      flash(`✅ Configured ${prov.name} API key!`);
-                                      setKeyInputs((prev) => ({ ...prev, [prov.id]: "" }));
-                                      await loadData();
-                                      if (onModelsUpdated) await onModelsUpdated();
-                                    } catch (err) {
-                                      setActionError(actionFailureText(err, "Failed to configure provider"));
-                                    } finally {
-                                      setSavingProvider(null);
-                                    }
+                                  onClick={() => {
+                                    void (async () => {
+                                      setSavingProvider(prov.id);
+                                      try {
+                                        await configureProviderCredentials({
+                                          provider: prov.id,
+                                          api_key: keyVal.trim(),
+                                        });
+                                        flash(`✅ Configured ${prov.name} API key!`);
+                                        setKeyInputs((prev) => ({ ...prev, [prov.id]: "" }));
+                                        await loadData();
+                                        if (onModelsUpdated) await onModelsUpdated();
+                                      } catch (err) {
+                                        setActionError(actionFailureText(err, "Failed to configure provider"));
+                                      } finally {
+                                        setSavingProvider(null);
+                                      }
+                                    })();
                                   }}
                                   className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95 disabled:opacity-40 shrink-0"
                                 >
@@ -1388,21 +1393,23 @@ export function SettingsSection({
                                   <button
                                     type="button"
                                     disabled={isSavingThis}
-                                    onClick={async () => {
-                                      setSavingProvider(prov.id);
-                                      try {
-                                        await configureProviderCredentials({
-                                          provider: prov.id,
-                                          remove: true,
-                                        });
-                                        flash(`Removed key for ${prov.name}`);
-                                        await loadData();
-                                        if (onModelsUpdated) await onModelsUpdated();
-                                      } catch (err) {
-                                        setActionError(actionFailureText(err, "Failed to remove key"));
-                                      } finally {
-                                        setSavingProvider(null);
-                                      }
+                                    onClick={() => {
+                                      void (async () => {
+                                        setSavingProvider(prov.id);
+                                        try {
+                                          await configureProviderCredentials({
+                                            provider: prov.id,
+                                            remove: true,
+                                          });
+                                          flash(`Removed key for ${prov.name}`);
+                                          await loadData();
+                                          if (onModelsUpdated) await onModelsUpdated();
+                                        } catch (err) {
+                                          setActionError(actionFailureText(err, "Failed to remove key"));
+                                        } finally {
+                                          setSavingProvider(null);
+                                        }
+                                      })();
                                     }}
                                     className="p-1.5 rounded-lg border border-destructive/30 text-destructive hover:bg-destructive/10 shrink-0"
                                     aria-label="Remove key"
@@ -1553,34 +1560,36 @@ export function SettingsSection({
                 <button
                   type="button"
                   disabled={!customModelId.trim() || savingCustom}
-                  onClick={async () => {
-                    setSavingCustom(true);
-                    try {
-                      await configureProviderCredentials({
-                        provider: "custom",
-                        model_id: customModelId.trim(),
-                        display_name: customDisplayName.trim() || customModelId.trim(),
-                        base_url: customBaseUrl.trim() || ollamaBaseUrl(),
-                        api_key: customApiKey.trim() || "ollama",
-                      });
-                      const targetId = customModelId.trim();
-                      const previousModel = selectedModel;
-                      setSelectedModel(targetId);
-                      onModelChange?.(targetId);
-                      await writeServerPreference("composer.model", { selected_model: targetId }, () => {
-                        setSelectedModel(previousModel);
-                        onModelChange?.(previousModel);
-                      });
-                      flash(`✅ Added custom model ${targetId}!`);
-                      setCustomModelId("");
-                      setCustomDisplayName("");
-                      await loadData();
-                      if (onModelsUpdated) await onModelsUpdated();
-                    } catch (err) {
-                      setActionError(actionFailureText(err, "Failed to add custom model"));
-                    } finally {
-                      setSavingCustom(false);
-                    }
+                  onClick={() => {
+                    void (async () => {
+                      setSavingCustom(true);
+                      try {
+                        await configureProviderCredentials({
+                          provider: "custom",
+                          model_id: customModelId.trim(),
+                          display_name: customDisplayName.trim() || customModelId.trim(),
+                          base_url: customBaseUrl.trim() || ollamaBaseUrl(),
+                          api_key: customApiKey.trim() || "ollama",
+                        });
+                        const targetId = customModelId.trim();
+                        const previousModel = selectedModel;
+                        setSelectedModel(targetId);
+                        onModelChange?.(targetId);
+                        await writeServerPreference("composer.model", { selected_model: targetId }, () => {
+                          setSelectedModel(previousModel);
+                          onModelChange?.(previousModel);
+                        });
+                        flash(`✅ Added custom model ${targetId}!`);
+                        setCustomModelId("");
+                        setCustomDisplayName("");
+                        await loadData();
+                        if (onModelsUpdated) await onModelsUpdated();
+                      } catch (err) {
+                        setActionError(actionFailureText(err, "Failed to add custom model"));
+                      } finally {
+                        setSavingCustom(false);
+                      }
+                    })();
                   }}
                   className="px-4 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95 disabled:opacity-40"
                 >
@@ -1611,7 +1620,7 @@ export function SettingsSection({
                   loading={probing && probes.length === 0}
                   skeleton={<SkeletonList rows={3} />}
                   error={probesUnavailable ? "Subsystem status unavailable." : null}
-                  onRetry={loadData}
+                  onRetry={() => void loadData()}
                   empty={!probing && !probesUnavailable && probes.length === 0}
                   emptyState={
                     <EmptyState
@@ -1687,7 +1696,7 @@ export function SettingsSection({
               <div className="pb-3">
                 <StateBoundary
                   error={integrationHealth ? null : "Manifest details currently unavailable."}
-                  onRetry={loadData}
+                  onRetry={() => void loadData()}
                 >
                   {integrationHealth ? (
                     Object.keys(integrationHealth.coverage).length === 0 ? (

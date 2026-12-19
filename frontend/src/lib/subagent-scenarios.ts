@@ -80,15 +80,15 @@ const _num = (v: unknown, fallback = 0): number => (typeof v === "number" && Num
 function toScenario(row: unknown): Scenario | null {
   if (!row || typeof row !== "object") return null;
   const r = row as Record<string, unknown>;
-  if (typeof r.id !== "string" || !r.id) return null;
+  if (typeof r["id"] !== "string" || !r["id"]) return null;
   return {
-    id: r.id,
-    title: _str(r.title, r.id),
-    summary: _str(r.summary),
-    dispatch: _str(r.dispatch, "none"),
-    requirements: Array.isArray(r.requirements) ? r.requirements.filter((x): x is string => typeof x === "string") : [],
-    estimatedChildren: _num(r.estimated_children),
-    engine: _str(r.engine),
+    id: r["id"],
+    title: _str(r["title"], r["id"]),
+    summary: _str(r["summary"]),
+    dispatch: _str(r["dispatch"], "none"),
+    requirements: Array.isArray(r["requirements"]) ? r["requirements"].filter((x): x is string => typeof x === "string") : [],
+    estimatedChildren: _num(r["estimated_children"]),
+    engine: _str(r["engine"]),
   };
 }
 
@@ -104,11 +104,11 @@ export const STUB_PLAN_DISCLOSURE = "the plan route ignores the prompt, capabili
  */
 function toPlan(row: unknown): ExecutionPlan {
   const r = (row && typeof row === "object" ? row : {}) as Record<string, unknown>;
-  const planned = Math.max(0, Math.floor(_num(r.planned)));
-  const roles = Array.isArray(r.roles)
-    ? r.roles.filter((role): role is string => typeof role === "string" && role.trim() !== "")
+  const planned = Math.max(0, Math.floor(_num(r["planned"])));
+  const roles = Array.isArray(r["roles"])
+    ? r["roles"].filter((role): role is string => typeof role === "string" && role.trim() !== "")
     : [];
-  const spawned: Measured = typeof r.spawned === "boolean" ? r.spawned : null;
+  const spawned: Measured = typeof r["spawned"] === "boolean" ? r["spawned"] : null;
   const hasPlan = planned > 0;
   const roleList = roles.join(", ");
   const degradations = [STUB_PLAN_DISCLOSURE];
@@ -137,10 +137,10 @@ function toPlan(row: unknown): ExecutionPlan {
 
 export async function getScenarioCatalogue(): Promise<ScenarioCatalogue> {
   const value = (await get<unknown>("/subagents/scenarios")) as Record<string, unknown> | null;
-  const rows = value && Array.isArray(value.scenarios) ? value.scenarios : [];
+  const rows = value && Array.isArray(value["scenarios"]) ? value["scenarios"] : [];
   return {
     scenarios: rows.map(toScenario).filter((s): s is Scenario => s !== null),
-    shadowDefault: value?.shadow_default === true,
+    shadowDefault: value?.["shadow_default"] === true,
   };
 }
 
@@ -175,7 +175,7 @@ export type PlanInputs = {
  */
 export async function previewExecutionPlan(inputs: PlanInputs = {}): Promise<ExecutionPlan> {
   const payload: Record<string, unknown> = {};
-  if (inputs.count !== undefined) payload.count = inputs.count;
+  if (inputs.count !== undefined) payload["count"] = inputs.count;
   return toPlan(await send<unknown>("/subagents/plan", "POST", payload));
 }
 

@@ -1,4 +1,5 @@
 import { get } from "./http";
+import { text } from "./api-envelope";
 
 /**
  * Client for the append-only audit trail (`GET /api/audit`, `GET /api/audit/{id}`).
@@ -51,8 +52,8 @@ export interface AuditQuery {
 }
 
 function optionalString(value: unknown): string | null {
-  if (value === null || value === undefined || value === "") return null;
-  return String(value);
+  const s = text(value);
+  return s === "" ? null : s;
 }
 
 function finiteNumber(value: unknown, fallback: number): number {
@@ -62,38 +63,38 @@ function finiteNumber(value: unknown, fallback: number): number {
 
 export function normalizeAuditEvent(raw: Record<string, unknown>): AuditEvent {
   return {
-    seq: finiteNumber(raw.seq, 0),
-    id: String(raw.id ?? ""),
-    at: String(raw.at ?? ""),
-    kind: String(raw.kind ?? "unknown"),
-    outcome: String(raw.outcome ?? "unknown"),
-    action: String(raw.action ?? ""),
-    actor: String(raw.actor ?? ""),
-    actorId: String(raw.actor_id ?? ""),
-    agentId: optionalString(raw.agent_id),
-    sessionId: optionalString(raw.session_id),
-    runId: optionalString(raw.run_id),
-    toolName: optionalString(raw.tool_name),
-    toolCallId: optionalString(raw.tool_call_id),
-    summary: String(raw.summary ?? ""),
-    sourceId: String(raw.source_id ?? ""),
-    sourceSequence: finiteNumber(raw.source_sequence, 0),
-    detail: optionalString(raw.detail),
+    seq: finiteNumber(raw["seq"], 0),
+    id: text(raw["id"]),
+    at: text(raw["at"]),
+    kind: text(raw["kind"], "unknown"),
+    outcome: text(raw["outcome"], "unknown"),
+    action: text(raw["action"]),
+    actor: text(raw["actor"]),
+    actorId: text(raw["actor_id"]),
+    agentId: optionalString(raw["agent_id"]),
+    sessionId: optionalString(raw["session_id"]),
+    runId: optionalString(raw["run_id"]),
+    toolName: optionalString(raw["tool_name"]),
+    toolCallId: optionalString(raw["tool_call_id"]),
+    summary: text(raw["summary"]),
+    sourceId: text(raw["source_id"]),
+    sourceSequence: finiteNumber(raw["source_sequence"], 0),
+    detail: optionalString(raw["detail"]),
   };
 }
 
 export function normalizeAuditPage(raw: unknown): AuditPage {
   const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  if (!Array.isArray(body.data)) {
+  if (!Array.isArray(body["data"])) {
     throw new Error("audit response is missing its data list");
   }
   return {
-    events: body.data
+    events: body["data"]
       .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
       .map(normalizeAuditEvent),
-    cursor: finiteNumber(body.cursor, 0),
-    latest: finiteNumber(body.latest, 0),
-    schemaVersion: finiteNumber(body.schema_version, 0),
+    cursor: finiteNumber(body["cursor"], 0),
+    latest: finiteNumber(body["latest"], 0),
+    schemaVersion: finiteNumber(body["schema_version"], 0),
   };
 }
 

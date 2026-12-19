@@ -100,13 +100,13 @@ export function normalizeRoutineTask(raw: unknown): BotRoutineTask | null {
   const row = asRecord(raw);
   if (row === null) return null;
   return {
-    id: optStr(row.id),
-    status: optStr(row.status),
-    next_run_at: optStr(row.next_run_at),
-    last_run_at: optStr(row.last_run_at),
-    last_run_id: optStr(row.last_run_id),
-    last_error: optStr(row.last_error),
-    run_count: optNum(row.run_count),
+    id: optStr(row["id"]),
+    status: optStr(row["status"]),
+    next_run_at: optStr(row["next_run_at"]),
+    last_run_at: optStr(row["last_run_at"]),
+    last_run_id: optStr(row["last_run_id"]),
+    last_error: optStr(row["last_error"]),
+    run_count: optNum(row["run_count"]),
   };
 }
 
@@ -116,46 +116,46 @@ export function normalizeBotRoutine(raw: unknown): BotRoutine | null {
   if (row === null) return null;
   // Rust routine_json emits {id,name,steps,trigger,state,runs,...} — the flat
   // row. Older shapes carried schedule/action/enabled directly. Accept both.
-  const steps = row.steps;
-  const action = optStr(row.action) ?? (Array.isArray(steps) ? optStr(steps[0]) : undefined);
-  const trigger = asRecord(row.trigger) ?? {};
-  const spec = asRecord(trigger.spec) ?? asRecord(row.schedule_spec);
+  const steps = row["steps"];
+  const action = optStr(row["action"]) ?? (Array.isArray(steps) ? optStr(steps[0]) : undefined);
+  const trigger = asRecord(row["trigger"]) ?? {};
+  const spec = asRecord(trigger["spec"]) ?? asRecord(row["schedule_spec"]);
   // The flat row may carry schedule_type; routines created by this panel put it
   // inside the trigger (`{schedule_type, spec, timezone}`), so read that too
   // before deriving from the spec or the trigger kind.
   const scheduleType =
-    optStr(row.schedule_type) ??
-    optStr(trigger.schedule_type) ??
-    (trigger.cron !== undefined || spec?.cron !== undefined ? "cron" : optStr(trigger.kind));
+    optStr(row["schedule_type"]) ??
+    optStr(trigger["schedule_type"]) ??
+    (trigger["cron"] !== undefined || spec?.["cron"] !== undefined ? "cron" : optStr(trigger["kind"]));
   return {
     // A nameless row is kept rather than dropped so a malformed entry cannot
     // silently shrink the list; the page renders the blank verbatim.
-    name: optStr(row.name) ?? "",
+    name: optStr(row["name"]) ?? "",
     // `schedule` is the stored human label only; derivation from the spec is
     // routineScheduleLine's job. Deriving here broke its cron: fallback.
-    schedule: optStr(row.schedule),
+    schedule: optStr(row["schedule"]),
     action: action ?? null,
-    enabled: row.enabled !== undefined ? optBool(row.enabled) : optStr(row.state) === "active",
-    task_id: optStr(row.task_id),
-    owner_user_id: optStr(row.owner_user_id),
+    enabled: row["enabled"] !== undefined ? optBool(row["enabled"]) : optStr(row["state"]) === "active",
+    task_id: optStr(row["task_id"]),
+    owner_user_id: optStr(row["owner_user_id"]),
     schedule_type: scheduleType,
     schedule_spec: spec,
-    timezone: optStr(row.timezone) ?? optStr(trigger.timezone) ?? null,
-    task: normalizeRoutineTask(row.task),
-    task_error: optStr(row.task_error),
+    timezone: optStr(row["timezone"]) ?? optStr(trigger["timezone"]) ?? null,
+    task: normalizeRoutineTask(row["task"]),
+    task_error: optStr(row["task_error"]),
     // The flat routine_json carries these; an absent field is null, never a
     // fabricated empty step list or an invented "active" state.
-    steps: Array.isArray(row.steps) ? row.steps.map((step) => String(step)) : null,
-    state: optStr(row.state),
+    steps: Array.isArray(row["steps"]) ? row["steps"].map((step) => String(step)) : null,
+    state: optStr(row["state"]),
   };
 }
 
 /** Map `GET /api/bots/{name}/routines` (exported for tests). */
 export function normalizeBotRoutines(raw: unknown): BotRoutines {
   const row = asRecord(raw);
-  const list = row !== null && Array.isArray(row.routines) ? row.routines : null;
+  const list = row !== null && Array.isArray(row["routines"]) ? row["routines"] : null;
   return {
-    bot: row === null ? null : optStr(row.bot_name),
+    bot: row === null ? null : optStr(row["bot_name"]),
     routines:
       list === null
         ? null
@@ -187,8 +187,8 @@ export async function createBotRoutine(name: string, draft: BotRoutineDraft): Pr
   const row = asRecord(raw);
   // create_bot_routine returns the flat routine_json (not {routine, task}).
   return {
-    routine: normalizeBotRoutine(row?.routine ?? row),
-    task: normalizeRoutineTask(row?.task ?? null),
+    routine: normalizeBotRoutine(row?.["routine"] ?? row),
+    task: normalizeRoutineTask(row?.["task"] ?? null),
   };
 }
 
@@ -197,9 +197,9 @@ export async function deleteBotRoutine(name: string, routine: string): Promise<B
   const raw = await send<Record<string, unknown>>(`/bots/${encodeURIComponent(name)}/routines/${encodeURIComponent(routine)}`, "DELETE");
   const row = asRecord(raw);
   return {
-    routine: row === null ? null : optStr(row.routine),
-    removed: row === null ? null : optBool(row.removed),
-    task_deletion: row === null ? null : optStr(row.task_deletion),
+    routine: row === null ? null : optStr(row["routine"]),
+    removed: row === null ? null : optBool(row["removed"]),
+    task_deletion: row === null ? null : optStr(row["task_deletion"]),
   };
 }
 
@@ -219,7 +219,7 @@ export interface BotRoutinePatch {
 function routineFromEnvelope(raw: unknown): BotRoutine | null {
   const envelope = asRecord(raw);
   if (envelope === null) return null;
-  const nested = asRecord(envelope.routine) ?? asRecord(envelope.data);
+  const nested = asRecord(envelope["routine"]) ?? asRecord(envelope["data"]);
   return normalizeBotRoutine(nested ?? envelope);
 }
 
@@ -255,9 +255,9 @@ export async function updateBotRoutine(
   patch: BotRoutinePatch,
 ): Promise<BotRoutine> {
   const body: Record<string, unknown> = {};
-  if (patch.steps !== undefined) body.steps = patch.steps;
-  if (patch.trigger !== undefined) body.trigger = patch.trigger;
-  if (patch.state !== undefined) body.state = patch.state;
+  if (patch.steps !== undefined) body["steps"] = patch.steps;
+  if (patch.trigger !== undefined) body["trigger"] = patch.trigger;
+  if (patch.state !== undefined) body["state"] = patch.state;
   if (Object.keys(body).length === 0) {
     throw new Error("Refusing to send an empty routine update: the Gateway rejects it as invalid.");
   }
@@ -279,9 +279,9 @@ export async function updateBotRoutine(
 export function routineScheduleLine(routine: BotRoutine): string | null {
   if (routine.schedule) return routine.schedule;
   const spec = routine.schedule_spec;
-  if (routine.schedule_type === "cron" && typeof spec?.cron === "string") return `cron: ${spec.cron}`;
-  if (typeof spec?.every_seconds === "number") return `every ${spec.every_seconds}s`;
-  if (typeof spec?.run_at === "string") return `once at ${spec.run_at}`;
+  if (routine.schedule_type === "cron" && typeof spec?.["cron"] === "string") return `cron: ${spec["cron"]}`;
+  if (typeof spec?.["every_seconds"] === "number") return `every ${spec["every_seconds"]}s`;
+  if (typeof spec?.["run_at"] === "string") return `once at ${spec["run_at"]}`;
   return routine.schedule_type;
 }
 

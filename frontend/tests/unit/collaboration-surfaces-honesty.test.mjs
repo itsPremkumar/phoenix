@@ -1172,7 +1172,7 @@ test("the section reports each read's own failure rather than one shared error",
   // an invented name. Both are claims the server never made.
   assert.match(
     code,
-    /\? "not reported"\s*: String\(raw\)/,
+    /\? "not reported"\s*: String\(paused\)/,
     "an absent KPI value must be named, not rendered as an empty slot",
   );
   assert.match(

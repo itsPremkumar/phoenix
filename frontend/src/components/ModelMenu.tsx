@@ -374,7 +374,9 @@ export function ModelMenu(props: ModelMenuProps) {
                       <button
                         type="button"
                         disabled={!quickApiKey.trim() || savingKey}
-                        onClick={submitKey}
+                        onClick={() => {
+                          void submitKey();
+                        }}
                         className="px-2.5 py-1 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95 disabled:opacity-40 shrink-0"
                       >
                         {savingKey ? "Saving…" : "Save"}

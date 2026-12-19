@@ -1053,7 +1053,7 @@ export function KanbanSection(props: {
         prev && prev.id === card.id
           ? {
               ...prev,
-              timeSpentSeconds: Number(data.time_spent_seconds ?? 0),
+              timeSpentSeconds: Number(data["time_spent_seconds"] ?? 0),
               openSessionFor: "human",
             }
           : prev,
@@ -1072,7 +1072,7 @@ export function KanbanSection(props: {
         prev && prev.id === card.id
           ? {
               ...prev,
-              timeSpentSeconds: Number(data.time_spent_seconds ?? 0),
+              timeSpentSeconds: Number(data["time_spent_seconds"] ?? 0),
               openSessionFor: null,
             }
           : prev,
@@ -1100,7 +1100,7 @@ export function KanbanSection(props: {
       );
       setEditing((prev) =>
         prev && prev.id === card.id
-          ? { ...prev, timeSpentSeconds: Number(data.time_spent_seconds ?? 0) }
+          ? { ...prev, timeSpentSeconds: Number(data["time_spent_seconds"] ?? 0) }
           : prev,
       );
       setLogMinutes("30");
@@ -1624,7 +1624,7 @@ export function KanbanSection(props: {
                 onDrop={() => {
                   if (dragId) {
                     const card = cards.find((c) => cardIdentity(c) === dragId);
-                    if (card) move(card, col.id);
+                    if (card) void move(card, col.id);
                     setDragId(null);
                   }
                 }}
@@ -1834,7 +1834,7 @@ export function KanbanSection(props: {
                           e.stopPropagation();
                           const i = COLUMNS.findIndex((x) => x.id === c.status);
                           const previousColumn = COLUMNS[i - 1];
-                          if (i > 0 && previousColumn) move(c, previousColumn.id);
+                          if (i > 0 && previousColumn) void move(c, previousColumn.id);
                         }}
                         className="p-1 rounded hover:bg-muted text-muted-foreground disabled:opacity-30"
                       >
@@ -1850,7 +1850,7 @@ export function KanbanSection(props: {
                           const i = COLUMNS.findIndex((x) => x.id === c.status);
                           const nextColumn = COLUMNS[i + 1];
                           if (i < COLUMNS.length - 1 && nextColumn)
-                            move(c, nextColumn.id);
+                            void move(c, nextColumn.id);
                         }}
                         className="p-1 rounded hover:bg-muted text-muted-foreground disabled:opacity-30"
                       >
@@ -1901,7 +1901,7 @@ export function KanbanSection(props: {
               </Btn>
               <span className="flex-1" />
               {!editing.serverCompanyId && (
-                <Btn variant="danger" onClick={() => removeEditing(editing)}>
+                <Btn variant="danger" onClick={() => void removeEditing(editing)}>
                   <Trash2 className="size-3.5" /> Delete
                 </Btn>
               )}
@@ -2413,7 +2413,7 @@ export function KanbanSection(props: {
                     <span className="text-xs text-muted-foreground">
                       every{" "}
                       {Math.round(
-                        Number(def.trigger.every_seconds ?? 0) / 3600,
+                        Number(def.trigger["every_seconds"] ?? 0) / 3600,
                       )}
                       h
                     </span>

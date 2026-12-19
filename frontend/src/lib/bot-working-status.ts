@@ -114,15 +114,15 @@ export function normalizeHealthRow(raw: unknown): BotHealthRow | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   return {
-    bot_name: asString(r.bot_name),
-    status: asString(r.status),
-    liveness: asString(r.liveness),
-    is_responsive: optBool(r.is_responsive),
-    active_task_id: asString(r.active_task_id),
-    last_heartbeat: asString(r.last_heartbeat),
-    seconds_since_heartbeat: optNum(r.seconds_since_heartbeat),
-    heartbeat_parse_error: optBool(r.heartbeat_parse_error),
-    lease_expired: optBool(r.lease_expired),
+    bot_name: asString(r["bot_name"]),
+    status: asString(r["status"]),
+    liveness: asString(r["liveness"]),
+    is_responsive: optBool(r["is_responsive"]),
+    active_task_id: asString(r["active_task_id"]),
+    last_heartbeat: asString(r["last_heartbeat"]),
+    seconds_since_heartbeat: optNum(r["seconds_since_heartbeat"]),
+    heartbeat_parse_error: optBool(r["heartbeat_parse_error"]),
+    lease_expired: optBool(r["lease_expired"]),
   };
 }
 
@@ -165,28 +165,28 @@ export function normalizeStalledWorker(raw: unknown): BotHealthRow | null {
 export function normalizeHealthOverview(
   raw: Record<string, unknown>,
 ): FleetHealthOverview {
-  const summaryRaw = (raw.summary ?? {}) as Record<string, unknown>;
-  const rows = Array.isArray(raw.bots)
-    ? raw.bots
+  const summaryRaw = (raw["summary"] ?? {}) as Record<string, unknown>;
+  const rows = Array.isArray(raw["bots"])
+    ? raw["bots"]
         .map(normalizeHealthRow)
         .filter((r): r is BotHealthRow => r !== null)
     : [];
   return {
-    timestamp: asString(raw.timestamp),
+    timestamp: asString(raw["timestamp"]),
     summary: {
-      total: optNum(summaryRaw.total),
-      healthy: optNum(summaryRaw.healthy),
-      stale: optNum(summaryRaw.stale),
-      stalled: optNum(summaryRaw.stalled),
-      dead: optNum(summaryRaw.dead),
-      sleeping: optNum(summaryRaw.sleeping),
-      suspended: optNum(summaryRaw.suspended),
-      archived: optNum(summaryRaw.archived),
+      total: optNum(summaryRaw["total"]),
+      healthy: optNum(summaryRaw["healthy"]),
+      stale: optNum(summaryRaw["stale"]),
+      stalled: optNum(summaryRaw["stalled"]),
+      dead: optNum(summaryRaw["dead"]),
+      sleeping: optNum(summaryRaw["sleeping"]),
+      suspended: optNum(summaryRaw["suspended"]),
+      archived: optNum(summaryRaw["archived"]),
     },
-    fleet_health_score: optNum(raw.fleet_health_score),
+    fleet_health_score: optNum(raw["fleet_health_score"]),
     bots: rows,
-    stalled_workers: Array.isArray(raw.stalled_workers)
-      ? raw.stalled_workers
+    stalled_workers: Array.isArray(raw["stalled_workers"])
+      ? raw["stalled_workers"]
           .map(normalizeStalledWorker)
           .filter((r): r is BotHealthRow => r !== null)
       : null,
@@ -298,17 +298,17 @@ const WORK_COUNT_KEYS: ReadonlyArray<keyof BotWorkCounts> = [
 function normalizeWorkRun(raw: unknown): BotWorkRun | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  const runId = asString(r.run_id);
+  const runId = asString(r["run_id"]);
   if (!runId) return null;
   return {
-    bot_name: asString(r.bot_name),
+    bot_name: asString(r["bot_name"]),
     run_id: runId,
-    thread_id: asString(r.thread_id),
-    thread_title: asString(r.thread_title),
-    status: asString(r.status) ?? "status not reported",
-    model_name: asString(r.model_name),
-    started_at: asString(r.started_at),
-    elapsed_seconds: optNum(r.elapsed_seconds),
+    thread_id: asString(r["thread_id"]),
+    thread_title: asString(r["thread_title"]),
+    status: asString(r["status"]) ?? "status not reported",
+    model_name: asString(r["model_name"]),
+    started_at: asString(r["started_at"]),
+    elapsed_seconds: optNum(r["elapsed_seconds"]),
   };
 }
 
@@ -321,7 +321,7 @@ function normalizeWorkRun(raw: unknown): BotWorkRun | null {
  * on.
  */
 export function normalizeWorkReport(raw: Record<string, unknown>): BotWorkReport {
-  const rawMap = raw.active_runs_by_bot;
+  const rawMap = raw["active_runs_by_bot"];
   const byBot: Record<string, BotWorkRun[]> = {};
   if (rawMap && typeof rawMap === "object" && !Array.isArray(rawMap)) {
     for (const [key, value] of Object.entries(rawMap as Record<string, unknown>)) {
@@ -335,13 +335,13 @@ export function normalizeWorkReport(raw: Record<string, unknown>): BotWorkReport
       if (folded) byBot[folded] = runs;
     }
   }
-  const countsRaw = (raw.counts ?? {}) as Record<string, unknown>;
+  const countsRaw = (raw["counts"] ?? {}) as Record<string, unknown>;
   const counts = {} as BotWorkCounts;
   for (const key of WORK_COUNT_KEYS) counts[key] = optNum(countsRaw[key]);
   return {
-    reported: raw.reported !== false,
-    reason: asString(raw.reason),
-    generated_at: asString(raw.generated_at),
+    reported: raw["reported"] !== false,
+    reason: asString(raw["reason"]),
+    generated_at: asString(raw["generated_at"]),
     active_runs_by_bot: byBot,
     counts,
   };
@@ -400,7 +400,7 @@ export async function fetchPauseState(): Promise<ReadResult<PauseState>> {
   try {
     const res = await apiFetch("/bots/kill-switch");
     const raw = (await res.json()) as Record<string, unknown>;
-    const rawPaused = raw.paused_bots;
+    const rawPaused = raw["paused_bots"];
     let paused: Record<string, string> | null = null;
     if (
       rawPaused &&
@@ -413,20 +413,20 @@ export async function fetchPauseState(): Promise<ReadResult<PauseState>> {
       )) {
         const reason =
           value && typeof value === "object"
-            ? asString((value as Record<string, unknown>).reason)
+            ? asString((value as Record<string, unknown>)["reason"])
             : null;
         paused[name.trim().toLowerCase()] = reason ?? "paused by an operator";
       }
     }
-    const dataObj = (raw.data && typeof raw.data === "object" ? raw.data : {}) as Record<string, unknown>;
+    const dataObj = (raw["data"] && typeof raw["data"] === "object" ? raw["data"] : {}) as Record<string, unknown>;
     return {
       ok: true,
       value: {
         active:
-          optBool(raw.global_kill_switch_active) ??
-          optBool(raw.active) ??
-          optBool(dataObj.active),
-        reason: asString(raw.reason) ?? asString(dataObj.reason),
+          optBool(raw["global_kill_switch_active"]) ??
+          optBool(raw["active"]) ??
+          optBool(dataObj["active"]),
+        reason: asString(raw["reason"]) ?? asString(dataObj["reason"]),
         paused,
       },
     };

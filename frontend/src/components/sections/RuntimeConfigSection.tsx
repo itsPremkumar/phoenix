@@ -149,7 +149,7 @@ export function RuntimeConfigSection() {
   // below owns, so it reads the editor's latest saved entry first.
   const configValue = read.state === "ok" ? read.value : null;
   const workspaceEntry = configValue
-    ? (savedEntries.workspace_settings ?? runtimeSection(configValue, "workspace_settings"))
+    ? (savedEntries["workspace_settings"] ?? runtimeSection(configValue, "workspace_settings"))
     : null;
 
   const rows = configValue ? runtimeSectionRows(configValue) : [];
@@ -953,7 +953,7 @@ function ProviderKeysCard() {
                   <Btn
                     variant="danger"
                     className="!px-2 !py-1 text-xs"
-                    onClick={() => void removeKey(row.ref)}
+                    onClick={() => removeKey(row.ref)}
                     disabled={removing !== null}
                   >
                     {removing === row.ref ? (

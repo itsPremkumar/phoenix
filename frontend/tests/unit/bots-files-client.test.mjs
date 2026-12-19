@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import ts from "@typescript/typescript6";
-import { installFetchTransport, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
+import { installFetchTransport, requireStub, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
 
 afterEach(restoreFetchTransport);
 
@@ -16,10 +16,7 @@ function load(name, dependencies = {}, errors = []) {
   const exports = {};
   new Function("exports", "require", "process", "console", "fetch", compiled.get(name))(
     exports,
-    (dependency) => {
-      assert.ok(Object.hasOwn(dependencies, dependency), `Unexpected dependency: ${dependency}`);
-      return dependencies[dependency];
-    },
+    requireStub(dependencies),
     { env: {} },
     { error: (...args) => errors.push(args) },
     () => { throw new Error("Raw fetch must not be used"); },

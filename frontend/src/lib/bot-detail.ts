@@ -107,11 +107,11 @@ export interface BotRouteExtras {
 
 /** Read the extras from one profile payload (exported for tests). */
 export function normalizeRouteExtras(raw: Record<string, unknown>): BotRouteExtras {
-  const row = asRecord(raw.data) ?? raw;
+  const row = asRecord(raw["data"]) ?? raw;
   return {
-    id: optStr(row.id),
-    max_concurrency: optNum(row.max_concurrency),
-    budget: asRecord(row.budget),
+    id: optStr(row["id"]),
+    max_concurrency: optNum(row["max_concurrency"]),
+    budget: asRecord(row["budget"]),
   };
 }
 
@@ -416,20 +416,20 @@ export async function fetchBotEvents(name: string): Promise<BotOrgEvents> {
 
 /** Map `GET /api/bots/{name}/inbox` onto a typed shape (exported for tests). */
 export function normalizeInbox(raw: Record<string, unknown>): BotInbox {
-  const messages = Array.isArray(raw.messages) ? (raw.messages as BotInboxMessage[]) : [];
+  const messages = Array.isArray(raw["messages"]) ? (raw["messages"] as BotInboxMessage[]) : [];
   return {
     messages,
-    unread_count: optNum(raw.unread_count),
+    unread_count: optNum(raw["unread_count"]),
   };
 }
 
 /** Map `GET /api/bots/{name}/chat` onto a typed shape (exported for tests). */
 export function normalizeChat(raw: Record<string, unknown>): BotChatHistory {
   return {
-    bot_name: optStr(raw.bot_name),
-    canonical_thread_id: optStr(raw.canonical_thread_id),
-    unread_count: optNum(raw.unread_count),
-    recent: asList<BotInboxMessage>(raw.recent),
+    bot_name: optStr(raw["bot_name"]),
+    canonical_thread_id: optStr(raw["canonical_thread_id"]),
+    unread_count: optNum(raw["unread_count"]),
+    recent: asList<BotInboxMessage>(raw["recent"]),
   };
 }
 
@@ -439,35 +439,35 @@ function normalizeUnreadable(raw: unknown): BotUnreadableRow[] | null {
   return list.map((row) => {
     const obj = asRecord(row) ?? {};
     return {
-      id: optStr(obj.id) ?? "",
-      name: optStr(obj.name) ?? "",
-      reason: optStr(obj.reason) ?? "",
+      id: optStr(obj["id"]) ?? "",
+      name: optStr(obj["name"]) ?? "",
+      reason: optStr(obj["reason"]) ?? "",
     };
   });
 }
 
 /** Map `GET /api/bots/{name}/projects` (exported for tests). */
 export function normalizeProjects(raw: Record<string, unknown>): BotProjects {
-  const list = asList<unknown>(raw.projects);
+  const list = asList<unknown>(raw["projects"]);
   return {
-    bot: optStr(raw.bot) ?? "",
+    bot: optStr(raw["bot"]) ?? "",
     projects:
       list === null
         ? null
         : list.map((row) => {
             const obj = asRecord(row) ?? {};
             return {
-              id: optStr(obj.id) ?? "",
-              name: optStr(obj.name) ?? "",
-              status: optStr(obj.status) ?? "",
-              role: optStr(obj.role) ?? "",
-              member_status: optStr(obj.member_status) ?? "",
-              updated_at: optStr(obj.updated_at),
+              id: optStr(obj["id"]) ?? "",
+              name: optStr(obj["name"]) ?? "",
+              status: optStr(obj["status"]) ?? "",
+              role: optStr(obj["role"]) ?? "",
+              member_status: optStr(obj["member_status"]) ?? "",
+              updated_at: optStr(obj["updated_at"]),
             };
           }),
-    unreadable: normalizeUnreadable(raw.unreadable),
-    memory_scoped: optStr(raw.memory_scoped),
-    memory_note: optStr(raw.memory_note),
+    unreadable: normalizeUnreadable(raw["unreadable"]),
+    memory_scoped: optStr(raw["memory_scoped"]),
+    memory_note: optStr(raw["memory_note"]),
   };
 }
 
@@ -478,18 +478,18 @@ export function normalizeGroups(raw: Record<string, unknown>): BotGroups {
   // never blank merely because of an envelope difference. An empty array is a
   // real answer, not a missing one, so `??` is wrong here: the non-empty list
   // wins, and only when both are empty (or absent) is the answer empty/unread.
-  const rooms = asList<unknown>(raw.rooms);
-  const data = asList<unknown>(raw.data);
+  const rooms = asList<unknown>(raw["rooms"]);
+  const data = asList<unknown>(raw["data"]);
   const list =
     data && data.length > 0 ? data : rooms && rooms.length > 0 ? rooms : (rooms ?? data);
   // The Rust route answers a literal `rooms_checked: 0` while filling `data`.
   // A checked count below the memberships it just listed cannot describe the
   // check that produced them, so it is not rendered as a measurement: the
   // server's number is kept only when it can be true.
-  const reportedChecked = optNum(raw.rooms_checked);
+  const reportedChecked = optNum(raw["rooms_checked"]);
   const checkedContradicted =
     reportedChecked !== null && list !== null && reportedChecked < list.length;
-  const serverNote = optStr(raw.note);
+  const serverNote = optStr(raw["note"]);
   const note = checkedContradicted
     ? [
         serverNote,
@@ -501,27 +501,27 @@ export function normalizeGroups(raw: Record<string, unknown>): BotGroups {
         .join(" ")
     : serverNote;
   return {
-    bot: optStr(raw.bot) ?? "",
+    bot: optStr(raw["bot"]) ?? "",
     rooms:
       list === null
         ? null
         : list.map((row) => {
             const obj = asRecord(row) ?? {};
             return {
-              name: optStr(obj.name) ?? "",
-              room_id: optStr(obj.room_id) ?? "",
-              project_id: optStr(obj.project_id),
-              mode: optStr(obj.mode) ?? "",
-              lifecycle: optStr(obj.lifecycle) ?? "",
-              origins: asList<string>(obj.origins) ?? [],
-              effective: optBool(obj.effective) ?? false,
-              direct_count: optNum(obj.direct_count),
-              effective_count: optNum(obj.effective_count),
-              parent_count: optNum(obj.parent_count),
-              path: asList<string>(obj.path) ?? [],
+              name: optStr(obj["name"]) ?? "",
+              room_id: optStr(obj["room_id"]) ?? "",
+              project_id: optStr(obj["project_id"]),
+              mode: optStr(obj["mode"]) ?? "",
+              lifecycle: optStr(obj["lifecycle"]) ?? "",
+              origins: asList<string>(obj["origins"]) ?? [],
+              effective: optBool(obj["effective"]) ?? false,
+              direct_count: optNum(obj["direct_count"]),
+              effective_count: optNum(obj["effective_count"]),
+              parent_count: optNum(obj["parent_count"]),
+              path: asList<string>(obj["path"]) ?? [],
             };
           }),
-    unreadable: normalizeUnreadable(raw.unreadable),
+    unreadable: normalizeUnreadable(raw["unreadable"]),
     rooms_checked: checkedContradicted ? null : reportedChecked,
     note,
   };
@@ -529,34 +529,34 @@ export function normalizeGroups(raw: Record<string, unknown>): BotGroups {
 
 /** Map `GET /api/bots/{name}/companies` (exported for tests). */
 export function normalizeCompanies(raw: Record<string, unknown>): BotCompanies {
-  const list = asList<unknown>(raw.companies);
+  const list = asList<unknown>(raw["companies"]);
   return {
-    bot: optStr(raw.bot) ?? "",
+    bot: optStr(raw["bot"]) ?? "",
     companies:
       list === null
         ? null
         : list.map((row) => {
             const obj = asRecord(row) ?? {};
             return {
-              company_id: optStr(obj.company_id) ?? "",
-              name: optStr(obj.name) ?? "",
-              archetype: optStr(obj.archetype) ?? "",
-              state: optStr(obj.state) ?? "",
-              created_at: optStr(obj.created_at),
-              employment: asRecord(obj.employment) ?? {},
-              role: asRecord(obj.role),
-              unit: asRecord(obj.unit),
+              company_id: optStr(obj["company_id"]) ?? "",
+              name: optStr(obj["name"]) ?? "",
+              archetype: optStr(obj["archetype"]) ?? "",
+              state: optStr(obj["state"]) ?? "",
+              created_at: optStr(obj["created_at"]),
+              employment: asRecord(obj["employment"]) ?? {},
+              role: asRecord(obj["role"]),
+              unit: asRecord(obj["unit"]),
             };
           }),
-    companies_checked: optNum(raw.companies_checked),
-    note: optStr(raw.note),
+    companies_checked: optNum(raw["companies_checked"]),
+    note: optStr(raw["note"]),
   };
 }
 
 /** Map `GET /api/bots/events` (exported for tests). */
 export function normalizeEvents(raw: Record<string, unknown>): BotOrgEvents {
-  const list = asList<unknown>(raw.events);
-  const count = optNum(raw.count);
+  const list = asList<unknown>(raw["events"]);
+  const count = optNum(raw["count"]);
   return {
     events: list === null ? null : (list as BotOrgEvent[]),
     count,
@@ -570,18 +570,18 @@ export function normalizeEvents(raw: Record<string, unknown>): BotOrgEvents {
 /** Map `GET /api/bots/{name}/performance` (exported for tests). */
 export function normalizePerformance(raw: Record<string, unknown>): BotPerformance {
   return {
-    bot_name: optStr(raw.bot_name),
-    display_name: optStr(raw.display_name),
-    role: optStr(raw.role),
-    department: optStr(raw.department),
-    reputation_score: optNum(raw.reputation_score),
-    reputation_tier: optStr(raw.reputation_tier),
-    success_rate_percent: optNum(raw.success_rate_percent),
-    basis: optStr(raw.basis),
-    total_runs: optNum(raw.total_runs),
-    completed_runs: optNum(raw.completed_runs),
-    failed_runs: optNum(raw.failed_runs),
-    avg_duration_seconds: optNum(raw.avg_duration_seconds),
+    bot_name: optStr(raw["bot_name"]),
+    display_name: optStr(raw["display_name"]),
+    role: optStr(raw["role"]),
+    department: optStr(raw["department"]),
+    reputation_score: optNum(raw["reputation_score"]),
+    reputation_tier: optStr(raw["reputation_tier"]),
+    success_rate_percent: optNum(raw["success_rate_percent"]),
+    basis: optStr(raw["basis"]),
+    total_runs: optNum(raw["total_runs"]),
+    completed_runs: optNum(raw["completed_runs"]),
+    failed_runs: optNum(raw["failed_runs"]),
+    avg_duration_seconds: optNum(raw["avg_duration_seconds"]),
   };
 }
 
@@ -651,59 +651,59 @@ export interface BotMemory {
 function memoryItemFrom(value: unknown): BotMemoryItem {
   const row = asRecord(value) ?? {};
   return {
-    id: optStr(row.id),
-    kind: optStr(row.kind),
-    memory_type: optStr(row.memory_type),
-    scope: optStr(row.scope),
-    content: optStr(row.content),
-    summary: optStr(row.summary),
-    tags: stringList(row.tags),
-    state: optStr(row.state),
-    confidence: optNum(row.confidence),
+    id: optStr(row["id"]),
+    kind: optStr(row["kind"]),
+    memory_type: optStr(row["memory_type"]),
+    scope: optStr(row["scope"]),
+    content: optStr(row["content"]),
+    summary: optStr(row["summary"]),
+    tags: stringList(row["tags"]),
+    state: optStr(row["state"]),
+    confidence: optNum(row["confidence"]),
   };
 }
 
 function memoryFactFrom(value: unknown): BotMemoryFact {
   const row = asRecord(value) ?? {};
   return {
-    id: optStr(row.id),
-    scope: optStr(row.scope),
-    tier: optStr(row.tier),
-    subject: optStr(row.subject),
-    predicate: optStr(row.predicate),
-    object: optStr(row.object),
-    content: optStr(row.content),
-    state: optStr(row.state),
-    confidence: optNum(row.confidence),
-    created_at: optStr(row.created_at),
-    updated_at: optStr(row.updated_at),
-    superseded_by: optStr(row.superseded_by),
+    id: optStr(row["id"]),
+    scope: optStr(row["scope"]),
+    tier: optStr(row["tier"]),
+    subject: optStr(row["subject"]),
+    predicate: optStr(row["predicate"]),
+    object: optStr(row["object"]),
+    content: optStr(row["content"]),
+    state: optStr(row["state"]),
+    confidence: optNum(row["confidence"]),
+    created_at: optStr(row["created_at"]),
+    updated_at: optStr(row["updated_at"]),
+    superseded_by: optStr(row["superseded_by"]),
   };
 }
 
 /** Map `GET /api/bots/{name}/memory` (exported for tests). */
 export function normalizeBotMemory(raw: Record<string, unknown>): BotMemory {
-  const bot = asRecord(raw.bot) ?? {};
-  const scope = asRecord(raw.scope) ?? {};
-  const items = asRecord(raw.items) ?? {};
-  const facts = asRecord(raw.facts) ?? {};
+  const bot = asRecord(raw["bot"]) ?? {};
+  const scope = asRecord(raw["scope"]) ?? {};
+  const items = asRecord(raw["items"]) ?? {};
+  const facts = asRecord(raw["facts"]) ?? {};
   return {
-    bot_id: optStr(bot.id),
-    bot_name: optStr(bot.name),
-    declared: optStr(scope.declared),
-    key: optStr(scope.key),
-    source: optStr(scope.source),
-    items: mapList(items.data, memoryItemFrom),
-    item_count: optNum(items.count),
-    items_returned: optNum(items.returned),
-    items_limit: optNum(items.limit),
-    items_truncated: optBool(items.truncated),
-    facts: mapList(facts.data, memoryFactFrom),
-    facts_returned: optNum(facts.returned),
-    facts_limit: optNum(facts.limit),
-    facts_truncated: optBool(facts.truncated),
-    facts_count: optNum(facts.count),
-    facts_count_basis: optStr(facts.count_basis),
+    bot_id: optStr(bot["id"]),
+    bot_name: optStr(bot["name"]),
+    declared: optStr(scope["declared"]),
+    key: optStr(scope["key"]),
+    source: optStr(scope["source"]),
+    items: mapList(items["data"], memoryItemFrom),
+    item_count: optNum(items["count"]),
+    items_returned: optNum(items["returned"]),
+    items_limit: optNum(items["limit"]),
+    items_truncated: optBool(items["truncated"]),
+    facts: mapList(facts["data"], memoryFactFrom),
+    facts_returned: optNum(facts["returned"]),
+    facts_limit: optNum(facts["limit"]),
+    facts_truncated: optBool(facts["truncated"]),
+    facts_count: optNum(facts["count"]),
+    facts_count_basis: optStr(facts["count_basis"]),
   };
 }
 
@@ -729,18 +729,18 @@ export interface BotRecallResult {
 export function normalizeRecall(raw: Record<string, unknown>, query: string): BotRecallResult {
   return {
     query,
-    hits: mapList(raw.hits, (value): BotRecallHit => {
+    hits: mapList(raw["hits"], (value): BotRecallHit => {
       const row = asRecord(value) ?? {};
       return {
-        id: optStr(row.id),
-        tier: optStr(row.tier),
-        content: optStr(row.content),
-        state: optStr(row.state),
-        confidence: optNum(row.confidence),
+        id: optStr(row["id"]),
+        tier: optStr(row["tier"]),
+        content: optStr(row["content"]),
+        state: optStr(row["state"]),
+        confidence: optNum(row["confidence"]),
       };
     }),
-    tiers: asStringList(raw.tiers),
-    count: optNum(raw.count),
+    tiers: asStringList(raw["tiers"]),
+    count: optNum(raw["count"]),
   };
 }
 
@@ -771,12 +771,12 @@ export interface BotMemoryCleared {
 /** Map the `DELETE /api/bots/{name}/memory` answer (exported for tests). */
 export function normalizeClearedMemory(raw: Record<string, unknown>): BotMemoryCleared {
   return {
-    cleared: optNum(raw.cleared),
-    scope: optStr(raw.scope),
-    declared: optStr(raw.declared),
-    tiers: mapList(raw.tiers, (value) => {
+    cleared: optNum(raw["cleared"]),
+    scope: optStr(raw["scope"]),
+    declared: optStr(raw["declared"]),
+    tiers: mapList(raw["tiers"], (value) => {
       const row = asRecord(value) ?? {};
-      return { tier: optStr(row.tier) ?? "unknown tier", cleared: optNum(row.cleared) };
+      return { tier: optStr(row["tier"]) ?? "unknown tier", cleared: optNum(row["cleared"]) };
     }),
   };
 }
@@ -839,32 +839,32 @@ export interface BotSkillsWorkspace {
 function skillRowFrom(value: unknown): BotSkillRow {
   const row = asRecord(value) ?? {};
   return {
-    name: optStr(row.name),
-    state: optStr(row.state),
-    description: optStr(row.description),
-    path: optStr(row.path),
-    installed: optBool(row.installed),
-    catalog_enabled: optBool(row.catalog_enabled),
+    name: optStr(row["name"]),
+    state: optStr(row["state"]),
+    description: optStr(row["description"]),
+    path: optStr(row["path"]),
+    installed: optBool(row["installed"]),
+    catalog_enabled: optBool(row["catalog_enabled"]),
   };
 }
 
 /** Map `GET /api/bots/{name}/skills` (exported for tests). */
 export function normalizeBotSkills(raw: Record<string, unknown>): BotSkillsWorkspace {
   return {
-    bot_id: optStr(raw.bot_id),
-    bot: optStr(raw.bot),
-    workspace: optStr(raw.workspace),
-    unrestricted: optBool(raw.unrestricted),
-    selected: mapList(raw.selected, skillRowFrom),
-    authored: mapList(raw.authored, skillRowFrom),
-    pending: mapList(raw.pending, (value) => {
+    bot_id: optStr(raw["bot_id"]),
+    bot: optStr(raw["bot"]),
+    workspace: optStr(raw["workspace"]),
+    unrestricted: optBool(raw["unrestricted"]),
+    selected: mapList(raw["selected"], skillRowFrom),
+    authored: mapList(raw["authored"], skillRowFrom),
+    pending: mapList(raw["pending"], (value) => {
       const row = asRecord(value) ?? {};
       return {
-        id: optStr(row.id),
-        action: optStr(row.action),
-        name: optStr(row.name),
-        reason: optStr(row.reason),
-        created_at: optStr(row.created_at),
+        id: optStr(row["id"]),
+        action: optStr(row["action"]),
+        name: optStr(row["name"]),
+        reason: optStr(row["reason"]),
+        created_at: optStr(row["created_at"]),
       };
     }),
   };
@@ -896,13 +896,13 @@ export interface ChannelRosterRow {
  * array. Anything else is "no roster", never an invented channel.
  */
 export function channelRoster(raw: Record<string, unknown>): ChannelRosterRow[] {
-  const source = raw.channels ?? raw.data ?? raw;
+  const source = raw["channels"] ?? raw["data"] ?? raw;
   if (Array.isArray(source)) {
     return source.flatMap((entry) => {
       const row = asRecord(entry);
-      const name = optStr(row?.id) ?? optStr(row?.name) ?? optStr(row?.channel);
+      const name = optStr(row?.["id"]) ?? optStr(row?.["name"]) ?? optStr(row?.["channel"]);
       if (!row || !name) return [];
-      return [{ name, enabled: optBool(row.enabled), status: optStr(row.state) ?? optStr(row.status) }];
+      return [{ name, enabled: optBool(row["enabled"]), status: optStr(row["state"]) ?? optStr(row["status"]) }];
     });
   }
   const record = asRecord(source);
@@ -910,7 +910,7 @@ export function channelRoster(raw: Record<string, unknown>): ChannelRosterRow[] 
   return Object.entries(record).flatMap(([key, entry]) => {
     const row = asRecord(entry);
     if (row === null) return [];
-    return [{ name: optStr(row.id) ?? key, enabled: optBool(row.enabled), status: optStr(row.state) ?? optStr(row.status) }];
+    return [{ name: optStr(row["id"]) ?? key, enabled: optBool(row["enabled"]), status: optStr(row["state"]) ?? optStr(row["status"]) }];
   });
 }
 
@@ -934,19 +934,19 @@ export function normalizeChannelBinding(
   roster: ChannelRosterRow,
   raw: Record<string, unknown>,
 ): BotChannelBinding | null {
-  const binding = asRecord(raw.binding);
+  const binding = asRecord(raw["binding"]);
   if (binding === null) return null;
   return {
-    channel: optStr(binding.channel) ?? roster.name,
-    bot_id: optStr(binding.bot_id),
+    channel: optStr(binding["channel"]) ?? roster.name,
+    bot_id: optStr(binding["bot_id"]),
     enabled: roster.enabled,
     status: roster.status,
-    default_thread_id: optStr(binding.default_thread_id),
-    admin_principals: stringList(binding.admin_principals),
-    allowed_users: asStringList(binding.allowed_users),
-    allowed_chats: asStringList(binding.allowed_chats),
-    user_allowed_commands: stringList(binding.user_allowed_commands),
-    updated_at: optStr(binding.updated_at),
+    default_thread_id: optStr(binding["default_thread_id"]),
+    admin_principals: stringList(binding["admin_principals"]),
+    allowed_users: asStringList(binding["allowed_users"]),
+    allowed_chats: asStringList(binding["allowed_chats"]),
+    user_allowed_commands: stringList(binding["user_allowed_commands"]),
+    updated_at: optStr(binding["updated_at"]),
   };
 }
 
@@ -1027,8 +1027,8 @@ function findTreeEntry(rows: unknown, key: string): Record<string, unknown> | nu
   for (const row of rows) {
     const node = asRecord(row);
     if (node === null) continue;
-    if (optStr(node.name)?.trim().toLowerCase() === key) return node;
-    const nested = findTreeEntry(node.subordinates, key);
+    if (optStr(node["name"])?.trim().toLowerCase() === key) return node;
+    const nested = findTreeEntry(node["subordinates"], key);
     if (nested !== null) return nested;
   }
   return null;
@@ -1038,26 +1038,26 @@ function findTreeEntry(rows: unknown, key: string): Record<string, unknown> | nu
 export function normalizeOrgPosition(raw: Record<string, unknown>, name: string): BotOrgPosition {
   const key = name.trim().toLowerCase();
 
-  const graph = asRecord(raw.graph);
-  const nodes = graph === null ? null : asList<unknown>(graph.nodes);
+  const graph = asRecord(raw["graph"]);
+  const nodes = graph === null ? null : asList<unknown>(graph["nodes"]);
   const graphNode =
     nodes === null
       ? null
-      : nodes.map(asRecord).find((n) => n !== null && optStr(n?.id)?.trim().toLowerCase() === key) ?? null;
+      : nodes.map(asRecord).find((n) => n !== null && optStr(n?.["id"])?.trim().toLowerCase() === key) ?? null;
 
   // `tree` is root-first, so reaching the top-level array at all is what makes
   // the bot a root; finding it only after descending says the opposite.
-  const top = asList<unknown>(raw.tree);
+  const top = asList<unknown>(raw["tree"]);
   const topNode =
-    top === null ? null : top.map(asRecord).find((n) => n !== null && optStr(n?.name)?.trim().toLowerCase() === key) ?? null;
-  const treeEntry = topNode ?? findTreeEntry(raw.tree, key);
+    top === null ? null : top.map(asRecord).find((n) => n !== null && optStr(n?.["name"])?.trim().toLowerCase() === key) ?? null;
+  const treeEntry = topNode ?? findTreeEntry(raw["tree"], key);
 
-  const subs = treeEntry === null ? null : asList<unknown>(treeEntry.subordinates);
+  const subs = treeEntry === null ? null : asList<unknown>(treeEntry["subordinates"]);
   const directReports =
     subs === null
       ? null
       : subs
-          .map((row) => optStr(asRecord(row)?.name))
+          .map((row) => optStr(asRecord(row)?.["name"]))
           .filter((n): n is string => n !== null);
 
   return {
@@ -1065,17 +1065,17 @@ export function normalizeOrgPosition(raw: Record<string, unknown>, name: string)
       graphNode === null
         ? null
         : {
-            id: optStr(graphNode.id) ?? "",
-            label: optStr(graphNode.label) ?? "",
-            role: optStr(graphNode.role) ?? "",
-            department: optStr(graphNode.department) ?? "",
-            status: optStr(graphNode.status) ?? "",
+            id: optStr(graphNode["id"]) ?? "",
+            label: optStr(graphNode["label"]) ?? "",
+            role: optStr(graphNode["role"]) ?? "",
+            department: optStr(graphNode["department"]) ?? "",
+            status: optStr(graphNode["status"]) ?? "",
           },
     // A bot the chart omits entirely is neither a root nor a subordinate; both
     // readings would be guesses about a chart that never mentioned it.
     is_root: treeEntry === null ? null : topNode !== null,
     direct_reports: directReports,
-    total_bots: optNum(raw.total_bots),
+    total_bots: optNum(raw["total_bots"]),
   };
 }
 

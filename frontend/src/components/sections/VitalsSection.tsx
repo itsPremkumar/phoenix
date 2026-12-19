@@ -376,7 +376,7 @@ export function VitalsSection() {
   }
 
   return (
-    <VitalsBody data={data} onRecheck={onRecheck} rechecking={rechecking} recheckError={recheckError} onRefresh={load} />
+    <VitalsBody data={data} onRecheck={() => void onRecheck()} rechecking={rechecking} recheckError={recheckError} onRefresh={() => void load()} />
   );
 }
 

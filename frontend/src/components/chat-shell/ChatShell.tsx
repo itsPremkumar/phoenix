@@ -30,7 +30,8 @@ export interface ChatShellProps {
   onNewConversation: (projectId: string | null) => void;
   onPickProject: (projectId: string | null) => void;
   onOpenView: (view: WorkspaceView) => void;
-  onProjectsChanged: () => void | Promise<void>;
+  /** Fire-and-forget refresh; the callback owns reporting its own failure. */
+  onProjectsChanged: () => void;
   /** Open a project's full read; forwarded to the rail's project menu. */
   onOpenProjectDetails?: (projectId: string, tab?: InspectorTab) => void;
   /** Open one project's board, filtered to it; forwarded to the rail. */

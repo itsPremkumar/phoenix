@@ -278,7 +278,9 @@ export function NewSubgroupForm(props: {
       <input
         value={name}
         onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && submit()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") void submit();
+        }}
         placeholder="backend"
         aria-label="New group name"
         className={`${inputCls} font-mono`}
@@ -305,7 +307,12 @@ export function NewSubgroupForm(props: {
         </span>
       </label>
       <div className="flex gap-2">
-        <Btn onClick={submit} disabled={!name.trim() || busy}>
+        <Btn
+          onClick={() => {
+            void submit();
+          }}
+          disabled={!name.trim() || busy}
+        >
           {busy ? "Creating…" : "Create group"}
         </Btn>
         <Btn variant="ghost" onClick={props.onCancel}>Cancel</Btn>

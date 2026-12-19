@@ -51,7 +51,7 @@ test("the runs block renders the failure and only shows the empty state when the
   // The failure is rendered with its reason and a retry.
   assert.match(block, /runsListError && \(/);
   assert.match(block, /<ErrorBox/);
-  assert.match(block, /onRetry=\{load\}/);
+  assert.match(block, /onRetry=\{\(\) => void load\(\)\}/);
   // The empty state is gated on the read having succeeded: a failed read is
   // never "No runs yet".
   assert.match(block, /runsListError\s*\?\s*null\s*:\s*\(/);

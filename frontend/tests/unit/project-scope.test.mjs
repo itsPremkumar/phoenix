@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { commonJsModule } from "../support/test-modules.mjs";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const requests = [];
 let fetchHandler = async () => {
@@ -44,6 +45,7 @@ const api = commonJsModule("api", {
     if (specifier === "./api-client") return apiClient;
     if (specifier === "./sse-reducer") return { honestToolStatus: () => "unknown" };
     if (specifier === "./reasoning-effort") return { FALLBACK_LADDER: [] };
+    if (specifier === "./api-envelope") return stubModuleExports("./api-envelope");
     throw new Error(`unexpected import ${specifier}`);
   },
 });

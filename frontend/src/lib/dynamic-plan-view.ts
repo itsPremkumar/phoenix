@@ -55,6 +55,20 @@
 
 import { measuredCount, objectOr } from "./api-envelope";
 
+/**
+ * `metadata` on a plan payload. The named keys are the ones this module
+ * reads; the index signature keeps any other server key readable.
+ */
+interface PlanMetadata {
+  unavailable_tools?: unknown;
+  provisioned?: unknown;
+  total_bots?: unknown;
+  total_skills?: unknown;
+  skill_generation?: unknown;
+  mcp_generation?: unknown;
+  [key: string]: unknown;
+}
+
 export { measuredCount };
 
 function stringOr(value: unknown): string | null {
@@ -83,11 +97,11 @@ export interface PlanToolAvailability {
 
 export function planToolAvailability(resources: unknown): PlanToolAvailability {
   const res = objectOr(resources);
-  const selected = stringListOrNull(res.tools) ?? [];
+  const selected = stringListOrNull(res["tools"]) ?? [];
 
   // `metadata` absent and `metadata.unavailable_tools` absent are the same
   // reading here: nothing measured availability, so nothing may be claimed.
-  const metadata = objectOr(res.metadata);
+  const metadata: PlanMetadata = objectOr(res["metadata"]);
   const unavailableRaw = stringListOrNull(metadata.unavailable_tools);
   const reported = unavailableRaw !== null;
   const unavailable = unavailableRaw ?? [];
@@ -129,7 +143,7 @@ export interface PlanProvisioning {
 
 export function planProvisioning(resources: unknown): PlanProvisioning {
   const res = objectOr(resources);
-  const metadata = objectOr(res.metadata);
+  const metadata: PlanMetadata = objectOr(res["metadata"]);
   const hasMetadata = Object.keys(metadata).length > 0;
 
   const provisioned = typeof metadata.provisioned === "boolean" ? metadata.provisioned : null;

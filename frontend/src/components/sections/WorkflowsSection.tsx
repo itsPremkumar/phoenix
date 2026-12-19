@@ -98,6 +98,7 @@ import {
 } from "@/components/patterns";
 import { WorkflowRunInspector } from "@/components/sections/WorkflowRunInspector";
 import { errMsg } from "@/lib/http";
+import { optStr } from "@/lib/api-envelope";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import {
   RefreshCw,
@@ -794,14 +795,14 @@ function WorkflowsPanel(props: {
               <Btn
                 variant="ghost"
                 disabled={dynamicExecuting}
-                onClick={() => onPerceive()}
+                onClick={() => void onPerceive()}
                 title="Count registered workflows and echo a graph proposal"
               >
                 <Eye className="size-3.5" /> Perceive
               </Btn>
               <Btn
                 disabled={dynamicExecuting}
-                onClick={() => onDynamicExecute()}
+                onClick={() => void onDynamicExecute()}
                 title="Persist a workflow definition from this name"
               >
                 <Rocket className="size-3.5" />{" "}
@@ -924,7 +925,7 @@ function WorkflowsPanel(props: {
                     />
                   </Field>
                   <div className="flex gap-2">
-                    <Btn onClick={onRegister}>Save workflow</Btn>
+                    <Btn onClick={() => void onRegister()}>Save workflow</Btn>
                     <Btn
                       variant="ghost"
                       onClick={() => props.onShowCreateChange(false)}
@@ -957,7 +958,7 @@ function WorkflowsPanel(props: {
               loading={loading}
               error={error}
               empty={workflows.length === 0}
-              onRetry={load}
+              onRetry={() => void load()}
               skeleton={<SkeletonList rows={3} />}
               emptyState={
                 <EmptyState
@@ -995,16 +996,16 @@ function WorkflowsPanel(props: {
                         </p>
                       )}
                       <div className="flex gap-2 mt-2.5 flex-wrap">
-                        <Btn onClick={() => onStartRun(w.id)}>
+                        <Btn onClick={() => void onStartRun(w.id)}>
                           <Zap className="size-3.5" /> Start run
                         </Btn>
-                        <Btn variant="ghost" onClick={() => onLoadPlans(w.id)}>
+                        <Btn variant="ghost" onClick={() => void onLoadPlans(w.id)}>
                           Version history
                         </Btn>
-                        <Btn variant="ghost" onClick={() => onRecordPlan(w.id)}>
+                        <Btn variant="ghost" onClick={() => void onRecordPlan(w.id)}>
                           Record revision
                         </Btn>
-                        <Btn variant="ghost" onClick={() => onInspect(w.id)}>
+                        <Btn variant="ghost" onClick={() => void onInspect(w.id)}>
                           <Search className="size-3.5" /> Inspect
                         </Btn>
                       </div>
@@ -1059,7 +1060,7 @@ function WorkflowsPanel(props: {
                 className={inputCls}
               />
             </Field>
-            <Btn onClick={onTurn}>
+            <Btn onClick={() => void onTurn()}>
               <Zap className="size-3.5" /> Count turns
             </Btn>
             {turnOutcome && (
@@ -1109,7 +1110,7 @@ function WorkflowsPanel(props: {
                   ? `Durability status unavailable: ${durabilityError}`
                   : null
               }
-              onRetry={load}
+              onRetry={() => void load()}
               skeleton={<SkeletonList rows={2} />}
             >
               {durability && (
@@ -1155,7 +1156,7 @@ function WorkflowsPanel(props: {
                 <Btn
                   variant="ghost"
                   disabled={hydrating}
-                  onClick={onHydrate}
+                  onClick={() => void onHydrate()}
                   title="Install this workflow's persisted plans and runs (POST /workflows/hydrate)"
                 >
                   {hydrating ? "Hydrating…" : "Hydrate workflow"}
@@ -1194,7 +1195,7 @@ function WorkflowsPanel(props: {
             {runsListError && (
               <ErrorBox
                 message={`The persisted run list could not be read, so it is unknown rather than empty. Runs already known are still listed below. (${runsListError})`}
-                onRetry={load}
+                onRetry={() => void load()}
               />
             )}
             {runIds.length === 0 ? (
@@ -1231,7 +1232,7 @@ function WorkflowsPanel(props: {
                       <ErrorBox
                         key={id}
                         message={`Run ${id}: ${runErrors[id]}`}
-                        onRetry={() => loadRun(id)}
+                        onRetry={() => void loadRun(id)}
                       />
                     ) : null,
                   )}
@@ -1276,39 +1277,39 @@ function WorkflowsPanel(props: {
               <div className="space-y-2">
                 <p className="text-xs font-semibold">Run actions</p>
                 <div className="flex gap-2 flex-wrap">
-                  <Btn variant="ghost" onClick={onStep}>
+                  <Btn variant="ghost" onClick={() => void onStep()}>
                     <Zap className="size-3.5" /> Step one wave
                   </Btn>
                   <Btn
                     variant="ghost"
-                    onClick={() => onReplan(activeRun.run_id)}
+                    onClick={() => void onReplan(activeRun.run_id)}
                     title="Synthesize failure-repair patch and advance (POST /workflows/runs/{id}/replan)"
                   >
                     <Wrench className="size-3.5" /> Auto-Replan
                   </Btn>
                   <Btn
                     variant="ghost"
-                    onClick={() => onCompensate(activeRun.run_id)}
+                    onClick={() => void onCompensate(activeRun.run_id)}
                     title="Record a compensation event for this run's result nodes (POST /workflows/runs/{id}/compensate)"
                   >
                     <RotateCcw className="size-3.5" /> Record compensation
                   </Btn>
                   <Btn
                     variant="ghost"
-                    onClick={() => loadRun(activeRun.run_id)}
+                    onClick={() => void loadRun(activeRun.run_id)}
                   >
                     <RefreshCw className="size-3.5" /> Reload
                   </Btn>
-                  <Btn variant="ghost" onClick={onReplay}>
+                  <Btn variant="ghost" onClick={() => void onReplay()}>
                     Replay
                   </Btn>
-                  <Btn variant="ghost" onClick={onEvents}>
+                  <Btn variant="ghost" onClick={() => void onEvents()}>
                     Events
                   </Btn>
-                  <Btn variant="ghost" onClick={onDurableEvents}>
+                  <Btn variant="ghost" onClick={() => void onDurableEvents()}>
                     <ScrollText className="size-3.5" /> Durable log
                   </Btn>
-                  <Btn variant="ghost" onClick={onProject}>
+                  <Btn variant="ghost" onClick={() => void onProject()}>
                     Write projection
                   </Btn>
                 </div>
@@ -1332,14 +1333,14 @@ function WorkflowsPanel(props: {
                         <span key={nodeId} className="flex gap-1.5">
                           <Btn
                             variant="ghost"
-                            onClick={() => onApproval(nodeId, true)}
+                            onClick={() => void onApproval(nodeId, true)}
                             title={`Approve ${nodeId}`}
                           >
                             <Check className="size-3.5" /> Approve {nodeId}
                           </Btn>
                           <Btn
                             variant="danger"
-                            onClick={() => onApproval(nodeId, false)}
+                            onClick={() => void onApproval(nodeId, false)}
                             title={`Deny ${nodeId}`}
                           >
                             <X className="size-3.5" /> Deny
@@ -1374,13 +1375,13 @@ function WorkflowsPanel(props: {
                   <p className="text-xs font-semibold">History</p>
                   {activeRun.history.map((h) => (
                     <p
-                      key={`${String(h.from ?? "?")}-${String(h.to ?? "?")}-${String(h.timestamp ?? "")}`}
+                      key={`${optStr(h["from"]) ?? "?"}-${optStr(h["to"]) ?? "?"}-${optStr(h["timestamp"]) ?? ""}`}
                       className="text-xs font-mono text-muted-foreground break-all"
                     >
-                      {String(h.from ?? "?")} → {String(h.to ?? "?")}
-                      {typeof h.reason === "string" ? ` — ${h.reason}` : ""}
-                      {typeof h.timestamp === "string"
-                        ? ` · ${fmtIso(h.timestamp)}`
+                      {optStr(h["from"]) ?? "?"} → {optStr(h["to"]) ?? "?"}
+                      {typeof h["reason"] === "string" ? ` — ${h["reason"]}` : ""}
+                      {typeof h["timestamp"] === "string"
+                        ? ` · ${fmtIso(h["timestamp"])}`
                         : ""}
                     </p>
                   ))}
@@ -1405,7 +1406,7 @@ function WorkflowsPanel(props: {
                     placeholder='{"n1": {"status": "skipped"}}'
                     className={`${inputCls} font-mono`}
                   />
-                  <Btn variant="ghost" onClick={onPatch}>
+                  <Btn variant="ghost" onClick={() => void onPatch()}>
                     Merge results patch
                   </Btn>
                 </div>
@@ -1446,14 +1447,14 @@ function WorkflowsPanel(props: {
                   {durableEvents.corrupt_tail.length > 0 &&
                     durableEvents.corrupt_tail.map((c) => (
                       <p
-                        key={`${c.line_number ?? "line"}-${String(c.error ?? JSON.stringify(c))}`}
+                        key={`${optStr(c["line_number"], { coerce: true, fallback: "" }) || "line"}-${optStr(c["error"]) ?? JSON.stringify(c) ?? ""}`}
                         className="text-xs text-destructive break-all"
                       >
                         corrupt tail
-                        {typeof c.line_number === "number"
-                          ? ` line ${c.line_number}`
+                        {typeof c["line_number"] === "number"
+                          ? ` line ${c["line_number"]}`
                           : ""}
-                        : {String(c.error ?? JSON.stringify(c))}
+                        : {optStr(c["error"]) ?? JSON.stringify(c) ?? ""}
                       </p>
                     ))}
                   {[...durableEvents.events]
@@ -1762,14 +1763,14 @@ function GoalsPanel(props: {
                     />
                   </Field>
                 </div>
-                <Btn onClick={onAddContract}>Create</Btn>
+                <Btn onClick={() => void onAddContract()}>Create</Btn>
               </div>
             )}
             <StateBoundary
               loading={contractsLoading}
               error={contractsError}
               empty={contracts.length === 0}
-              onRetry={loadContracts}
+              onRetry={() => void loadContracts()}
               skeleton={<SkeletonList rows={2} />}
               emptyState={
                 <EmptyState
@@ -1821,7 +1822,7 @@ function GoalsPanel(props: {
                           {p.status === "draft" && (
                             <Btn
                               variant="ghost"
-                              onClick={() => onApprovePlan(c.id, p.version)}
+                              onClick={() => void onApprovePlan(c.id, p.version)}
                             >
                               <Check className="size-3.5" /> Approve v{p.version}
                             </Btn>
@@ -1843,7 +1844,7 @@ function GoalsPanel(props: {
                           </div>
                           <Btn
                             variant="ghost"
-                            onClick={() => onStartAttempt(c.id, p.id)}
+                            onClick={() => void onStartAttempt(c.id, p.id)}
                           >
                             Start attempt
                           </Btn>
@@ -1879,7 +1880,7 @@ function GoalsPanel(props: {
                             </select>
                             <Btn
                               variant="ghost"
-                              onClick={() => onAttemptTransition(c.id, a)}
+                              onClick={() => void onAttemptTransition(c.id, a)}
                             >
                               Apply
                             </Btn>
@@ -1907,7 +1908,7 @@ function GoalsPanel(props: {
                           className={`${inputCls} font-mono`}
                         />
                       </Field>
-                      <Btn variant="ghost" onClick={() => onSavePlan(c.id)}>
+                      <Btn variant="ghost" onClick={() => void onSavePlan(c.id)}>
                         Save plan version
                       </Btn>
                     </div>
@@ -1950,7 +1951,7 @@ function GoalsPanel(props: {
                 className={inputCls}
               />
             </Field>
-            <Btn onClick={onAudit} disabled={auditing}>
+            <Btn onClick={() => void onAudit()} disabled={auditing}>
               {auditing ? "Auditing…" : "Audit subtasks"}
             </Btn>
             {report && (
@@ -2016,7 +2017,7 @@ function GoalsPanel(props: {
                   />
                 </Field>
               </div>
-              <Btn onClick={onAddMission}>
+              <Btn onClick={() => void onAddMission()}>
                 <Plus className="size-3.5" /> Create mission
               </Btn>
             </div>
@@ -2024,7 +2025,7 @@ function GoalsPanel(props: {
               loading={missionsLoading}
               error={missionsError}
               empty={missions.length === 0}
-              onRetry={loadMissions}
+              onRetry={() => void loadMissions()}
               skeleton={<SkeletonList rows={2} />}
               emptyState={
                 <EmptyState
@@ -2075,7 +2076,7 @@ function GoalsPanel(props: {
                       </select>
                       <Btn
                         variant="ghost"
-                        onClick={() => onMissionTransition(m)}
+                        onClick={() => void onMissionTransition(m)}
                       >
                         Transition
                       </Btn>
@@ -2096,7 +2097,7 @@ function GoalsPanel(props: {
                       </div>
                       <Btn
                         variant="ghost"
-                        onClick={() => onAttachThread(m.mission_id)}
+                        onClick={() => void onAttachThread(m.mission_id)}
                       >
                         Attach
                       </Btn>
@@ -2297,7 +2298,7 @@ function OpsPanel(props: {
               />
             </Field>
           </div>
-          <Btn onClick={onCreateCheckpoint}>
+          <Btn onClick={() => void onCreateCheckpoint()}>
             <Plus className="size-3.5" /> Create checkpoint
           </Btn>
         </div>
@@ -2305,7 +2306,7 @@ function OpsPanel(props: {
           loading={cpLoading}
           error={cpError}
           empty={checkpoints.length === 0}
-          onRetry={loadCheckpoints}
+          onRetry={() => void loadCheckpoints()}
           skeleton={<SkeletonList rows={2} />}
           emptyState={
             <EmptyState
@@ -2348,7 +2349,7 @@ function OpsPanel(props: {
                     {c.git_ref ? ` · ${c.git_ref}` : " · no git ref"}
                   </p>
                   <div className="flex gap-2 flex-wrap">
-                    <Btn variant="ghost" onClick={() => onDiff(c.checkpoint_id)}>
+                    <Btn variant="ghost" onClick={() => void onDiff(c.checkpoint_id)}>
                       <GitCompare className="size-3.5" /> Diff
                     </Btn>
                     <Btn
@@ -2415,7 +2416,7 @@ function OpsPanel(props: {
                 </option>
               ))}
             </select>
-            <Btn variant="ghost" onClick={loadJobs}>
+            <Btn variant="ghost" onClick={() => void loadJobs()}>
               <RefreshCw className="size-3.5" /> Reload
             </Btn>
           </div>
@@ -2466,7 +2467,7 @@ function OpsPanel(props: {
             </select>
           </Field>
         </div>
-        <Btn onClick={onSubmitJob}>
+        <Btn onClick={() => void onSubmitJob()}>
           <Plus className="size-3.5" /> Submit job
         </Btn>
 
@@ -2474,7 +2475,7 @@ function OpsPanel(props: {
           loading={jobsLoading}
           error={jobsError}
           empty={jobs.length === 0}
-          onRetry={loadJobs}
+          onRetry={() => void loadJobs()}
           skeleton={<SkeletonList rows={2} />}
           emptyState={
             <EmptyState
@@ -2525,13 +2526,13 @@ function OpsPanel(props: {
                     </p>
                   )}
                   <div className="flex gap-2 flex-wrap">
-                    <Btn variant="ghost" onClick={() => onLogs(j.job_id)}>
+                    <Btn variant="ghost" onClick={() => void onLogs(j.job_id)}>
                       <ScrollText className="size-3.5" /> Logs
                     </Btn>
                     {(j.status === "queued" || j.status === "running") && (
                       <Btn
                         variant="danger"
-                        onClick={() => onCancelJob(j.job_id)}
+                        onClick={() => void onCancelJob(j.job_id)}
                       >
                         Cancel job
                       </Btn>

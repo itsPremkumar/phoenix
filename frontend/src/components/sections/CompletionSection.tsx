@@ -49,6 +49,7 @@ import {
   StateBoundary,
 } from "@/components/patterns";
 import { relTime } from "@/lib/time";
+import { objectOr } from "@/lib/api-envelope";
 import { RefreshCw, ShieldCheck, ClipboardCheck } from "lucide-react";
 
 /**
@@ -1072,8 +1073,25 @@ export function CompletionSection() {
 }
 
 /** The posture card: enabled/mode/enforcing, ledger readability, and the check allowlist. */
+/**
+ * The engine posture payload. The named keys are the ones this card reads;
+ * the index signature keeps any other server key readable.
+ */
+interface PostureHealth {
+  readable?: unknown;
+  enforcing?: unknown;
+  mode?: unknown;
+  enabled?: unknown;
+  path?: unknown;
+  count?: unknown;
+  events?: unknown;
+  policy_id?: unknown;
+  error?: unknown;
+  [key: string]: unknown;
+}
+
 function PostureCard(props: { health: unknown; checks: unknown }) {
-  const h = props.health as Record<string, unknown>;
+  const h: PostureHealth = objectOr(props.health);
   const readable = h.readable === true;
   const enforcing = h.enforcing === true;
   const mode = typeof h.mode === "string" ? h.mode : null;
@@ -1081,8 +1099,8 @@ function PostureCard(props: { health: unknown; checks: unknown }) {
   const checkList =
     props.checks !== null &&
     typeof props.checks === "object" &&
-    Array.isArray((props.checks as Record<string, unknown>).checks)
-      ? ((props.checks as Record<string, unknown>).checks as string[])
+    Array.isArray((props.checks as Record<string, unknown>)["checks"])
+      ? ((props.checks as Record<string, unknown>)["checks"] as string[])
       : null;
 
   return (

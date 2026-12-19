@@ -1,4 +1,5 @@
 import { apiFetch } from "./api-client";
+import { text } from "./api-envelope";
 import { enqueueSpeech, isSpeechCancellation } from "./speech";
 import { synthesizeSpeech, MultimodalError } from "./multimodal";
 import type { CapabilitiesReport } from "./multimodal";
@@ -258,12 +259,12 @@ export interface VoiceTranscriptMeta {
 
 /** Pure protocol classification shared by the session and offline tests. */
 function classifyVoiceTranscriptEvent(message: Record<string, unknown>): "partial" | "final" | null {
-  const type = typeof message.type === "string" ? message.type : "";
+  const type = typeof message["type"] === "string" ? message["type"] : "";
   if (["transcript_partial", "partial_transcript", "interim", "interim_transcript", "transcript_delta", "partial"].includes(type)) return "partial";
   if (["transcript", "final_transcript", "transcript_final"].includes(type)) {
-    const finalValue = message.final;
-    const isFinalValue = message.is_final;
-    const partialValue = message.partial;
+    const finalValue = message["final"];
+    const isFinalValue = message["is_final"];
+    const partialValue = message["partial"];
     const explicitlyPartial = finalValue === false || finalValue === 0 || finalValue === "false"
       || isFinalValue === false || isFinalValue === 0 || isFinalValue === "false"
       || partialValue === true || partialValue === 1 || partialValue === "true";
@@ -512,7 +513,7 @@ async function voiceWsUrl(signal: AbortSignal): Promise<string> {
  * envelope it would mistake for an empty capability set.
  */
 function capabilitiesReportFromFrame(message: Record<string, unknown>): CapabilitiesReport {
-  const data = message.data;
+  const data = message["data"];
   return (data && typeof data === "object" && !Array.isArray(data) ? data : message) as unknown as CapabilitiesReport;
 }
 
@@ -576,10 +577,19 @@ export class VoiceSession {
    */
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private static readonly CONNECT_TIMEOUT_MS = 8_000;
+  /**
+   * The narrow slice of this session the module-level playback registry needs.
+   * Registered instead of the session itself so the registry never aliases
+   * `this` outside the instance.
+   */
+  private readonly playbackRegistration: VoicePlaybackRegistration = {
+    started: () => this.playbackStarted(),
+    finished: () => this.playbackFinished(),
+  };
 
   constructor(handlers: VoiceSessionHandlers = {}) {
     this.handlers = handlers;
-    activeSession = this;
+    activePlayback = this.playbackRegistration;
   }
 
   get state(): VoiceState {
@@ -730,7 +740,7 @@ export class VoiceSession {
     this.conversationTurnPending = false;
     this.conversationUtteranceId = null;
     this.suppressStaleConversationEvents = false;
-    if (activeSession === this) activeSession = null;
+    if (activePlayback === this.playbackRegistration) activePlayback = null;
   }
 
   /** Terminal-state recovery: back to idle + a fresh connection. */
@@ -1266,7 +1276,7 @@ export class VoiceSession {
   }
 
   private utteranceId(message: Record<string, unknown>): number | null {
-    const value = message.utterance_id ?? message.utteranceId;
+    const value = message["utterance_id"] ?? message["utteranceId"];
     const parsed = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
     return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
   }
@@ -1282,16 +1292,16 @@ export class VoiceSession {
 
   private applyStreamingConfig(report: unknown): void {
     if (!report || typeof report !== "object") return;
-    const voice = (report as Record<string, unknown>).voice;
+    const voice = (report as Record<string, unknown>)["voice"];
     if (!voice || typeof voice !== "object") return;
-    const streaming = (voice as Record<string, unknown>).streaming;
+    const streaming = (voice as Record<string, unknown>)["streaming"];
     if (!streaming || typeof streaming !== "object") return;
     const values = streaming as Record<string, unknown>;
-    const sampleRate = Number(values.sample_rate);
+    const sampleRate = Number(values["sample_rate"]);
     if ([8000, 16000, 32000, 48000].includes(sampleRate)) this.streamSampleRate = sampleRate;
-    const frameMs = Number(values.frame_ms);
+    const frameMs = Number(values["frame_ms"]);
     if ([10, 20, 30].includes(frameMs)) this.streamFrameMs = frameMs;
-    const maxFrameBytes = Number(values.max_frame_bytes);
+    const maxFrameBytes = Number(values["max_frame_bytes"]);
     if (Number.isSafeInteger(maxFrameBytes) && maxFrameBytes >= 64) this.streamMaxFrameBytes = maxFrameBytes;
   }
 
@@ -1302,22 +1312,22 @@ export class VoiceSession {
 
   /** The transcript text under any of the spellings the runtime has used. */
   private transcriptText(message: Record<string, unknown>): string {
-    return typeof message.text === "string" ? message.text
-      : typeof message.transcript === "string" ? message.transcript
-      : typeof message.delta === "string" ? message.delta
-      : typeof message.partial_text === "string" ? message.partial_text
-      : typeof message.partial === "string" ? message.partial
+    return typeof message["text"] === "string" ? message["text"]
+      : typeof message["transcript"] === "string" ? message["transcript"]
+      : typeof message["delta"] === "string" ? message["delta"]
+      : typeof message["partial_text"] === "string" ? message["partial_text"]
+      : typeof message["partial"] === "string" ? message["partial"]
       : "";
   }
 
   /** The engine/tier attribution, read from the flat or nested `source` block. */
   private transcriptMeta(message: Record<string, unknown>): VoiceTranscriptMeta {
-    const source = message.source && typeof message.source === "object" ? message.source as Record<string, unknown> : {};
-    const engineValue = message.engine ?? source.engine ?? source.stt_engine ?? null;
-    const tierValue = message.tier ?? source.tier ?? source.stt_tier ?? null;
+    const source = message["source"] && typeof message["source"] === "object" ? message["source"] as Record<string, unknown> : {};
+    const engineValue = message["engine"] ?? source["engine"] ?? source["stt_engine"] ?? null;
+    const tierValue = message["tier"] ?? source["tier"] ?? source["stt_tier"] ?? null;
     return {
-      engine: engineValue == null ? null : String(engineValue),
-      tier: tierValue == null ? null : String(tierValue),
+      engine: engineValue == null ? null : text(engineValue),
+      tier: tierValue == null ? null : text(tierValue),
     };
   }
 
@@ -1331,7 +1341,7 @@ export class VoiceSession {
       this.handlers.onError?.("server sent a malformed voice event");
       return;
     }
-    const type = typeof msg.type === "string" ? msg.type : "";
+    const type = typeof msg["type"] === "string" ? msg["type"] : "";
     switch (type) {
       case "capabilities": {
         const report = capabilitiesReportFromFrame(msg);
@@ -1340,11 +1350,11 @@ export class VoiceSession {
         return;
       }
       case "status": {
-        const state = typeof msg.state === "string" ? msg.state : "";
-        const event = typeof msg.event === "string" ? msg.event : "";
+        const state = typeof msg["state"] === "string" ? msg["state"] : "";
+        const event = typeof msg["event"] === "string" ? msg["event"] : "";
         if (state === "listening") {
-          const sampleRate = Number(msg.sample_rate);
-          const frameMs = Number(msg.frame_ms);
+          const sampleRate = Number(msg["sample_rate"]);
+          const frameMs = Number(msg["frame_ms"]);
           if ([8000, 16000, 32000, 48000].includes(sampleRate)) this.streamSampleRate = sampleRate;
           if ([10, 20, 30].includes(frameMs)) this.streamFrameMs = frameMs;
         }
@@ -1379,10 +1389,10 @@ export class VoiceSession {
         return;
       }
       case "score":
-        this.handlers.onScore?.(Number(msg.score || 0), Number(msg.threshold || 0));
+        this.handlers.onScore?.(Number(msg["score"] || 0), Number(msg["threshold"] || 0));
         return;
       case "wake":
-        this.handlers.onWake?.(Number(msg.score || 0), Number(msg.threshold || 0), msg.engine == null ? null : String(msg.engine));
+        this.handlers.onWake?.(Number(msg["score"] || 0), Number(msg["threshold"] || 0), msg["engine"] == null ? null : text(msg["engine"]));
         return;
       case "transcript_partial":
       case "partial_transcript":
@@ -1401,11 +1411,11 @@ export class VoiceSession {
       case "transcript_final": {
         if (this.suppressStaleConversationEvents && this.utteranceId(msg) !== null) return;
         if (!this.acceptUtterance(msg)) return;
-        const text = this.transcriptText(msg);
+        const transcript = this.transcriptText(msg);
         const meta = this.transcriptMeta(msg);
         const isFinal = classifyVoiceTranscriptEvent(msg) === "final";
         if (!isFinal) {
-          this.handlers.onPartialTranscript?.(text, meta);
+          this.handlers.onPartialTranscript?.(transcript, meta);
           return;
         }
         if (this.modeValue === "conversation") {
@@ -1414,16 +1424,16 @@ export class VoiceSession {
           if (this.conversationTurnPending) return;
           this.conversationTurnPending = true;
           this.pauseConversation();
-          if (!text.trim()) {
+          if (!transcript.trim()) {
             this.conversationTurnPending = false;
             this.handlers.onError?.("voice transcript was empty");
             void this.resumeConversation();
             return;
           }
-          this.emitFinalTranscript(text, meta);
+          this.emitFinalTranscript(transcript, meta);
           this.dispatch({ type: "conversation_transcript" });
         } else {
-          this.emitFinalTranscript(text, meta);
+          this.emitFinalTranscript(transcript, meta);
           this.dispatch({ type: "transcript" });
         }
         return;
@@ -1440,15 +1450,15 @@ export class VoiceSession {
       case "wake_error": {
         // The wake fired but transcription failed. Surface the server's own
         // detail and stay armed: the scorer is healthy, the STT tier is not.
-        const detail = typeof msg.detail === "string" && msg.detail ? msg.detail : "wake transcription failed";
+        const detail = typeof msg["detail"] === "string" && msg["detail"] ? msg["detail"] : "wake transcription failed";
         this.handlers.onError?.(detail);
         this.dispatch({ type: "transcript_failed" });
         return;
       }
       case "engine": {
-        const capability = typeof msg.capability === "string" ? msg.capability : "";
-        const status = typeof msg.status === "string" ? msg.status : "";
-        const detail = typeof msg.detail === "string" ? msg.detail : "";
+        const capability = typeof msg["capability"] === "string" ? msg["capability"] : "";
+        const status = typeof msg["status"] === "string" ? msg["status"] : "";
+        const detail = typeof msg["detail"] === "string" ? msg["detail"] : "";
         if (capability === "wake_word" && status === "ready") {
           // The arm acknowledgement. The server reports a ready wake engine
           // here (there is no `status`/`wake_armed` frame), so this frame must
@@ -1475,7 +1485,7 @@ export class VoiceSession {
         return;
       }
       case "error": {
-        const message = typeof msg.message === "string" ? msg.message : "unknown server error";
+        const message = typeof msg["message"] === "string" ? msg["message"] : "unknown server error";
         if (this.stateValue === "processing" && this.modeValue !== "conversation") this.dispatch({ type: "transcript_failed" });
         this.handlers.onError?.(message);
         if (this.modeValue === "conversation" && this.conversationPaused && !this.conversationTurnPending) {
@@ -1494,10 +1504,15 @@ export class VoiceSession {
 
 // Single active session registry so playback outside the session (autoplay
 // `speak`) can honestly mark the SPEAKING state without prop-drilling the tree.
-let activeSession: VoiceSession | null = null;
+interface VoicePlaybackRegistration {
+  started(): void;
+  finished(): void;
+}
+
+let activePlayback: VoicePlaybackRegistration | null = null;
 
 function notifyVoicePlayback(active: boolean): void {
-  if (!activeSession) return;
-  if (active) activeSession.playbackStarted();
-  else activeSession.playbackFinished();
+  if (!activePlayback) return;
+  if (active) activePlayback.started();
+  else activePlayback.finished();
 }

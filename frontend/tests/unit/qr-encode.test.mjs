@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "@typescript/typescript6";
+import { requireStub } from "../support/transitive-import-stubs.mjs";
 
 const transpile = (file) =>
   ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
@@ -10,10 +11,7 @@ const transpile = (file) =>
 
 function load(source, dependencies = {}) {
   const exports = {};
-  new Function("exports", "require", source)(exports, (name) => {
-    assert.ok(Object.hasOwn(dependencies, name), `Unexpected dependency: ${name}`);
-    return dependencies[name];
-  });
+  new Function("exports", "require", source)(exports, requireStub(dependencies));
   return exports;
 }
 

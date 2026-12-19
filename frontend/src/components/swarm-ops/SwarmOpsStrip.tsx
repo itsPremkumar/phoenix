@@ -134,21 +134,45 @@ export function SwarmOpsStrip({ swarmId }: { swarmId: string }) {
         <Play className="size-3" aria-hidden="true" /> Supervisor operations
       </p>
       <div className="flex flex-wrap gap-1.5">
-        <Btn onClick={onStep} disabled={busy !== null} className="text-[11px]">
+        <Btn
+          onClick={() => {
+            void onStep();
+          }}
+          disabled={busy !== null}
+          className="text-[11px]"
+        >
           <Scale className="mr-1 inline size-3" aria-hidden="true" /> Step
         </Btn>
         <Btn onClick={() => setShowConsensus((v) => !v)} disabled={busy !== null} className="text-[11px]">
           <Scale className="mr-1 inline size-3" aria-hidden="true" /> Consensus
         </Btn>
-        <Btn onClick={onScan} disabled={busy !== null} className="text-[11px]">
+        <Btn
+          onClick={() => {
+            void onScan();
+          }}
+          disabled={busy !== null}
+          className="text-[11px]"
+        >
           <LifeBuoy className="mr-1 inline size-3" aria-hidden="true" /> Check restart
         </Btn>
         {recovery?.stalled.some((row) => row.swarm_id === swarmId) ? (
           <>
-            <Btn onClick={onResume} disabled={busy !== null} className="text-[11px]">
+            <Btn
+              onClick={() => {
+                void onResume();
+              }}
+              disabled={busy !== null}
+              className="text-[11px]"
+            >
               Resume after restart
             </Btn>
-            <Btn onClick={onAbandon} disabled={busy !== null} className="text-[11px]">
+            <Btn
+              onClick={() => {
+                void onAbandon();
+              }}
+              disabled={busy !== null}
+              className="text-[11px]"
+            >
               Abandon
             </Btn>
           </>
@@ -178,7 +202,13 @@ export function SwarmOpsStrip({ swarmId }: { swarmId: string }) {
               placeholder="evidence (optional)"
               className="flex-1 rounded-md border border-border bg-background px-2 py-1 text-[11px]"
             />
-            <Btn onClick={onConsensus} disabled={busy !== null} className="text-[11px]">
+            <Btn
+              onClick={() => {
+                void onConsensus();
+              }}
+              disabled={busy !== null}
+              className="text-[11px]"
+            >
               Submit vote
             </Btn>
           </div>

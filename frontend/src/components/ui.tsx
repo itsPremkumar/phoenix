@@ -598,10 +598,14 @@ export function CapabilityBadge(props: { state: boolean | null }) {
 /**
  * Simple accessible modal drawer used by detail views.
  *
- * Kept as `div role="dialog"` rather than `<dialog>`: the drawer is a
- * conditionally rendered slide-over whose focus trap, scroll lock and
- * non-modal backdrop are owned by `useFocusTrap`/`useScrollLock` here, and
- * `showModal()` would move it into the top layer and fight that ownership.
+ * The overlay is a native `<dialog open>` so the element itself carries the
+ * dialog role instead of a hand-rolled `role="dialog"`. It is deliberately not
+ * opened with `showModal()`: the drawer is a conditionally rendered slide-over
+ * whose focus trap, scroll lock and non-modal backdrop are owned by
+ * `useFocusTrap`/`useScrollLock` here, and `showModal()` would move it into the
+ * top layer and fight that ownership. The UA's dialog chrome (margin, border,
+ * padding, fit-content sizing, background, colour) is reset explicitly so the
+ * fixed full-viewport frame is unchanged.
  */
 export function Modal(props: {
   title: string;
@@ -629,9 +633,9 @@ export function Modal(props: {
     .join(" ");
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end"
-      role="dialog"
+    <dialog
+      open
+      className="fixed inset-0 z-50 flex justify-end m-0 border-0 p-0 max-w-none max-h-none w-full h-full bg-transparent text-inherit"
       aria-modal="true"
       aria-label={props.title}
     >
@@ -674,7 +678,7 @@ export function Modal(props: {
           </div>
         ) : null}
       </div>
-    </div>
+    </dialog>
   );
 }
 

@@ -160,7 +160,7 @@ function entryStatus(raw: Record<string, unknown>): string | null {
 /** `{value: {...}}` or a bare value; anything else is passed through. */
 function settingsValue(body: unknown): unknown {
   const rec = asRecord(body);
-  if (rec !== null && "value" in rec) return rec.value;
+  if (rec !== null && "value" in rec) return rec["value"];
   return body;
 }
 
@@ -191,9 +191,9 @@ export function normalizeProviderSettings(body: unknown): ProviderSettings {
   const value = asRecord(settingsValue(body));
   if (value === null) return { routing: null, fallbacks: null, pools: null };
   return {
-    routing: normalizeEntries(value.routing),
-    fallbacks: normalizeFallbacks(value.fallbacks),
-    pools: normalizeEntries(value.pools),
+    routing: normalizeEntries(value["routing"]),
+    fallbacks: normalizeFallbacks(value["fallbacks"]),
+    pools: normalizeEntries(value["pools"]),
   };
 }
 
@@ -320,12 +320,19 @@ function guardrailText(value: unknown): string {
   if (typeof value === "string") return value;
   if (value === undefined) return "";
   if (value === null) return "null";
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint" ||
+    typeof value === "symbol"
+  ) {
+    return String(value);
+  }
   try {
     const json = JSON.stringify(value);
-    return json === undefined ? String(value) : json;
+    return json ?? "[unserializable]";
   } catch {
-    return String(value);
+    return "[unserializable]";
   }
 }
 
@@ -363,12 +370,12 @@ function normalizeGuardrails(value: unknown): GuardrailEntry[] | null {
 export function normalizeSafetySettings(body: unknown): SafetySettings {
   const value = asRecord(settingsValue(body));
   if (value === null) return { approval_mode: null, guardrails: null };
-  const mode = value.approval_mode;
+  const mode = value["approval_mode"];
   return {
     // Verbatim: an unknown mode is a real server answer, not something to
     // snap to "smart" or "off".
     approval_mode: typeof mode === "string" && mode.trim() ? mode : null,
-    guardrails: normalizeGuardrails(value.guardrails),
+    guardrails: normalizeGuardrails(value["guardrails"]),
   };
 }
 

@@ -9,6 +9,7 @@ import { browserTimezone } from "@/lib/time";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
+import { optStr } from "@/lib/api-envelope";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { Plus, Pause, Play, Zap, Trash2, RefreshCw, History } from "lucide-react";
 
@@ -237,7 +238,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
           description="Put the agent on autopilot: a morning briefing, a weekly report, a check every hour."
           actions={
             <>
-              <Btn variant="ghost" onClick={load}>
+              <Btn variant="ghost" onClick={() => void load()}>
                 <RefreshCw className="size-3.5" /> Refresh
               </Btn>
               <Btn onClick={() => { setTab("new"); setDraft((d) => ({ ...d, timezone: d.timezone || browserTimezone() })); }}>
@@ -258,7 +259,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
           }
         />
 
-        {actionError && <ErrorBox message={actionError} onRetry={load} />}
+        {actionError && <ErrorBox message={actionError} onRetry={() => void load()} />}
         {notice && <Notice message={notice} />}
 
         {/* ── Schedules ─────────────────────────────────────────────────── */}
@@ -268,7 +269,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
               <StateBoundary
                 loading={loading}
                 error={listError}
-                onRetry={load}
+                onRetry={() => void load()}
                 empty={!loading && tasks.length === 0}
                 emptyState={
                   <EmptyState
@@ -295,7 +296,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                         <Btn
                           variant="ghost"
                           disabled={actingOn === t.id}
-                          onClick={() => act(t.id, () => triggerTask(t.id), "Queued — the agent will run shortly.")}
+                          onClick={() => void act(t.id, () => triggerTask(t.id), "Queued — the agent will run shortly.")}
                         >
                           <Zap className="size-3.5" /> {actingOn === t.id ? "Working…" : "Run now"}
                         </Btn>
@@ -306,7 +307,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                           <Btn
                             variant="ghost"
                             disabled={actingOn === t.id}
-                            onClick={() => act(t.id, () => resumeTask(t.id), "Resumed.")}
+                            onClick={() => void act(t.id, () => resumeTask(t.id), "Resumed.")}
                           >
                             <Play className="size-3.5" /> Resume
                           </Btn>
@@ -314,7 +315,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                           <Btn
                             variant="ghost"
                             disabled={actingOn === t.id}
-                            onClick={() => act(t.id, () => pauseTask(t.id), "Paused.")}
+                            onClick={() => void act(t.id, () => pauseTask(t.id), "Paused.")}
                           >
                             <Pause className="size-3.5" /> Pause
                           </Btn>
@@ -377,12 +378,12 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
               </div>
               {draft.schedule_type === "cron" && (
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Btn variant="ghost" onClick={onPreview}>Preview next runs</Btn>
+                  <Btn variant="ghost" onClick={() => void onPreview()}>Preview next runs</Btn>
                   {preview.length > 0 && <span className="text-xs text-agent-ink-tertiary">{preview.join("  •  ")}</span>}
                 </div>
               )}
               <div className="flex gap-2">
-                <Btn onClick={onCreate} disabled={saving}>{saving ? "Saving…" : "Save schedule"}</Btn>
+                <Btn onClick={() => void onCreate()} disabled={saving}>{saving ? "Saving…" : "Save schedule"}</Btn>
                 <Btn variant="ghost" onClick={() => setTab("schedules")} disabled={saving}>Cancel</Btn>
               </div>
             </div>
@@ -415,13 +416,13 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                       {runs !== null && runs.length > 0 && (
                         <div className="space-y-2">
                           {runs.map((run) => (
-                            <div key={String(run.id)} className="rounded-lg bg-agent-surface-raised p-3">
+                            <div key={String(run["id"])} className="rounded-lg bg-agent-surface-raised p-3">
                               <div className="flex items-center justify-between gap-2 text-xs">
-                                <span className="font-semibold">{String(run.status ?? "unknown")}</span>
-                                <time className="text-agent-ink-tertiary">{typeof run.started_at === "string" ? new Date(run.started_at).toLocaleString() : ""}</time>
+                                <span className="font-semibold">{optStr(run["status"]) ?? "unknown"}</span>
+                                <time className="text-agent-ink-tertiary">{typeof run["started_at"] === "string" ? new Date(run["started_at"]).toLocaleString() : ""}</time>
                               </div>
-                              {typeof run.detail === "string" && <p className="mt-1 text-xs whitespace-pre-wrap break-words">{run.detail}</p>}
-                              {typeof run.run_id === "string" && <p className="mt-1 text-xs font-mono text-agent-ink-tertiary">Agent run: {run.run_id}</p>}
+                              {typeof run["detail"] === "string" && <p className="mt-1 text-xs whitespace-pre-wrap break-words">{run["detail"]}</p>}
+                              {typeof run["run_id"] === "string" && <p className="mt-1 text-xs font-mono text-agent-ink-tertiary">Agent run: {run["run_id"]}</p>}
                             </div>
                           ))}
                         </div>

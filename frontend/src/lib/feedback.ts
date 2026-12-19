@@ -7,7 +7,7 @@ export async function rateMessage(
   category?: string
 ): Promise<void> {
   const body: Record<string, unknown> = { rating };
-  if (category) body.category = category;
+  if (category) body["category"] = category;
   try {
     await send(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/feedback`, "PUT", body);
   } catch {

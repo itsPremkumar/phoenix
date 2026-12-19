@@ -84,8 +84,8 @@ export async function fetchOpsAdvice(currentWorkers = 1): Promise<OpsAdviceRow[]
   // ops_advice); it never sends a recommendation/worker/model-class block.
   const d = await get<Record<string, unknown>>(`/ops/advice?current_workers=${currentWorkers}`);
   return asList(d, ["data"]).map((row) => ({
-    severity: typeof row.severity === "string" ? row.severity : null,
-    advice: typeof row.advice === "string" ? row.advice : null,
+    severity: typeof row["severity"] === "string" ? row["severity"] : null,
+    advice: typeof row["advice"] === "string" ? row["advice"] : null,
   }));
 }
 
@@ -150,9 +150,9 @@ export async function fetchSkillUsage(): Promise<SkillUsageRow[]> {
   // (evolution/skills.rs usage).
   const d = await get<Record<string, unknown>>(`/skills/usage`);
   return asList(d, ["data"]).map((row) => ({
-    skill_name: typeof row.skill_name === "string" ? row.skill_name : "",
-    count: typeof row.count === "number" ? row.count : null,
-    last_used_at: typeof row.last_used_at === "string" ? row.last_used_at : null,
+    skill_name: typeof row["skill_name"] === "string" ? row["skill_name"] : "",
+    count: typeof row["count"] === "number" ? row["count"] : null,
+    last_used_at: typeof row["last_used_at"] === "string" ? row["last_used_at"] : null,
   }));
 }
 
@@ -185,18 +185,18 @@ export async function fetchCuratorReport(): Promise<CuratorReport> {
   const d = await get<Record<string, unknown>>(`/skills/curator`);
   return {
     tiers: asList(d, ["tiers"]).map((row) => ({
-      skill_name: typeof row.skill_name === "string" ? row.skill_name : "",
-      tier: typeof row.tier === "string" ? row.tier : "",
-      reason: typeof row.reason === "string" ? row.reason : null,
-      promoted_at: typeof row.promoted_at === "string" ? row.promoted_at : null,
-      updated_at: typeof row.updated_at === "string" ? row.updated_at : null,
+      skill_name: typeof row["skill_name"] === "string" ? row["skill_name"] : "",
+      tier: typeof row["tier"] === "string" ? row["tier"] : "",
+      reason: typeof row["reason"] === "string" ? row["reason"] : null,
+      promoted_at: typeof row["promoted_at"] === "string" ? row["promoted_at"] : null,
+      updated_at: typeof row["updated_at"] === "string" ? row["updated_at"] : null,
     })),
     recent: asList(d, ["recent"]).map((row) => ({
-      id: typeof row.id === "string" ? row.id : "",
-      action: typeof row.action === "string" ? row.action : "",
-      skill_name: typeof row.skill_name === "string" ? row.skill_name : null,
-      detail: row.detail ?? null,
-      created_at: typeof row.created_at === "string" ? row.created_at : null,
+      id: typeof row["id"] === "string" ? row["id"] : "",
+      action: typeof row["action"] === "string" ? row["action"] : "",
+      skill_name: typeof row["skill_name"] === "string" ? row["skill_name"] : null,
+      detail: row["detail"] ?? null,
+      created_at: typeof row["created_at"] === "string" ? row["created_at"] : null,
     })),
   };
 }
@@ -211,8 +211,8 @@ export interface CuratorCounts {
 export function curatorCounts(value: unknown): CuratorCounts {
   const record = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   return {
-    observed: typeof record.observed === "number" ? record.observed : null,
-    promoted: typeof record.promoted === "number" ? record.promoted : null,
+    observed: typeof record["observed"] === "number" ? record["observed"] : null,
+    promoted: typeof record["promoted"] === "number" ? record["promoted"] : null,
   };
 }
 

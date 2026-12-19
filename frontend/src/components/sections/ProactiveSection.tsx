@@ -441,12 +441,12 @@ export function ProactiveSection() {
     {
       id: "agenda",
       label: TAB_LABELS.agenda,
-      count: loaded && !resourceErrors.agenda ? items.length : null,
+      count: loaded && !resourceErrors["agenda"] ? items.length : null,
     },
     {
       id: "signals",
       label: TAB_LABELS.signals,
-      count: loaded && !resourceErrors.signals ? signals.length : null,
+      count: loaded && !resourceErrors["signals"] ? signals.length : null,
     },
     {
       id: "notifications",
@@ -813,7 +813,7 @@ export function ProactiveSection() {
               <div className="py-3">
                 <StateBoundary
                   error={
-                    resourceErrors.metrics ? `Metrics unavailable: ${resourceErrors.metrics}` : null
+                    resourceErrors["metrics"] ? `Metrics unavailable: ${resourceErrors["metrics"]}` : null
                   }
                   loading={!loaded}
                   empty={loaded && !metricsView}
@@ -858,7 +858,7 @@ export function ProactiveSection() {
               <div className="py-3">
                 <StateBoundary
                   error={
-                    resourceErrors.agenda ? `Agenda unavailable: ${resourceErrors.agenda}` : null
+                    resourceErrors["agenda"] ? `Agenda unavailable: ${resourceErrors["agenda"]}` : null
                   }
                   loading={!loaded}
                   empty={loaded && items.length === 0}
@@ -1218,8 +1218,8 @@ export function ProactiveSection() {
               <div className="py-3">
                 <StateBoundary
                   error={
-                    resourceErrors.signals
-                      ? `Signal inbox unavailable: ${resourceErrors.signals}`
+                    resourceErrors["signals"]
+                      ? `Signal inbox unavailable: ${resourceErrors["signals"]}`
                       : null
                   }
                   loading={!loaded}

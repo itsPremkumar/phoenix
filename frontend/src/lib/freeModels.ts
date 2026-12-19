@@ -1,4 +1,5 @@
 import { apiFetch } from "./api-client";
+import { text } from "./api-envelope";
 
 export interface FreeProviderHealth {
   name: string;
@@ -65,20 +66,20 @@ export async function fetchFreeCatalog(opts?: { refresh?: boolean; probe?: boole
   if (!res.ok) throw new Error(`Free catalog unavailable (HTTP ${res.status})`);
   const data = await res.json();
   const body = data as Record<string, unknown>;
-  const list: unknown = body.providers ?? body.catalog ?? [];
-  const rawCandidates = body.eligible_candidates;
+  const list: unknown = body["providers"] ?? body["catalog"] ?? [];
+  const rawCandidates = body["eligible_candidates"];
   const candidates: string[] | null = Array.isArray(rawCandidates)
     ? rawCandidates.filter((c): c is string => typeof c === "string")
     : null;
   const providers: FreeProviderHealth[] = Array.isArray(list)
     ? list.map((p) => {
         const r = p as Record<string, unknown>;
-        const health = typeof r.healthy === "boolean" ? r.healthy : null;
-        const name = String(r.name ?? r.provider ?? "unknown");
+        const health = typeof r["healthy"] === "boolean" ? r["healthy"] : null;
+        const name = text(r["name"] ?? r["provider"], "unknown");
         let eligible: boolean;
         let eligibilityKnown: boolean;
-        if (typeof r.eligible === "boolean") {
-          eligible = r.eligible;
+        if (typeof r["eligible"] === "boolean") {
+          eligible = r["eligible"];
           eligibilityKnown = true;
         } else if (candidates !== null) {
           // catalog_dict() discloses eligibility as "provider:model" strings.
@@ -94,33 +95,33 @@ export async function fetchFreeCatalog(opts?: { refresh?: boolean; probe?: boole
           healthy: health,
           eligible,
           eligibilityKnown,
-          lastChecked: isoOrNull(r.last_checked) ?? isoOrNull(r.lastChecked),
-          failure: strOrNull(r.failure) ?? strOrNull(r.last_error),
+          lastChecked: isoOrNull(r["last_checked"]) ?? isoOrNull(r["lastChecked"]),
+          failure: strOrNull(r["failure"]) ?? strOrNull(r["last_error"]),
           ...mapModelDisclosure(r),
           // A measured round-trip, or `null` when nothing answered. Never `0`:
           // zero is the fastest possible link and nobody measured this one.
-          latencyMs: typeof r.latency_ms === "number" && Number.isFinite(r.latency_ms) ? r.latency_ms : null,
-          discoveryOk: typeof r.discovery_ok === "boolean" ? r.discovery_ok : null,
-          discoveryError: strOrNull(r.discovery_error),
-          consecutiveFailures: typeof r.consecutive_failures === "number" ? r.consecutive_failures : null,
-          cooldownUntil: isoOrNull(r.cooldown_until),
-          lastSuccess: isoOrNull(r.last_success),
-          sourceLabels: Array.isArray(r.source_labels)
-            ? r.source_labels.filter((s): s is string => typeof s === "string")
+          latencyMs: typeof r["latency_ms"] === "number" && Number.isFinite(r["latency_ms"]) ? r["latency_ms"] : null,
+          discoveryOk: typeof r["discovery_ok"] === "boolean" ? r["discovery_ok"] : null,
+          discoveryError: strOrNull(r["discovery_error"]),
+          consecutiveFailures: typeof r["consecutive_failures"] === "number" ? r["consecutive_failures"] : null,
+          cooldownUntil: isoOrNull(r["cooldown_until"]),
+          lastSuccess: isoOrNull(r["last_success"]),
+          sourceLabels: Array.isArray(r["source_labels"])
+            ? r["source_labels"].filter((s): s is string => typeof s === "string")
             : [],
         };
       })
     : [];
   // The endpoint publishes `refreshed_at`; `updated_at` is the cache-file key.
   // Reading only the latter is why the header never showed a refresh time.
-  const refreshedAt = typeof body.refreshed_at === "string" ? body.refreshed_at : null;
-  const updatedAt = typeof body.updated_at === "string" ? body.updated_at : refreshedAt;
+  const refreshedAt = typeof body["refreshed_at"] === "string" ? body["refreshed_at"] : null;
+  const updatedAt = typeof body["updated_at"] === "string" ? body["updated_at"] : refreshedAt;
   return {
     providers,
     updatedAt,
     refreshedAt,
-    selectionMethod: strOrNull(body.selection_method),
-    disclaimer: strOrNull(body.disclaimer),
+    selectionMethod: strOrNull(body["selection_method"]),
+    disclaimer: strOrNull(body["disclaimer"]),
     raw: data,
   };
 }
@@ -138,16 +139,16 @@ function mapModelDisclosure(r: Record<string, unknown>): Pick<
   FreeProviderHealth,
   "modelIds" | "modelCount" | "modelsTruncated"
 > {
-  const raw = r.models;
+  const raw = r["models"];
   const modelIds = Array.isArray(raw)
     ? raw
-        .map((m) => (m !== null && typeof m === "object" ? (m as Record<string, unknown>).id : m))
+        .map((m) => (m !== null && typeof m === "object" ? (m as Record<string, unknown>)["id"] : m))
         .filter((id): id is string => typeof id === "string" && id.length > 0)
     : [];
   return {
     modelIds,
-    modelCount: typeof r.model_count === "number" ? r.model_count : null,
-    modelsTruncated: r.models_truncated === true,
+    modelCount: typeof r["model_count"] === "number" ? r["model_count"] : null,
+    modelsTruncated: r["models_truncated"] === true,
   };
 }
 

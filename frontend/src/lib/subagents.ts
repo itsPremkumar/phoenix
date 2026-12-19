@@ -214,8 +214,8 @@ export async function listSubagentCatalog(): Promise<SubagentDef[]> {
           objective: asStringOrNull(contractRow, "objective"),
           role: String(pick(contractRow, ["role"], "")),
           instructions:
-            typeof contractRow.instructions === "string"
-              ? contractRow.instructions
+            typeof contractRow["instructions"] === "string"
+              ? contractRow["instructions"]
               : null,
           timeoutSeconds: asNumberOrNull(contractRow, "timeout_seconds"),
         }
@@ -258,10 +258,10 @@ export async function listSubagentCatalog(): Promise<SubagentDef[]> {
         asNumberOrNull(s, "timeout_seconds") ??
         contract?.timeoutSeconds ??
         null,
-      enabled: typeof s.enabled === "boolean" ? s.enabled : null,
+      enabled: typeof s["enabled"] === "boolean" ? s["enabled"] : null,
       source: String(pick(s, ["source"], "")) || (managed ? "managed" : ""),
-      editable: typeof s.editable === "boolean" ? s.editable : false,
-      conflict: typeof s.conflict === "boolean" ? s.conflict : false,
+      editable: typeof s["editable"] === "boolean" ? s["editable"] : false,
+      conflict: typeof s["conflict"] === "boolean" ? s["conflict"] : false,
       configOverrides: asRecordOrNull(s, "config_overrides"),
       role: String(pick(contractRow ?? s, ["role"], "")),
       objective,
@@ -306,8 +306,8 @@ function toLiveSubagent(s: Record<string, unknown>, i: number): LiveSubagent {
   // panel working against an older Gateway that answered flat, instead of
   // trading one wrong reading for another.
   const contract =
-    s.contract && typeof s.contract === "object" && !Array.isArray(s.contract)
-      ? (s.contract as Record<string, unknown>)
+    s["contract"] && typeof s["contract"] === "object" && !Array.isArray(s["contract"])
+      ? (s["contract"] as Record<string, unknown>)
       : null;
   return {
     id: String(pick(s, ["id", "subagent_id"], `subagent-${i}`)),
@@ -331,7 +331,7 @@ export function parseLiveSubagents(body: unknown): LiveSubagent[] {
       throw new Error("The server returned an unreadable subagent list.");
     }
     const rec = list as Record<string, unknown>;
-    const nested = [rec.subagents, rec.data].find((v) => Array.isArray(v));
+    const nested = [rec["subagents"], rec["data"]].find((v) => Array.isArray(v));
     if (!nested) {
       throw new Error("The server returned an unreadable subagent list.");
     }
@@ -420,7 +420,7 @@ export async function subagentResult(
   // (subagent_control.py:124). An explicit null `result` is therefore the
   // server's own "no deliverable" answer and nothing else — a payload without
   // that key IS the deliverable and is shown verbatim.
-  if (d && typeof d === "object" && "result" in d && d.result === null)
+  if (d && typeof d === "object" && "result" in d && d["result"] === null)
     return null;
   return d;
 }

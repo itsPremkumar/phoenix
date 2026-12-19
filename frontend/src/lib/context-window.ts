@@ -66,17 +66,17 @@ function str(value: unknown, fallback: string): string {
 function row(raw: Record<string, unknown>): ContextWindowRow {
   return {
     // The ops route names the model `id`; the policy document names it `name`.
-    name: str(raw.name, "") || str(raw.id, ""),
-    provider: str(raw.provider, "") || null,
+    name: str(raw["name"], "") || str(raw["id"], ""),
+    provider: str(raw["provider"], "") || null,
     // The ops route declares the window as `context_window`.
-    declaredInputWindow: num(raw.declared_input_window ?? raw.context_window),
-    maxOutputTokens: num(raw.max_output_tokens),
-    usableInputWindow: num(raw.usable_input_window),
+    declaredInputWindow: num(raw["declared_input_window"] ?? raw["context_window"]),
+    maxOutputTokens: num(raw["max_output_tokens"]),
+    usableInputWindow: num(raw["usable_input_window"]),
     // No reserve is a real absence: `0` would claim the whole window is usable.
-    reservedTokens: num(raw.reserved_tokens),
-    clamped: bool(raw.clamped),
-    reason: str(raw.reason, "not_reported"),
-    escalationCandidate: typeof raw.escalation_candidate === "string" ? raw.escalation_candidate : null,
+    reservedTokens: num(raw["reserved_tokens"]),
+    clamped: bool(raw["clamped"]),
+    reason: str(raw["reason"], "not_reported"),
+    escalationCandidate: typeof raw["escalation_candidate"] === "string" ? raw["escalation_candidate"] : null,
   };
 }
 
@@ -86,24 +86,24 @@ export function toContextWindows(payload: unknown): ContextWindows {
   // `{data: [{id, provider, context_window, max_output_tokens}]}`. Those rows
   // carry no reserve, no usable window and no escalation policy, so every
   // field the server did not send stays null instead of being derived.
-  const opsRows = Array.isArray(p.data) ? p.data : null;
+  const opsRows = Array.isArray(p["data"]) ? p["data"] : null;
   if (opsRows !== null) {
     return {
       reported: true,
       reason: "not_reported",
       models: opsRows.map((m) => row((m ?? {}) as Record<string, unknown>)),
-      escalationEnabled: bool(p.escalation_enabled),
-      notes: Array.isArray(p.notes) ? p.notes.filter((n): n is string => typeof n === "string") : [],
+      escalationEnabled: bool(p["escalation_enabled"]),
+      notes: Array.isArray(p["notes"]) ? p["notes"].filter((n): n is string => typeof n === "string") : [],
     };
   }
-  const rawModels = p.models;
+  const rawModels = p["models"];
   return {
-    reported: p.reported === true,
-    reason: str(p.reason, "not_reported"),
+    reported: p["reported"] === true,
+    reason: str(p["reason"], "not_reported"),
     // `null` is "the Gateway sent no list", which is distinct from `[]`.
     models: Array.isArray(rawModels) ? rawModels.map((m) => row((m ?? {}) as Record<string, unknown>)) : null,
-    escalationEnabled: bool(p.escalation_enabled),
-    notes: Array.isArray(p.notes) ? p.notes.filter((n): n is string => typeof n === "string") : [],
+    escalationEnabled: bool(p["escalation_enabled"]),
+    notes: Array.isArray(p["notes"]) ? p["notes"].filter((n): n is string => typeof n === "string") : [],
   };
 }
 

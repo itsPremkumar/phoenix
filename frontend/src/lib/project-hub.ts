@@ -24,6 +24,7 @@ import { createRoom, getRoom } from "./comm";
 import { getCompany, listCompanies, type ProjectLink } from "./company";
 import { fetchGroupProjectLink, linkGroupProject } from "./groups-profile";
 import { errMsg, get } from "./http";
+import { text } from "./api-envelope";
 import { listKanbanTasks, listPluginKanbanCards } from "./kanban";
 import { type Card, COLUMNS, hydrateKanbanCards, loadCards, mergeServerCards } from "./kanban-board";
 
@@ -68,23 +69,23 @@ export async function projectRooms(projectId: string): Promise<ProjectRoomsView>
   const body = await get<Record<string, unknown>>(
     `/groups/by-project/${encodeURIComponent(projectId)}`,
   );
-  const rows = Array.isArray(body?.rooms) ? (body.rooms as unknown[]) : null;
+  const rows = Array.isArray(body?.["rooms"]) ? (body["rooms"] as unknown[]) : null;
   if (!rows) throw new Error("The server returned an unreadable room list for this project.");
   return {
     rooms: rows.map((row) => {
       const rec = (row ?? {}) as Record<string, unknown>;
-      const members = Array.isArray(rec.members) ? rec.members.map((member) => String(member)) : [];
+      const members = Array.isArray(rec["members"]) ? rec["members"].map((member) => String(member)) : [];
       return {
-        name: String(rec.name ?? ""),
-        status: String(rec.status ?? "unknown"),
+        name: text(rec["name"]),
+        status: text(rec["status"], "unknown"),
         memberCount: members.length,
         members,
-        mode: typeof rec.mode === "string" && rec.mode.trim() ? rec.mode : "unknown",
-        moderator: typeof rec.moderator === "string" && rec.moderator.trim() ? rec.moderator : null,
+        mode: typeof rec["mode"] === "string" && rec["mode"].trim() ? rec["mode"] : "unknown",
+        moderator: typeof rec["moderator"] === "string" && rec["moderator"].trim() ? rec["moderator"] : null,
       };
     }),
     // A count the Gateway skipped is `null`, not a zero read off the array.
-    count: typeof body.count === "number" && Number.isFinite(body.count) ? body.count : null,
+    count: typeof body["count"] === "number" && Number.isFinite(body["count"]) ? body["count"] : null,
   };
 }
 

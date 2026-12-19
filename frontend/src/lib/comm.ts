@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { text } from "./api-envelope";
 import { subscribeSseChannel, type SseChannelStatus } from "./sse-channel";
 
 /**
@@ -68,7 +69,7 @@ export interface ChatMsg {
 
 function asTime(value: unknown): string | null {
   if (value === null || value === undefined) return null;
-  const raw = typeof value === "string" ? value.trim() : String(value);
+  const raw = text(value).trim();
   return raw ? raw : null;
 }
 
@@ -85,8 +86,8 @@ function asReactions(value: unknown): Record<string, string[]> | undefined {
 function asForwardedFrom(value: unknown): { room: string; sender: string } | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const rec = value as Record<string, unknown>;
-  const room = rec.room == null ? "" : String(rec.room);
-  const sender = rec.sender == null ? "" : String(rec.sender);
+  const room = text(rec["room"]);
+  const sender = text(rec["sender"]);
   if (!room && !sender) return null;
   return { room, sender };
 }
@@ -125,19 +126,19 @@ export async function listRooms(): Promise<Array<{ name: string; members: string
   const d = await get<unknown>("/groups");
   return asList(d, ["rooms", "groups", "data"]).map((g) => ({
     name: String(pick(g, ["name"], "")),
-    members: Array.isArray(g.members) ? (g.members as string[]) : [],
+    members: Array.isArray(g["members"]) ? (g["members"] as string[]) : [],
     status: String(pick(g, ["status", "state"], "")),
   }));
 }
 
 export async function getRoom(name: string): Promise<Room> {
   const d = await get<Record<string, unknown>>(`/groups/${encodeURIComponent(name)}`);
-  const rec = (d.room ?? d) as Record<string, unknown>;
+  const rec = (d["room"] ?? d) as Record<string, unknown>;
   return {
     name: String(pick(rec, ["name"], name)),
-    members: Array.isArray(rec.members) ? (rec.members as string[]) : [],
+    members: Array.isArray(rec["members"]) ? (rec["members"] as string[]) : [],
     status: String(pick(rec, ["status", "state"], "")),
-    messages: asList(rec.messages ?? rec.recent_messages ?? d.messages ?? [], ["messages"]).map((m, i) => toMsg(m, i)),
+    messages: asList(rec["messages"] ?? rec["recent_messages"] ?? d["messages"] ?? [], ["messages"]).map((m, i) => toMsg(m, i)),
   };
 }
 
@@ -206,7 +207,7 @@ export async function reactToRoomMessage(
     // {actor, emoji} shape was rejected with HTTP 422.
     { reaction: emoji, bot_name: actor },
   );
-  return asReactions(d.reactions) ?? {};
+  return asReactions(d["reactions"]) ?? {};
 }
 
 export async function forwardRoomMessage(
@@ -408,12 +409,12 @@ export async function groupTree(): Promise<TreeNode[]> {
 }
 
 function toTreeNode(n: Record<string, unknown>): TreeNode {
-  const rawScope = (n.scope ?? {}) as Record<string, unknown>;
+  const rawScope = (n["scope"] ?? {}) as Record<string, unknown>;
   // The tree endpoint reports the lifecycle word at the node's top level
   // (`state`/`status`); only the per-room scope route nests it under `scope`.
   // Without this fallback every node read as scope-unknown, so the Archived
   // scope could never match and archived rooms stayed inside All.
-  const scopeState = rawScope.state ?? n.state ?? n.status;
+  const scopeState = rawScope["state"] ?? n["state"] ?? n["status"];
   return {
     room_id: String(pick(n, ["room_id"], "")),
     name: String(pick(n, ["name"], "")),
@@ -438,7 +439,7 @@ function toTreeNode(n: Record<string, unknown>): TreeNode {
 function toScope(raw: Record<string, unknown>): RoomScope {
   return {
     room_id: String(pick(raw, ["room_id"], "")),
-    parents: Array.isArray(raw.parents) ? (raw.parents as string[]) : [],
+    parents: Array.isArray(raw["parents"]) ? (raw["parents"] as string[]) : [],
     authority_parent: pick<string | null>(raw, ["authority_parent"], null) ?? null,
     // Server-derived. Displayed verbatim, never recomputed here.
     path: String(pick(raw, ["path"], "")),
@@ -448,7 +449,7 @@ function toScope(raw: Record<string, unknown>): RoomScope {
     // strings are also null, not guessed: snapping a future state to a known
     // one would mislabel it.
     state: ((): RoomScope["state"] => {
-      const s = raw.state;
+      const s = raw["state"];
       return s === "draft" || s === "active" || s === "parked" || s === "archived" || s === "dissolved"
         ? s
         : null;
@@ -471,22 +472,22 @@ export async function roomRoster(name: string): Promise<RoomRoster> {
   const asStrings = (v: unknown) => asNumberList(v);
   return {
     room_id: String(pick(d, ["room_id"], "")),
-    direct: asStrings(d.direct),
-    rule_matched: asStrings(d.rule_matched),
-    inherited: asStrings(d.inherited),
+    direct: asStrings(d["direct"]),
+    rule_matched: asStrings(d["rule_matched"]),
+    inherited: asStrings(d["inherited"]),
     inherited_from: Object.fromEntries(
-      Object.entries((d.inherited_from as Record<string, unknown>) ?? {}).map(([k, v]) => [k, asStrings(v)]),
+      Object.entries((d["inherited_from"] as Record<string, unknown>) ?? {}).map(([k, v]) => [k, asStrings(v)]),
     ),
     rule_sources: Object.fromEntries(
-      Object.entries((d.rule_sources as Record<string, unknown>) ?? {}).map(([k, v]) => [k, asStrings(v)]),
+      Object.entries((d["rule_sources"] as Record<string, unknown>) ?? {}).map(([k, v]) => [k, asStrings(v)]),
     ),
-    excluded: asStrings(d.excluded),
-    expired: asStrings(d.expired),
-    effective: asStrings(d.effective),
+    excluded: asStrings(d["excluded"]),
+    expired: asStrings(d["expired"]),
+    effective: asStrings(d["effective"]),
     effective_count: Number(pick(d, ["effective_count"], 0)) || 0,
     direct_count: Number(pick(d, ["direct_count"], 0)) || 0,
-    scope: toScope((d.scope ?? {}) as Record<string, unknown>),
-    rules: asList({ rules: d.rules }, ["rules"]).map(
+    scope: toScope((d["scope"] ?? {}) as Record<string, unknown>),
+    rules: asList({ rules: d["rules"] }, ["rules"]).map(
       (r): MembershipRule => ({
         id: String(pick(r, ["id"], "")),
         field: String(pick(r, ["field"], "role")) as MembershipRule["field"],

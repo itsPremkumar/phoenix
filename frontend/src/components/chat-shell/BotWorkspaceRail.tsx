@@ -199,10 +199,9 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     bot: string;
     message: string;
   } | null>(null);
-  // Monotonic token for membership reads: the botId effect, a project-list
-  // change and the Retry buttons all supersede each other. Kept as a state
-  // nonce because `bot-workspace-project-scope.test.mjs` pins the effect's
-  // dependency list.
+  // Monotonic token for membership retries: the Retry controls bump it, which
+  // makes the request value below new and re-runs the read. A different bot or
+  // a new project list re-runs it through their own part of that value.
   const [membershipRefresh, setMembershipRefresh] = useState(0);
 
   const [rows, setRows] = useState<ProjectRailRow[] | null>(null);
@@ -229,6 +228,22 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   const botName = activeBot ? activeBot.name : null;
 
   /**
+   * Everything a membership read is keyed by, as one request value.
+   *
+   * `GET /bots/{name}/projects` takes only the bot's handle, but the answer
+   * goes stale as soon as the project list changes (a create, delete or
+   * rename), and the Retry controls below must be able to ask again on demand.
+   * Folding the three triggers into one value lets the effect depend on the
+   * request it reads instead of naming inputs its body never touches - and it
+   * still re-runs exactly when any of them changes, because `useMemo` keeps
+   * `projects`' identity comparison rather than a lossy summary like a length.
+   */
+  const membershipRequest = useMemo(
+    () => ({ botName, membershipRefresh, projects }),
+    [botName, membershipRefresh, projects],
+  );
+
+  /**
    * Which projects this bot belongs to - read once per bot, from the Gateway's
    * crew membership index (`GET /bots/{name}/projects`).
    *
@@ -236,18 +251,19 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
    * chatted in a project it was never staffed to, and a project can staff a bot
    * that has never spoken there. The aggregated read answers the whole
    * workspace in one request, so selecting a bot does not fan out one presence
-   * request per project. `projects` is a dependency because creating or
-   * deleting a project changes the membership answer, and the refresh control
-   * below can re-ask explicitly.
+   * request per project. Keying the effect by `membershipRequest` re-reads it
+   * when the bot changes, when a project is created, deleted or renamed, and
+   * when a Retry bumps the token.
    */
   useEffect(() => {
-    if (!botName) return undefined;
+    const requestedBot = membershipRequest.botName;
+    if (!requestedBot) return undefined;
     let live = true;
-    listBotProjects(botName).then(
+    listBotProjects(requestedBot).then(
       (rows) => {
         if (!live) return;
         setMembership({
-          bot: botName,
+          bot: requestedBot,
           projectIds: new Set(rows.map((row) => row.id)),
         });
       },
@@ -256,16 +272,13 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
         // A failed read is not an empty membership: keep the set unknown so
         // the rail can say why it has no rows instead of claiming none exist.
         setMembership(null);
-        setMembershipError({ bot: botName, message: errMsg(error) });
+        setMembershipError({ bot: requestedBot, message: errMsg(error) });
       },
     );
     return () => {
       live = false;
     };
-    // `membershipRefresh` is the retry control and `projects` changes when a
-    // project is created or deleted; without both, the Retry button and the
-    // documented "membership follows the project list" behavior were dead.
-  }, [botName, membershipRefresh, projects]);
+  }, [membershipRequest]);
 
   const membershipForBot =
     botName && membership && membership.bot === botName

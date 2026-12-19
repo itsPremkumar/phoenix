@@ -38,11 +38,10 @@ const dataUrl = (code) =>
 
 const timeCode = await read("../../src/lib/time.ts");
 const apiClientStub = `export async function apiFetch(){ throw new Error("raw transport"); }`;
-const botsCode = (await read("../../src/lib/bots.ts")).replace(
-  /from\s+"\.\/api-client"/,
-  `from "${dataUrl(apiClientStub)}"`,
-);
 const envelopeCode = await read("../../src/lib/api-envelope.ts");
+const botsCode = (await read("../../src/lib/bots.ts"))
+  .replace(/from\s+"\.\/api-client"/, `from "${dataUrl(apiClientStub)}"`)
+  .replace(/from\s+"\.\/api-envelope"/, `from "${dataUrl(envelopeCode)}"`);
 const workingCode = (await read("../../src/lib/bot-working-status.ts"))
   .replace(/from\s+"\.\/api-client"/, `from "${dataUrl(apiClientStub)}"`)
   .replace(/from\s+"\.\/api-envelope"/, `from "${dataUrl(envelopeCode)}"`)

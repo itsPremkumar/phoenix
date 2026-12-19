@@ -1,5 +1,6 @@
 import type { BotProfile, BotSmokeOutcome, BotTemplate, FleetHealth } from "@/types/bots";
 import { apiFetch } from "./api-client";
+import { text } from "./api-envelope";
 
 /**
  * Map the recorded smoke outcome, or `null` when none is recorded.
@@ -13,15 +14,15 @@ import { apiFetch } from "./api-client";
 function normalizeSmoke(raw: unknown): BotSmokeOutcome | null {
   if (!raw || typeof raw !== "object") return null;
   const s = raw as Record<string, unknown>;
-  if (typeof s.status !== "string" || !s.status) return null;
+  if (typeof s["status"] !== "string" || !s["status"]) return null;
   return {
-    status: s.status,
-    run_id: typeof s.run_id === "string" ? s.run_id : null,
-    thread_id: typeof s.thread_id === "string" ? s.thread_id : null,
-    observed_status: typeof s.observed_status === "string" ? s.observed_status : null,
-    answered: s.answered === true,
-    detail: typeof s.detail === "string" ? s.detail : null,
-    at: typeof s.at === "string" ? s.at : null,
+    status: s["status"],
+    run_id: typeof s["run_id"] === "string" ? s["run_id"] : null,
+    thread_id: typeof s["thread_id"] === "string" ? s["thread_id"] : null,
+    observed_status: typeof s["observed_status"] === "string" ? s["observed_status"] : null,
+    answered: s["answered"] === true,
+    detail: typeof s["detail"] === "string" ? s["detail"] : null,
+    at: typeof s["at"] === "string" ? s["at"] : null,
   };
 }
 
@@ -41,78 +42,78 @@ function parseStringList(val: unknown): string[] {
 /** Map one raw `GET /api/bots` row onto a BotProfile (exported for tests). */
 export function normalizeBot(raw: Record<string, unknown>): BotProfile {
   const source =
-    raw.data && typeof raw.data === "object" && !Array.isArray(raw.data)
-      ? (raw.data as Record<string, unknown>)
+    raw["data"] && typeof raw["data"] === "object" && !Array.isArray(raw["data"])
+      ? (raw["data"] as Record<string, unknown>)
       : raw;
-  const taskStats = (source.task_stats as BotProfile["task_stats"]) || {};
+  const taskStats = (source["task_stats"] as BotProfile["task_stats"]) || {};
   const statusStr =
-    typeof source.status === "string" && source.status
-      ? source.status
-      : typeof source.state === "string" && source.state
-        ? source.state
+    typeof source["status"] === "string" && source["status"]
+      ? source["status"]
+      : typeof source["state"] === "string" && source["state"]
+        ? source["state"]
         : null;
   const isAlive =
-    source.alive === true ||
+    source["alive"] === true ||
     statusStr === "active" ||
-    source.state === "active" ||
-    source.dispatchable === true;
+    source["state"] === "active" ||
+    source["dispatchable"] === true;
   // Activity is a requested projection. Absent stays null: rendering an
   // unrequested row as "0 unread" would claim the server measured zero rather
   // than that nobody asked. The live routes name the counter
   // `unread_messages` - on the profile row, or beside `data` in the single-bot
   // envelope - while `unread_count` is the older name, kept first.
   const unreadCount =
-    typeof source.unread_count === "number"
-      ? source.unread_count
-      : typeof source.unread_messages === "number"
-        ? source.unread_messages
-        : typeof raw.unread_messages === "number"
-          ? raw.unread_messages
+    typeof source["unread_count"] === "number"
+      ? source["unread_count"]
+      : typeof source["unread_messages"] === "number"
+        ? source["unread_messages"]
+        : typeof raw["unread_messages"] === "number"
+          ? raw["unread_messages"]
           : null;
   return {
-    name: String(source.name || "unknown"),
-    display_name: String(source.display_name || source.name || "Unknown"),
-    role: String(source.role || "Specialist Agent"),
-    soul: typeof source.soul === "string" ? source.soul : "",
-    model: typeof source.model === "string" ? source.model : undefined,
-    toolsets: parseStringList(source.toolsets),
-    skills: parseStringList(source.skills),
-    avatar: typeof source.avatar === "string" ? source.avatar : "",
+    name: text(source["name"]) || "unknown",
+    display_name: text(source["display_name"]) || text(source["name"]) || "Unknown",
+    role: text(source["role"]) || "Specialist Agent",
+    soul: typeof source["soul"] === "string" ? source["soul"] : "",
+    model: typeof source["model"] === "string" ? source["model"] : undefined,
+    toolsets: parseStringList(source["toolsets"]),
+    skills: parseStringList(source["skills"]),
+    avatar: typeof source["avatar"] === "string" ? source["avatar"] : "",
     status: statusStr,
     last_active:
-      typeof source.last_active === "string"
-        ? source.last_active
-        : typeof source.updated_at === "string"
-          ? source.updated_at
+      typeof source["last_active"] === "string"
+        ? source["last_active"]
+        : typeof source["updated_at"] === "string"
+          ? source["updated_at"]
           : null,
-    version: typeof source.version === "number" ? source.version : 1,
-    epoch: typeof source.epoch === "string" ? source.epoch : null,
-    department: typeof source.department === "string" ? source.department : "engineering",
-    reports_to: typeof source.reports_to === "string" ? source.reports_to : null,
-    responsibilities: parseStringList(source.responsibilities),
-    capabilities: parseStringList(source.capabilities),
+    version: typeof source["version"] === "number" ? source["version"] : 1,
+    epoch: typeof source["epoch"] === "string" ? source["epoch"] : null,
+    department: typeof source["department"] === "string" ? source["department"] : "engineering",
+    reports_to: typeof source["reports_to"] === "string" ? source["reports_to"] : null,
+    responsibilities: parseStringList(source["responsibilities"]),
+    capabilities: parseStringList(source["capabilities"]),
     heartbeat:
-      typeof source.heartbeat === "string"
-        ? source.heartbeat
-        : typeof source.last_heartbeat_at === "string"
-          ? source.last_heartbeat_at
+      typeof source["heartbeat"] === "string"
+        ? source["heartbeat"]
+        : typeof source["last_heartbeat_at"] === "string"
+          ? source["last_heartbeat_at"]
           : null,
-    succession_fallback: typeof source.succession_fallback === "string" ? source.succession_fallback : null,
+    succession_fallback: typeof source["succession_fallback"] === "string" ? source["succession_fallback"] : null,
     // Backend returns null for bots with no recorded runs (unverified).
     // Never coerce null → 1 — that would fabricate a perfect score.
-    reputation_score: typeof source.reputation_score === "number" ? source.reputation_score : null,
+    reputation_score: typeof source["reputation_score"] === "number" ? source["reputation_score"] : null,
     task_stats: taskStats,
-    routines: Array.isArray(source.routines) ? (source.routines as Array<Record<string, unknown>>) : [],
-    created_at: typeof source.created_at === "string" ? source.created_at : null,
-    updated_at: typeof source.updated_at === "string" ? source.updated_at : null,
+    routines: Array.isArray(source["routines"]) ? (source["routines"] as Array<Record<string, unknown>>) : [],
+    created_at: typeof source["created_at"] === "string" ? source["created_at"] : null,
+    updated_at: typeof source["updated_at"] === "string" ? source["updated_at"] : null,
     unread_count: unreadCount,
-    last_message_preview: typeof source.last_message_preview === "string" ? source.last_message_preview : null,
-    last_message_at: typeof source.last_message_at === "number" ? source.last_message_at : null,
-    last_message_sender: typeof source.last_message_sender === "string" ? source.last_message_sender : null,
-    last_message_withheld: source.last_message_withheld === true,
+    last_message_preview: typeof source["last_message_preview"] === "string" ? source["last_message_preview"] : null,
+    last_message_at: typeof source["last_message_at"] === "number" ? source["last_message_at"] : null,
+    last_message_sender: typeof source["last_message_sender"] === "string" ? source["last_message_sender"] : null,
+    last_message_withheld: source["last_message_withheld"] === true,
     // No recorded smoke => "created · unverified". The badge may not infer a
     // verdict the server did not record.
-    smoke: normalizeSmoke(source.smoke),
+    smoke: normalizeSmoke(source["smoke"]),
     alive: isAlive,
   };
 }
@@ -226,14 +227,14 @@ export async function fetchBotTemplates(): Promise<BotTemplate[]> {
       : [];
   return list
     .map((t) => ({
-      name: String(t.slug ?? t.name ?? ""),
-      display: String(t.display ?? ""),
-      role: String(t.role ?? ""),
-      avatar: String(t.avatar ?? ""),
-      department: String(t.department ?? ""),
-      reports_to: typeof t.reports_to === "string" ? t.reports_to : null,
-      responsibilities: Array.isArray(t.responsibilities) ? (t.responsibilities as string[]) : [],
-      capabilities: Array.isArray(t.capabilities) ? (t.capabilities as string[]) : [],
+      name: text(t["slug"] ?? t["name"]),
+      display: text(t["display"]),
+      role: text(t["role"]),
+      avatar: text(t["avatar"]),
+      department: text(t["department"]),
+      reports_to: typeof t["reports_to"] === "string" ? t["reports_to"] : null,
+      responsibilities: Array.isArray(t["responsibilities"]) ? (t["responsibilities"] as string[]) : [],
+      capabilities: Array.isArray(t["capabilities"]) ? (t["capabilities"] as string[]) : [],
     }))
     .filter((t) => t.name !== "");
 }
@@ -247,7 +248,7 @@ export async function fetchDepartments(): Promise<string[]> {
     if (Array.isArray(data.departments)) return data.departments;
     const rows = Array.isArray(data.data) ? data.data : [];
     return rows
-      .map((row: Record<string, unknown>) => row?.department)
+      .map((row: Record<string, unknown>) => row?.["department"])
       .filter((d: unknown): d is string => typeof d === "string" && d.length > 0);
   } catch (err) {
     console.error("Failed to fetch departments:", err);
@@ -433,17 +434,17 @@ export async function forgeBot(input: BotCreateInput): Promise<BotForgeResult> {
   });
   const data = (await res.json()) as Record<string, unknown>;
   return {
-    ok: data.ok === true,
-    name: String(data.name ?? input.name),
-    reason: String(data.reason ?? ""),
-    alive: data.alive === true,
-    smokeTested: data.smoke_tested === true,
-    rolledBack: data.rolled_back === true,
-    steps: Array.isArray(data.steps) ? (data.steps as string[]) : [],
-    warnings: Array.isArray(data.warnings) ? (data.warnings as string[]) : [],
-    rollbackReport: Array.isArray(data.rollback_report) ? (data.rollback_report as string[]) : [],
-    elapsedSeconds: typeof data.elapsed_seconds === "number" ? data.elapsed_seconds : 0,
-    reply: String(data.reply ?? ""),
+    ok: data["ok"] === true,
+    name: text(data["name"], input.name),
+    reason: text(data["reason"]),
+    alive: data["alive"] === true,
+    smokeTested: data["smoke_tested"] === true,
+    rolledBack: data["rolled_back"] === true,
+    steps: Array.isArray(data["steps"]) ? (data["steps"] as string[]) : [],
+    warnings: Array.isArray(data["warnings"]) ? (data["warnings"] as string[]) : [],
+    rollbackReport: Array.isArray(data["rollback_report"]) ? (data["rollback_report"] as string[]) : [],
+    elapsedSeconds: typeof data["elapsed_seconds"] === "number" ? data["elapsed_seconds"] : 0,
+    reply: text(data["reply"]),
   };
 }
 
@@ -471,7 +472,7 @@ export async function updateBotProfile(
   });
   const body = (await res.json()) as Record<string, unknown>;
   // Tolerate a bare profile or one wrapped under `bot` / `profile`.
-  const candidate = (body.bot ?? body.profile ?? body) as Record<string, unknown>;
+  const candidate = (body["bot"] ?? body["profile"] ?? body) as Record<string, unknown>;
   if (!candidate || typeof candidate !== "object" || !("name" in candidate)) return null;
   return normalizeBot(candidate);
 }
@@ -489,14 +490,14 @@ export async function deleteBot(name: string): Promise<boolean> {
     let detail = `HTTP ${res.status}`;
     try {
       const body = (await res.json()) as Record<string, unknown>;
-      detail = String(body.detail ?? body.error ?? detail);
+      detail = text(body["detail"] ?? body["error"], detail);
     } catch {
       // keep the status-only reason
     }
     throw new Error(detail);
   }
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  return body.deleted === true;
+  return body["deleted"] === true;
 }
 
 /** The archive route's answer: the archived profile, unwrapped from its envelope. */
@@ -525,13 +526,13 @@ export async function archiveBot(name: string, reason?: string): Promise<BotArch
     body: JSON.stringify(trimmed ? { reason: trimmed } : {}),
   });
   const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-  if (body?.archived !== true) {
+  if (body?.["archived"] !== true) {
     throw new Error("The server did not confirm the bot archive.");
   }
   // Tolerate the profile under `data` (the live shape), `bot`, or bare. The
   // normalizer already unwraps one further `data` level, so older envelopes
   // map without a second shape branch here.
-  const candidate = body.bot ?? body.data ?? body;
+  const candidate = body["bot"] ?? body["data"] ?? body;
   const bot =
     candidate && typeof candidate === "object" && !Array.isArray(candidate)
       ? normalizeBot(candidate as Record<string, unknown>)
@@ -564,13 +565,13 @@ export async function runBotSmoke(name: string): Promise<BotSmokeResult> {
   const res = await apiFetch(`/bots/${encodeURIComponent(name)}/smoke`, { method: "POST" });
   const data = (await res.json()) as Record<string, unknown>;
   return {
-    ok: data.ok === true,
-    name: String(data.name ?? name),
-    alive: data.alive === true,
-    smoke: normalizeSmoke(data.smoke),
-    runId: typeof data.run_id === "string" ? data.run_id : null,
-    reply: typeof data.reply === "string" ? data.reply : null,
-    messageCount: typeof data.message_count === "number" ? data.message_count : null,
+    ok: data["ok"] === true,
+    name: text(data["name"], name),
+    alive: data["alive"] === true,
+    smoke: normalizeSmoke(data["smoke"]),
+    runId: typeof data["run_id"] === "string" ? data["run_id"] : null,
+    reply: typeof data["reply"] === "string" ? data["reply"] : null,
+    messageCount: typeof data["message_count"] === "number" ? data["message_count"] : null,
   };
 }
 

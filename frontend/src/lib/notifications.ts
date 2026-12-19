@@ -16,6 +16,7 @@
  */
 
 import { get, send } from "@/lib/http";
+import { text } from "./api-envelope";
 import type { NotificationPreferences, NotificationRecord } from "./notifications-model";
 
 export * from "./notifications-model";
@@ -81,7 +82,7 @@ export async function markNotificationRead(id: string): Promise<void> {
 
 export async function markAllNotificationsRead(): Promise<number> {
   const d = (await send("/notifications/read-all", "POST")) as Record<string, unknown>;
-  return typeof d.marked_read === "number" ? d.marked_read : 0;
+  return typeof d["marked_read"] === "number" ? d["marked_read"] : 0;
 }
 
 /**
@@ -101,22 +102,22 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefer
   const d = await get<Record<string, unknown>>("/notifications/preferences");
   // The backend returns a list of per-kind rows under `data`, not a single
   // preferences document. Map it into the shape the bell renders.
-  const rows = Array.isArray(d.data) ? (d.data as Array<Record<string, unknown>>) : [];
+  const rows = Array.isArray(d["data"]) ? (d["data"] as Array<Record<string, unknown>>) : [];
   // "all", "sound" and "types" are reserved rows, not notification kind rows.
-  const kinds = rows.filter((r) => r.kind !== "all" && r.kind !== "sound");
+  const kinds = rows.filter((r) => r["kind"] !== "all" && r["kind"] !== "sound");
   const types = Object.fromEntries(
-    kinds.map((r) => [String(r.kind ?? ""), r.enabled !== false]),
+    kinds.map((r) => [text(r["kind"]), r["enabled"] !== false]),
   );
-  const allRow = rows.find((r) => r.kind === "all");
-  const soundRow = rows.find((r) => r.kind === "sound");
+  const allRow = rows.find((r) => r["kind"] === "all");
+  const soundRow = rows.find((r) => r["kind"] === "sound");
   return {
-    enabled: allRow?.enabled !== false,
-    sound_enabled: soundRow?.enabled !== false,
+    enabled: allRow?.["enabled"] !== false,
+    sound_enabled: soundRow?.["enabled"] !== false,
     // Absence of a row is an unmeasured switch, not an enabled one.
     enabled_reported: allRow !== undefined,
     sound_reported: soundRow !== undefined,
     types,
-    ...(Array.isArray(d.valid_types) ? { valid_types: d.valid_types as string[] } : {}),
+    ...(Array.isArray(d["valid_types"]) ? { valid_types: d["valid_types"] as string[] } : {}),
   };
 }
 
@@ -127,10 +128,10 @@ export async function updateNotificationPreferences(
   // sending a flat patch was rejected with HTTP 422.
   const preferences: Record<string, Record<string, unknown>> = {};
   if (typeof patch.enabled === "boolean") {
-    preferences.all = { enabled: patch.enabled, channel: "inapp" };
+    preferences["all"] = { enabled: patch.enabled, channel: "inapp" };
   }
   if (typeof patch.sound_enabled === "boolean") {
-    preferences.sound = { enabled: patch.sound_enabled, channel: "inapp" };
+    preferences["sound"] = { enabled: patch.sound_enabled, channel: "inapp" };
   }
   if (patch.types) {
     for (const [kind, enabled] of Object.entries(patch.types)) {
@@ -146,7 +147,7 @@ export async function updateNotificationPreferences(
 export async function sendTestNotification(): Promise<NotificationRecord> {
   // The handler inserts a row; a GET let prefetchers create notifications.
   const d = await send<Record<string, unknown>>("/notifications/test", "POST", {});
-  return (d.notification ?? d) as NotificationRecord;
+  return (d["notification"] ?? d) as NotificationRecord;
 }
 
 // ── Sound ──────────────────────────────────────────────────────────────────

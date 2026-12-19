@@ -22,7 +22,7 @@ export async function createArenaRun(task: string, options: { mode: ArenaMode; p
     mode: options.mode,
     agents: options.agents,
   };
-  if (options.profile !== "custom") payload.profile = options.profile;
+  if (options.profile !== "custom") payload["profile"] = options.profile;
   return send<ArenaRun>("/arena/runs", "POST", payload);
 }
 
@@ -117,27 +117,27 @@ export interface ArenaCatalogue {
 export async function getArenaCatalogue(): Promise<ArenaCatalogue> {
   const value = await get<Record<string, unknown>>("/arena/profiles");
   if (!value || typeof value !== "object") throw new Error("Arena profiles response was not an object.");
-  const profiles = Array.isArray(value.profiles) ? value.profiles : [];
-  const modes = Array.isArray(value.modes) ? value.modes : [];
-  const implemented = Array.isArray(value.implemented_modes) ? (value.implemented_modes as unknown[]) : null;
+  const profiles = Array.isArray(value["profiles"]) ? value["profiles"] : [];
+  const modes = Array.isArray(value["modes"]) ? value["modes"] : [];
+  const implemented = Array.isArray(value["implemented_modes"]) ? (value["implemented_modes"] as unknown[]) : null;
   return {
     profiles: profiles
       .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
       .map((row) => ({
-        name: typeof row.profile === "string" ? row.profile : "",
+        name: typeof row["profile"] === "string" ? row["profile"] : "",
         agents: num(row, "agents"),
         wave: num(row, "wave"),
-        description: typeof row.description === "string" ? row.description : null,
+        description: typeof row["description"] === "string" ? row["description"] : null,
       }))
       .filter((row) => row.name !== ""),
     modes: modes
       .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
       .map((row) => ({
-        mode: typeof row.mode === "string" ? row.mode : "",
-        description: typeof row.description === "string" ? row.description : null,
+        mode: typeof row["mode"] === "string" ? row["mode"] : "",
+        description: typeof row["description"] === "string" ? row["description"] : null,
         // `null` means the Gateway did not report an implementation list at
         // all, which is not the same as "none of them are implemented".
-        implemented: implemented === null ? null : implemented.includes(row.mode as string),
+        implemented: implemented === null ? null : implemented.includes(row["mode"] as string),
       }))
       .filter((row) => row.mode !== ""),
   };

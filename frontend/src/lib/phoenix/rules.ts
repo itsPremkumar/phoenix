@@ -170,7 +170,7 @@ export const RULES: RouteRule[] = [
     methods: ["POST"],
     request: (body) => {
       const source = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-      return { content: typeof source.content === "string" ? source.content : "" };
+      return { content: typeof source["content"] === "string" ? source["content"] : "" };
     },
   },
   {
@@ -303,19 +303,19 @@ export function phoenixPath(rule: RouteRule, params: Record<string, string>): st
  * turn with an invented question.
  */
 export function extractPrompt(body: Record<string, unknown>): string {
-  const direct = body.content;
+  const direct = body["content"];
   if (typeof direct === "string" && direct.trim()) return direct;
-  const input = body.input;
+  const input = body["input"];
   if (input && typeof input === "object") {
-    const messages = (input as Record<string, unknown>).messages;
+    const messages = (input as Record<string, unknown>)["messages"];
     if (Array.isArray(messages)) {
       for (let index = messages.length - 1; index >= 0; index -= 1) {
         const message = messages[index];
         if (!message || typeof message !== "object") continue;
         const candidate = message as Record<string, unknown>;
-        if (candidate.role !== "user") continue;
-        if (typeof candidate.content === "string" && candidate.content.trim()) {
-          return candidate.content;
+        if (candidate["role"] !== "user") continue;
+        if (typeof candidate["content"] === "string" && candidate["content"].trim()) {
+          return candidate["content"];
         }
       }
     }
@@ -328,34 +328,34 @@ export function threadRunRequest(body: unknown): Record<string, unknown> {
   const source = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const payload: Record<string, unknown> = { content: extractPrompt(source) };
   if ("assistant_id" in source) {
-    payload.assistant_id = typeof source.assistant_id === "string"
-      ? source.assistant_id.trim()
-      : source.assistant_id;
+    payload["assistant_id"] = typeof source["assistant_id"] === "string"
+      ? source["assistant_id"].trim()
+      : source["assistant_id"];
   }
-  const config = source.config && typeof source.config === "object"
-    ? source.config as Record<string, unknown>
+  const config = source["config"] && typeof source["config"] === "object"
+    ? source["config"] as Record<string, unknown>
     : {};
-  const configurable = config.configurable && typeof config.configurable === "object"
-    ? config.configurable as Record<string, unknown>
+  const configurable = config["configurable"] && typeof config["configurable"] === "object"
+    ? config["configurable"] as Record<string, unknown>
     : {};
-  const selectedModel = "model" in source ? source.model : configurable.model_name;
+  const selectedModel = "model" in source ? source["model"] : configurable["model_name"];
   // Nested "default" is the composer's auto-route sentinel. An explicit
   // top-level model ID still reaches the runtime's authoritative validation.
   const autoRouted = !("model" in source) && typeof selectedModel === "string" && selectedModel.trim() === "default";
   if (selectedModel !== undefined && !autoRouted) {
-    payload.model = typeof selectedModel === "string" ? selectedModel.trim() : selectedModel;
+    payload["model"] = typeof selectedModel === "string" ? selectedModel.trim() : selectedModel;
   }
   // The two per-run options Phoenix applies today. Everything else the composer
   // puts in `configurable` is still dropped here rather than forwarded into a
   // refusal: per-run plan mode, replay forks and the subagent ceilings are not
   // implemented in the runtime yet, and the relay is the documented boundary for
   // that difference (`lib/phoenix/rules.ts`).
-  const effort = configurable.reasoning_effort;
+  const effort = configurable["reasoning_effort"];
   if (typeof effort === "string" && effort.trim()) {
-    payload.reasoning_effort = effort.trim().toLowerCase();
+    payload["reasoning_effort"] = effort.trim().toLowerCase();
   }
-  if (source.autonomous === true) {
-    payload.autonomous = true;
+  if (source["autonomous"] === true) {
+    payload["autonomous"] = true;
   }
   return payload;
 }
@@ -373,7 +373,7 @@ export function threadRunRequest(body: unknown): Record<string, unknown> {
  * is exactly the contract the UI's walker validates.
  */
 async function messagePage(context: RelayContext, backend: RelayBackend): Promise<Response> {
-  const threadId = context.params.id;
+  const threadId = context.params["id"];
   if (!threadId) return jsonResponse({ detail: "thread id is required" }, 400);
   const limit = clamp(Number(context.query.get("limit") ?? 50), 1, 500);
   const cursor = readCursor(context.query.get("before_seq"));
@@ -427,7 +427,7 @@ function readCursor(raw: string | null): number | null {
 /** The number of messages the runtime reports for the conversation. */
 function readTotal(body: unknown): number {
   if (!body || typeof body !== "object") return 0;
-  const total = (body as Record<string, unknown>).total;
+  const total = (body as Record<string, unknown>)["total"];
   return typeof total === "number" && Number.isFinite(total) && total >= 0 ? Math.floor(total) : 0;
 }
 
@@ -436,7 +436,7 @@ const TERMINAL_RUN_STATES: ReadonlySet<string> = new Set(["completed", "failed",
 
 /** The run state a record reports, or "" when it reports none. */
 function runState(record: Record<string, unknown>): string {
-  return typeof record.state === "string" ? record.state : "";
+  return typeof record["state"] === "string" ? record["state"] : "";
 }
 
 /**
@@ -475,13 +475,13 @@ function nextJoinEventId(): number {
  * answer complete.
  */
 async function runJoin(context: RelayContext, backend: RelayBackend): Promise<Response> {
-  const runId = context.params.run;
+  const runId = context.params["run"];
   if (!runId) return jsonResponse({ detail: "run id is required" }, 400);
   const run = await waitForRun(runId, backend);
   if (!run) {
     return jsonResponse({ detail: `run ${runId} was not found` }, 404);
   }
-  const threadId = typeof run.thread_id === "string" ? run.thread_id : context.params.id;
+  const threadId = typeof run["thread_id"] === "string" ? run["thread_id"] : context.params["id"];
   if (!threadId) return jsonResponse({ detail: "thread id is required" }, 400);
   const answer = await answerOfRun(threadId, runId, backend);
 
@@ -549,12 +549,12 @@ async function answerOfRun(
   );
   if (!response.ok) return "";
   const body = await response.json();
-  const rows = Array.isArray(body) ? body : (record(body).data as unknown[]) ?? [];
+  const rows = Array.isArray(body) ? body : (record(body)["data"] as unknown[]) ?? [];
   let text = "";
   for (const row of rows) {
     const message = record(row);
-    if (typeof message.run_id !== "string" || message.run_id !== runId) continue;
-    text = partsText(message.parts);
+    if (typeof message["run_id"] !== "string" || message["run_id"] !== runId) continue;
+    text = partsText(message["parts"]);
   }
   return text;
 }

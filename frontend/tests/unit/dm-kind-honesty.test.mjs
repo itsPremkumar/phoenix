@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const compiled = new Map(
   ["inbox", "comm", "group-activity", "api-envelope"].map((name) => [
@@ -78,6 +79,7 @@ function inboxClient(responder) {
     exports,
     (dependency) => {
       if (dependency === "./http") return httpStub(calls, bodies, responder);
+      if (dependency === "./api-envelope") return stubModuleExports("./api-envelope");
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { env: {} },
@@ -115,6 +117,7 @@ function commClient({ roster, inboxRows }) {
       if (dependency === "./http") return httpStub([], [], () => ({}));
       if (dependency === "./preferences") return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
       if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
+      if (dependency === "./api-envelope") return envelope;
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { env: {} },

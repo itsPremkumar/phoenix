@@ -15,7 +15,7 @@ test("the RFC title and proposal inputs carry accessible names", () => {
 });
 
 test("the labels sit on the inputs that submit the proposal", () => {
-  const form = section.slice(section.indexOf("<form onSubmit={handleCreateRfc}"), section.indexOf("</form>", section.indexOf("<form onSubmit={handleCreateRfc}")));
+  const form = section.slice(section.indexOf("<form onSubmit={(e) => void handleCreateRfc(e)}"), section.indexOf("</form>", section.indexOf("<form onSubmit={(e) => void handleCreateRfc(e)}")));
   assert.ok(form.length > 0);
   assert.match(form, /aria-label="RFC title"/);
   assert.match(form, /aria-label="Technical proposal and rationale"/);

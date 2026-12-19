@@ -100,13 +100,13 @@ async function errorFromResponse(response: Response, capability: string): Promis
     return new MultimodalError(response.status, capability, `HTTP ${response.status} ${response.statusText}`.trim());
   }
   const outer = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
-  const detail = outer ? outer.detail : undefined;
+  const detail = outer ? outer["detail"] : undefined;
   if (detail && typeof detail === "object" && !Array.isArray(detail)) {
     const d = detail as Record<string, unknown>;
-    const attempts = Array.isArray(d.attempts) ? (d.attempts as AttemptRow[]) : [];
-    const message = typeof d.message === "string" && d.message ? d.message : `HTTP ${response.status}`;
-    const cap = typeof d.capability === "string" ? d.capability : capability;
-    const errorKind = typeof d.error === "string" ? d.error : undefined;
+    const attempts = Array.isArray(d["attempts"]) ? (d["attempts"] as AttemptRow[]) : [];
+    const message = typeof d["message"] === "string" && d["message"] ? d["message"] : `HTTP ${response.status}`;
+    const cap = typeof d["capability"] === "string" ? d["capability"] : capability;
+    const errorKind = typeof d["error"] === "string" ? d["error"] : undefined;
     return new MultimodalError(response.status, cap, message, attempts, errorKind);
   }
   if (typeof detail === "string" && detail) {

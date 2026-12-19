@@ -6,7 +6,7 @@ import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const mod = await import(moduleUrl("debug-log"));
-const { debugLog, createDebugLog, installDebugLog, DEBUG_LOG_CAPACITY } = mod;
+const { debugLog, createDebugLog, installGlobalErrorCapture, DEBUG_LOG_CAPACITY } = mod;
 
 const PROMPT_CANARY = "PROMPT-CANARY-DO-NOT-LOG";
 const SECRET_CANARY = "sk-CANARYSECRET1234567890";
@@ -93,7 +93,7 @@ test("global error and unhandledrejection handlers record into the log", () => {
     addEventListener: (type, listener) => listeners.set(type, listener),
     removeEventListener: (type) => listeners.delete(type),
   };
-  const uninstall = installDebugLog(fakeWindow, log);
+  const uninstall = installGlobalErrorCapture(fakeWindow, log);
   listeners.get("error")({ message: "boom", lineno: 7, colno: 3 });
   listeners.get("unhandledrejection")({ reason: new Error(`later token=${SECRET_CANARY}`) });
   const entries = log.recent();

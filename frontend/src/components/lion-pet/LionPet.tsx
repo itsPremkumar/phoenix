@@ -620,7 +620,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     // Keep every current composer/sidebar/dialog region observed. The layout
     // guard uses all of these rectangles, so observing only the first marker
     // misses later regions when they resize without a DOM mutation.
-    const keepOutSelector = '[data-lion-pet-keepout], [role="dialog"], [aria-modal="true"]';
+    const keepOutSelector = '[data-lion-pet-keepout], [role="dialog"], [aria-modal="true"], dialog[open]';
     const petShell = shellRef.current;
     const observedKeepOuts = new Set<Element>();
     const observer = typeof ResizeObserver === "function"
@@ -914,7 +914,9 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
       <button
         type="button"
         className="lion-pet-show-button fixed bottom-5 right-5 z-[90] flex items-center gap-2 rounded-full border border-amber-400/40 bg-slate-950/90 px-3 py-2 text-xs font-semibold text-amber-200 elev-3 backdrop-blur-xl transition hover:border-amber-300/70 hover:text-amber-100"
-        onClick={toggleDesktopOverlay}
+        onClick={() => {
+          void toggleDesktopOverlay();
+        }}
         aria-label="Return Phoenix lion companion to the application window"
       >
         <span className="text-base">🦁</span>

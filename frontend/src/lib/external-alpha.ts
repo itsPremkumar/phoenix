@@ -28,7 +28,7 @@
 //   * No raw `fetch`: everything goes through `get` from `./http`, which owns
 //     cookie auth, base-URL normalisation and the shared error shape.
 import { get, asList, pick } from "./http";
-import { objectOr as record } from "./api-envelope";
+import { objectOr as record, text } from "./api-envelope";
 
 export type TranscriptRole = "peer_message" | "local_reply" | "local_event";
 
@@ -134,8 +134,20 @@ export interface TranscriptSearchResult {
   empty_query: boolean;
 }
 
+/**
+ * Server-measured counters for the transcript store. The panel renders the
+ * named counters directly; the index signature keeps any additional server
+ * counter readable and iterable without inventing a key.
+ */
+export interface TranscriptTotals {
+  messages?: number;
+  peers?: number;
+  unread_inbound?: number;
+  [key: string]: number | undefined;
+}
+
 export interface TranscriptAnalytics {
-  totals: Record<string, number>;
+  totals: TranscriptTotals;
   conversations: number;
   modes: Record<string, number>;
   kinds: Record<string, number>;
@@ -216,7 +228,7 @@ function numOrNull(record: Record<string, unknown>, key: string): number | null 
 }
 
 function strings(value: unknown): string[] {
-  return asList({ items: value }, ["items"]).map((item) => String(item));
+  return asList({ items: value }, ["items"]).map((item) => text(item));
 }
 
 function toDelivery(raw: unknown): TranscriptDelivery {
@@ -236,7 +248,7 @@ function toToolCall(raw: unknown): TranscriptToolCall {
   return {
     id: nullableStr(source, "id"),
     name: nullableStr(source, "name"),
-    args: record(source.args),
+    args: record(source["args"]),
     status: nullableStr(source, "status"),
   };
 }
@@ -252,7 +264,7 @@ function toToolCall(raw: unknown): TranscriptToolCall {
  */
 function toEntry(raw: unknown): TranscriptEntry {
   const source = record(raw);
-  const body = record(source.body);
+  const body = record(source["body"]);
   const flat: Record<string, unknown> = { ...body, ...source };
   const direction = str(flat, "direction");
   const role: TranscriptRole =
@@ -262,22 +274,22 @@ function toEntry(raw: unknown): TranscriptEntry {
     role,
     side: role === "peer_message" ? "peer" : "local",
     sender_id: nullableStr(flat, "sender_id"),
-    recipients: strings(flat.recipients),
+    recipients: strings(flat["recipients"]),
     kind: str(flat, "kind", "message"),
     // Remote text arrives here and MUST be rendered escaped. It is untrusted
     // data from another installation, never instruction.
     text: str(flat, "text"),
-    payload: record(flat.payload),
+    payload: record(flat["payload"]),
     status: nullableStr(flat, "status") ?? nullableStr(flat, "state"),
     created_at: nullableStr(flat, "created_at"),
     delivered_at: nullableStr(flat, "delivered_at"),
     read_at: nullableStr(flat, "read_at"),
     delivery_error: nullableStr(flat, "delivery_error") ?? nullableStr(flat, "error"),
-    deliveries: asList({ items: flat.deliveries }, ["items"]).map(toDelivery),
-    tool_calls: asList({ items: flat.tool_calls }, ["items"]).map(toToolCall),
+    deliveries: asList({ items: flat["deliveries"] }, ["items"]).map(toDelivery),
+    tool_calls: asList({ items: flat["tool_calls"] }, ["items"]).map(toToolCall),
     caller: nullableStr(flat, "caller"),
-    latency_ms: typeof flat.latency_ms === "number" ? flat.latency_ms : null,
-    usage: flat.usage && typeof flat.usage === "object" ? record(flat.usage) : null,
+    latency_ms: typeof flat["latency_ms"] === "number" ? flat["latency_ms"] : null,
+    usage: flat["usage"] && typeof flat["usage"] === "object" ? record(flat["usage"]) : null,
     thread_id: nullableStr(flat, "thread_id"),
     run_id: nullableStr(flat, "run_id"),
     body,
@@ -341,23 +353,23 @@ export async function getTranscriptAnalytics(): Promise<TranscriptAnalytics> {
   // Rust sends top-level conversations/messages/unread_inbound/by_peer/
   // by_direction (no `totals` envelope). Build that view so the panel shows
   // reported figures.
-  const byPeer = record(body.by_peer);
+  const byPeer = record(body["by_peer"]);
   const totals: Record<string, number> = Object.fromEntries(
-    Object.entries(record(body.totals)).flatMap(([key, value]) =>
+    Object.entries(record(body["totals"])).flatMap(([key, value]) =>
       typeof value === "number" && Number.isFinite(value) ? [[key, value] as [string, number]] : [],
     ),
   );
-  if (typeof body.messages === "number") totals.messages = body.messages;
-  if (typeof body.unread_inbound === "number") totals.unread_inbound = body.unread_inbound;
-  if (Object.keys(totals).length === 0 || totals.peers === undefined) totals.peers = Object.keys(byPeer).length;
+  if (typeof body["messages"] === "number") totals["messages"] = body["messages"];
+  if (typeof body["unread_inbound"] === "number") totals["unread_inbound"] = body["unread_inbound"];
+  if (Object.keys(totals).length === 0 || totals["peers"] === undefined) totals["peers"] = Object.keys(byPeer).length;
   return {
     totals,
     conversations: num(body, "conversations"),
-    modes: countMap(body.modes),
-    kinds: countMap(body.kinds),
-    directions: countMap(body.directions ?? body.by_direction),
-    statuses: countMap(body.statuses),
-    fts_available: body.fts_available === true,
+    modes: countMap(body["modes"]),
+    kinds: countMap(body["kinds"]),
+    directions: countMap(body["directions"] ?? body["by_direction"]),
+    statuses: countMap(body["statuses"]),
+    fts_available: body["fts_available"] === true,
     retention_days: numOrNull(body, "retention_days"),
   };
 }
@@ -377,9 +389,9 @@ export async function getTurnTrace(conversationId: string, runId: string): Promi
     const event = record(raw);
     return {
       event_id: nullableStr(event, "event_id"),
-      seq: typeof event.seq === "number" ? event.seq : null,
+      seq: typeof event["seq"] === "number" ? event["seq"] : null,
       kind: nullableStr(event, "kind"),
-      body: record(event.body),
+      body: record(event["body"]),
       at: nullableStr(event, "at"),
     };
   });
@@ -409,7 +421,7 @@ export async function listTranscripts(options: { limit?: number } = {}): Promise
     transcripts,
     count: numOrNull(body, "count") ?? transcripts.length,
     // Only a boolean the server actually sent is a claim about the plane.
-    enabled: typeof body.enabled === "boolean" ? body.enabled : null,
+    enabled: typeof body["enabled"] === "boolean" ? body["enabled"] : null,
   };
 }
 
@@ -418,16 +430,16 @@ export async function getTranscript(conversationId: string, options: { limit?: n
   const body = await get<Record<string, unknown>>(
     `/peer-network/transcripts/${encodeURIComponent(conversationId)}?limit=${limit}`,
   );
-  const conversation = record(body.conversation);
+  const conversation = record(body["conversation"]);
   const messages = asList(body, ["messages"]);
   return {
     conversation_id: str(body, "conversation_id", str(conversation, "id", conversationId)),
     conversation,
     peer_id:
-      nullableStr(conversation, "peer_id") ?? nullableStr(record(conversation.body), "peer_id"),
+      nullableStr(conversation, "peer_id") ?? nullableStr(record(conversation["body"]), "peer_id"),
     entries: messages.map(toEntry),
     count: numOrNull(body, "count") ?? messages.length,
-    truncated: typeof body.truncated === "boolean" ? body.truncated : null,
+    truncated: typeof body["truncated"] === "boolean" ? body["truncated"] : null,
   };
 }
 
@@ -441,13 +453,13 @@ export async function getTurnForensics(conversationId: string, runId: string): P
   const body = await get<Record<string, unknown>>(
     `/peer-network/transcripts/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(runId)}`,
   );
-  const turn = Array.isArray(body.turn) ? body.turn : [];
+  const turn = Array.isArray(body["turn"]) ? body["turn"] : [];
   return {
     conversation_id: str(body, "conversation_id", conversationId),
     run_id: str(body, "run_id", runId),
     messages: turn.map(toEntry),
     count: numOrNull(body, "count") ?? turn.length,
-    events_truncated: typeof body.events_truncated === "boolean" ? body.events_truncated : null,
+    events_truncated: typeof body["events_truncated"] === "boolean" ? body["events_truncated"] : null,
   };
 }
 
@@ -470,7 +482,7 @@ export async function listPeerEvents(): Promise<PeerEventSnapshot> {
     return {
       id: nullableStr(event, "id"),
       state: nullableStr(event, "state"),
-      body: record(event.body),
+      body: record(event["body"]),
       created_at: nullableStr(event, "created_at"),
       updated_at: nullableStr(event, "updated_at"),
     };

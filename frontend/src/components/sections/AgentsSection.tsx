@@ -91,7 +91,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
   // async boundary so the read starts without a synchronous state update.
   useEffect(() => {
     void (async () => {
-      if (props.enabled) load();
+      if (props.enabled) void load();
       else setLoading(false);
     })();
   }, [props.enabled, load]);
@@ -171,7 +171,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
           description="Your own persistent personas — each with its own description, model and personality notes (soul). Chat with them by name."
           actions={
             <>
-              <Btn variant="ghost" onClick={load}>
+              <Btn variant="ghost" onClick={() => void load()}>
                 <RefreshCw className="size-3.5" /> Refresh
               </Btn>
               <Btn
@@ -200,7 +200,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
 
         {/* One error surface for both domains: the read and every action in
             this section report into the same server-reason sentence. */}
-        {error && <ErrorBox message={error} onRetry={load} />}
+        {error && <ErrorBox message={error} onRetry={() => void load()} />}
         {notice && <Notice message={notice} />}
 
         <AgentsTabPanel id="agents" active={tab === "agents"} baseId={tabsBaseId}>
@@ -209,7 +209,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
               title="New agent"
               footer={
                 <div className="flex gap-2">
-                  <Btn onClick={onCreate}>Create agent</Btn>
+                  <Btn onClick={() => void onCreate()}>Create agent</Btn>
                   <Btn variant="ghost" onClick={() => setShowForm(false)}>Cancel</Btn>
                 </div>
               }
@@ -243,7 +243,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {agents.map((a) => (
-                    <AgentCard key={a.name} agent={a} onChanged={load} onError={setError} />
+                    <AgentCard key={a.name} agent={a} onChanged={() => void load()} onError={setError} />
                   ))}
                 </div>
               </StateBoundary>
@@ -263,7 +263,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
               <StateBoundary loading={loading && !profileLoaded} skeleton={<SkeletonList rows={2} />}>
                 <div className="space-y-3">
                   <textarea aria-label="About you (USER.md)" value={profile} onChange={(e) => { setProfile(e.target.value); setProfileLoaded(true); }} rows={4} placeholder="I am… I prefer…" className={inputCls} />
-                  <Btn onClick={() => saveUserProfile(profile).then(() => flash("Profile saved.")).catch((e) => setError(serverReason(e)))} disabled={!profileLoaded && !profile}>
+                  <Btn onClick={() => { void saveUserProfile(profile).then(() => flash("Profile saved.")).catch((e) => setError(serverReason(e))); }} disabled={!profileLoaded && !profile}>
                     Save profile
                   </Btn>
                 </div>
@@ -316,7 +316,7 @@ function AgentCard(props: { agent: CustomAgent; onChanged: () => void; onError: 
             <textarea value={soul} onChange={(e) => setSoul(e.target.value)} rows={3} className={inputCls} />
           </Field>
           <div className="flex gap-2">
-            <Btn onClick={save}>Save</Btn>
+            <Btn onClick={() => void save()}>Save</Btn>
             <Btn variant="ghost" onClick={() => setEditing(false)}>Cancel</Btn>
           </div>
         </div>

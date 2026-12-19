@@ -89,7 +89,7 @@ export function BotRoutinesPanel({
         let detail = `HTTP ${res.status}`;
         try {
           const parsed = (await res.json()) as Record<string, unknown>;
-          detail = String(parsed.error ?? parsed.detail ?? detail);
+          detail = String(parsed["error"] ?? parsed["detail"] ?? detail);
         } catch {
           // keep the status-only reason
         }

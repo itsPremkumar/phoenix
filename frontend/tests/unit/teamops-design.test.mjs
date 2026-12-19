@@ -222,9 +222,9 @@ test("the summary strip has four tiles and unknown values are never 0 or OFF", (
 
 test("each card's failure or empty state keeps a retry path", () => {
   for (const pin of [
-    /onRetry=\{loadKill\}/,
-    /onRetry=\{loadChart\}/,
-    /onRetry=\{loadEvents\}/,
+    /onRetry=\{\(\) => void loadKill\(\)\}/,
+    /onRetry=\{\(\) => void loadChart\(\)\}/,
+    /onRetry=\{\(\) => void loadEvents\(\)\}/,
     /onRetry=\{\(\) => \{ void runMatch\(lastMatchQuery\); \}\}/,
     /onRetry=\{props\.onRetryBots\}/,
   ]) {

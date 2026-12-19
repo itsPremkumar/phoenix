@@ -224,14 +224,14 @@ const MAX_DELEGATION_DEPTH = 64;
  */
 function taskDelegationFields(data: Record<string, unknown>): Pick<SubagentTask, "parentId" | "depth" | "agentName" | "subagentType" | "swarmId"> {
   const fields: Pick<SubagentTask, "parentId" | "depth" | "agentName" | "subagentType" | "swarmId"> = {};
-  const parentId = identifier(data.parent_id);
+  const parentId = identifier(data["parent_id"]);
   if (parentId) fields.parentId = parentId;
-  if (typeof data.depth === "number" && Number.isSafeInteger(data.depth) && data.depth >= 1 && data.depth <= MAX_DELEGATION_DEPTH) fields.depth = data.depth;
-  const agentName = identifier(data.agent_name);
+  if (typeof data["depth"] === "number" && Number.isSafeInteger(data["depth"]) && data["depth"] >= 1 && data["depth"] <= MAX_DELEGATION_DEPTH) fields.depth = data["depth"];
+  const agentName = identifier(data["agent_name"]);
   if (agentName) fields.agentName = agentName;
-  const subagentType = identifier(data.subagent_type);
+  const subagentType = identifier(data["subagent_type"]);
   if (subagentType) fields.subagentType = subagentType;
-  const swarmId = identifier(data.swarm_id);
+  const swarmId = identifier(data["swarm_id"]);
   if (swarmId) fields.swarmId = swarmId;
   return fields;
 }
@@ -267,7 +267,7 @@ function textContent(value: unknown): string {
   return value.map((item) => {
     if (typeof item === "string") return item;
     const block = record(item);
-    return ["text", "text_delta", "output_text"].includes(String(block.type)) && typeof block.text === "string" ? block.text : "";
+    return ["text", "text_delta", "output_text"].includes(String(block["type"])) && typeof block["text"] === "string" ? block["text"] : "";
   }).join("");
 }
 
@@ -279,17 +279,17 @@ function textContent(value: unknown): string {
 function taskMessageText(value: unknown): string | undefined {
   if (typeof value === "string") return boundedTaskText(value);
   const message = record(value);
-  const content = textContent(message.content).trim();
+  const content = textContent(message["content"]).trim();
   if (content) return boundedTaskText(content);
 
   // An assistant tool-call step often has no prose. Name the reported tools
   // so the card still shows what the subagent is doing.
-  const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+  const calls = Array.isArray(message["tool_calls"]) ? message["tool_calls"] : [];
   const names = calls
     .map((value) => {
       const call = record(value);
-      const fn = record(call.function);
-      return typeof call.name === "string" ? call.name : typeof fn.name === "string" ? fn.name : "";
+      const fn = record(call["function"]);
+      return typeof call["name"] === "string" ? call["name"] : typeof fn["name"] === "string" ? fn["name"] : "";
     })
     .filter(Boolean);
   return names.length ? boundedTaskText(`Calling ${[...new Set(names)].join(", ")}`) : undefined;
@@ -327,11 +327,11 @@ function firstString(source: Record<string, unknown>, keys: string[], max?: numb
  */
 export function sseErrorDetail(data: unknown, eventId?: string): SseErrorDetail {
   const payload = record(data);
-  const code = identifier(payload.code) ?? identifier(payload.error_code) ?? identifier(payload.errorCode);
+  const code = identifier(payload["code"]) ?? identifier(payload["error_code"]) ?? identifier(payload["errorCode"]);
   const message = firstString(payload, ["message", "detail", "error", "reason", "description"], MAX_ERROR_MESSAGE_CHARS);
-  const correlationId = identifier(payload.correlation_id) ?? identifier(payload.correlationId)
-    ?? identifier(payload.request_id) ?? identifier(payload.trace_id);
-  const id = eventId ?? identifier(payload.event_id);
+  const correlationId = identifier(payload["correlation_id"]) ?? identifier(payload["correlationId"])
+    ?? identifier(payload["request_id"]) ?? identifier(payload["trace_id"]);
+  const id = eventId ?? identifier(payload["event_id"]);
   return { ...(code ? { code } : {}), ...(message ? { message } : {}), ...(correlationId ? { correlationId } : {}), ...(id ? { eventId: id } : {}) };
 }
 
@@ -350,15 +350,15 @@ function verdict(value: unknown): ToolCallStatus | undefined {
  * passing one.
  */
 export function honestToolStatus(message: Record<string, unknown>): ToolCallStatus {
-  const additional = record(message.additional_kwargs);
-  if (message.status === "error") return "error";
+  const additional = record(message["additional_kwargs"]);
+  if (message["status"] === "error") return "error";
   for (const key of [TOOL_META_KEY, TOOL_RECEIPT_KEY]) {
-    const stamped = verdict(record(additional[key]).status);
+    const stamped = verdict(record(additional[key])["status"]);
     if (stamped) return stamped;
   }
-  const subagent = additional.subagent_status;
+  const subagent = additional["subagent_status"];
   if (typeof subagent === "string" && SUBAGENT_FAILURE_STATUSES.has(subagent.trim())) return "error";
-  return verdict(message.status) ?? "unknown";
+  return verdict(message["status"]) ?? "unknown";
 }
 
 /**
@@ -369,10 +369,10 @@ export function honestToolStatus(message: Record<string, unknown>): ToolCallStat
  * skipped instead of being guessed onto some other call.
  */
 function toolResultFrom(message: Record<string, unknown>): { id: string; status: ToolCallStatus; output: string } | undefined {
-  if (!TOOL_MESSAGE_TYPES.has(String(message.type || message.role))) return undefined;
-  const id = identifier(message.tool_call_id);
+  if (!TOOL_MESSAGE_TYPES.has(String(message["type"] || message["role"]))) return undefined;
+  const id = identifier(message["tool_call_id"]);
   if (!id) return undefined;
-  return { id, status: honestToolStatus(message), output: truncate(textContent(message.content), MAX_TOOL_OUTPUT_CHARS) };
+  return { id, status: honestToolStatus(message), output: truncate(textContent(message["content"]), MAX_TOOL_OUTPUT_CHARS) };
 }
 
 function withToolResult(state: SseState, result: { id: string; status: ToolCallStatus; output: string }, eventId: string): SseState {
@@ -438,9 +438,9 @@ function withChannel(state: SseState, event: SseChannelEvent, data: unknown, eve
  * reference stable and lets React skip the re-render.
  */
 function withTaskEvent(state: SseState, data: Record<string, unknown>): SseState {
-  const type = typeof data.type === "string" ? data.type : "";
+  const type = typeof data["type"] === "string" ? data["type"] : "";
   if (!type.startsWith("task_")) return state;
-  const id = identifier(data.task_id);
+  const id = identifier(data["task_id"]);
   if (!id) return state;
 
   const terminal = TERMINAL_TASK_EVENT[type];
@@ -455,9 +455,9 @@ function withTaskEvent(state: SseState, data: Record<string, unknown>): SseState
 
   const next: SubagentTask = previous ? { ...previous } : { id, status: "running" };
 
-  const description = boundedTaskText(data.description);
+  const description = boundedTaskText(data["description"]);
   if (description) next.description = description;
-  const model = boundedTaskText(data.model_name);
+  const model = boundedTaskText(data["model_name"]);
   if (model) next.modelName = model;
 
   // Delegation-graph identity (phase 3.4): every `task_*` event carries it.
@@ -471,23 +471,23 @@ function withTaskEvent(state: SseState, data: Record<string, unknown>): SseState
   if (next.swarmId === undefined && delegation.swarmId !== undefined) next.swarmId = delegation.swarmId;
 
   if (isStep) {
-    const reportedIndex = typeof data.message_index === "number" && Number.isSafeInteger(data.message_index) && data.message_index > 0 ? data.message_index : undefined;
+    const reportedIndex = typeof data["message_index"] === "number" && Number.isSafeInteger(data["message_index"]) && data["message_index"] > 0 ? data["message_index"] : undefined;
     const knownIndex = next.messageIndex ?? 0;
     // Only a step at least as advanced as the one on screen may overwrite it.
     if (reportedIndex === undefined || reportedIndex >= knownIndex) {
-      const message = taskMessageText(data.message_text ?? data.message);
+      const message = taskMessageText(data["message_text"] ?? data["message"]);
       if (message) next.message = message;
       if (reportedIndex !== undefined) next.messageIndex = reportedIndex;
-      const reportedTotal = typeof data.total_messages === "number" && Number.isSafeInteger(data.total_messages) && data.total_messages > 0 ? data.total_messages : undefined;
+      const reportedTotal = typeof data["total_messages"] === "number" && Number.isSafeInteger(data["total_messages"]) && data["total_messages"] > 0 ? data["total_messages"] : undefined;
       if (reportedTotal !== undefined) next.totalMessages = Math.max(reportedTotal, next.totalMessages ?? 0);
-      const usage = taskUsage(data.usage);
+      const usage = taskUsage(data["usage"]);
       if (usage) next.usage = usage;
     }
   } else if (terminal !== undefined) {
     next.status = terminal;
-    const error = boundedTaskText(data.error);
+    const error = boundedTaskText(data["error"]);
     if (error) next.error = error;
-    const usage = taskUsage(data.usage);
+    const usage = taskUsage(data["usage"]);
     if (usage) next.usage = usage;
   }
 
@@ -522,11 +522,11 @@ function boundedTodoText(value: unknown): string {
  */
 function todoItemFrom(value: unknown, fallbackIndex: number): TodoItem | null {
   const raw = record(value);
-  const content = boundedTodoText(raw.content ?? raw.title);
+  const content = boundedTodoText(raw["content"] ?? raw["title"]);
   if (!content) return null;
-  const status = typeof raw.status === "string" && TODO_STATUSES.has(raw.status) ? raw.status as TodoItem["status"] : "pending";
-  const id = identifier(raw.id) ?? `todo-${fallbackIndex}`;
-  const index = typeof raw.index === "number" && Number.isSafeInteger(raw.index) && raw.index >= 0 ? raw.index : fallbackIndex;
+  const status = typeof raw["status"] === "string" && TODO_STATUSES.has(raw["status"]) ? raw["status"] as TodoItem["status"] : "pending";
+  const id = identifier(raw["id"]) ?? `todo-${fallbackIndex}`;
+  const index = typeof raw["index"] === "number" && Number.isSafeInteger(raw["index"]) && raw["index"] >= 0 ? raw["index"] : fallbackIndex;
   return { id, content, status, index };
 }
 
@@ -575,19 +575,19 @@ function todoProgressFrom(value: unknown, items: TodoItem[]): TodoProgress {
  * unfinished.
  */
 function withTodoEvent(state: SseState, data: Record<string, unknown>): SseState {
-  if (data.type !== TODO_EVENT_TYPE) return state;
+  if (data["type"] !== TODO_EVENT_TYPE) return state;
 
-  const rawItems = Array.isArray(data.todos) ? data.todos : [];
+  const rawItems = Array.isArray(data["todos"]) ? data["todos"] : [];
   const items: TodoItem[] = [];
   for (const entry of rawItems.slice(0, MAX_STREAM_TODOS)) {
     const item = todoItemFrom(entry, items.length);
     if (item) items.push(item);
   }
-  const progress = todoProgressFrom(data.progress, items);
-  const reported = typeof data.reported === "number" && Number.isFinite(data.reported) && data.reported >= 0
-    ? Math.floor(data.reported)
+  const progress = todoProgressFrom(data["progress"], items);
+  const reported = typeof data["reported"] === "number" && Number.isFinite(data["reported"]) && data["reported"] >= 0
+    ? Math.floor(data["reported"])
     : rawItems.length;
-  const truncated = data.truncated === true || reported > items.length;
+  const truncated = data["truncated"] === true || reported > items.length;
   const previous = state.todos;
 
   // Floor the two counters that must never move backwards. A replayed or
@@ -614,24 +614,24 @@ function withTodoEvent(state: SseState, data: Record<string, unknown>): SseState
 }
 
 function structuredContent(message: Record<string, unknown>): { toolCalls: ToolPart[]; thinking: string } {
-  const blocks = Array.isArray(message.content) ? message.content.map(record) : [];
-  const additional = record(message.additional_kwargs);
+  const blocks = Array.isArray(message["content"]) ? message["content"].map(record) : [];
+  const additional = record(message["additional_kwargs"]);
   const thinking = blocks.map((block) => {
-    if (!["thinking", "thinking_delta", "reasoning"].includes(String(block.type))) return "";
-    return typeof block.thinking === "string" ? block.thinking : typeof block.reasoning === "string" ? block.reasoning : typeof block.text === "string" ? block.text : "";
-  }).join("") || (typeof additional.reasoning_content === "string" ? additional.reasoning_content : "");
-  const calls = Array.isArray(message.tool_call_chunks) && message.tool_call_chunks.length ? message.tool_call_chunks
-    : Array.isArray(message.tool_calls) && message.tool_calls.length ? message.tool_calls
-      : Array.isArray(additional.tool_calls) && additional.tool_calls.length ? additional.tool_calls
-        : blocks.filter((block) => block.type === "tool_use" || block.type === "tool_call");
+    if (!["thinking", "thinking_delta", "reasoning"].includes(String(block["type"]))) return "";
+    return typeof block["thinking"] === "string" ? block["thinking"] : typeof block["reasoning"] === "string" ? block["reasoning"] : typeof block["text"] === "string" ? block["text"] : "";
+  }).join("") || (typeof additional["reasoning_content"] === "string" ? additional["reasoning_content"] : "");
+  const calls = Array.isArray(message["tool_call_chunks"]) && message["tool_call_chunks"].length ? message["tool_call_chunks"]
+    : Array.isArray(message["tool_calls"]) && message["tool_calls"].length ? message["tool_calls"]
+      : Array.isArray(additional["tool_calls"]) && additional["tool_calls"].length ? additional["tool_calls"]
+        : blocks.filter((block) => block["type"] === "tool_use" || block["type"] === "tool_call");
   const toolCalls = calls.map((value): ToolPart => {
     const call = record(value);
-    const fn = record(call.function);
-    const args = call.args ?? call.input ?? fn.arguments;
+    const fn = record(call["function"]);
+    const args = call["args"] ?? call["input"] ?? fn["arguments"];
     return {
-      id: identifier(call.id),
-      index: typeof call.index === "number" && Number.isSafeInteger(call.index) && call.index >= 0 ? call.index : undefined,
-      name: typeof call.name === "string" ? call.name : typeof fn.name === "string" ? fn.name : undefined,
+      id: identifier(call["id"]),
+      index: typeof call["index"] === "number" && Number.isSafeInteger(call["index"]) && call["index"] >= 0 ? call["index"] : undefined,
+      name: typeof call["name"] === "string" ? call["name"] : typeof fn["name"] === "string" ? fn["name"] : undefined,
       args: typeof args === "string" ? args : record(args),
     };
   }).filter((call) => call.id !== undefined || call.index !== undefined);
@@ -721,7 +721,7 @@ const ROOT_AGENT_NODE = "model";
  * subgraph, so its frames stay on the primary channel.
  */
 export function isNestedSubgraphFrame(metadata: Record<string, unknown>): boolean {
-  const raw = metadata.langgraph_checkpoint_ns ?? metadata.checkpoint_ns;
+  const raw = metadata["langgraph_checkpoint_ns"] ?? metadata["checkpoint_ns"];
   const namespace = typeof raw === "string" ? raw.trim() : "";
   if (!namespace) return false;
   if (namespace.includes("|")) return true;
@@ -732,7 +732,7 @@ export function isNestedSubgraphFrame(metadata: Record<string, unknown>): boolea
 export function reduceSse(state: SseState, frame: SseFrame): SseState {
   if (state.failure) return state;
   const data = record(frame.data);
-  const runId = identifier(data.run_id) || state.runId;
+  const runId = identifier(data["run_id"]) || state.runId;
   if (state.runId && runId !== state.runId) return { ...state, failure: "protocol" };
   if (frame.event === "metadata") {
     if (!runId) return { ...state, failure: "protocol" };
@@ -769,7 +769,7 @@ export function reduceSse(state: SseState, frame: SseFrame): SseState {
     if (frame.event !== "custom") return channeled;
     return withTodoEvent(withTaskEvent(channeled, data), data);
   }
-  if (frame.event === "values" && data.__interrupt__) return { ...next, failure: "interrupted" };
+  if (frame.event === "values" && data["__interrupt__"]) return { ...next, failure: "interrupted" };
   let incoming: unknown[];
   let snapshot = false;
   if (frame.event === "messages" || frame.event === "messages-tuple") {
@@ -778,7 +778,7 @@ export function reduceSse(state: SseState, frame: SseFrame): SseState {
     if (isNestedSubgraphFrame(metadata)) return next;
     incoming = [frame.data[0]];
   } else if (frame.event === "values") {
-    incoming = Array.isArray(data.messages) ? data.messages : [];
+    incoming = Array.isArray(data["messages"]) ? data["messages"] : [];
     snapshot = true;
   } else if (frame.event === "messages/partial" || frame.event === "messages/complete") {
     incoming = Array.isArray(frame.data) ? frame.data : [frame.data];
@@ -797,10 +797,10 @@ export function reduceSse(state: SseState, frame: SseFrame): SseState {
       next = withToolResult(next, result, eventId);
       continue;
     }
-    if (!["ai", "AIMessageChunk", "AIMessage", "assistant"].includes(String(message.type || message.role))) continue;
-    if (record(message.additional_kwargs).error_fallback) return { ...next, failure: "server" };
-    const id = identifier(message.id);
-    const content = textContent(message.content);
+    if (!["ai", "AIMessageChunk", "AIMessage", "assistant"].includes(String(message["type"] || message["role"]))) continue;
+    if (record(message["additional_kwargs"])["error_fallback"]) return { ...next, failure: "server" };
+    const id = identifier(message["id"]);
+    const content = textContent(message["content"]);
     const structured = structuredContent(message);
     if (!id || !eventId) {
       if (content || structured.thinking || structured.toolCalls.length) return { ...next, failure: "protocol" };

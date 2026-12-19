@@ -129,35 +129,35 @@ function numOrNull(value: unknown): number | null {
 function toWait(value: unknown): ThreadNetworkWait {
   const r = rec(value);
   return {
-    wait_id: str(r.wait_id),
-    run_id: strOrNull(r.run_id),
-    state: str(r.state),
-    reason: str(r.reason),
-    attempt: numOrNull(r.attempt) ?? 0,
-    first_waited_at: strOrNull(r.first_waited_at),
-    terminal_at: strOrNull(r.terminal_at),
-    next_attempt_at: strOrNull(r.next_attempt_at),
-    last_error: strOrNull(r.last_error),
-    resumed_from_run_id: strOrNull(r.resumed_from_run_id),
+    wait_id: str(r["wait_id"]),
+    run_id: strOrNull(r["run_id"]),
+    state: str(r["state"]),
+    reason: str(r["reason"]),
+    attempt: numOrNull(r["attempt"]) ?? 0,
+    first_waited_at: strOrNull(r["first_waited_at"]),
+    terminal_at: strOrNull(r["terminal_at"]),
+    next_attempt_at: strOrNull(r["next_attempt_at"]),
+    last_error: strOrNull(r["last_error"]),
+    resumed_from_run_id: strOrNull(r["resumed_from_run_id"]),
   };
 }
 
 /** Map the server payload verbatim, keeping every absence as `null`. */
 export function toThreadNetworkWaits(body: unknown): ThreadNetworkWaits {
   const d = rec(body);
-  const waits = Array.isArray(d.waits) ? (d.waits as unknown[]).map(toWait) : [];
+  const waits = Array.isArray(d["waits"]) ? (d["waits"] as unknown[]).map(toWait) : [];
   return {
-    reported: bool(d.reported),
-    reason: str(d.reason),
-    detail: str(d.detail),
-    connectivity: rec(d.connectivity),
-    bounded: boolOrNull(d.bounded),
-    max_attempts: numOrNull(d.max_attempts),
+    reported: bool(d["reported"]),
+    reason: str(d["reason"]),
+    detail: str(d["detail"]),
+    connectivity: rec(d["connectivity"]),
+    bounded: boolOrNull(d["bounded"]),
+    max_attempts: numOrNull(d["max_attempts"]),
     waits,
-    open_wait: d.open_wait === null || d.open_wait === undefined ? null : toWait(d.open_wait),
-    wait_seconds: numOrNull(d.wait_seconds),
-    total_waits: numOrNull(d.total_waits),
-    returned_waits: numOrNull(d.returned_waits),
+    open_wait: d["open_wait"] === null || d["open_wait"] === undefined ? null : toWait(d["open_wait"]),
+    wait_seconds: numOrNull(d["wait_seconds"]),
+    total_waits: numOrNull(d["total_waits"]),
+    returned_waits: numOrNull(d["returned_waits"]),
   };
 }
 

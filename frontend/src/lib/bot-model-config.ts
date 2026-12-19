@@ -138,15 +138,15 @@ export class ModelConfigValidationError extends Error {
 function isIssue(value: unknown): value is ModelConfigIssue {
   if (!value || typeof value !== "object") return false;
   const rec = value as Record<string, unknown>;
-  return typeof rec.field === "string" && typeof rec.message === "string";
+  return typeof rec["field"] === "string" && typeof rec["message"] === "string";
 }
 
 /** Pull `detail.issues` out of a captured 422 body (exported for tests). */
 export function issuesFromBody(body: unknown): ModelConfigIssue[] {
   if (!body || typeof body !== "object") return [];
-  const detail = (body as Record<string, unknown>).detail;
+  const detail = (body as Record<string, unknown>)["detail"];
   if (!detail || typeof detail !== "object") return [];
-  const raw = (detail as Record<string, unknown>).issues;
+  const raw = (detail as Record<string, unknown>)["issues"];
   if (!Array.isArray(raw)) return [];
   return raw.filter(isIssue).map((issue) => ({
     code: typeof issue.code === "string" ? issue.code : "invalid",
@@ -159,10 +159,10 @@ export function issuesFromBody(body: unknown): ModelConfigIssue[] {
 /** Pull `detail.message` out of a captured body (exported for tests). */
 export function messageFromBody(body: unknown): string | null {
   if (!body || typeof body !== "object") return null;
-  const detail = (body as Record<string, unknown>).detail;
+  const detail = (body as Record<string, unknown>)["detail"];
   if (typeof detail === "string" && detail) return detail;
   if (detail && typeof detail === "object") {
-    const message = (detail as Record<string, unknown>).message;
+    const message = (detail as Record<string, unknown>)["message"];
     if (typeof message === "string" && message) return message;
   }
   return null;
@@ -308,38 +308,38 @@ export function configToDraft(config: unknown): ModelConfigDraft {
   if (!config || typeof config !== "object") return draft;
   const rec = config as Record<string, unknown>;
 
-  draft.primary = asString(rec.primary).trim();
-  draft.fallbacks = toRows(asStringList(rec.fallbacks));
+  draft.primary = asString(rec["primary"]).trim();
+  draft.fallbacks = toRows(asStringList(rec["fallbacks"]));
 
-  if (rec.sampling && typeof rec.sampling === "object" && !Array.isArray(rec.sampling)) {
-    draft.sampling = Object.entries(rec.sampling as Record<string, unknown>).map(([key, value]) => ({
+  if (rec["sampling"] && typeof rec["sampling"] === "object" && !Array.isArray(rec["sampling"])) {
+    draft.sampling = Object.entries(rec["sampling"] as Record<string, unknown>).map(([key, value]) => ({
       id: newRowId(),
       key,
       value: formatSamplingValue(value),
     }));
   }
 
-  const counsel = rec.counsel;
+  const counsel = rec["counsel"];
   if (counsel && typeof counsel === "object" && !Array.isArray(counsel)) {
     const c = counsel as Record<string, unknown>;
     draft.counsel = {
-      enabled: c.enabled === true,
-      members: toRows(asStringList(c.members)),
-      rounds: asInt(c.rounds, 1),
-      quorum: asInt(c.quorum, 0),
-      effort: asString(c.effort).trim(),
+      enabled: c["enabled"] === true,
+      members: toRows(asStringList(c["members"])),
+      rounds: asInt(c["rounds"], 1),
+      quorum: asInt(c["quorum"], 0),
+      effort: asString(c["effort"]).trim(),
     };
   }
 
-  const mixture = rec.mixture;
+  const mixture = rec["mixture"];
   if (mixture && typeof mixture === "object" && !Array.isArray(mixture)) {
     const m = mixture as Record<string, unknown>;
     draft.mixture = {
-      enabled: m.enabled === true,
-      references: toRows(asStringList(m.references)),
-      aggregator: asString(m.aggregator).trim(),
-      strategy: asString(m.strategy).trim() || "parallel",
-      max_workers: asInt(m.max_workers, 4),
+      enabled: m["enabled"] === true,
+      references: toRows(asStringList(m["references"])),
+      aggregator: asString(m["aggregator"]).trim(),
+      strategy: asString(m["strategy"]).trim() || "parallel",
+      max_workers: asInt(m["max_workers"], 4),
     };
   }
 
@@ -364,9 +364,9 @@ export function configToDraft(config: unknown): ModelConfigDraft {
 export function draftToConfig(draft: ModelConfigDraft): Record<string, unknown> {
   const config: Record<string, unknown> = { ...draft.extra };
   const primary = draft.primary.trim();
-  if (primary) config.primary = primary;
+  if (primary) config["primary"] = primary;
   const fallbacks = draft.fallbacks.map((row) => row.value.trim()).filter(Boolean);
-  if (fallbacks.length) config.fallbacks = fallbacks;
+  if (fallbacks.length) config["fallbacks"] = fallbacks;
 
   const sampling: Record<string, unknown> = {};
   for (const row of draft.sampling) {
@@ -374,11 +374,11 @@ export function draftToConfig(draft: ModelConfigDraft): Record<string, unknown> 
     if (!key) continue;
     sampling[key] = coerceSamplingValue(row.value);
   }
-  if (Object.keys(sampling).length) config.sampling = sampling;
+  if (Object.keys(sampling).length) config["sampling"] = sampling;
 
   const c = draft.counsel;
   if (c.enabled || c.members.length || c.rounds !== 1 || c.quorum !== 0 || c.effort.trim()) {
-    config.counsel = {
+    config["counsel"] = {
       enabled: c.enabled,
       members: c.members.map((row) => row.value.trim()).filter(Boolean),
       rounds: c.rounds,
@@ -389,7 +389,7 @@ export function draftToConfig(draft: ModelConfigDraft): Record<string, unknown> 
 
   const m = draft.mixture;
   if (m.enabled || m.references.length || m.aggregator.trim() || m.strategy !== "parallel" || m.max_workers !== 4) {
-    config.mixture = {
+    config["mixture"] = {
       enabled: m.enabled,
       references: m.references.map((row) => row.value.trim()).filter(Boolean),
       aggregator: m.aggregator.trim() || null,
@@ -454,35 +454,35 @@ function expectEnvelope(body: unknown, where: string): Record<string, unknown> {
 
 function toView(body: unknown): BotModelConfigView {
   const rec = expectEnvelope(body, "the model configuration");
-  const resolved = isRecord(rec.resolved) ? (rec.resolved as unknown as ResolvedModelConfig) : null;
+  const resolved = isRecord(rec["resolved"]) ? (rec["resolved"] as unknown as ResolvedModelConfig) : null;
   if (!resolved || !isRecord(resolved.plan)) {
     throw new Error("The Gateway returned a model configuration without a resolved plan.");
   }
-  const issues = Array.isArray(rec.issues) ? rec.issues.filter(isIssue) : [];
-  const known = Array.isArray(rec.known_models) ? rec.known_models.filter((m): m is string => typeof m === "string") : null;
+  const issues = Array.isArray(rec["issues"]) ? rec["issues"].filter(isIssue) : [];
+  const known = Array.isArray(rec["known_models"]) ? rec["known_models"].filter((m): m is string => typeof m === "string") : null;
   return {
-    name: typeof rec.name === "string" ? rec.name : "",
-    model: typeof rec.model === "string" ? rec.model : null,
-    config: isRecord(rec.config) ? rec.config : {},
+    name: typeof rec["name"] === "string" ? rec["name"] : "",
+    model: typeof rec["model"] === "string" ? rec["model"] : null,
+    config: isRecord(rec["config"]) ? rec["config"] : {},
     resolved,
     issues,
-    valid: rec.valid === true,
+    valid: rec["valid"] === true,
     known_models: known,
   };
 }
 
 function toPreview(body: unknown): ModelConfigPreview {
   const rec = expectEnvelope(body, "the preview");
-  const resolved = isRecord(rec.resolved) ? (rec.resolved as unknown as ResolvedModelConfig) : null;
+  const resolved = isRecord(rec["resolved"]) ? (rec["resolved"] as unknown as ResolvedModelConfig) : null;
   if (!resolved || !isRecord(resolved.plan)) {
     throw new Error("The Gateway returned a preview without a resolved plan.");
   }
   return {
-    name: typeof rec.name === "string" ? rec.name : "",
-    config: isRecord(rec.config) ? rec.config : {},
+    name: typeof rec["name"] === "string" ? rec["name"] : "",
+    config: isRecord(rec["config"]) ? rec["config"] : {},
     resolved,
-    issues: Array.isArray(rec.issues) ? rec.issues.filter(isIssue) : [],
-    valid: rec.valid === true,
+    issues: Array.isArray(rec["issues"]) ? rec["issues"].filter(isIssue) : [],
+    valid: rec["valid"] === true,
   };
 }
 
@@ -533,9 +533,9 @@ export function createModelConfigClient(options: ModelConfigClientOptions = {}):
       call("DELETE", path(name, "/model-config"), (body) => {
         const rec = expectEnvelope(body, "the clear confirmation");
         return {
-          name: typeof rec.name === "string" ? rec.name : "",
-          config: isRecord(rec.config) ? rec.config : {},
-          cleared: rec.cleared === true,
+          name: typeof rec["name"] === "string" ? rec["name"] : "",
+          config: isRecord(rec["config"]) ? rec["config"] : {},
+          cleared: rec["cleared"] === true,
         };
       }),
     preview: (name, config, context) =>

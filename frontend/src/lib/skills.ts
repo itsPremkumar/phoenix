@@ -64,7 +64,7 @@ export async function listProposals(): Promise<SkillProposal[]> {
     // every review row blank and permanently "pending".
     description: String(pick(p, ["description", "reason", "title", "rationale", "body"], "")),
     status: String(pick(p, ["status", "state"], "proposed")),
-    reason: typeof p.reason === "string" ? p.reason : typeof p.rationale === "string" ? p.rationale : undefined,
+    reason: typeof p["reason"] === "string" ? p["reason"] : typeof p["rationale"] === "string" ? p["rationale"] : undefined,
   }));
 }
 

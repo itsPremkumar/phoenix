@@ -54,7 +54,9 @@ export function CopyButton({ text, label, className = "" }: CopyButtonProps) {
   return (
     <button
       type="button"
-      onClick={copy}
+      onClick={() => {
+        void copy();
+      }}
       title={failed ? "Copy failed — check clipboard permission" : label}
       aria-label={label}
       className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 min-h-6 text-[11px] font-medium transition-colors hover:bg-muted/70 ${

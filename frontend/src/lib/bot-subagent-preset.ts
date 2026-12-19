@@ -26,42 +26,42 @@ function presetFrom(value: unknown): SubagentPresetOption {
   const row = asRecord(value);
   if (
     !row
-    || typeof row.id !== "string" || !row.id.trim()
-    || typeof row.name !== "string"
-    || typeof row.description !== "string"
-    || typeof row.role !== "string"
-    || typeof row.max_steps !== "number"
-    || !Number.isSafeInteger(row.max_steps)
-    || row.max_steps < 1
+    || typeof row["id"] !== "string" || !row["id"].trim()
+    || typeof row["name"] !== "string"
+    || typeof row["description"] !== "string"
+    || typeof row["role"] !== "string"
+    || typeof row["max_steps"] !== "number"
+    || !Number.isSafeInteger(row["max_steps"])
+    || row["max_steps"] < 1
   ) {
     throw new Error("The API returned a malformed subagent preset contribution.");
   }
   return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    role: row.role,
-    max_steps: row.max_steps,
+    id: row["id"],
+    name: row["name"],
+    description: row["description"],
+    role: row["role"],
+    max_steps: row["max_steps"],
   };
 }
 
 function selectionFrom(value: unknown): BotSubagentPresetSelection {
   const row = asRecord(value);
-  if (!row || typeof row.bot_id !== "string") {
+  if (!row || typeof row["bot_id"] !== "string") {
     throw new Error("The API returned an invalid bot preset selection.");
   }
-  if (row.preset_id !== null && typeof row.preset_id !== "string") {
+  if (row["preset_id"] !== null && typeof row["preset_id"] !== "string") {
     throw new Error("The API returned an invalid preset identifier.");
   }
-  return { bot_id: row.bot_id, preset_id: row.preset_id };
+  return { bot_id: row["bot_id"], preset_id: row["preset_id"] };
 }
 
 export async function fetchSubagentPresets(): Promise<SubagentPresetOption[]> {
   const payload = asRecord(await get<unknown>("/presets"));
-  if (!payload || !Array.isArray(payload.data)) {
+  if (!payload || !Array.isArray(payload["data"])) {
     throw new Error("The API returned an invalid subagent preset catalog.");
   }
-  return payload.data.map(presetFrom);
+  return payload["data"].map(presetFrom);
 }
 
 export async function fetchBotSubagentPreset(botId: string): Promise<BotSubagentPresetSelection> {

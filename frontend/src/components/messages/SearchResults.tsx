@@ -118,7 +118,9 @@ export function SearchResults({ model }: { model: MessagesModel }) {
           <div className="p-3" role="alert">
             <ErrorBox
               message={`Search could not read every source. ${searchError ?? "No reason was given."}`}
-              onRetry={() => load()}
+              onRetry={() => {
+                void load();
+              }}
             />
           </div>
         ) : (
@@ -130,7 +132,9 @@ export function SearchResults({ model }: { model: MessagesModel }) {
               <div className="p-3" role="alert">
                 <ErrorBox
                   message={`Some sources could not be searched. ${searchError}`}
-                  onRetry={() => load()}
+                  onRetry={() => {
+                    void load();
+                  }}
                 />
               </div>
             )}

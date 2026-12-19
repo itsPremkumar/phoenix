@@ -33,7 +33,7 @@ export function parseExecutionModeStatus(body: unknown): ExecutionModeStatus {
     throw new Error("The server returned an unreadable execution-mode payload.");
   }
   const rec = body as Record<string, unknown>;
-  const mode = typeof rec.mode === "string" ? rec.mode.trim() : "";
+  const mode = typeof rec["mode"] === "string" ? rec["mode"].trim() : "";
   if (!mode) {
     throw new Error("The server response did not include an execution mode.");
   }
@@ -42,7 +42,7 @@ export function parseExecutionModeStatus(body: unknown): ExecutionModeStatus {
     mode,
     source: str("source"),
     note: str("note"),
-    persisted: rec.persisted === true,
+    persisted: rec["persisted"] === true,
     updated_at: str("updated_at"),
     actor: str("actor"),
     path: str("path"),

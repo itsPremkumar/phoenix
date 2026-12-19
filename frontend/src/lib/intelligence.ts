@@ -218,70 +218,70 @@ function section<T>(
     return { available: false, reason: omittedReason, data: null };
   }
   const envelope = rec(raw);
-  const available = envelope.available === true;
+  const available = envelope["available"] === true;
   return {
     available,
-    reason: optStr(envelope.reason) ?? "",
-    data: available ? read(optObj(envelope.data)) : null,
+    reason: optStr(envelope["reason"]) ?? "",
+    data: available ? read(optObj(envelope["data"])) : null,
   };
 }
 
 function readMode(data: Rec | null): ModeData {
   const d = rec(data);
   return {
-    enabled: optBool(d.enabled),
-    mode: optStr(d.mode),
-    permits: optObj(d.permits),
+    enabled: optBool(d["enabled"]),
+    mode: optStr(d["mode"]),
+    permits: optObj(d["permits"]),
   };
 }
 
 function readLoopHealth(data: Rec | null): LoopHealthData {
   const d = rec(data);
-  const report = optObj(d.report);
+  const report = optObj(d["report"]);
   let parsed: LoopHealthReport | null = null;
   if (report) {
     parsed = {
-      regime: optStr(report.regime),
-      scored_attempts: optNum(report.scored_attempts),
-      reason: optStr(report.reason),
-      bottleneck: optStr(report.bottleneck),
-      recommended_action: optStr(report.recommended_action),
-      reasons: optStrList(report.reasons),
-      gain_per_attempt_trend: optNum(report.gain_per_attempt_trend),
-      subsystems_agreeing: optNum(report.subsystems_agreeing),
-      subsystems_total: optNum(report.subsystems_total),
+      regime: optStr(report["regime"]),
+      scored_attempts: optNum(report["scored_attempts"]),
+      reason: optStr(report["reason"]),
+      bottleneck: optStr(report["bottleneck"]),
+      recommended_action: optStr(report["recommended_action"]),
+      reasons: optStrList(report["reasons"]),
+      gain_per_attempt_trend: optNum(report["gain_per_attempt_trend"]),
+      subsystems_agreeing: optNum(report["subsystems_agreeing"]),
+      subsystems_total: optNum(report["subsystems_total"]),
     };
   }
   return {
     report: parsed,
-    required_subsystems: optStrList(d.required_subsystems),
-    observed_events: optNum(d.observed_events),
+    required_subsystems: optStrList(d["required_subsystems"]),
+    observed_events: optNum(d["observed_events"]),
   };
 }
 
 function readLedger(data: Rec | null): LedgerData {
   const d = rec(data);
   return {
-    candidates: optNum(d.candidates),
-    records: optNum(d.records),
-    enabled_subsystems: optStrList(d.enabled_subsystems),
+    candidates: optNum(d["candidates"]),
+    records: optNum(d["records"]),
+    enabled_subsystems: optStrList(d["enabled_subsystems"]),
   };
 }
 
 function readJournal(data: Rec | null): JournalData {
   const d = rec(data);
-  const integrity = optObj(d.integrity);
-  const entries = Array.isArray(d.entries) ? d.entries : null;
+  const integrity = optObj(d["integrity"]);
+  const entries = Array.isArray(d["entries"]) ? d["entries"] : null;
   return {
     integrity: integrity
       ? {
-          ok: optBool(integrity.ok),
-          checked: optNum(integrity.checked),
-          broken_at: optNum(integrity.broken_at),
-          reason: optStr(integrity.reason),
+          ok: optBool(integrity["ok"]),
+          checked: optNum(integrity["checked"]),
+          broken_at: optNum(integrity["broken_at"]),
+          reason: optStr(integrity["reason"]),
         }
       : null,
-    corrupt_lines: optNum(d.corrupt_lines),
+    corrupt_lines: optNum(d["corrupt_lines"]),
     entry_count: entries ? entries.length : null,
   };
 }
@@ -289,45 +289,45 @@ function readJournal(data: Rec | null): JournalData {
 function readFabric(data: Rec | null): FabricData {
   const d = rec(data);
   return {
-    active: optNum(d.active),
-    status_counts: optObj(d.status_counts),
-    note: optStr(d.note),
+    active: optNum(d["active"]),
+    status_counts: optObj(d["status_counts"]),
+    note: optStr(d["note"]),
   };
 }
 
 function readReplay(data: Rec | null): ReplayData {
   const d = rec(data);
   return {
-    size: optNum(d.size),
-    capacity: optNum(d.capacity),
-    utilisation: optNum(d.utilisation),
-    oldest_age_seconds: optNum(d.oldest_age_seconds),
-    strata: optObj(d.strata),
+    size: optNum(d["size"]),
+    capacity: optNum(d["capacity"]),
+    utilisation: optNum(d["utilisation"]),
+    oldest_age_seconds: optNum(d["oldest_age_seconds"]),
+    strata: optObj(d["strata"]),
   };
 }
 
 function readGoals(data: Rec | null): GoalsData {
   const d = rec(data);
   return {
-    tracked: optNum(d.tracked),
-    note: optStr(d.note),
+    tracked: optNum(d["tracked"]),
+    note: optStr(d["note"]),
   };
 }
 
 function toMetric(raw: unknown): ControlPlaneMetric | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const m = raw as Rec;
-  const rawValue = m.value;
+  const rawValue = m["value"];
   return {
-    name: optStr(m.name) ?? "",
+    name: optStr(m["name"]) ?? "",
     // Preserve the server's value verbatim; the *view* decides whether the
     // basis permits rendering it. Coercing here would hide a payload defect.
     value:
       (typeof rawValue === "number" && Number.isFinite(rawValue)) || typeof rawValue === "boolean" || typeof rawValue === "string" ? rawValue : null,
-    unit: optStr(m.unit) ?? "",
-    basis: optStr(m.basis) ?? "",
-    reason: optStr(m.reason) ?? "",
-    source: optStr(m.source) ?? "",
+    unit: optStr(m["unit"]) ?? "",
+    basis: optStr(m["basis"]) ?? "",
+    reason: optStr(m["reason"]) ?? "",
+    source: optStr(m["source"]) ?? "",
   };
 }
 
@@ -344,13 +344,13 @@ function toSummary(raw: unknown): ControlPlaneSummary {
   if (raw === undefined || raw === null || typeof raw !== "object" || Array.isArray(raw)) return empty;
   const s = raw as Rec;
   return {
-    measured: optNum(s.measured),
-    unmeasured: optNum(s.unmeasured),
-    unavailable: optNum(s.unavailable),
-    unowned: optNum(s.unowned),
-    total: optNum(s.total),
-    sources_unavailable: optStrList(s.sources_unavailable),
-    health_state: optStr(s.health_state),
+    measured: optNum(s["measured"]),
+    unmeasured: optNum(s["unmeasured"]),
+    unavailable: optNum(s["unavailable"]),
+    unowned: optNum(s["unowned"]),
+    total: optNum(s["total"]),
+    sources_unavailable: optStrList(s["sources_unavailable"]),
+    health_state: optStr(s["health_state"]),
   };
 }
 
@@ -363,15 +363,15 @@ function toSummary(raw: unknown): ControlPlaneSummary {
  */
 export function toCapabilitySummary(raw: unknown): CapabilitySummary | null {
   const d = rec(raw);
-  if (d.schema_version !== undefined) return null;
-  const collections = optCounts(d.collections);
+  if (d["schema_version"] !== undefined) return null;
+  const collections = optCounts(d["collections"]);
   if (collections === null) return null;
   return {
-    plane: optStr(d.plane),
-    backend: optStr(d.backend),
+    plane: optStr(d["plane"]),
+    backend: optStr(d["backend"]),
     collections,
-    state_only: optBool(d.state_only),
-    detail: optStr(d.detail),
+    state_only: optBool(d["state_only"]),
+    detail: optStr(d["detail"]),
   };
 }
 
@@ -383,17 +383,17 @@ export function toControlPlane(raw: unknown): ControlPlane {
     ? "the Gateway answered with the capability-plane summary; this composed source is not part of this build"
     : undefined;
   return {
-    schema_version: optStr(d.schema_version),
+    schema_version: optStr(d["schema_version"]),
     capability_summary: capabilitySummary,
-    mode: section(d.mode, readMode, omittedReason),
-    loop_health: section(d.loop_health, readLoopHealth, omittedReason),
-    ledger: section(d.ledger, readLedger, omittedReason),
-    journal: section(d.journal, readJournal, omittedReason),
-    capability_fabric: section(d.capability_fabric, readFabric, omittedReason),
-    replay: section(d.replay, readReplay, omittedReason),
-    goals: section(d.goals, readGoals, omittedReason),
-    metrics: Array.isArray(d.metrics) ? d.metrics.map(toMetric).filter((metric): metric is ControlPlaneMetric => metric !== null) : null,
-    summary: toSummary(d.summary),
+    mode: section(d["mode"], readMode, omittedReason),
+    loop_health: section(d["loop_health"], readLoopHealth, omittedReason),
+    ledger: section(d["ledger"], readLedger, omittedReason),
+    journal: section(d["journal"], readJournal, omittedReason),
+    capability_fabric: section(d["capability_fabric"], readFabric, omittedReason),
+    replay: section(d["replay"], readReplay, omittedReason),
+    goals: section(d["goals"], readGoals, omittedReason),
+    metrics: Array.isArray(d["metrics"]) ? d["metrics"].map(toMetric).filter((metric): metric is ControlPlaneMetric => metric !== null) : null,
+    summary: toSummary(d["summary"]),
   };
 }
 

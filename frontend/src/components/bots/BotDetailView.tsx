@@ -425,6 +425,14 @@ function BotDetailContent({ name }: { name: string }) {
     await load();
   }, [load]);
 
+  // Void-typed panel props cannot carry the re-read's rejection, so route it
+  // into the panel's own error state instead of leaving it unhandled.
+  const reloadSafely = useCallback(() => {
+    void reload().catch((err: unknown) => {
+      setKanban({ state: "error", reason: errText(err) });
+    });
+  }, [reload]);
+
   const runSmoke = useCallback(async () => {
     setSmokeError(null);
     setSmokeBusy(true);
@@ -446,7 +454,7 @@ function BotDetailContent({ name }: { name: string }) {
       // Everything that caches a roster — Bot Ops, the gallery, the chat
       // roster — refetches when this fires.
       window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
-      navigate(workspaceViewUrl("bots"));
+      await navigate(workspaceViewUrl("bots"));
     } catch (err) {
       setDeleteError(errText(err));
       // Rethrow: the ConfirmDialog stays open, shows the reason and keeps its
@@ -610,7 +618,9 @@ function BotDetailContent({ name }: { name: string }) {
       confirmingDelete={confirmingDelete}
       archiveBusy={archiveBusy}
       confirmingArchive={confirmingArchive}
-      onOpenChat={() => navigate(workspaceViewUrl("chat"))}
+      onOpenChat={() => {
+        void navigate(workspaceViewUrl("chat"));
+      }}
       onEdit={() => setEditing(true)}
       onRunSmoke={() => void runSmoke()}
       onRefresh={() => void reload()}
@@ -1011,7 +1021,9 @@ function BotDetailContent({ name }: { name: string }) {
             action={
               <button
                 type="button"
-                onClick={() => navigate(workspaceViewUrl("chat"))}
+                onClick={() => {
+                  void navigate(workspaceViewUrl("chat"));
+                }}
                 className="shrink-0 rounded-md border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground"
               >
                 Open chat
@@ -1257,7 +1269,7 @@ function BotDetailContent({ name }: { name: string }) {
                     <ul className="space-y-1.5">
                       {rows.map((row) => {
                         const employment = row.employment;
-                        const status = typeof employment.status === "string" ? employment.status : null;
+                        const status = typeof employment["status"] === "string" ? employment["status"] : null;
                         return (
                           <li key={row.company_id} className="rounded-lg border border-border/60 p-2 text-xs">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -1274,10 +1286,10 @@ function BotDetailContent({ name }: { name: string }) {
                             </div>
                             <p className="mt-1 text-muted-foreground">
                               company state: {row.state || "not reported"}
-                              {row.role && typeof row.role.name === "string"
-                                ? ` · role: ${row.role.name}`
+                              {row.role && typeof row.role["name"] === "string"
+                                ? ` · role: ${row.role["name"]}`
                                 : " · role not reported"}
-                              {row.unit && typeof row.unit.name === "string" ? ` · unit: ${row.unit.name}` : ""}
+                              {row.unit && typeof row.unit["name"] === "string" ? ` · unit: ${row.unit["name"]}` : ""}
                             </p>
                           </li>
                         );
@@ -1583,13 +1595,13 @@ function BotDetailContent({ name }: { name: string }) {
 
       {/* ---- Skills ---- */}
       <TabPanel tab="skills" active={activeTab}>
-        <BotSkillsTab profile={profile ?? { state: "loading" }} state={bundle?.skills ?? { state: "loading" }} onRetry={reload} />
+        <BotSkillsTab profile={profile ?? { state: "loading" }} state={bundle?.skills ?? { state: "loading" }} onRetry={reloadSafely} />
       </TabPanel>
 
       {/* ---- Learning ---- */}
       <TabPanel tab="learning" active={activeTab}>
         <AgentHubCard title={SECTION_TITLES.evolution}>
-          <BotEvolutionPanel name={name} onChanged={reload} />
+          <BotEvolutionPanel name={name} onChanged={reloadSafely} />
         </AgentHubCard>
       </TabPanel>
 

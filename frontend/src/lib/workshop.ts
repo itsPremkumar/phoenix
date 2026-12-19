@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { text } from "./api-envelope";
 
 // Workshop client: preserved Gateway wire contract, served through the Phoenix relay.
 // Rust routes: crates/hosts/phoenix-api/src/routes/skills.rs and routes/parity/tail.rs (/api/skills/workshop).
@@ -52,11 +53,11 @@ export interface SkillEvolutionProposal {
 }
 
 function toProposal(raw: Record<string, unknown>): SkillEvolutionProposal {
-  const evaluation = raw.evaluation && typeof raw.evaluation === "object"
-    ? (raw.evaluation as WorkshopEvaluation)
+  const evaluation = raw["evaluation"] && typeof raw["evaluation"] === "object"
+    ? (raw["evaluation"] as WorkshopEvaluation)
     : null;
-  const moderation = raw.moderation && typeof raw.moderation === "object"
-    ? (raw.moderation as WorkshopModeration)
+  const moderation = raw["moderation"] && typeof raw["moderation"] === "object"
+    ? (raw["moderation"] as WorkshopModeration)
     : null;
   return {
     ...raw,
@@ -66,14 +67,14 @@ function toProposal(raw: Record<string, unknown>): SkillEvolutionProposal {
     // The Rust proposal record stores its lifecycle in `state`; the old
     // Gateway mirror spelled the same value `status`.
     status: String(pick(raw, ["status", "state"], "proposed")),
-    evidence: asList(raw.evidence, ["evidence"]).map((e) => ({
+    evidence: asList(raw["evidence"], ["evidence"]).map((e) => ({
       ...e,
       ref: String(pick(e, ["ref"], "")),
     })),
     evaluation,
     moderation,
-    notes: asList(raw.notes, ["notes"]).map((n) => String(pick(n, ["note"], n))),
-    history: asList(raw.history, ["history"]),
+    notes: asList(raw["notes"], ["notes"]).map((n) => text(pick(n, ["note"], n))),
+    history: asList(raw["history"], ["history"]),
   } as SkillEvolutionProposal;
 }
 

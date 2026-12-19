@@ -112,7 +112,7 @@ function peerLabel(peerId: string | null): string {
  * than to an empty heading.
  */
 function conversationTitle(transcript: Transcript, conversationId: string): string {
-  const title = transcript.conversation.title;
+  const title = transcript.conversation["title"];
   return typeof title === "string" && title.trim() ? title : conversationId;
 }
 

@@ -43,9 +43,11 @@ export class ApiClientError extends Error {
 export async function apiFetch() { return { ok: true, status: 200, json: async () => ({}) }; }
 `;
 
+const envelopeUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(transpile(read("../../src/lib/api-envelope.ts")))}`;
 let botsCode = transpile(read("../../src/lib/bots.ts"));
 botsCode = botsCode
   .replace(/from\s+"\.\/api-client"/, `from "${await (async () => `data:text/javascript;charset=utf-8,${encodeURIComponent(apiClientStub)}`)()}"`)
+  .replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`)
   .replace(/from\s+"@\/types\/bots"/, `from "${await (async () => `data:text/javascript;charset=utf-8,${encodeURIComponent(read("../../src/types/bots.ts").split("export function")[0])}`)()}"`);
 const { computeFleetHealth, totalRuns, completedRuns, failedRuns } = await load(botsCode);
 

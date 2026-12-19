@@ -136,7 +136,9 @@ export function ConfirmDialog({
             ref={confirmRef}
             variant={destructive ? "danger" : "primary"}
             loading={pending}
-            onClick={handleConfirm}
+            onClick={() => {
+              void handleConfirm();
+            }}
           >
             {pending ? "Working…" : confirmLabel}
           </Button>

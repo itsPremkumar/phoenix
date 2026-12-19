@@ -43,8 +43,8 @@ export function BrowserBlock({
   const output = typeof toolCall.output === "string" ? toolCall.output : "";
   const running = toolCall.status === undefined && inFlight;
 
-  const x = toolCall.args?.x;
-  const y = toolCall.args?.y;
+  const x = toolCall.args?.["x"];
+  const y = toolCall.args?.["y"];
   const coords =
     typeof x === "number" && typeof y === "number" ? `${x}, ${y}` : null;
 

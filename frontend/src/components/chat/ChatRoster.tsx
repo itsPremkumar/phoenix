@@ -217,9 +217,9 @@ export function ChatRoster({
             Search results ({serverHits ? serverHits.length : visibleThreads.length})
           </p>
           {(serverHits ?? []).map((hit, index) => {
-            const id = String(hit.thread_id ?? hit.id ?? index);
+            const id = String(hit["thread_id"] ?? hit["id"] ?? index);
             const title = String(
-              hit.title ?? hit.display_name ?? threadTitle(hit),
+              hit["title"] ?? hit["display_name"] ?? threadTitle(hit),
             );
             return (
               <button

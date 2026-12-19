@@ -14,7 +14,7 @@ export async function channelStatus(): Promise<ChannelState[]> {
   // handle rejection — ChannelsSection.tsx routes it to setError, and the
   // system.ts:68 probe turns it into ok:false with the real message.
   const d = await get<Record<string, unknown>>("/channels");
-  const channels = d.channels;
+  const channels = d["channels"];
   // The Gateway reports channel state as a map keyed by channel id
   // (`{channels: {slack: {enabled, running}}}`), not as an array, so the
   // array-only envelope reader would silently yield nothing here. Fold the
@@ -118,7 +118,7 @@ export async function listProviders(): Promise<ChannelProviderCatalog> {
   // honesty rules).
   const d = await get<Record<string, unknown>>("/channels/providers");
   return {
-    enabled: typeof d.enabled === "boolean" ? d.enabled : null,
+    enabled: typeof d["enabled"] === "boolean" ? d["enabled"] : null,
     providers: asList(d, ["providers", "data"]).map((p) => ({
       id: String(pick(p, ["id", "provider"], "")),
       name: String(pick(p, ["name", "display_name"], "")),
@@ -126,12 +126,12 @@ export async function listProviders(): Promise<ChannelProviderCatalog> {
       configured: Boolean(pick(p, ["configured", "connected"], false)),
       // `connectable: false` is the server refusing the connect outright; an
       // absent flag is unknown (null), never silently false.
-      connectable: typeof p.connectable === "boolean" ? p.connectable : null,
+      connectable: typeof p["connectable"] === "boolean" ? p["connectable"] : null,
       unavailableReason:
-        typeof p.unavailable_reason === "string" && p.unavailable_reason.length > 0
-          ? p.unavailable_reason
+        typeof p["unavailable_reason"] === "string" && p["unavailable_reason"].length > 0
+          ? p["unavailable_reason"]
           : null,
-      credentialFields: asList(p.credential_fields, ["fields"])
+      credentialFields: asList(p["credential_fields"], ["fields"])
         .map((f) => ({
           name: String(pick(f, ["name"], "")),
           label: String(pick(f, ["label", "name"], "")),
@@ -139,7 +139,7 @@ export async function listProviders(): Promise<ChannelProviderCatalog> {
           required: Boolean(pick(f, ["required"], false)),
         }))
         .filter((f) => f.name !== ""),
-      credentialValues: stringRecord(p.credential_values),
+      credentialValues: stringRecord(p["credential_values"]),
     })),
   };
 }

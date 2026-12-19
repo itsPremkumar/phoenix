@@ -126,16 +126,16 @@ export interface RunVerification {
 
 function toRunVerification(raw: unknown): RunVerification {
   const body = rec(raw) ?? {};
-  const report = rec(body.report);
-  const criteria = report && Array.isArray(report.criteria)
-    ? report.criteria.map((item) => {
+  const report = rec(body["report"]);
+  const criteria = report && Array.isArray(report["criteria"])
+    ? report["criteria"].map((item) => {
         const criterion = rec(item) ?? {};
         return {
-          criterion: str(criterion.criterion),
-          verdict: str(criterion.verdict),
-          evidence: text(criterion.evidence),
-          evaluated: flag(criterion.evaluated),
-          holds: flag(criterion.holds),
+          criterion: str(criterion["criterion"]),
+          verdict: str(criterion["verdict"]),
+          evidence: text(criterion["evidence"]),
+          evaluated: flag(criterion["evaluated"]),
+          holds: flag(criterion["holds"]),
         };
       })
     : null;
@@ -144,20 +144,20 @@ function toRunVerification(raw: unknown): RunVerification {
   // word, and there is no `report` object. It is mapped to the same
   // verified/unverified vocabulary the panel already renders, and an absent
   // boolean stays unknown rather than becoming "verified".
-  const verified = flag(body.verified);
+  const verified = flag(body["verified"]);
   return {
-    status: str(body.status) ?? (verified === null ? null : verified ? "verified" : "unverified"),
-    reason: text(body.reason),
-    evaluator: str(report?.evaluator),
+    status: str(body["status"]) ?? (verified === null ? null : verified ? "verified" : "unverified"),
+    reason: text(body["reason"]),
+    evaluator: str(report?.["evaluator"]),
     criteria,
-    history: Array.isArray(body.history)
-      ? body.history.flatMap((item) => {
+    history: Array.isArray(body["history"])
+      ? body["history"].flatMap((item) => {
           const entry = rec(item);
-          return entry ? [{ attemptId: str(entry.attempt_id), measuredAt: str(entry.measured_at), status: str(entry.status), reason: text(entry.reason) }] : [];
+          return entry ? [{ attemptId: str(entry["attempt_id"]), measuredAt: str(entry["measured_at"]), status: str(entry["status"]), reason: text(entry["reason"]) }] : [];
         })
       : [],
-    historyComplete: flag(body.history_complete),
-    historyCount: count(body.history_count),
+    historyComplete: flag(body["history_complete"]),
+    historyCount: count(body["history_count"]),
   };
 }
 
@@ -216,7 +216,7 @@ function messageBody(value: unknown): { text: string | null; readable: boolean }
     for (const block of value) {
       const body = rec(block);
       if (!body) continue;
-      const part = text(body.text);
+      const part = text(body["text"]);
       if (part !== null) parts.push(part);
     }
     return { text: parts.join("\n"), readable: true };
@@ -227,15 +227,15 @@ function messageBody(value: unknown): { text: string | null; readable: boolean }
 function toInputMessages(input: unknown): { messages: RunInputMessage[] | null; readable: boolean } {
   const container = rec(input);
   if (!container) return { messages: null, readable: false };
-  const raw = container.messages ?? container.input ?? container;
+  const raw = container["messages"] ?? container["input"] ?? container;
   if (!Array.isArray(raw)) return { messages: null, readable: false };
   return {
     messages: raw.map((item) => {
       const message = rec(item);
       if (!message) return { role: null, text: null };
       return {
-        role: str(message.role) ?? str(message.type),
-        text: messageBody(message.content ?? message.text).text,
+        role: str(message["role"]) ?? str(message["type"]),
+        text: messageBody(message["content"] ?? message["text"]).text,
       };
     }),
     readable: true,
@@ -245,18 +245,18 @@ function toInputMessages(input: unknown): { messages: RunInputMessage[] | null; 
 /** Map one run record from the list, page, or detail route — they agree. */
 export function toRunRecord(raw: unknown): RunRecord {
   const r = rec(raw) ?? {};
-  const meta = rec(r.metadata);
-  const kwargs = rec(r.kwargs);
-  const input = toInputMessages(kwargs ? kwargs.input : null);
-  const split = rec(r.token_usage_by_model);
+  const meta = rec(r["metadata"]);
+  const kwargs = rec(r["kwargs"]);
+  const input = toInputMessages(kwargs ? kwargs["input"] : null);
+  const split = rec(r["token_usage_by_model"]);
   const byModel: RunModelSplit[] | null = split
     ? Object.entries(split).map(([model, usage]) => {
         const u = rec(usage) ?? {};
         return {
           model,
-          input: count(u.input_tokens),
-          output: count(u.output_tokens),
-          total: count(u.total_tokens),
+          input: count(u["input_tokens"]),
+          output: count(u["output_tokens"]),
+          total: count(u["total_tokens"]),
         };
       })
     : null;
@@ -264,32 +264,32 @@ export function toRunRecord(raw: unknown): RunRecord {
   // `tokens_in`/`tokens_out`, threads.rs `run_page_json`) while the detail route
   // uses the record names. One mapper reads both rather than dropping half of
   // the page row.
-  const totalIn = count(r.total_input_tokens) ?? count(r.tokens_in);
-  const totalOut = count(r.total_output_tokens) ?? count(r.tokens_out);
-  const reportedTotal = count(r.total_tokens);
+  const totalIn = count(r["total_input_tokens"]) ?? count(r["tokens_in"]);
+  const totalOut = count(r["total_output_tokens"]) ?? count(r["tokens_out"]);
+  const reportedTotal = count(r["total_tokens"]);
   return {
-    run_id: str(r.run_id) ?? str(r.id),
-    thread_id: str(r.thread_id),
-    status: str(r.status) ?? str(r.state),
-    error: text(r.error),
-    stop_reason: text(r.stop_reason),
-    model: str(r.model) ?? str(r.model_name),
-    assistant_id: str(r.assistant_id) ?? str(r.assistant),
-    multitask_strategy: str(r.multitask_strategy),
-    created_at: str(r.created_at),
-    updated_at: str(r.updated_at),
-    trace_id: str(meta?.alpha_trace_id),
+    run_id: str(r["run_id"]) ?? str(r["id"]),
+    thread_id: str(r["thread_id"]),
+    status: str(r["status"]) ?? str(r["state"]),
+    error: text(r["error"]),
+    stop_reason: text(r["stop_reason"]),
+    model: str(r["model"]) ?? str(r["model_name"]),
+    assistant_id: str(r["assistant_id"]) ?? str(r["assistant"]),
+    multitask_strategy: str(r["multitask_strategy"]),
+    created_at: str(r["created_at"]),
+    updated_at: str(r["updated_at"]),
+    trace_id: str(meta?.["alpha_trace_id"]),
     total_input_tokens: totalIn,
     total_output_tokens: totalOut,
     // The page row carries no total of its own. The record route defines it as
     // tokens_in + tokens_out, so the same sum is used only when both halves
     // were reported.
     total_tokens: reportedTotal ?? (totalIn !== null && totalOut !== null ? totalIn + totalOut : null),
-    llm_call_count: count(r.llm_call_count),
-    lead_agent_tokens: count(r.lead_agent_tokens),
-    subagent_tokens: count(r.subagent_tokens),
-    middleware_tokens: count(r.middleware_tokens),
-    message_count: count(r.message_count),
+    llm_call_count: count(r["llm_call_count"]),
+    lead_agent_tokens: count(r["lead_agent_tokens"]),
+    subagent_tokens: count(r["subagent_tokens"]),
+    middleware_tokens: count(r["middleware_tokens"]),
+    message_count: count(r["message_count"]),
     input: input.messages,
     input_readable: input.readable,
     token_usage_by_model: byModel && byModel.length > 0 ? byModel : null,
@@ -348,15 +348,15 @@ export async function fetchRunPage(threadId: string, query: RunPageQuery = {}): 
       `/threads/${encodeURIComponent(threadId)}/runs/page?limit=${limit}&offset=${requestedOffset}`
     )
   );
-  const data = body && Array.isArray(body.data) ? body.data : null;
+  const data = body && Array.isArray(body["data"]) ? body["data"] : null;
   if (!data) throw new Error("The server returned an unreadable run page.");
-  const total = count(body?.total);
-  const offset = count(body?.offset) ?? requestedOffset;
+  const total = count(body?.["total"]);
+  const offset = count(body?.["offset"]) ?? requestedOffset;
   return {
     runs: data.map(toRunRecord),
     total,
     offset,
-    limit: count(body?.limit) ?? limit,
+    limit: count(body?.["limit"]) ?? limit,
     hasMore: total !== null ? offset + data.length < total : data.length >= limit,
   };
 }
@@ -500,14 +500,14 @@ const MESSAGE_MAX_PAGES = 12;
 
 function toTranscriptEntry(raw: unknown): TranscriptEntry {
   const row = rec(raw) ?? {};
-  const message = rec(row.content) ?? {};
-  const meta = rec(row.metadata) ?? {};
-  const additional = rec(message.additional_kwargs) ?? {};
-  const responseMeta = rec(message.response_metadata) ?? {};
-  const eventType = str(row.event_type) ?? "unknown";
-  const role = str(message.type) ?? str(message.role);
-  const body = messageBody(message.content);
-  const declared = str(row.category);
+  const message = rec(row["content"]) ?? {};
+  const meta = rec(row["metadata"]) ?? {};
+  const additional = rec(message["additional_kwargs"]) ?? {};
+  const responseMeta = rec(message["response_metadata"]) ?? {};
+  const eventType = str(row["event_type"]) ?? "unknown";
+  const role = str(message["type"]) ?? str(message["role"]);
+  const body = messageBody(message["content"]);
+  const declared = str(row["category"]);
 
   let kind: TranscriptKind = "unknown";
   if (eventType === "llm.human.input") kind = "prompt";
@@ -519,17 +519,17 @@ function toTranscriptEntry(raw: unknown): TranscriptEntry {
   else if (role !== null) kind = "note";
 
   return {
-    seq: count(row.seq),
+    seq: count(row["seq"]),
     eventType,
     category: declared ?? "unknown",
-    createdAt: str(row.created_at),
+    createdAt: str(row["created_at"]),
     kind,
     role,
-    messageId: str(message.id),
+    messageId: str(message["id"]),
     text: body.text,
     textOpaque: !body.readable,
-    caller: str(meta.caller) ?? str(additional.caller),
-    model: str(responseMeta.model_name) ?? str(meta.model_name),
+    caller: str(meta["caller"]) ?? str(additional["caller"]),
+    model: str(responseMeta["model_name"]) ?? str(meta["model_name"]),
     message,
   };
 }
@@ -559,19 +559,19 @@ export async function fetchRunTranscript(threadId: string, runId: string): Promi
     const params = new URLSearchParams({ limit: String(MESSAGE_PAGE_LIMIT) });
     if (afterSeq !== null) params.set("after_seq", String(afterSeq));
     const body = rec(await get<unknown>(`${base}?${params.toString()}`));
-    const data = body && Array.isArray(body.data) ? body.data : null;
+    const data = body && Array.isArray(body["data"]) ? body["data"] : null;
     if (!data) throw new Error("The server returned an unreadable message page.");
     for (const row of data) {
-      const message = rec(rec(row)?.content) ?? {};
-      const additional = rec(message.additional_kwargs) ?? {};
-      if (additional.hide_from_ui === true) {
+      const message = rec(rec(row)?.["content"]) ?? {};
+      const additional = rec(message["additional_kwargs"]) ?? {};
+      if (additional["hide_from_ui"] === true) {
         hiddenCount += 1;
         continue;
       }
       entries.push(toTranscriptEntry(row));
     }
-    if (body?.has_more !== true) return { entries, complete: true, hiddenCount };
-    const lastSeq = count(rec(data[data.length - 1])?.seq);
+    if (body?.["has_more"] !== true) return { entries, complete: true, hiddenCount };
+    const lastSeq = count(rec(data[data.length - 1])?.["seq"]);
     // A row with no usable seq cannot drive the cursor forward, so the walk
     // ends rather than re-reading the same page forever.
     if (lastSeq === null || lastSeq < 1) return { entries, complete: false, hiddenCount };
@@ -697,11 +697,11 @@ export async function fetchRunMessageCount(threadId: string, runId: string): Pro
     const params = new URLSearchParams({ limit: String(MESSAGE_COUNT_PAGE) });
     if (afterSeq !== null) params.set("after_seq", String(afterSeq));
     const body = rec(await get<unknown>(`${base}?${params.toString()}`));
-    const data = body && Array.isArray(body.data) ? body.data : null;
+    const data = body && Array.isArray(body["data"]) ? body["data"] : null;
     if (!data) throw new Error("The server returned an unreadable message page.");
     seen += data.length;
-    if (body?.has_more !== true) return { count: seen, partial: false };
-    const lastSeq = count(rec(data[data.length - 1])?.seq);
+    if (body?.["has_more"] !== true) return { count: seen, partial: false };
+    const lastSeq = count(rec(data[data.length - 1])?.["seq"]);
     if (lastSeq === null || lastSeq < 1) return { count: seen, partial: true };
     if (afterSeq !== null && lastSeq <= afterSeq) return { count: seen, partial: true };
     if (seen >= MESSAGE_COUNT_MAX_ROWS) return { count: seen, partial: true };
@@ -847,16 +847,16 @@ export function toolCallsFrom(transcript: Transcript): ToolCallList {
 
   for (const entry of transcript.entries) {
     if (entry.kind !== "answer") continue;
-    const declared = entry.message.tool_calls;
+    const declared = entry.message["tool_calls"];
     if (!Array.isArray(declared)) continue;
     for (const raw of declared) {
       const call = rec(raw);
       if (!call) continue;
-      const id = str(call.id);
+      const id = str(call["id"]);
       const record: ToolCallRecord = {
-        ...baseCall(id, str(call.name)),
-        args: call.args ?? null,
-        argsText: argsText(call.args),
+        ...baseCall(id, str(call["name"])),
+        args: call["args"] ?? null,
+        argsText: argsText(call["args"]),
         callSeq: entry.seq,
         callAt: entry.createdAt,
         caller: entry.caller,
@@ -868,11 +868,11 @@ export function toolCallsFrom(transcript: Transcript): ToolCallList {
 
   for (const entry of transcript.entries) {
     if (entry.kind !== "tool_result") continue;
-    const id = str(entry.message.tool_call_id);
-    const statusVerbatim = str(entry.message.status);
-    const resultText = text(entry.message.content);
+    const id = str(entry.message["tool_call_id"]);
+    const statusVerbatim = str(entry.message["status"]);
+    const resultText = text(entry.message["content"]);
     const status = honestToolStatus(entry.message);
-    const artifact = entry.message.artifact ?? null;
+    const artifact = entry.message["artifact"] ?? null;
     // Two independent ways a persisted result can say "this failed" while the
     // run's own status field says `success`: a body that opens with an error
     // word, and a nonzero shell exit the sandbox appended to ordinary output.
@@ -886,7 +886,7 @@ export function toolCallsFrom(transcript: Transcript): ToolCallList {
     if (!target) {
       // Keep the result: dropping it would make a recorded result look absent.
       unattributedCount += 1;
-      const orphan = baseCall(id, str(entry.message.name));
+      const orphan = baseCall(id, str(entry.message["name"]));
       orphan.unattributed = true;
       orphan.status = status;
       orphan.statusVerbatim = statusVerbatim;
@@ -905,7 +905,7 @@ export function toolCallsFrom(transcript: Transcript): ToolCallList {
     target.resultText = resultText;
     target.resultSeq = entry.seq;
     target.resultAt = entry.createdAt;
-    if (target.name === null) target.name = str(entry.message.name);
+    if (target.name === null) target.name = str(entry.message["name"]);
     if (target.artifact === null) target.artifact = artifact;
     target.statusConflictsOutput = conflicts;
     target.shellExitCode = shellExitCode;
@@ -946,7 +946,7 @@ function toTimelineEvent(event: RunEvent): TimelineEvent {
     category: event.category,
     createdAt: event.created_at,
     severity: runEventSeverity(event),
-    taskId: str(meta.task_id) ?? event.task_id,
+    taskId: str(meta["task_id"]) ?? event.task_id,
     content: event.content,
     metadata: meta,
   };
@@ -1017,13 +1017,13 @@ export function runFailureFrom(timeline: Timeline | null): RunFailureReport | nu
   if (!event) return null;
   const meta = event.metadata;
   return {
-    code: str(meta.error_code),
-    errorType: str(meta.error_type),
-    message: str(meta.error_message),
-    severity: str(meta.severity),
-    retryable: typeof meta.retryable === "boolean" ? meta.retryable : null,
-    recovery: str(meta.recovery),
-    correlationId: str(meta.error_correlation_id),
+    code: str(meta["error_code"]),
+    errorType: str(meta["error_type"]),
+    message: str(meta["error_message"]),
+    severity: str(meta["severity"]),
+    retryable: typeof meta["retryable"] === "boolean" ? meta["retryable"] : null,
+    recovery: str(meta["recovery"]),
+    correlationId: str(meta["error_correlation_id"]),
     detail: text(event.content),
     seq: event.seq,
     createdAt: event.createdAt,
@@ -1085,18 +1085,18 @@ export interface WorkspaceChanges {
 function toWorkspaceFile(raw: unknown): WorkspaceFile {
   const f = rec(raw) ?? {};
   return {
-    path: str(f.path),
-    status: str(f.status) ?? str(f.kind),
-    root: str(f.root),
-    sizeBefore: count(f.size_before),
-    sizeAfter: count(f.size_after),
-    binary: flag(f.binary),
-    sensitive: flag(f.sensitive),
-    diff: text(f.diff),
-    diffUnavailableReason: str(f.diff_unavailable_reason),
-    diffTruncated: flag(f.diff_truncated),
-    additions: count(f.additions),
-    deletions: count(f.deletions),
+    path: str(f["path"]),
+    status: str(f["status"]) ?? str(f["kind"]),
+    root: str(f["root"]),
+    sizeBefore: count(f["size_before"]),
+    sizeAfter: count(f["size_after"]),
+    binary: flag(f["binary"]),
+    sensitive: flag(f["sensitive"]),
+    diff: text(f["diff"]),
+    diffUnavailableReason: str(f["diff_unavailable_reason"]),
+    diffTruncated: flag(f["diff_truncated"]),
+    additions: count(f["additions"]),
+    deletions: count(f["deletions"]),
   };
 }
 
@@ -1104,13 +1104,13 @@ function toSummary(raw: unknown): WorkspaceChangeSummary | null {
   const s = rec(raw);
   if (!s) return null;
   return {
-    created: count(s.created),
-    modified: count(s.modified),
-    deleted: count(s.deleted),
-    symlinkCreated: count(s.symlink_created),
-    additions: count(s.additions),
-    deletions: count(s.deletions),
-    truncated: flag(s.truncated),
+    created: count(s["created"]),
+    modified: count(s["modified"]),
+    deleted: count(s["deleted"]),
+    symlinkCreated: count(s["symlink_created"]),
+    additions: count(s["additions"]),
+    deletions: count(s["deletions"]),
+    truncated: flag(s["truncated"]),
   };
 }
 
@@ -1127,13 +1127,13 @@ export async function fetchWorkspaceChangesForRun(threadId: string, runId: strin
     await get<unknown>(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/workspace-changes`)
   );
   if (!body) throw new Error("The server returned an unreadable workspace-change report.");
-  const rawFiles = Array.isArray(body.files) ? body.files : Array.isArray(body.changes) ? body.changes : null;
+  const rawFiles = Array.isArray(body["files"]) ? body["files"] : Array.isArray(body["changes"]) ? body["changes"] : null;
   return {
-    available: flag(body.available),
-    version: count(body.version),
-    summary: toSummary(body.summary),
+    available: flag(body["available"]),
+    version: count(body["version"]),
+    summary: toSummary(body["summary"]),
     files: rawFiles ? rawFiles.map(toWorkspaceFile) : [],
-    changeCount: count(body.changes),
+    changeCount: count(body["changes"]),
   };
 }
 
@@ -1188,22 +1188,22 @@ export function deliveryFrom(timeline: Timeline): DeliveryReceipt | null {
   const event = timeline.events.find((item) => item.eventType === "run.delivery");
   if (!event) return null;
   const content = rec(event.content) ?? {};
-  const verification = rec(content.verification) ?? {};
+  const verification = rec(content["verification"]) ?? {};
   const byTool: Record<string, string[]> = {};
-  const rawByTool = rec(content.by_tool);
+  const rawByTool = rec(content["by_tool"]);
   if (rawByTool) {
     for (const [tool, value] of Object.entries(rawByTool)) byTool[tool] = stringList(value);
   }
   return {
-    presented: count(content.presented),
-    stage: str(content.stage),
-    satisfied: flag(content.satisfied),
-    verificationSource: str(verification.source),
-    requirement: str(verification.requirement),
-    paths: stringList(content.paths),
-    producedPaths: stringList(content.produced_paths),
-    presentedPaths: stringList(content.presented_paths),
-    matchedPaths: stringList(content.matched_paths),
+    presented: count(content["presented"]),
+    stage: str(content["stage"]),
+    satisfied: flag(content["satisfied"]),
+    verificationSource: str(verification["source"]),
+    requirement: str(verification["requirement"]),
+    paths: stringList(content["paths"]),
+    producedPaths: stringList(content["produced_paths"]),
+    presentedPaths: stringList(content["presented_paths"]),
+    matchedPaths: stringList(content["matched_paths"]),
     byTool,
     seq: event.seq,
     createdAt: event.createdAt,
@@ -1228,7 +1228,7 @@ export async function fetchArtifactArchiveManifest(threadId: string, runId: stri
     await get<unknown>(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/artifacts/archive`)
   );
   if (!body) throw new Error("The server returned an unreadable artifact-archive manifest.");
-  return { fileCount: count(body.file_count) };
+  return { fileCount: count(body["file_count"]) };
 }
 
 /** A per-artifact reference recorded on a tool result row. */
@@ -1313,26 +1313,26 @@ export interface ThreadTokenUsage {
 export async function fetchThreadTokenUsage(threadId: string): Promise<ThreadTokenUsage> {
   const body = rec(await get<unknown>(`/threads/${encodeURIComponent(threadId)}/token-usage`));
   if (!body) throw new Error("The server returned an unreadable token-usage report.");
-  const context = rec(body.context_usage);
+  const context = rec(body["context_usage"]);
   // The route sums the thread's runs and answers `{thread_id, runs, tokens_in,
   // tokens_out, cost_micros, steps}` (threads.rs `token_usage`): there is no
   // total and no context measurement in it. The older record names are still
   // read when present.
-  const tokensIn = count(body.total_input_tokens) ?? count(body.tokens_in);
-  const tokensOut = count(body.total_output_tokens) ?? count(body.tokens_out);
+  const tokensIn = count(body["total_input_tokens"]) ?? count(body["tokens_in"]);
+  const tokensOut = count(body["total_output_tokens"]) ?? count(body["tokens_out"]);
   return {
-    threadId: str(body.thread_id),
+    threadId: str(body["thread_id"]),
     // A total is only reported as the sum of the two counts the server did
     // send, and only when both are known.
-    totalTokens: count(body.total_tokens) ?? (tokensIn !== null && tokensOut !== null ? tokensIn + tokensOut : null),
+    totalTokens: count(body["total_tokens"]) ?? (tokensIn !== null && tokensOut !== null ? tokensIn + tokensOut : null),
     totalInputTokens: tokensIn,
     totalOutputTokens: tokensOut,
-    totalRuns: count(body.total_runs) ?? count(body.runs),
+    totalRuns: count(body["total_runs"]) ?? count(body["runs"]),
     contextUsage: context
       ? {
-          tokenCount: count(context.token_count),
-          maxContextTokens: count(context.max_context_tokens),
-          percentage: count(context.percentage),
+          tokenCount: count(context["token_count"]),
+          maxContextTokens: count(context["max_context_tokens"]),
+          percentage: count(context["percentage"]),
           /*
             `pressure` is `null` in two distinct cases, and the caller must keep
             them apart:
@@ -1346,16 +1346,16 @@ export async function fetchThreadTokenUsage(threadId: string): Promise<ThreadTok
 
             Neither may be rendered as a number or as `nominal`.
           */
-          pressure: rec(context.pressure)
+          pressure: rec(context["pressure"])
             ? {
-                band: str(rec(context.pressure)?.band) ?? "unknown",
-                occupancyTokens: count(rec(context.pressure)?.occupancy_tokens) ?? 0,
-                declaredInputWindow: count(rec(context.pressure)?.declared_input_window),
-                usableInputWindow: count(rec(context.pressure)?.usable_input_window),
-                headroomTokens: count(rec(context.pressure)?.headroom_tokens),
-                reservedTokens: count(rec(context.pressure)?.reserved_tokens) ?? 0,
-                occupancyFraction: count(rec(context.pressure)?.occupancy_fraction),
-                reason: str(rec(context.pressure)?.reason) ?? "not_reported",
+                band: str(rec(context["pressure"])?.["band"]) ?? "unknown",
+                occupancyTokens: count(rec(context["pressure"])?.["occupancy_tokens"]) ?? 0,
+                declaredInputWindow: count(rec(context["pressure"])?.["declared_input_window"]),
+                usableInputWindow: count(rec(context["pressure"])?.["usable_input_window"]),
+                headroomTokens: count(rec(context["pressure"])?.["headroom_tokens"]),
+                reservedTokens: count(rec(context["pressure"])?.["reserved_tokens"]) ?? 0,
+                occupancyFraction: count(rec(context["pressure"])?.["occupancy_fraction"]),
+                reason: str(rec(context["pressure"])?.["reason"]) ?? "not_reported",
               }
             : null,
         }
@@ -1390,14 +1390,14 @@ export interface RunDelegation {
 function toDelegation(raw: unknown): RunDelegation {
   const d = rec(raw) ?? {};
   return {
-    id: str(d.id),
-    runId: str(d.run_id),
-    description: str(d.description),
-    subagentType: str(d.subagent_type),
-    status: str(d.status),
-    stopReason: str(d.stop_reason),
-    resultBrief: str(d.result_brief),
-    createdAt: str(d.created_at),
+    id: str(d["id"]),
+    runId: str(d["run_id"]),
+    description: str(d["description"]),
+    subagentType: str(d["subagent_type"]),
+    status: str(d["status"]),
+    stopReason: str(d["stop_reason"]),
+    resultBrief: str(d["result_brief"]),
+    createdAt: str(d["created_at"]),
   };
 }
 
@@ -1414,17 +1414,17 @@ export async function fetchThreadDelegations(threadId: string): Promise<RunDeleg
   // Two server shapes exist: an object of channel values, or the canonical
   // state ledger `{data:[{key,value}]}`. Accept both; a thread with no
   // delegation key returns null (unknown), never a fabricated empty list.
-  let values = rec(body.values);
-  if (!values && Array.isArray(body.data)) {
+  let values = rec(body["values"]);
+  if (!values && Array.isArray(body["data"])) {
     const asRecord: Record<string, unknown> = {};
-    for (const entry of body.data) {
+    for (const entry of body["data"]) {
       const row = rec(entry);
-      if (row && typeof row.key === "string") asRecord[row.key] = row.value;
+      if (row && typeof row["key"] === "string") asRecord[row["key"]] = row["value"];
     }
     values = asRecord;
   }
   if (!values) throw new Error("The server returned a thread state with no channel values.");
-  const raw = values.delegations;
+  const raw = values["delegations"];
   if (raw === undefined || raw === null) return null;
   if (!Array.isArray(raw)) throw new Error("The server returned a delegation ledger that is not a list.");
   return raw.map(toDelegation);

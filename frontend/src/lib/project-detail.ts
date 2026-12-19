@@ -82,7 +82,7 @@ const list = (value: unknown): Array<Record<string, unknown>> =>
 const collected = (value: unknown, legacyKey: string): Array<Record<string, unknown>> => {
   const record = asRecord(value);
   if (!record) return [];
-  if (Array.isArray(record.data)) return list(record.data);
+  if (Array.isArray(record["data"])) return list(record["data"]);
   return list(record[legacyKey]);
 };
 
@@ -97,8 +97,8 @@ const constitutionText = (value: unknown): string | null => {
   if (value === null || value === undefined) return null;
   if (typeof value === "string") return value;
   const record = asRecord(value);
-  if (record && typeof record.markdown === "string") return record.markdown;
-  if (record && typeof record.text === "string") return record.text;
+  if (record && typeof record["markdown"] === "string") return record["markdown"];
+  if (record && typeof record["text"] === "string") return record["text"];
   return JSON.stringify(value, null, 2);
 };
 
@@ -139,7 +139,7 @@ export async function fetchProjectStateDigest(projectId: string): Promise<Detail
       // others. `pick` only reads object keys, so passing a string through it
       // yields "" — a real risk rendered as a blank bullet, which is worse than
       // not listing it. Both shapes are read.
-      open_risks: (Array.isArray(record.open_risks) ? record.open_risks : []).map((risk) =>
+      open_risks: (Array.isArray(record["open_risks"]) ? record["open_risks"] : []).map((risk) =>
         typeof risk === "string"
           ? risk
           : String(pick(asRecord(risk) ?? {}, ["description", "title", "risk", "text"], "")),
@@ -163,8 +163,8 @@ export async function fetchProjectDecisions(projectId: string): Promise<DetailSe
       // The row carries the text as `detail`; `body` is the older envelope's name.
       body: str(row, "detail") ?? str(row, "body") ?? "",
       state: str(row, "state") ?? "",
-      options: Array.isArray(row.options)
-        ? row.options.filter((option): option is string => typeof option === "string")
+      options: Array.isArray(row["options"])
+        ? row["options"].filter((option): option is string => typeof option === "string")
         : [],
       made_by: str(row, "author") ?? str(row, "made_by") ?? "",
       created_at: str(row, "created_at") ?? "",
@@ -187,7 +187,7 @@ export async function fetchProjectEvents(projectId: string): Promise<DetailSecti
         message: str(row, "message"),
         created_at: str(row, "created_at") ?? "",
         seq: count(row, "seq"),
-        payload: asRecord(row.payload),
+        payload: asRecord(row["payload"]),
       }))
       // Newest first: the point of an activity feed is what just happened. An
       // unparseable timestamp sorts last rather than first, so a row the server
@@ -234,15 +234,15 @@ export async function fetchProjectConstitution(projectId: string): Promise<Detai
     const body = await get<unknown>(`/projects/${enc(projectId)}/constitution`);
     const record = asRecord(body);
     if (!record) throw new Error("The server returned an unreadable constitution.");
-    const stored = record.constitution;
+    const stored = record["constitution"];
     const markdown = constitutionText(stored);
     return {
       // The route answers with the stored constitution itself; an explicit
       // `present` flag is only read from an older envelope that had no value.
       present:
         stored === undefined
-          ? typeof record.present === "boolean"
-            ? record.present
+          ? typeof record["present"] === "boolean"
+            ? record["present"]
             : null
           : markdown !== null && markdown.length > 0,
       markdown,

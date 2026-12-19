@@ -65,7 +65,13 @@ export function normaliseHandle(raw: string): string {
 export interface MentionTrigger {
   /** Offset of the `@` that opened the token. */
   start: number;
-  /** Caret offset — the exclusive end of what the token currently occupies. */
+  /**
+   * Exclusive end of what the token occupies.
+   *
+   * This is the caret when the caret sits at the token's edge, and reaches
+   * past it when the caret sits inside the token: replacing only the text
+   * before the caret would leave the rest of the handle behind.
+   */
   end: number;
   /** The namespace the operator has committed to with `@bot:` / `@role:`, else null. */
   kind: MentionKind | null;
@@ -101,19 +107,26 @@ export function findMentionAtCaret(text: string, caret: number): MentionTrigger 
   if (/\s/.test(typed)) return null;
   if (/[^A-Za-z0-9_.:-]/.test(typed)) return null;
 
+  // The token does not stop at the caret: `@ali|ce` is one token, and a
+  // replacement of only [start, caret) would leave `ce` behind. The span is
+  // therefore extended over the rest of the token, stopping at the first
+  // character the grammar does not allow (a space, a second `@`, punctuation).
+  const tail = /^[A-Za-z0-9_.:-]*/.exec(text.slice(limit))?.[0] ?? "";
+  const end = limit + tail.length;
+
   // An explicit `kind:` prefix commits the namespace the operator chose.
   const qualified = /^(bot|role|everyone):([A-Za-z0-9_.-]*)$/.exec(typed);
   if (qualified) {
     const kind: MentionKind = qualified[1] === "everyone" ? "all" : (qualified[1] as MentionKind);
-    return { start: at, end: limit, kind, query: qualified[2] ?? "" };
+    return { start: at, end, kind, query: qualified[2] ?? "" };
   }
 
   // A bare `all` / `everyone` is the fan-out selector, never a handle.
   if (ALL_SELECTOR_ALIASES.includes(typed)) {
-    return { start: at, end: limit, kind: "all", query: typed };
+    return { start: at, end, kind: "all", query: typed };
   }
 
-  return { start: at, end: limit, kind: null, query: typed };
+  return { start: at, end, kind: null, query: typed };
 }
 
 /** One roster row, reduced to what a tag needs to be built and explained. */
@@ -224,9 +237,20 @@ export function buildMentionRows(input: {
   const rows: MentionRow[] = [];
   const handles = rosterHandles(agents);
   const active = normaliseHandle(activeHandle || "");
-  const byHandle = new Map(agents.map((a) => [normaliseHandle(a.handle), a]));
-
+  // One row per bot: a roster that repeats a handle (a duplicate profile, or
+  // "Ada" beside "ada") would otherwise render two options under one id, and
+  // the second could never do anything the first did not.
+  const roster: MentionAgent[] = [];
+  const seenHandles = new Set<string>();
   for (const agent of agents) {
+    const handle = normaliseHandle(agent.handle);
+    if (!handle || seenHandles.has(handle)) continue;
+    seenHandles.add(handle);
+    roster.push(agent);
+  }
+  const byHandle = new Map(roster.map((a) => [normaliseHandle(a.handle), a]));
+
+  for (const agent of roster) {
     const handle = normaliseHandle(agent.handle);
     if (!handle) continue;
     rows.push({
@@ -244,7 +268,7 @@ export function buildMentionRows(input: {
   }
 
   if (allowSwitch) {
-    for (const agent of agents) {
+    for (const agent of roster) {
       const handle = normaliseHandle(agent.handle);
       if (!handle || handle === active) continue;
       // Refuse rather than offer an unknown target: a switch to a handle the
@@ -398,6 +422,36 @@ export function filterMentionRows(rows: MentionRow[], trigger: MentionTrigger, l
     visible: matched.slice(0, Math.max(0, limit)),
     hidden: Math.max(0, matched.length - Math.max(0, limit)),
   };
+}
+
+/**
+ * The row the keyboard acts on.
+ *
+ * Selection is carried by row id, not by index: filtering re-sorts the list
+ * (an exact match jumps to the top), so an index would silently point at a
+ * different bot after the next keystroke. While the selected row still
+ * matches it stays selected; once it is filtered out the highlight falls
+ * back to the first row.
+ */
+export function activeMentionRow(
+  rows: MentionRow[],
+  activeId: string | null,
+): { index: number; row: MentionRow | undefined } {
+  const found = activeId === null ? -1 : rows.findIndex((row) => row.id === activeId);
+  const index = found >= 0 ? found : rows.length > 0 ? 0 : -1;
+  return { index, row: index >= 0 ? rows[index] : undefined };
+}
+
+/**
+ * The rows that can actually run.
+ *
+ * A refused row is a disclosure, not an option: rendering it as a selectable
+ * control (or letting Enter land on it) offers an action that can only fail.
+ * Its reason stays visible beside the list, but it is never a row the keyboard
+ * can commit.
+ */
+export function actionableMentionRows(rows: MentionRow[]): MentionRow[] {
+  return rows.filter((row) => row.refusal === null);
 }
 
 /**

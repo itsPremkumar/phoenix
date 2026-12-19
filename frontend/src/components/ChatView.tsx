@@ -104,6 +104,7 @@ import {
   fetchRun,
   prepareRegenerate,
   prepareEditRegenerate,
+  type PreparedReplay,
 } from "@/lib/runs";
 import {
   createThreadReads,
@@ -2663,7 +2664,7 @@ export default function ChatView({
     options: {
       voiceTurn?: boolean;
       replay?: {
-        prepared: Record<string, unknown>;
+        prepared: PreparedReplay;
         supersedeIds: string[];
         appendUserMessage: boolean;
       };
@@ -3301,7 +3302,7 @@ export default function ChatView({
     if (!text) return;
     // Slash shortcuts run directly instead of starting an agent run.
     if (text.startsWith("/")) {
-      runSlash(text);
+      void runSlash(text);
       return;
     }
     // A busy run must not swallow the message (D-14): keep it in the visible
@@ -3311,7 +3312,7 @@ export default function ChatView({
       setInput("");
       return;
     }
-    sendMessage(input);
+    void sendMessage(input);
   };
 
   /**
@@ -3333,7 +3334,7 @@ export default function ChatView({
       // `sendMessage` clears the composer for the message it sends; this draft
       // is not that message, so it is put back instead of being destroyed.
       const draft = draftValueRef.current;
-      sendMessageRef.current(next.text);
+      void sendMessageRef.current(next.text);
       if (draft) setInput(draft);
     };
   });
@@ -4069,8 +4070,12 @@ export default function ChatView({
             serverOnline={gatewayOk === true && serverHistoryError === null}
             onOpenSettings={() => setView("settings")}
             onOpenProjectDetails={openProjectDetails}
-            onProjectsChanged={async () => {
-              setProjects(await listProjects());
+            onProjectsChanged={() => {
+              void listProjects()
+                .then((next) => setProjects(next))
+                .catch((error: unknown) =>
+                  flash(`Could not refresh projects. ${errMsg(error)}`),
+                );
             }}
           />
         )}
@@ -4412,8 +4417,12 @@ export default function ChatView({
                       onEditingChange={setGoalEditing}
                       onDetailsOpenChange={setGoalDetailsOpen}
                       onSaveErrorClear={() => setGoalSaveError(null)}
-                      onSave={handleSaveGoal}
-                      onClear={handleClearGoal}
+                      onSave={() => {
+                        void handleSaveGoal();
+                      }}
+                      onClear={() => {
+                        void handleClearGoal();
+                      }}
                     />
 
                     {/* Messages Viewport.
@@ -4507,14 +4516,20 @@ export default function ChatView({
                               <MessageItem
                                 key={msg.id}
                                 message={msg}
-                                onRate={handleRate}
-                                onRegenerate={handleRegenerate}
+                                onRate={(messageId, rating) => {
+                                  void handleRate(messageId, rating);
+                                }}
+                                onRegenerate={() => {
+                                  void handleRegenerate();
+                                }}
                                 showRegenerate={
                                   msg.id === lastAssistantId &&
                                   msg.role === "assistant"
                                 }
                                 regenerating={isLoading}
-                                onEdit={handleEditResend}
+                                onEdit={(messageId, newContent) => {
+                                  void handleEditResend(messageId, newContent);
+                                }}
                                 streaming={
                                   isLoading &&
                                   msg.role === "assistant" &&
@@ -4543,12 +4558,13 @@ export default function ChatView({
                                   message={requestError.message}
                                   onRetry={
                                     !isLoading
-                                      ? () =>
-                                          sendMessage(
+                                      ? () => {
+                                          void sendMessage(
                                             input.trim()
                                               ? input
                                               : requestError.draft,
-                                          )
+                                          );
+                                        }
                                       : undefined
                                   }
                                 />}
@@ -4720,7 +4736,9 @@ export default function ChatView({
                             <button
                               key={s}
                               type="button"
-                              onClick={() => sendMessage(s)}
+                              onClick={() => {
+                                void sendMessage(s);
+                              }}
                               className="text-[11px] px-2.5 py-1.5 rounded-full border border-border/70 text-muted-foreground hover:text-foreground hover:border-primary/40 motion-safe:transition-colors motion-reduce:transition-none text-left"
                             >
                               {s}
@@ -4750,7 +4768,9 @@ export default function ChatView({
                           <span className="flex-1" />
                           <button
                             type="button"
-                            onClick={handleCompact}
+                            onClick={() => {
+                              void handleCompact();
+                            }}
                             className="inline-flex items-center gap-1 hover:text-foreground px-1.5 py-1 rounded-lg hover:bg-muted"
                             title="Summarize older messages to free context"
                           >
@@ -4814,7 +4834,9 @@ export default function ChatView({
                           </button>
                           <button
                             type="button"
-                            onClick={copyTranscript}
+                            onClick={() => {
+                              void copyTranscript();
+                            }}
                             disabled={messages.length === 0}
                             title={
                               exported

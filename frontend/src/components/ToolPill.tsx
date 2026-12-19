@@ -89,8 +89,8 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
   const isGatekeeper = toolCall.name === "verify_and_complete";
   const isAudit = toolCall.name === "audit_code";
 
-  const targetBot = isA2A ? String(toolCall.args?.target || "teammate") : null;
-  const msgContent = isA2A ? String(toolCall.args?.message || "") : null;
+  const targetBot = isA2A ? String(toolCall.args?.["target"] || "teammate") : null;
+  const msgContent = isA2A ? String(toolCall.args?.["message"] || "") : null;
 
   // `running` is reachable only from the live path: the stream sets no status
   // until a result arrives, so without `inFlight` this resolves to the

@@ -64,7 +64,7 @@ async function jsonPost<T>(path: string, body: unknown): Promise<T> {
     let detail = `HTTP ${res.status}`;
     try {
       const parsed = (await res.json()) as Record<string, unknown>;
-      detail = String(parsed.detail ?? parsed.error ?? detail);
+      detail = String(parsed["detail"] ?? parsed["error"] ?? detail);
     } catch {
       // keep the status-only reason
     }
@@ -129,9 +129,13 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
 
   useEffect(() => {
     let live = true;
-    readLedgers().then((next) => {
-      if (live) applyLedgers(next);
-    });
+    readLedgers()
+      .then((next) => {
+        if (live) applyLedgers(next);
+      })
+      .catch((err: unknown) => {
+        if (live) setError(errMsg(err));
+      });
     return () => {
       live = false;
     };

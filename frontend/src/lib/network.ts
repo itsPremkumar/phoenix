@@ -157,22 +157,22 @@ function numOrNull(value: unknown): number | null {
 function toTarget(value: unknown): ConnectivityTarget {
   const r = rec(value);
   return {
-    name: str(r.name, "?"),
-    reachable: bool(r.reachable),
-    latency_ms: numOrNull(r.latency_ms),
-    failure_kind: str(r.failure_kind),
-    detail: str(r.detail),
+    name: str(r["name"], "?"),
+    reachable: bool(r["reachable"]),
+    latency_ms: numOrNull(r["latency_ms"]),
+    failure_kind: str(r["failure_kind"]),
+    detail: str(r["detail"]),
   };
 }
 
 function toRetry(value: unknown): ConnectivityRetry {
   const r = rec(value);
   return {
-    automatic: bool(r.automatic),
-    retrying: bool(r.retrying),
-    next_probe_seconds: numOrNull(r.next_probe_seconds),
-    poll_interval_seconds: numOrNull(r.poll_interval_seconds),
-    backoff_max_seconds: numOrNull(r.backoff_max_seconds),
+    automatic: bool(r["automatic"]),
+    retrying: bool(r["retrying"]),
+    next_probe_seconds: numOrNull(r["next_probe_seconds"]),
+    poll_interval_seconds: numOrNull(r["poll_interval_seconds"]),
+    backoff_max_seconds: numOrNull(r["backoff_max_seconds"]),
   };
 }
 
@@ -180,12 +180,12 @@ function toRecheck(value: unknown): ConnectivityRecheck | null {
   if (value === null || value === undefined) return null;
   const r = rec(value);
   return {
-    performed: bool(r.performed),
-    reason: str(r.reason),
-    detail: str(r.detail),
-    changed: boolOrNull(r.changed),
-    consecutive_agreeing: numOrNull(r.consecutive_agreeing),
-    confirmations_required: numOrNull(r.confirmations_required),
+    performed: bool(r["performed"]),
+    reason: str(r["reason"]),
+    detail: str(r["detail"]),
+    changed: boolOrNull(r["changed"]),
+    consecutive_agreeing: numOrNull(r["consecutive_agreeing"]),
+    confirmations_required: numOrNull(r["confirmations_required"]),
   };
 }
 
@@ -193,13 +193,13 @@ function toParked(value: unknown): ConnectivityParkedSessions | null {
   if (value === null || value === undefined) return null;
   const r = rec(value);
   return {
-    reported: bool(r.reported),
-    reason: str(r.reason),
-    detail: str(r.detail),
-    open_waits: numOrNull(r.open_waits),
-    claimed: numOrNull(r.claimed),
-    resumed: numOrNull(r.resumed),
-    gave_up: numOrNull(r.gave_up),
+    reported: bool(r["reported"]),
+    reason: str(r["reason"]),
+    detail: str(r["detail"]),
+    open_waits: numOrNull(r["open_waits"]),
+    claimed: numOrNull(r["claimed"]),
+    resumed: numOrNull(r["resumed"]),
+    gave_up: numOrNull(r["gave_up"]),
   };
 }
 
@@ -207,20 +207,20 @@ function toParked(value: unknown): ConnectivityParkedSessions | null {
 export function toConnectivity(body: unknown): Connectivity {
   const d = rec(body);
   return {
-    reported: bool(d.reported),
-    reason: str(d.reason),
-    state: strOrNull(d.state),
-    state_detail: str(d.state_detail),
-    allows_network_attempt: boolOrNull(d.allows_network_attempt),
-    latency_ms: numOrNull(d.latency_ms),
-    monitoring: bool(d.monitoring),
-    observed_age_seconds: numOrNull(d.observed_age_seconds),
-    targets: Array.isArray(d.targets) ? (d.targets as unknown[]).map(toTarget) : [],
-    retry: toRetry(d.retry),
-    parked_durability: str(d.parked_durability, "unavailable"),
-    parked_sessions: toParked(d.parked_sessions),
-    recheck: toRecheck(d.recheck),
-    notes: Array.isArray(d.notes) ? (d.notes as unknown[]).map((n) => String(n)) : [],
+    reported: bool(d["reported"]),
+    reason: str(d["reason"]),
+    state: strOrNull(d["state"]),
+    state_detail: str(d["state_detail"]),
+    allows_network_attempt: boolOrNull(d["allows_network_attempt"]),
+    latency_ms: numOrNull(d["latency_ms"]),
+    monitoring: bool(d["monitoring"]),
+    observed_age_seconds: numOrNull(d["observed_age_seconds"]),
+    targets: Array.isArray(d["targets"]) ? (d["targets"] as unknown[]).map(toTarget) : [],
+    retry: toRetry(d["retry"]),
+    parked_durability: str(d["parked_durability"], "unavailable"),
+    parked_sessions: toParked(d["parked_sessions"]),
+    recheck: toRecheck(d["recheck"]),
+    notes: Array.isArray(d["notes"]) ? (d["notes"] as unknown[]).map((n) => String(n)) : [],
   };
 }
 

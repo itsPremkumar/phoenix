@@ -140,7 +140,7 @@ export function FilesSection(props: { threadId: string | null }) {
             <>
               <Btn
                 variant="ghost"
-                onClick={load}
+                onClick={() => void load()}
                 disabled={!props.threadId || loading}
               >
                 <RefreshCw className="size-3.5" /> Refresh
@@ -152,7 +152,7 @@ export function FilesSection(props: { threadId: string | null }) {
                   type="file"
                   multiple
                   className="hidden"
-                  onChange={onPick}
+                  onChange={(e) => void onPick(e)}
                   disabled={!props.threadId || uploading}
                 />
               </label>
@@ -161,7 +161,7 @@ export function FilesSection(props: { threadId: string | null }) {
         />
 
         {notice && <p className="text-xs text-agent-status-online">{notice}</p>}
-        {actionError && <ErrorBox message={actionError} onRetry={load} />}
+        {actionError && <ErrorBox message={actionError} onRetry={() => void load()} />}
 
         {!props.threadId ? (
           <EmptyState
@@ -177,7 +177,7 @@ export function FilesSection(props: { threadId: string | null }) {
               <StateBoundary
                 loading={loading}
                 error={listError}
-                onRetry={load}
+                onRetry={() => void load()}
                 empty={files.length === 0}
                 emptyState={
                   <EmptyState

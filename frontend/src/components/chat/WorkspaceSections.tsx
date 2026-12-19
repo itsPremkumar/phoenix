@@ -274,7 +274,11 @@ export function WorkspaceSections({
                   loadError={botsError}
                   onSelect={setInspectedBot}
                   onChat={handleChatWithBot}
-                  onRefresh={refreshBots}
+                  onRefresh={() => {
+                    void refreshBots().catch((error: unknown) =>
+                      flash(`Could not refresh the agent roster. ${errMsg(error)}`),
+                    );
+                  }}
                 />
               )
             ) : view === "messages" ? (

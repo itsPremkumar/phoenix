@@ -68,7 +68,7 @@ export interface AgentActivity {
   /** `alpha.bots.health`'s own verdict — a separate axis, never merged. */
   health: string | null;
   last_heartbeat_at: number | null;
-  attributed_by: Attribution | string | null;
+  attributed_by: Attribution | (string & {}) | null;
   evidence: ActivityEvidence | null;
 }
 
@@ -204,10 +204,10 @@ function toRunFact(raw: unknown): RunFact | null {
   const r = asRecord(raw);
   if (!Object.keys(r).length) return null;
   return {
-    run_id: asStringOrNull(r.run_id),
-    status: asStringOrNull(r.status),
-    stop_reason: asStringOrNull(r.stop_reason),
-    error: asStringOrNull(r.error),
+    run_id: asStringOrNull(r["run_id"]),
+    status: asStringOrNull(r["status"]),
+    stop_reason: asStringOrNull(r["stop_reason"]),
+    error: asStringOrNull(r["error"]),
   };
 }
 
@@ -215,65 +215,65 @@ function toActivityEvidence(raw: unknown): ActivityEvidence | null {
   const r = asRecord(raw);
   if (!Object.keys(r).length) return null;
   return {
-    source: asStringOrNull(r.source),
-    reason: asStringOrNull(r.reason),
-    detail: asStringOrNull(r.detail),
-    run: toRunFact(r.run),
-    last_heartbeat_at: asTime(r.last_heartbeat_at),
-    seconds_since_heartbeat: optNum(r.seconds_since_heartbeat),
+    source: asStringOrNull(r["source"]),
+    reason: asStringOrNull(r["reason"]),
+    detail: asStringOrNull(r["detail"]),
+    run: toRunFact(r["run"]),
+    last_heartbeat_at: asTime(r["last_heartbeat_at"]),
+    seconds_since_heartbeat: optNum(r["seconds_since_heartbeat"]),
   };
 }
 
 export function toAgentActivity(raw: unknown): AgentActivity {
   const r = asRecord(raw);
-  const activity = typeof r.activity === "string" ? r.activity : "unknown";
+  const activity = typeof r["activity"] === "string" ? r["activity"] : "unknown";
   return {
-    bot_name: String(asStringOrNull(r.bot_name) ?? ""),
+    bot_name: String(asStringOrNull(r["bot_name"]) ?? ""),
     activity,
-    detail: String(asStringOrNull(r.detail) ?? ""),
+    detail: String(asStringOrNull(r["detail"]) ?? ""),
     tone: activityTone(activity),
-    since: asTime(r.since),
-    run_id: asStringOrNull(r.run_id),
-    claim_ids: asStringArray(r.claim_ids),
-    held_paths: asStringArray(r.held_paths),
-    health: asStringOrNull(r.health),
-    last_heartbeat_at: asTime(r.last_heartbeat_at),
-    attributed_by: asStringOrNull(r.attributed_by),
-    evidence: toActivityEvidence(r.evidence),
+    since: asTime(r["since"]),
+    run_id: asStringOrNull(r["run_id"]),
+    claim_ids: asStringArray(r["claim_ids"]),
+    held_paths: asStringArray(r["held_paths"]),
+    health: asStringOrNull(r["health"]),
+    last_heartbeat_at: asTime(r["last_heartbeat_at"]),
+    attributed_by: asStringOrNull(r["attributed_by"]),
+    evidence: toActivityEvidence(r["evidence"]),
   };
 }
 
 export function toWorkClaim(raw: unknown): WorkClaim {
   const r = asRecord(raw);
   return {
-    claim_id: String(asStringOrNull(r.claim_id) ?? ""),
-    holder: String(asStringOrNull(r.holder) ?? ""),
-    kind: String(asStringOrNull(r.kind) ?? ""),
-    subject: String(asStringOrNull(r.subject) ?? ""),
-    intent: String(asStringOrNull(r.intent) ?? ""),
-    state: String(asStringOrNull(r.state) ?? ""),
+    claim_id: String(asStringOrNull(r["claim_id"]) ?? ""),
+    holder: String(asStringOrNull(r["holder"]) ?? ""),
+    kind: String(asStringOrNull(r["kind"]) ?? ""),
+    subject: String(asStringOrNull(r["subject"]) ?? ""),
+    intent: String(asStringOrNull(r["intent"]) ?? ""),
+    state: String(asStringOrNull(r["state"]) ?? ""),
     // A missing `live` is not `false`: the server not saying is not a verdict.
-    live: r.live === true,
-    detail: String(asStringOrNull(r.detail) ?? ""),
-    orphaned_at: asTime(r.orphaned_at),
+    live: r["live"] === true,
+    detail: String(asStringOrNull(r["detail"]) ?? ""),
+    orphaned_at: asTime(r["orphaned_at"]),
   };
 }
 
 function toSoftConflict(raw: unknown): SoftConflict {
   const r = asRecord(raw);
-  const states = asRecord(r.states);
+  const states = asRecord(r["states"]);
   const mapped: Record<string, string> = {};
   for (const [k, v] of Object.entries(states)) mapped[k] = String(v);
   return {
-    subject: String(asStringOrNull(r.subject) ?? ""),
-    kind: String(asStringOrNull(r.kind) ?? ""),
-    holders: asStringArray(r.holders),
-    claim_ids: asStringArray(r.claim_ids),
-    reasons: asStringArray(r.reasons),
+    subject: String(asStringOrNull(r["subject"]) ?? ""),
+    kind: String(asStringOrNull(r["kind"]) ?? ""),
+    holders: asStringArray(r["holders"]),
+    claim_ids: asStringArray(r["claim_ids"]),
+    reasons: asStringArray(r["reasons"]),
     states: mapped,
-    reclaimable: r.reclaimable === true,
-    dead_holder: asStringOrNull(r.dead_holder),
-    detail: String(asStringOrNull(r.detail) ?? ""),
+    reclaimable: r["reclaimable"] === true,
+    dead_holder: asStringOrNull(r["dead_holder"]),
+    detail: String(asStringOrNull(r["detail"]) ?? ""),
   };
 }
 
@@ -290,19 +290,19 @@ function toCounts(raw: unknown): Record<string, number> {
 export function toRoomActivity(raw: unknown): RoomActivity {
   const r = asRecord(raw);
   return {
-    room: String(asStringOrNull(r.room) ?? ""),
-    agents: Array.isArray(r.agents) ? r.agents.map(toAgentActivity) : [],
-    count: optNum(r.count),
-    by_activity: toCounts(r.by_activity),
-    by_tone: toCounts(r.by_tone),
-    claims: Array.isArray(r.claims) ? r.claims.map(toWorkClaim) : [],
-    live_claim_count: optNum(r.live_claim_count),
-    conflicts: Array.isArray(r.conflicts) ? r.conflicts.map(toSoftConflict) : [],
-    orphaned: Array.isArray(r.orphaned) ? r.orphaned.map(toWorkClaim) : [],
-    members: asStringArray(r.members),
-    direct_count: optNum(r.direct_count),
-    effective_members: asStringArray(r.effective_members),
-    effective_count: optNum(r.effective_count),
+    room: String(asStringOrNull(r["room"]) ?? ""),
+    agents: Array.isArray(r["agents"]) ? r["agents"].map(toAgentActivity) : [],
+    count: optNum(r["count"]),
+    by_activity: toCounts(r["by_activity"]),
+    by_tone: toCounts(r["by_tone"]),
+    claims: Array.isArray(r["claims"]) ? r["claims"].map(toWorkClaim) : [],
+    live_claim_count: optNum(r["live_claim_count"]),
+    conflicts: Array.isArray(r["conflicts"]) ? r["conflicts"].map(toSoftConflict) : [],
+    orphaned: Array.isArray(r["orphaned"]) ? r["orphaned"].map(toWorkClaim) : [],
+    members: asStringArray(r["members"]),
+    direct_count: optNum(r["direct_count"]),
+    effective_members: asStringArray(r["effective_members"]),
+    effective_count: optNum(r["effective_count"]),
   };
 }
 

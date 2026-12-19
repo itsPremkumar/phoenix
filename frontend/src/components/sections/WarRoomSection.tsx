@@ -342,11 +342,11 @@ export function WarRoomSection() {
           description="One measured surface (live coordination) beside five synthetic enterprise previews, each with its own read state."
           actions={
             <div className="flex items-center gap-2">
-              <Btn variant="primary" onClick={handleHeartbeat} disabled={actionLoading}>
+              <Btn variant="primary" onClick={() => void handleHeartbeat()} disabled={actionLoading}>
                 <Activity className={`size-3.5 ${actionLoading ? "animate-spin" : "animate-pulse text-agent-status-online"}`} />
                 Step Heartbeat Cycle
               </Btn>
-              <Btn variant="ghost" onClick={loadAll} disabled={loading}>
+              <Btn variant="ghost" onClick={() => void loadAll()} disabled={loading}>
                 <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
               </Btn>
             </div>
@@ -679,7 +679,7 @@ export function WarRoomSection() {
               {showRfcModal && (
                 <div className="rounded-xl border border-primary/40 bg-card p-4 space-y-3">
                   <h4 className="text-xs font-semibold text-foreground">Propose Cross-Department RFC</h4>
-                  <form onSubmit={handleCreateRfc} className="space-y-2">
+                  <form onSubmit={(e) => void handleCreateRfc(e)} className="space-y-2">
                     <input
                       type="text"
                       aria-label="RFC title"
@@ -906,7 +906,7 @@ export function WarRoomSection() {
                           <Btn
                             variant="primary"
                             className="w-full"
-                            onClick={() => handleResetCircuitBreaker(dept.dept_id)}
+                            onClick={() => void handleResetCircuitBreaker(dept.dept_id)}
                             disabled={actionLoading}
                           >
                             Reset Circuit Breaker
@@ -941,7 +941,7 @@ export function WarRoomSection() {
                         <span className="text-xs font-bold">{sprint.progress_percent}%</span>
                         <span className="text-xs text-muted-foreground block">Completion</span>
                       </div>
-                      <Btn variant="primary" onClick={() => handleStepDAG(sprint.sprint_id)} disabled={actionLoading}>
+                      <Btn variant="primary" onClick={() => void handleStepDAG(sprint.sprint_id)} disabled={actionLoading}>
                         <Play className="size-3.5" /> Step Sprint DAG
                       </Btn>
                     </div>
@@ -1048,7 +1048,7 @@ export function WarRoomSection() {
                               <Btn
                                 variant="ghost"
                                 className="w-full text-xs"
-                                onClick={() => handleSign(rel.release_id, "CTO_ARCH", "bot-cto")}
+                                onClick={() => void handleSign(rel.release_id, "CTO_ARCH", "bot-cto")}
                                 disabled={actionLoading}
                               >
                                 Sign as Lead Architect
@@ -1073,7 +1073,7 @@ export function WarRoomSection() {
                               <Btn
                                 variant="ghost"
                                 className="w-full text-xs"
-                                onClick={() => handleRunBenchmark(rel.release_id)}
+                                onClick={() => void handleRunBenchmark(rel.release_id)}
                                 disabled={actionLoading}
                               >
                                 Run Holdout Benchmark
@@ -1096,7 +1096,7 @@ export function WarRoomSection() {
                               <Btn
                                 variant="ghost"
                                 className="w-full text-xs"
-                                onClick={() => handleSign(rel.release_id, "CISO_ASTRA", "bot-ciso")}
+                                onClick={() => void handleSign(rel.release_id, "CISO_ASTRA", "bot-ciso")}
                                 disabled={actionLoading}
                               >
                                 Sign as Quality & Security Director

@@ -163,8 +163,8 @@ function asEpoch(value: unknown): number | null {
 const KANBAN_PLUGIN_BASE = "/plugins/phoenix.kanban.core/v1";
 
 function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): KanbanTask {
-  const createdRaw = raw.created_at;
-  const updatedRaw = raw.updated_at;
+  const createdRaw = raw["created_at"];
+  const updatedRaw = raw["updated_at"];
   const parseStamp = (v: unknown): number | null => {
     if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
     if (typeof v === "string" && v.trim()) {
@@ -191,11 +191,11 @@ function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): Kanba
     description: String(pick(raw, ["description", "body", "notes"], "")),
     createdAt: parseStamp(createdRaw),
     updatedAt: parseStamp(updatedRaw),
-    priority: typeof raw.priority === "string" && raw.priority !== "" ? raw.priority : null,
-    result: typeof raw.result === "string" && raw.result !== "" ? raw.result : null,
+    priority: typeof raw["priority"] === "string" && raw["priority"] !== "" ? raw["priority"] : null,
+    result: typeof raw["result"] === "string" && raw["result"] !== "" ? raw["result"] : null,
     companyId: (() => {
-      const stored = typeof raw.company_id === "string" && raw.company_id.trim()
-        ? raw.company_id.trim()
+      const stored = typeof raw["company_id"] === "string" && raw["company_id"].trim()
+        ? raw["company_id"].trim()
         : null;
       // Board scope is a fallback for older cards that predate the stored
       // field; the card's own value wins when present.
@@ -204,40 +204,40 @@ function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): Kanba
         : null);
     })(),
     projectId:
-      typeof raw.project_id === "string" && raw.project_id.trim()
-        ? raw.project_id.trim()
+      typeof raw["project_id"] === "string" && raw["project_id"].trim()
+        ? raw["project_id"].trim()
         : null,
     projectName:
-      typeof raw.project_name === "string" && raw.project_name.trim()
-        ? raw.project_name.trim()
+      typeof raw["project_name"] === "string" && raw["project_name"].trim()
+        ? raw["project_name"].trim()
         : null,
     estimateHours:
-      typeof raw.estimate_hours === "number" && Number.isFinite(raw.estimate_hours)
-        ? raw.estimate_hours
+      typeof raw["estimate_hours"] === "number" && Number.isFinite(raw["estimate_hours"])
+        ? raw["estimate_hours"]
         : null,
     timeSpentSeconds:
-      typeof raw.time_spent_seconds === "number" && raw.time_spent_seconds > 0
-        ? raw.time_spent_seconds
+      typeof raw["time_spent_seconds"] === "number" && raw["time_spent_seconds"] > 0
+        ? raw["time_spent_seconds"]
         : 0,
-    openSessionFor: openSessionWho(raw.work_sessions),
-    dependencies: Array.isArray(raw.dependencies)
-      ? (raw.dependencies as unknown[]).map((id) => String(id)).filter((id) => id !== "")
+    openSessionFor: openSessionWho(raw["work_sessions"]),
+    dependencies: Array.isArray(raw["dependencies"])
+      ? (raw["dependencies"] as unknown[]).map((id) => String(id)).filter((id) => id !== "")
       : [],
-    history: Array.isArray(raw.history)
-      ? (raw.history as Array<{ at?: unknown; text?: unknown }>).map((entry) => historyEntry(entry))
+    history: Array.isArray(raw["history"])
+      ? (raw["history"] as Array<{ at?: unknown; text?: unknown }>).map((entry) => historyEntry(entry))
       : [],
-    deadline: text(raw.deadline),
-    acceptance: text(raw.acceptance),
-    blockedReason: text(raw.blocked_reason),
+    deadline: text(raw["deadline"]),
+    acceptance: text(raw["acceptance"]),
+    blockedReason: text(raw["blocked_reason"]),
     progress:
-      typeof raw.progress === "number" && Number.isFinite(raw.progress)
-        ? raw.progress
+      typeof raw["progress"] === "number" && Number.isFinite(raw["progress"])
+        ? raw["progress"]
         : null,
-    files: Array.isArray(raw.files)
-      ? (raw.files as unknown[]).map((file) => String(file)).filter((file) => file !== "")
+    files: Array.isArray(raw["files"])
+      ? (raw["files"] as unknown[]).map((file) => String(file)).filter((file) => file !== "")
       : [],
-    tests: text(raw.tests),
-    evidence: text(raw.evidence),
+    tests: text(raw["tests"]),
+    evidence: text(raw["evidence"]),
   };
 }
 
@@ -503,18 +503,18 @@ function legacyTaskRows(data: unknown): KanbanTask[] {
     title: String(pick(t, ["title", "name", "summary"], "")),
     assignee: String(pick(t, ["assignee", "bot_name", "owner"], "")),
     description: String(pick(t, ["description", "body", "notes"], "")),
-    createdAt: asEpoch(t.created_at),
-    updatedAt: asEpoch(t.updated_at),
-    priority: typeof t.priority === "string" && t.priority !== "" ? t.priority : null,
-    result: typeof t.result === "string" && t.result !== "" ? t.result : null,
+    createdAt: asEpoch(t["created_at"]),
+    updatedAt: asEpoch(t["updated_at"]),
+    priority: typeof t["priority"] === "string" && t["priority"] !== "" ? t["priority"] : null,
+    result: typeof t["result"] === "string" && t["result"] !== "" ? t["result"] : null,
     estimateHours: null,
     timeSpentSeconds: 0,
     openSessionFor: null,
     dependencies: [],
     history: [],
     blockedReason:
-      typeof t.blocked_reason === "string" && t.blocked_reason.trim()
-        ? t.blocked_reason.trim()
+      typeof t["blocked_reason"] === "string" && t["blocked_reason"].trim()
+        ? t["blocked_reason"].trim()
         : null,
   }));
 }
@@ -548,7 +548,7 @@ export async function createPluginCard(
     project_name: card.project_name ?? null,
     company_id: card.company_id ?? null,
   });
-  return pluginCardToTask((data.card as Record<string, unknown>) ?? data, boardId);
+  return pluginCardToTask((data["card"] as Record<string, unknown>) ?? data, boardId);
 }
 
 /**
@@ -591,7 +591,7 @@ export async function updatePluginCard(
     "PATCH",
     patch,
   );
-  return pluginCardToTask((data.card as Record<string, unknown>) ?? data);
+  return pluginCardToTask((data["card"] as Record<string, unknown>) ?? data);
 }
 
 /**
@@ -606,7 +606,7 @@ export async function getPluginKanbanCard(cardId: string): Promise<KanbanTask> {
   const data = await get<Record<string, unknown>>(
     `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`,
   );
-  return pluginCardToTask((data.card as Record<string, unknown>) ?? data);
+  return pluginCardToTask((data["card"] as Record<string, unknown>) ?? data);
 }
 
 /**
@@ -845,7 +845,7 @@ export function serverStatusFor(status: KanbanStatus): ServerKanbanStatus {
  */
 export async function movePluginKanbanCard(
   taskId: string,
-  status: KanbanStatus | string,
+  status: KanbanStatus | (string & {}),
   note = "",
   boardId = "default",
   expectedVersion: string | null = null,
@@ -865,7 +865,7 @@ export async function movePluginKanbanCard(
       ...(version ? { expected_updated_at: version } : {}),
     },
   );
-  const updated = data.updated_at;
+  const updated = data["updated_at"];
   return typeof updated === "string" && updated.trim() ? updated : null;
 }
 

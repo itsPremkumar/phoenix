@@ -82,13 +82,13 @@ function stringList(value: unknown): string[] | null {
 function envelope(raw: unknown): Record<string, unknown> {
   const rec = asRecord(raw);
   if (rec === null) return {};
-  const data = asRecord(rec.data);
+  const data = asRecord(rec["data"]);
   if (
     data !== null &&
-    rec.value === undefined &&
-    rec.section === undefined &&
-    rec.version === undefined &&
-    rec.updated_at === undefined
+    rec["value"] === undefined &&
+    rec["section"] === undefined &&
+    rec["version"] === undefined &&
+    rec["updated_at"] === undefined
   ) {
     return data;
   }
@@ -97,7 +97,7 @@ function envelope(raw: unknown): Record<string, unknown> {
 
 /** The `value` object (or the envelope itself when `value` is absent). */
 function valueRecord(env: Record<string, unknown>): Record<string, unknown> {
-  let value = env.value;
+  let value = env["value"];
   if (typeof value === "string") {
     try {
       value = JSON.parse(value);
@@ -113,15 +113,15 @@ export function normalizeToolsSettings(raw: unknown): ToolsSettings {
   const env = envelope(raw);
   const value = valueRecord(env);
   return {
-    section: optStr(env.section),
+    section: optStr(env["section"]),
     value: {
       // Alternate key spellings are accepted so an envelope rename cannot make
       // the panel claim "not reported" over a payload that carried the list.
       enabled_toolsets: stringList(first(value, ["enabled_toolsets", "toolsets"])),
       enabled_tools: stringList(first(value, ["enabled_tools", "tools"])),
     },
-    version: optNum(env.version, { coerce: true }),
-    updated_at: optStr(env.updated_at),
+    version: optNum(env["version"], { coerce: true }),
+    updated_at: optStr(env["updated_at"]),
   };
 }
 
@@ -130,12 +130,12 @@ export function normalizePluginsSettings(raw: unknown): PluginsSettings {
   const env = envelope(raw);
   const value = valueRecord(env);
   return {
-    section: optStr(env.section),
+    section: optStr(env["section"]),
     value: {
       enabled: stringList(first(value, ["enabled", "plugins"])),
     },
-    version: optNum(env.version, { coerce: true }),
-    updated_at: optStr(env.updated_at),
+    version: optNum(env["version"], { coerce: true }),
+    updated_at: optStr(env["updated_at"]),
   };
 }
 
@@ -153,8 +153,8 @@ function botPath(name: string, section: "tools" | "plugins"): string {
  */
 export function toolsSettingsPayload(value: ToolsSettingsValue): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
-  if (value.enabled_toolsets !== null) payload.enabled_toolsets = value.enabled_toolsets;
-  if (value.enabled_tools !== null) payload.enabled_tools = value.enabled_tools;
+  if (value.enabled_toolsets !== null) payload["enabled_toolsets"] = value.enabled_toolsets;
+  if (value.enabled_tools !== null) payload["enabled_tools"] = value.enabled_tools;
   return payload;
 }
 

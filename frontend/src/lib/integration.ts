@@ -1,5 +1,5 @@
 import { get } from "./http";
-import { optStr as envelopeOptStr, optNum, optBool } from "./api-envelope";
+import { optStr as envelopeOptStr, optNum, optBool, text } from "./api-envelope";
 
 type Rec = Record<string, unknown>;
 
@@ -175,28 +175,28 @@ function toAutonomy(raw: unknown): AutonomyStatus {
     return { reported: false, enabled: null, started_at: null, loops: [] };
   }
   const autonomy = rec(raw);
-  const loops = Object.entries(rec(autonomy.loops)).map(([id, value]) => {
+  const loops = Object.entries(rec(autonomy["loops"])).map(([id, value]) => {
     const loop = rec(value);
     return {
       id,
-      description: optStr(loop.description),
-      enabled: Boolean(loop.enabled),
-      running: optBool(loop.running),
-      parked: optBool(loop.parked),
-      park_reason: optStr(loop.park_reason),
-      runs: optNum(loop.runs),
-      failures: optNum(loop.failures),
-      last_run_at: optNum(loop.last_run_at),
-      last_duration_seconds: optNum(loop.last_duration_seconds),
-      last_error: optStr(loop.last_error),
-      last_summary: optStr(loop.last_summary),
-      task_alive: optBool(loop.task_alive),
+      description: optStr(loop["description"]),
+      enabled: Boolean(loop["enabled"]),
+      running: optBool(loop["running"]),
+      parked: optBool(loop["parked"]),
+      park_reason: optStr(loop["park_reason"]),
+      runs: optNum(loop["runs"]),
+      failures: optNum(loop["failures"]),
+      last_run_at: optNum(loop["last_run_at"]),
+      last_duration_seconds: optNum(loop["last_duration_seconds"]),
+      last_error: optStr(loop["last_error"]),
+      last_summary: optStr(loop["last_summary"]),
+      task_alive: optBool(loop["task_alive"]),
     };
   });
   return {
     reported: true,
-    enabled: optBool(autonomy.enabled),
-    started_at: optNum(autonomy.started_at),
+    enabled: optBool(autonomy["enabled"]),
+    started_at: optNum(autonomy["started_at"]),
     loops: loops.sort((a, b) => a.id.localeCompare(b.id)),
   };
 }
@@ -208,11 +208,11 @@ function toEventBus(raw: unknown): EventBusStatus {
   const bus = rec(raw);
   return {
     reported: true,
-    enabled: optBool(bus.enabled),
-    published: optNum(bus.published),
-    dropped_total: optNum(bus.dropped_total),
+    enabled: optBool(bus["enabled"]),
+    published: optNum(bus["published"]),
+    dropped_total: optNum(bus["dropped_total"]),
     // `subscribers` is a list; its length is the only thing the header can say.
-    subscribers: Array.isArray(bus.subscribers) ? bus.subscribers.length : optNum(bus.subscribers),
+    subscribers: Array.isArray(bus["subscribers"]) ? bus["subscribers"].length : optNum(bus["subscribers"]),
   };
 }
 
@@ -225,7 +225,7 @@ function toPeerNetwork(raw: unknown): PeerNetworkSummary {
   if (raw === undefined || raw === null || typeof raw !== "object") {
     return { reported: false, enabled: null };
   }
-  return { reported: true, enabled: optBool(rec(raw).enabled) };
+  return { reported: true, enabled: optBool(rec(raw)["enabled"]) };
 }
 
 function stringList(value: unknown): string[] {
@@ -235,14 +235,14 @@ function stringList(value: unknown): string[] {
 function toPluginStatus(raw: unknown): IntegrationPluginStatus {
   const row = rec(raw);
   return {
-    plugin: optStr(row.plugin),
-    state: envelopeOptStr(row.state) ?? "not reported",
-    category: envelopeOptStr(row.category),
-    dependencies: stringList(row.dependencies),
-    capabilities: stringList(row.capabilities),
-    requested_permissions: stringList(row.requested_permissions),
-    granted_permissions: stringList(row.granted_permissions),
-    failure_reason: envelopeOptStr(row.failure_reason),
+    plugin: optStr(row["plugin"]),
+    state: envelopeOptStr(row["state"]) ?? "not reported",
+    category: envelopeOptStr(row["category"]),
+    dependencies: stringList(row["dependencies"]),
+    capabilities: stringList(row["capabilities"]),
+    requested_permissions: stringList(row["requested_permissions"]),
+    granted_permissions: stringList(row["granted_permissions"]),
+    failure_reason: envelopeOptStr(row["failure_reason"]),
   };
 }
 
@@ -254,45 +254,45 @@ export async function fetchIntegrationHealth(): Promise<IntegrationHealth> {
   // envelope carried manifest/autonomy/capability blocks instead. A `data`
   // list means this is the plugin-row contract, where every manifest-shaped
   // field is simply not reported.
-  const rows = Array.isArray(d.data) ? d.data : null;
+  const rows = Array.isArray(d["data"]) ? d["data"] : null;
 
   const coverage: Record<string, ClassCoverage> = {};
   const coverageReported =
-    d.coverage !== null && typeof d.coverage === "object" && !Array.isArray(d.coverage);
-  const rawCoverage = rec(d.coverage);
+    d["coverage"] !== null && typeof d["coverage"] === "object" && !Array.isArray(d["coverage"]);
+  const rawCoverage = rec(d["coverage"]);
   for (const [section, value] of Object.entries(rawCoverage)) {
     const c = rec(value);
     coverage[section] = {
-      total: num(c.total),
-      wired: num(c.wired),
-      intentionally_unwired: num(c.intentionally_unwired),
-      excluded: num(c.excluded),
+      total: num(c["total"]),
+      wired: num(c["wired"]),
+      intentionally_unwired: num(c["intentionally_unwired"]),
+      excluded: num(c["excluded"]),
     };
   }
 
   const capsRecord =
-    d.capabilities !== null && typeof d.capabilities === "object" && !Array.isArray(d.capabilities)
-      ? (d.capabilities as Rec)
+    d["capabilities"] !== null && typeof d["capabilities"] === "object" && !Array.isArray(d["capabilities"])
+      ? (d["capabilities"] as Rec)
       : null;
   const capabilities: CapabilityStatus[] = Object.entries(capsRecord ?? {})
     .map(([id, value]) => {
       const c = rec(value);
       return {
         id,
-        enabled: Boolean(c.enabled),
-        loadable: Boolean(c.loadable),
-        module: String(c.module ?? ""),
-        target: String(c.target ?? ""),
-        kind: String(c.kind ?? "engine"),
-        description: String(c.description ?? ""),
-        error: c.error === undefined ? undefined : String(c.error),
+        enabled: Boolean(c["enabled"]),
+        loadable: Boolean(c["loadable"]),
+        module: text(c["module"]),
+        target: text(c["target"]),
+        kind: text(c["kind"], "engine"),
+        description: text(c["description"]),
+        error: c["error"] === undefined ? undefined : text(c["error"]),
       };
     })
     .sort((a, b) => a.id.localeCompare(b.id));
 
   const manifestFound: boolean | null =
-    typeof d.manifest_found === "boolean"
-      ? d.manifest_found
+    typeof d["manifest_found"] === "boolean"
+      ? d["manifest_found"]
       : // Plugin-row payloads never carry a manifest read: null, not false.
         // The legacy envelope treated a missing flag as a failed read.
         rows === null
@@ -301,16 +301,16 @@ export async function fetchIntegrationHealth(): Promise<IntegrationHealth> {
 
   return {
     manifest_found: manifestFound,
-    manifest_version: envelopeOptStr(d.manifest_version),
+    manifest_version: envelopeOptStr(d["manifest_version"]),
     coverage,
     coverage_reported: coverageReported,
-    autonomy: toAutonomy(d.autonomy),
-    event_bus: toEventBus(d.event_bus),
-    peer_network: toPeerNetwork(d.peer_network),
+    autonomy: toAutonomy(d["autonomy"]),
+    event_bus: toEventBus(d["event_bus"]),
+    peer_network: toPeerNetwork(d["peer_network"]),
     capabilities,
     capabilities_reported: capsRecord !== null,
-    unwired: Array.isArray(d.unwired) ? (d.unwired as unknown[]).map(String) : [],
-    generated_at: envelopeOptStr(d.generated_at),
+    unwired: Array.isArray(d["unwired"]) ? (d["unwired"] as unknown[]).map(String) : [],
+    generated_at: envelopeOptStr(d["generated_at"]),
     plugins: rows === null ? null : rows.map(toPluginStatus),
   };
 }
@@ -340,57 +340,57 @@ function requiredStringList(value: unknown, field: string): string[] {
 /** Read the Rust host's live startup inventory and bounded runtime health. */
 export async function fetchPluginInventory(): Promise<PluginInventory> {
   const payload = await get<Rec>("/plugins");
-  if (!Array.isArray(payload.data)) {
+  if (!Array.isArray(payload["data"])) {
     throw new Error("GET /plugins returned no plugin inventory");
   }
-  const healthListAvailable = Array.isArray(payload.health);
-  if (payload.health !== undefined && !healthListAvailable) {
+  const healthListAvailable = Array.isArray(payload["health"]);
+  if (payload["health"] !== undefined && !healthListAvailable) {
     throw new Error("GET /plugins returned an invalid plugin health list");
   }
-  if (typeof payload.health_available === "boolean"
-    && payload.health_available !== healthListAvailable
-    && (payload.health_available || (Array.isArray(payload.health) && payload.health.length > 0))) {
+  if (typeof payload["health_available"] === "boolean"
+    && payload["health_available"] !== healthListAvailable
+    && (payload["health_available"] || (Array.isArray(payload["health"]) && payload["health"].length > 0))) {
     throw new Error("GET /plugins returned inconsistent plugin health availability");
   }
-  const healthReported = typeof payload.health_available === "boolean"
-    ? payload.health_available
+  const healthReported = typeof payload["health_available"] === "boolean"
+    ? payload["health_available"]
     : healthListAvailable;
   const healthById = new Map<string, PluginHealthStatus>();
-  if (Array.isArray(payload.health)) {
-    for (const raw of payload.health) {
+  if (Array.isArray(payload["health"])) {
+    for (const raw of payload["health"]) {
       const item = rec(raw);
-      if (typeof item.healthy !== "boolean") {
+      if (typeof item["healthy"] !== "boolean") {
         throw new Error("GET /plugins returned an invalid plugin health result");
       }
-      healthById.set(requiredString(item.id, "plugin health ID"), {
-        healthy: item.healthy,
-        message: optionalString(item.message, "plugin health message"),
+      healthById.set(requiredString(item["id"], "plugin health ID"), {
+        healthy: item["healthy"],
+        message: optionalString(item["message"], "plugin health message"),
       });
     }
   }
 
-  const plugins = payload.data.map((raw): PluginInventoryItem => {
+  const plugins = payload["data"].map((raw): PluginInventoryItem => {
     const item = rec(raw);
-    const category = item.category;
+    const category = item["category"];
     let parsedCategory: PluginInventoryItem["category"] = null;
     if (category !== undefined && category !== null) {
       const value = rec(category);
       parsedCategory = {
-        category: requiredString(value.category, "plugin category"),
-        subcategory: requiredString(value.subcategory, "plugin subcategory"),
+        category: requiredString(value["category"], "plugin category"),
+        subcategory: requiredString(value["subcategory"], "plugin subcategory"),
       };
     }
-    const id = requiredString(item.id, "plugin ID");
+    const id = requiredString(item["id"], "plugin ID");
     return {
       id,
-      version: requiredString(item.version, "plugin version"),
-      state: requiredString(item.state, "plugin state"),
+      version: requiredString(item["version"], "plugin version"),
+      state: requiredString(item["state"], "plugin state"),
       category: parsedCategory,
-      dependencies: requiredStringList(item.dependencies, "plugin dependencies"),
-      capabilities: requiredStringList(item.capabilities, "plugin capabilities"),
-      requested_permissions: requiredStringList(item.requested_permissions, "requested plugin permissions"),
-      granted_permissions: requiredStringList(item.granted_permissions, "granted plugin permissions"),
-      failure_reason: optionalString(item.failure_reason, "plugin failure reason"),
+      dependencies: requiredStringList(item["dependencies"], "plugin dependencies"),
+      capabilities: requiredStringList(item["capabilities"], "plugin capabilities"),
+      requested_permissions: requiredStringList(item["requested_permissions"], "requested plugin permissions"),
+      granted_permissions: requiredStringList(item["granted_permissions"], "granted plugin permissions"),
+      failure_reason: optionalString(item["failure_reason"], "plugin failure reason"),
       health: healthById.get(id) ?? null,
     };
   }).sort((a, b) => a.id.localeCompare(b.id));

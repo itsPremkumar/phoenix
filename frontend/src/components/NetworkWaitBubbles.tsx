@@ -87,6 +87,20 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
     return () => window.clearInterval(id);
   }, [threadId, load]);
 
+  // The recheck measures the link, not the timeline, so the timeline is
+  // re-read after it. Nothing is painted from the click itself.
+  const recheck = async () => {
+    setRechecking(true);
+    try {
+      await recheckConnectivity();
+      await load();
+    } catch {
+      /* the re-read below surfaces the real reason */
+    } finally {
+      setRechecking(false);
+    }
+  };
+
   // The open-wait counter is client-observed, so it needs a tick of its own.
   // Region discipline mirrors ActivityStatus: the clock sits outside
   // `role="status"` so a screen reader is not interrupted every second.
@@ -177,18 +191,8 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
           </span>
           <button
             type="button"
-            onClick={async () => {
-              // The recheck measures the link, not the timeline, so the timeline
-              // is re-read after it. Nothing is painted from the click.
-              setRechecking(true);
-              try {
-                await recheckConnectivity();
-                await load();
-              } catch {
-                /* the re-read below surfaces the real reason */
-              } finally {
-                setRechecking(false);
-              }
+            onClick={() => {
+              void recheck();
             }}
             disabled={rechecking}
             className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-[11px] disabled:opacity-50"

@@ -86,6 +86,7 @@ apiCode = apiCode.replace(/from\s+"\.\/api-client"/, `from "${apiClientStubUrl}"
 apiCode = apiCode.replace(/from\s+"\.\/sse-reducer"/, `from "${moduleUrl("sse-reducer")}"`);
 apiCode = apiCode.replace(/from\s+"@\/types\/chat"/, `from "${typesStubUrl}"`);
 apiCode = apiCode.replace(/from\s+"\.\/reasoning-effort"/, `from "${moduleUrl("reasoning-effort")}"`);
+apiCode = apiCode.replace(/from\s+"\.\/api-envelope"/, `from "${moduleUrl("api-envelope")}"`);
 const { fetchThreads, fetchThreadsResult, fetchThreadHistory, fetchThreadHistoryResult, fetchProvidersCatalog } = await import(toDataUrl(apiCode));
 const { ApiClientError, getCallCount, setResponse, setResponses } = await import(apiClientStubUrl);
 
@@ -105,8 +106,10 @@ export function pick(obj, keys, fallback) { return fallback; }
 const httpStubUrl = toDataUrl(httpStub);
 
 // inbox.ts first (comm.ts imports it), with the same shared http stub.
+const envelopeUrl = toDataUrl(transpile(read("../../src/lib/api-envelope.ts")));
 let inboxCode = transpile(read("../../src/lib/inbox.ts"));
 inboxCode = inboxCode.replace(/from\s+"\.\/http"/, `from "${httpStubUrl}"`);
+inboxCode = inboxCode.replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`);
 const inboxUrl = toDataUrl(inboxCode);
 
 let commCode = transpile(read("../../src/lib/comm.ts"));
@@ -115,7 +118,6 @@ commCode = commCode.replace(/from\s+"\.\/inbox"/, `from "${inboxUrl}"`);
 // `group-activity` is a pure derivation module with no transport, so the real
 // implementation is inlined as-is. Stubbing it would make the envelope
 // mapping under test vacuous, which is the opposite of what this harness is for.
-const envelopeUrl = toDataUrl(transpile(read("../../src/lib/api-envelope.ts")));
 const groupActivityUrl = toDataUrl(
   transpile(read("../../src/lib/group-activity.ts")).replace(
     /from\s+"\.\/api-envelope"/,
@@ -127,6 +129,7 @@ const prefsStubUrl = toDataUrl(`export async function listReadCursors() { return
 commCode = commCode.replace(/from\s+"\.\/preferences"/, `from "${prefsStubUrl}"`);
 const sseChannelStubUrl = toDataUrl("export function subscribeSseChannel() { return () => {}; }");
 commCode = commCode.replace(/from\s+"\.\/sse-channel"/, `from "${sseChannelStubUrl}"`);
+commCode = commCode.replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`);
 const { listRooms, rollCall, listRoomRuns, listDmThreads } = await import(toDataUrl(commCode));
 
 let teamopsCode = transpile(read("../../src/lib/teamops.ts"));

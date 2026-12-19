@@ -326,9 +326,9 @@ export function ProjectCrewPanel(props: {
                     </summary>
                     <div className="mt-2 space-y-1">
                       {crew.recent_events.slice(0, 12).map((event) => (
-                        <p key={`${String(event.type ?? "event")}-${String(event.actor ?? "system")}-${event.detail ? JSON.stringify(event.detail) : ""}`} className="text-xs text-muted-foreground font-mono">
-                          {String(event.type ?? "event")} · {String(event.actor ?? "system")}
-                          {event.detail ? ` · ${JSON.stringify(event.detail).slice(0, 120)}` : ""}
+                        <p key={`${String(event["type"] ?? "event")}-${String(event["actor"] ?? "system")}-${event["detail"] ? JSON.stringify(event["detail"]) : ""}`} className="text-xs text-muted-foreground font-mono">
+                          {String(event["type"] ?? "event")} · {String(event["actor"] ?? "system")}
+                          {event["detail"] ? ` · ${JSON.stringify(event["detail"]).slice(0, 120)}` : ""}
                         </p>
                       ))}
                     </div>
@@ -485,8 +485,8 @@ function MemoryPanel(props: {
             >
               <h3 className="text-xs font-semibold">Open questions ({memory.open_questions.length})</h3>
               {memory.open_questions.map((question) => (
-                <p key={String(question.text ?? question.question ?? JSON.stringify(question))} className="text-xs text-muted-foreground">
-                  {String(question.text ?? question.question ?? JSON.stringify(question).slice(0, 160))}
+                <p key={String(question["text"] ?? question["question"] ?? JSON.stringify(question))} className="text-xs text-muted-foreground">
+                  {String(question["text"] ?? question["question"] ?? JSON.stringify(question).slice(0, 160))}
                 </p>
               ))}
             </section>
@@ -499,8 +499,8 @@ function MemoryPanel(props: {
             >
               <h3 className="text-xs font-semibold">Recent decisions ({memory.recent_decisions.length})</h3>
               {memory.recent_decisions.map((decision) => (
-                <p key={String(decision.title ?? decision.summary ?? JSON.stringify(decision))} className="text-xs text-muted-foreground">
-                  {String(decision.title ?? decision.summary ?? JSON.stringify(decision).slice(0, 160))}
+                <p key={String(decision["title"] ?? decision["summary"] ?? JSON.stringify(decision))} className="text-xs text-muted-foreground">
+                  {String(decision["title"] ?? decision["summary"] ?? JSON.stringify(decision).slice(0, 160))}
                 </p>
               ))}
             </section>

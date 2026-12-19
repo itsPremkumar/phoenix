@@ -459,7 +459,7 @@ export function RunsSection(props: { threadId: string | null }) {
           actions={
             <Btn
               variant="ghost"
-              onClick={load}
+              onClick={() => void load()}
               disabled={!props.threadId || loading}
               title="Re-read this conversation's run list from the Gateway"
             >
@@ -517,14 +517,14 @@ export function RunsSection(props: { threadId: string | null }) {
                       />
                     }
                     skeleton={<SkeletonList rows={5} />}
-                    onRetry={load}
+                    onRetry={() => void load()}
                   >
                     <RunCardList
                       runs={runs}
                       selected={selected}
                       cancelling={cancelling}
-                      onSelect={inspect}
-                      onCancel={onCancel}
+                      onSelect={(run) => void inspect(run)}
+                      onCancel={(run) => void onCancel(run)}
                     />
                   </StateBoundary>
                 </div>
@@ -549,14 +549,14 @@ export function RunsSection(props: { threadId: string | null }) {
                       />
                     }
                     skeleton={<SkeletonList rows={3} />}
-                    onRetry={load}
+                    onRetry={() => void load()}
                   >
                     <RunCardList
                       runs={activeRuns}
                       selected={selected}
                       cancelling={cancelling}
-                      onSelect={inspect}
-                      onCancel={onCancel}
+                      onSelect={(run) => void inspect(run)}
+                      onCancel={(run) => void onCancel(run)}
                     />
                   </StateBoundary>
                 </div>
@@ -578,7 +578,7 @@ export function RunsSection(props: { threadId: string | null }) {
                         `Couldn't load this run's detail — messages/file changes are unavailable, not zero. (${detailError})`
                       ) : null
                     }
-                    onRetry={() => inspect(selected)}
+                    onRetry={() => void inspect(selected)}
                   />
                   {/* The run's full story: the prompt, every tool call with its
                       resolved status, the event timeline, the delivery receipt,

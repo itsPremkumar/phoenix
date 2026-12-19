@@ -323,7 +323,7 @@ function ApexToggle({
   useEffect(() => {
     modeReadAttemptRef.current = modeReadAttempt;
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         const next = await fetchApexMode();
         if (cancelled || modeReadAttemptRef.current !== modeReadAttempt) return;
@@ -436,7 +436,7 @@ function ApexToggle({
           </label>
 
           <Btn
-            onClick={() => toggle(!on)}
+            onClick={() => void toggle(!on)}
             disabled={busy}
             aria-pressed={on}
             className={on ? "" : "font-semibold"}
@@ -1058,17 +1058,17 @@ function SessionControlCard({
               {` · ${formatMeasuredCount(session.usage.replans)} / ${quota(session.replan_limit)} acceptance replans`}
             </p>
             <div className="flex flex-wrap gap-2">
-              <Btn onClick={() => control("pause")} disabled={busyNow}>
+              <Btn onClick={() => void control("pause")} disabled={busyNow}>
                 Pause
               </Btn>
-              <Btn onClick={() => control("resume")} disabled={busyNow}>
+              <Btn onClick={() => void control("resume")} disabled={busyNow}>
                 Resume
               </Btn>
               {/* A mission-scoped park, not the fleet ESTOP — the stop route's
                   own note says so after it applies, and it lands in `notice`. */}
               <Btn
                 variant="danger"
-                onClick={() => control("stop")}
+                onClick={() => void control("stop")}
                 disabled={busyNow}
               >
                 Stop
@@ -1191,14 +1191,14 @@ function SessionControlCard({
                     )}
                     <div className="flex flex-wrap gap-2">
                       <Btn
-                        onClick={() => decide(row.approval_id, "approve")}
+                        onClick={() => void decide(row.approval_id, "approve")}
                         disabled={busyNow}
                       >
                         Approve
                       </Btn>
                       <Btn
                         variant="danger"
-                        onClick={() => decide(row.approval_id, "reject")}
+                        onClick={() => void decide(row.approval_id, "reject")}
                         disabled={busyNow}
                       >
                         Reject
@@ -1577,7 +1577,7 @@ export function ApexSection() {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    void (async () => {
       const subject = await resolveSessionSubject();
       if (cancelled) return;
       setSubjectError(subject.reason);
@@ -1776,13 +1776,13 @@ export function ApexSection() {
           description="Autopilot: one objective in, strategy decided, engines do the work, verification decides whether it is done"
           actions={
             <>
-              <Btn onClick={runCycle} disabled={busy !== null}>
+              <Btn onClick={() => void runCycle()} disabled={busy !== null}>
                 {busy === "cycle" ? "Running…" : "Run one cycle"}
               </Btn>
-              <Btn onClick={sweepExecutive} disabled={busy !== null}>
+              <Btn onClick={() => void sweepExecutive()} disabled={busy !== null}>
                 {busy === "sweep" ? "Sweeping…" : "Sweep all sessions"}
               </Btn>
-              <Btn onClick={refresh}>Refresh</Btn>
+              <Btn onClick={() => void refresh()}>Refresh</Btn>
             </>
           }
           tabs={
@@ -1800,7 +1800,7 @@ export function ApexSection() {
         <StateBoundary
           loading={!status || !policy}
           error={blockingError}
-          onRetry={refresh}
+          onRetry={() => void refresh()}
           skeleton={<SkeletonList rows={5} />}
         >
           {status && policy ? (
@@ -1809,7 +1809,7 @@ export function ApexSection() {
                 <ApexTabPanel tab="autopilot">
                   <ApexToggle
                     onError={setError}
-                    onChanged={refresh}
+                    onChanged={() => void refresh()}
                     previewProfile={previewProfile}
                     onPreviewProfile={setPreviewProfile}
                   />
@@ -1915,7 +1915,7 @@ export function ApexSection() {
                         </div>
                       </fieldset>
                       <Btn
-                        onClick={createAndDispatch}
+                        onClick={() => void createAndDispatch()}
                         disabled={busy !== null || !objective.trim() || !criteriaText.trim()}
                       >
                         {busy === "dispatch" ? "Dispatching…" : "Create and dispatch"}

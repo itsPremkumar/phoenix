@@ -20,10 +20,10 @@ const transpile = (source) =>
 const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
 
 const apiClientStub = `export async function apiFetch(){ throw new Error("raw transport"); }`;
-const botsCode = transpile(read("../../src/lib/bots.ts")).replace(
-  /from\s+"\.\/api-client"/,
-  `from "${dataUrl(apiClientStub)}"`,
-);
+const envelopeUrl = dataUrl(transpile(read("../../src/lib/api-envelope.ts")));
+const botsCode = transpile(read("../../src/lib/bots.ts"))
+  .replace(/from\s+"\.\/api-client"/, `from "${dataUrl(apiClientStub)}"`)
+  .replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`);
 const { summarizeUnread, unreadSummaryLine } = await import(dataUrl(botsCode));
 
 const row = (unread_count) => ({ unread_count });

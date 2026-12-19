@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { text } from "./api-envelope";
 
 // Evolution client: preserved Gateway wire contract, served through the Phoenix relay.
 // Rust routes: crates/hosts/phoenix-api/src/routes/parity/{evolution_ext,surfaces}.rs (/api/evolution).
@@ -57,7 +58,7 @@ export async function getEvolutionIdentity(): Promise<EvolutionIdentity> {
     runtime: String(pick(raw, ["runtime"], "unknown")),
     releaseChannel: String(pick(raw, ["releaseChannel"], "unknown")),
     updateState: String(pick(raw, ["updateState"], "unknown")),
-    capabilities: asList(raw.capabilities, ["capabilities"]).map((c) => String(c)),
+    capabilities: asList(raw["capabilities"], ["capabilities"]).map((c) => text(c)),
   };
 }
 
@@ -114,21 +115,21 @@ function toUpdateState(raw: Record<string, unknown>): EvolutionUpdateState {
     error: str("error"),
     availableVersion: str("availableVersion"),
     // `=== true`, never truthiness: a missing or unparsed flag is a deny.
-    canApply: raw.canApply === true,
+    canApply: raw["canApply"] === true,
     reason: str("reason"),
-    canSelfUpdate: raw.canSelfUpdate === true,
+    canSelfUpdate: raw["canSelfUpdate"] === true,
     deploymentMode: str("deploymentMode"),
-    skippedVersions: Array.isArray(raw.skippedVersions)
-      ? (raw.skippedVersions as unknown[]).map((v) => String(v))
+    skippedVersions: Array.isArray(raw["skippedVersions"])
+      ? (raw["skippedVersions"] as unknown[]).map((v) => String(v))
       : [],
-    mutationStarted: raw.mutationStarted === true,
-    stateCorrupt: raw.stateCorrupt === true,
+    mutationStarted: raw["mutationStarted"] === true,
+    stateCorrupt: raw["stateCorrupt"] === true,
     transactionId: str("transactionId"),
     backupRef: str("backupRef"),
     currentCommit: str("currentCommit"),
     targetCommit: str("targetCommit"),
     source: str("source"),
-    failedAttempts: typeof raw.failedAttempts === "number" ? raw.failedAttempts : 0,
+    failedAttempts: typeof raw["failedAttempts"] === "number" ? raw["failedAttempts"] : 0,
     lastAppliedAt: str("lastAppliedAt"),
     lastSuccessfulAt: str("lastSuccessfulAt"),
   };

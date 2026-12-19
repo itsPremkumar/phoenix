@@ -149,7 +149,7 @@ async function errorDetail(response: Response, mode?: ClientOptions["parseBody"]
     const data: unknown = await response.clone().json();
     if (data && typeof data === "object") {
       const record = data as Record<string, unknown>;
-      const candidate = record.detail ?? record.error;
+      const candidate = record["detail"] ?? record["error"];
       if (typeof candidate === "string" && candidate !== "") return candidate;
       if (Array.isArray(candidate)) return candidate.map((item) => String(item)).join("; ");
     }
@@ -281,7 +281,8 @@ export function createErrorBodyCapture(fetchImpl?: typeof fetch): {
 
   const capturingFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await netFetch(input, init);
-    const key = keyOf(init?.method || "GET", String(input));
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const key = keyOf(init?.method || "GET", url);
     if (response.ok) {
       errorBodies.delete(key);
       return response;

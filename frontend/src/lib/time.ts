@@ -150,7 +150,9 @@ export function stampOr(value: unknown, fallback: null | "" | "raw" = null): str
   if (fallback === null) return null;
   if (fallback === "") return "";
   if (value === null || value === undefined) return "";
-  return typeof value === "string" ? value : String(value);
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
+  return "";
 }
 
 /** The browser's IANA zone, else "UTC" — the same default the schedules UI uses. */

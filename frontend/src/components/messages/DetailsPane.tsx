@@ -136,7 +136,7 @@ export function DetailsPane(props: {
     try {
       await deleteRoom(sel.name);
       setSel(null);
-      load();
+      void load();
     } catch (e) {
       setError(errMsg(e));
     }
@@ -212,7 +212,9 @@ export function DetailsPane(props: {
         <GroupProfilePanel
           roomName={sel.name}
           onError={setError}
-          onChanged={() => load()}
+          onChanged={() => {
+            void load();
+          }}
           onCloned={(name) => void openRoom(name)}
           onOpenProjectDetails={props.onOpenProjectDetails}
         />
@@ -235,19 +237,19 @@ export function DetailsPane(props: {
         ) : (
           <ul className="space-y-1">
             {events.slice(0, 6).map((e) => {
-              const eventType = String(e.event_type ?? e.type ?? "event");
+              const eventType = String(e["event_type"] ?? e["type"] ?? "event");
               // A delivery/org event without a stamp is said as such - an
               // empty time would read as "just now".
-              const stamp = String(e.at ?? e.created_at ?? e.timestamp ?? "");
+              const stamp = String(e["at"] ?? e["created_at"] ?? e["timestamp"] ?? "");
               const summary = String(
-                e.summary ?? e.description ?? "no summary was reported",
+                e["summary"] ?? e["description"] ?? "no summary was reported",
               ).slice(0, 100);
               return (
                 <li
                   key={String(
-                    e.event_id ??
-                      e.id ??
-                      `${e.event_type ?? e.type}-${e.at ?? e.summary}`,
+                    e["event_id"] ??
+                      e["id"] ??
+                      `${e["event_type"] ?? e["type"]}-${e["at"] ?? e["summary"]}`,
                   )}
                   data-org-event
                   className="rounded-lg bg-muted/40 px-2 py-1.5"

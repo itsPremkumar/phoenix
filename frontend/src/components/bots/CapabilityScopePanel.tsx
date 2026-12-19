@@ -252,20 +252,20 @@ export function CapabilityScopePanel({
         <DeclaredLine
           label="Toolsets"
           value={declaredList(scope.declared?.toolsets)}
-          enforcement={scope.enforcement.toolsets}
+          enforcement={scope.enforcement["toolsets"]}
         />
-        <DeclaredLine label="Skills" value={declaredList(scope.declared?.skills)} enforcement={scope.enforcement.skills} />
+        <DeclaredLine label="Skills" value={declaredList(scope.declared?.skills)} enforcement={scope.enforcement["skills"]} />
         <DeclaredLine
           label="MCP servers"
           value={declaredList(scope.declared?.mcp_servers)}
-          enforcement={scope.enforcement.mcp_servers}
+          enforcement={scope.enforcement["mcp_servers"]}
         />
         <DeclaredLine
           label="Memory scope"
           value={scope.declared?.memory_scope ?? null}
-          enforcement={scope.enforcement.memory_scope}
+          enforcement={scope.enforcement["memory_scope"]}
         />
-        <DeclaredLine label="Model" value={scope.declared?.model ?? null} enforcement={scope.enforcement.model} />
+        <DeclaredLine label="Model" value={scope.declared?.model ?? null} enforcement={scope.enforcement["model"]} />
       </div>
     </div>
   );

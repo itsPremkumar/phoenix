@@ -41,15 +41,15 @@ function text(value: unknown, fallback = ""): string {
 function toModelUsage(raw: unknown): RunModelUsage {
   const rec = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   return {
-    input_tokens: count(rec.input_tokens),
-    output_tokens: count(rec.output_tokens),
-    total_tokens: count(rec.total_tokens),
-    cache_read_tokens: count(rec.cache_read_tokens),
+    input_tokens: count(rec["input_tokens"]),
+    output_tokens: count(rec["output_tokens"]),
+    total_tokens: count(rec["total_tokens"]),
+    cache_read_tokens: count(rec["cache_read_tokens"]),
   };
 }
 
 function toRun(r: Record<string, unknown>): RunInfo {
-  const rawSplit = r.token_usage_by_model;
+  const rawSplit = r["token_usage_by_model"];
   const split =
     rawSplit && typeof rawSplit === "object" && !Array.isArray(rawSplit)
       ? Object.fromEntries(
@@ -71,16 +71,16 @@ function toRun(r: Record<string, unknown>): RunInfo {
     // A run row has no `updated_at`; its end time is the closest thing the
     // server did report, and it is never invented when absent.
     updated_at: String(pick(r, ["updated_at", "ended_at"], "")),
-    error: (r.error as string | null) ?? null,
-    stop_reason: (r.stop_reason as string | null) ?? null,
+    error: (r["error"] as string | null) ?? null,
+    stop_reason: (r["stop_reason"] as string | null) ?? null,
     total_input_tokens: totalIn,
     total_output_tokens: totalOut,
-    total_tokens: count(r.total_tokens) ?? (totalIn !== null && totalOut !== null ? totalIn + totalOut : null),
-    llm_call_count: count(r.llm_call_count),
-    lead_agent_tokens: count(r.lead_agent_tokens),
-    subagent_tokens: count(r.subagent_tokens),
-    middleware_tokens: count(r.middleware_tokens),
-    message_count: count(r.message_count),
+    total_tokens: count(r["total_tokens"]) ?? (totalIn !== null && totalOut !== null ? totalIn + totalOut : null),
+    llm_call_count: count(r["llm_call_count"]),
+    lead_agent_tokens: count(r["lead_agent_tokens"]),
+    subagent_tokens: count(r["subagent_tokens"]),
+    middleware_tokens: count(r["middleware_tokens"]),
+    message_count: count(r["message_count"]),
     token_usage_by_model: split && Object.keys(split).length > 0 ? split : null,
   };
 }
@@ -148,26 +148,26 @@ export interface RunEventsPage {
 }
 
 function toRunEvent(raw: Record<string, unknown>): RunEvent {
-  const rawMetadata = raw.metadata ?? raw.payload;
+  const rawMetadata = raw["metadata"] ?? raw["payload"];
   const metadata =
     rawMetadata && typeof rawMetadata === "object" && !Array.isArray(rawMetadata)
       ? (rawMetadata as Record<string, unknown>)
       : {};
   return {
-    seq: count(raw.seq),
-    event_type: text(raw.event_type, text(raw.kind, "unknown")),
-    category: text(raw.category, text(raw.severity, "unknown")),
+    seq: count(raw["seq"]),
+    event_type: text(raw["event_type"], text(raw["kind"], "unknown")),
+    category: text(raw["category"], text(raw["severity"], "unknown")),
     // Preserve a reported null payload as null. Falling through on null made
     // JSON.stringify(undefined) return undefined, which the timeline rendered
     // as if it were a string and then crashed while reading `.length`.
-    content: raw.content !== undefined ? raw.content : raw.message ?? null,
+    content: raw["content"] !== undefined ? raw["content"] : raw["message"] ?? null,
     metadata,
-    created_at: typeof raw.created_at === "string" ? raw.created_at : null,
+    created_at: typeof raw["created_at"] === "string" ? raw["created_at"] : null,
     task_id:
-      typeof metadata.task_id === "string" && metadata.task_id
-        ? metadata.task_id
-        : typeof raw.task_id === "string" && raw.task_id
-          ? raw.task_id
+      typeof metadata["task_id"] === "string" && metadata["task_id"]
+        ? metadata["task_id"]
+        : typeof raw["task_id"] === "string" && raw["task_id"]
+          ? raw["task_id"]
           : null,
   };
 }
@@ -206,9 +206,9 @@ export async function fetchRunEventsPage(threadId: string, runId: string, query:
       : null;
     const rows = asList(d, ["events", "data"]).map((r) => toRunEvent(r));
     events.push(...rows);
-    if (pageData?.complete === true) return { events, complete: true };
-    if (pageData?.complete !== false && rows.length < limit) return { events, complete: true };
-    const serverCursor = count(pageData?.next_after_seq);
+    if (pageData?.["complete"] === true) return { events, complete: true };
+    if (pageData?.["complete"] !== false && rows.length < limit) return { events, complete: true };
+    const serverCursor = count(pageData?.["next_after_seq"]);
     if (serverCursor !== null) {
       if (afterSeq !== null && serverCursor <= afterSeq) return { events, complete: false };
       if (events.length >= maxEvents) return { events, complete: false };
@@ -288,25 +288,25 @@ export function isRunIssueEvent(event: RunEvent): boolean {
 /** A bounded, human-readable one-liner for one event row. */
 export function summarizeRunEvent(event: RunEvent, maxChars = 240): string {
   const raw = event.content;
-  let text = "";
+  let content = "";
   if (typeof raw === "string") {
-    text = raw;
+    content = raw;
   } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     const rec = raw as Record<string, unknown>;
-    if (typeof rec.text === "string") text = rec.text;
-    else if (typeof rec.content === "string") text = rec.content;
-    else if (typeof rec.error === "string") text = rec.error;
-    else if (typeof rec.action === "string") text = rec.action;
-    else if (Array.isArray(rec.tool_calls) && rec.tool_calls.length > 0) {
-      const names = rec.tool_calls
-        .map((c) => (c && typeof c === "object" ? String((c as Record<string, unknown>).name ?? "") : ""))
+    if (typeof rec["text"] === "string") content = rec["text"];
+    else if (typeof rec["content"] === "string") content = rec["content"];
+    else if (typeof rec["error"] === "string") content = rec["error"];
+    else if (typeof rec["action"] === "string") content = rec["action"];
+    else if (Array.isArray(rec["tool_calls"]) && rec["tool_calls"].length > 0) {
+      const names = rec["tool_calls"]
+        .map((c) => (c && typeof c === "object" ? text((c as Record<string, unknown>)["name"]) : ""))
         .filter(Boolean);
-      text = names.length > 0 ? `tool call: ${names.join(", ")}` : "tool call";
+      content = names.length > 0 ? `tool call: ${names.join(", ")}` : "tool call";
     } else {
-      text = JSON.stringify(rec);
+      content = JSON.stringify(rec);
     }
   }
-  const oneLine = text.replace(/\s+/g, " ").trim();
+  const oneLine = content.replace(/\s+/g, " ").trim();
   return oneLine.length > maxChars ? `${oneLine.slice(0, maxChars)}…` : oneLine;
 }
 
@@ -373,32 +373,32 @@ export interface RunUsage {
 function toUsageModelRow(raw: unknown): RunUsageModelRow {
   const rec = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   return {
-    model: typeof rec.model === "string" && rec.model ? rec.model : null,
-    input_tokens: count(rec.input_tokens),
-    output_tokens: count(rec.output_tokens),
-    total_tokens: count(rec.total_tokens),
-    cache_read_tokens: count(rec.cache_read_tokens),
-    cost: count(rec.cost),
+    model: typeof rec["model"] === "string" && rec["model"] ? rec["model"] : null,
+    input_tokens: count(rec["input_tokens"]),
+    output_tokens: count(rec["output_tokens"]),
+    total_tokens: count(rec["total_tokens"]),
+    cache_read_tokens: count(rec["cache_read_tokens"]),
+    cost: count(rec["cost"]),
   };
 }
 
 function toUsageCallRow(raw: unknown): RunUsageCallRow {
   const rec = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   return {
-    seq: count(rec.seq),
-    call_index: count(rec.call_index),
-    source: rec.source === "subagent" ? "subagent" : "llm_response",
-    caller: typeof rec.caller === "string" && rec.caller ? rec.caller : null,
-    task_id: typeof rec.task_id === "string" && rec.task_id ? rec.task_id : null,
-    model: typeof rec.model === "string" && rec.model ? rec.model : null,
-    status: typeof rec.status === "string" && rec.status ? rec.status : null,
-    input_tokens: count(rec.input_tokens),
-    output_tokens: count(rec.output_tokens),
-    total_tokens: count(rec.total_tokens),
-    cache_read_tokens: count(rec.cache_read_tokens),
-    latency_ms: count(rec.latency_ms),
-    cost: count(rec.cost),
-    created_at: typeof rec.created_at === "string" && rec.created_at ? rec.created_at : null,
+    seq: count(rec["seq"]),
+    call_index: count(rec["call_index"]),
+    source: rec["source"] === "subagent" ? "subagent" : "llm_response",
+    caller: typeof rec["caller"] === "string" && rec["caller"] ? rec["caller"] : null,
+    task_id: typeof rec["task_id"] === "string" && rec["task_id"] ? rec["task_id"] : null,
+    model: typeof rec["model"] === "string" && rec["model"] ? rec["model"] : null,
+    status: typeof rec["status"] === "string" && rec["status"] ? rec["status"] : null,
+    input_tokens: count(rec["input_tokens"]),
+    output_tokens: count(rec["output_tokens"]),
+    total_tokens: count(rec["total_tokens"]),
+    cache_read_tokens: count(rec["cache_read_tokens"]),
+    latency_ms: count(rec["latency_ms"]),
+    cost: count(rec["cost"]),
+    created_at: typeof rec["created_at"] === "string" && rec["created_at"] ? rec["created_at"] : null,
   };
 }
 
@@ -421,32 +421,32 @@ export async function fetchRunUsage(threadId: string, runId: string): Promise<Ru
     `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/usage`
   );
   const rec = (d && typeof d === "object" ? d : {}) as Record<string, unknown>;
-  const source = rec.by_model_source;
-  const input = count(rec.total_input_tokens) ?? count(rec.tokens_in);
-  const output = count(rec.total_output_tokens) ?? count(rec.tokens_out);
-  const total = count(rec.total_tokens) ?? (input !== null && output !== null ? input + output : null);
-  const costMicros = count(rec.cost_micros);
-  const totalCost = count(rec.total_cost) ?? (costMicros !== null ? costMicros / 1_000_000 : null);
+  const source = rec["by_model_source"];
+  const input = count(rec["total_input_tokens"]) ?? count(rec["tokens_in"]);
+  const output = count(rec["total_output_tokens"]) ?? count(rec["tokens_out"]);
+  const total = count(rec["total_tokens"]) ?? (input !== null && output !== null ? input + output : null);
+  const costMicros = count(rec["cost_micros"]);
+  const totalCost = count(rec["total_cost"]) ?? (costMicros !== null ? costMicros / 1_000_000 : null);
   return {
-    run_id: text(rec.run_id),
-    thread_id: typeof rec.thread_id === "string" && rec.thread_id ? rec.thread_id : null,
-    model: typeof rec.model === "string" && rec.model ? rec.model : null,
-    status: text(rec.status, "unknown"),
+    run_id: text(rec["run_id"]),
+    thread_id: typeof rec["thread_id"] === "string" && rec["thread_id"] ? rec["thread_id"] : null,
+    model: typeof rec["model"] === "string" && rec["model"] ? rec["model"] : null,
+    status: text(rec["status"], "unknown"),
     total_input_tokens: input,
     total_output_tokens: output,
     total_tokens: total,
-    llm_call_count: count(rec.llm_call_count),
-    lead_agent_tokens: count(rec.lead_agent_tokens),
-    subagent_tokens: count(rec.subagent_tokens),
-    middleware_tokens: count(rec.middleware_tokens),
-    by_model: (Array.isArray(rec.by_model) ? rec.by_model : []).map(toUsageModelRow),
+    llm_call_count: count(rec["llm_call_count"]),
+    lead_agent_tokens: count(rec["lead_agent_tokens"]),
+    subagent_tokens: count(rec["subagent_tokens"]),
+    middleware_tokens: count(rec["middleware_tokens"]),
+    by_model: (Array.isArray(rec["by_model"]) ? rec["by_model"] : []).map(toUsageModelRow),
     by_model_source:
       source === "per_model" || source === "run_totals" ? source : total !== null ? "run_totals" : "unavailable",
-    calls: (Array.isArray(rec.calls) ? rec.calls : []).map(toUsageCallRow),
-    calls_complete: rec.calls_complete === true,
+    calls: (Array.isArray(rec["calls"]) ? rec["calls"] : []).map(toUsageCallRow),
+    calls_complete: rec["calls_complete"] === true,
     total_cost: totalCost,
-    currency: typeof rec.currency === "string" && rec.currency ? rec.currency : null,
-    pricing_configured: rec.pricing_configured === true || (costMicros !== null && costMicros > 0),
+    currency: typeof rec["currency"] === "string" && rec["currency"] ? rec["currency"] : null,
+    pricing_configured: rec["pricing_configured"] === true || (costMicros !== null && costMicros > 0),
   };
 }
 
@@ -493,15 +493,26 @@ export async function fetchWorkspaceChanges(threadId: string, runId: string): Pr
   const body = d && typeof d === "object" && !Array.isArray(d) ? (d as Record<string, unknown>) : null;
   // An older shape put the file rows under `changes` as a list; the current one
   // puts a number there. A list is read as files, a number as the count.
-  const rawFiles = Array.isArray(body?.changes) ? body.changes : asList(d, ["files", "data"]);
+  const rawFiles = Array.isArray(body?.["changes"]) ? body["changes"] : asList(d, ["files", "data"]);
   return {
-    changeCount: count(body?.changes),
+    changeCount: count(body?.["changes"]),
     files: rawFiles.map((c) => ({
       path: String(pick(c, ["path", "file"], "")),
       kind: String(pick(c, ["kind", "change", "status"], "modified")),
       diff: (c.diff as string | null) ?? null,
     })),
   };
+}
+
+/**
+ * The server-prepared replay payload. The named keys are the ones the chat
+ * sender forwards; the index signature keeps any other prepared key readable.
+ */
+export interface PreparedReplay {
+  input?: unknown;
+  checkpoint?: unknown;
+  metadata?: unknown;
+  [key: string]: unknown;
 }
 
 /**
@@ -514,10 +525,10 @@ export async function fetchWorkspaceChanges(threadId: string, runId: string): Pr
  * mistaking a refusal for an unsupported feature and quietly sending a second,
  * duplicate turn.
  */
-export async function prepareRegenerate(threadId: string, messageId: string): Promise<Record<string, unknown> | null> {
+export async function prepareRegenerate(threadId: string, messageId: string): Promise<PreparedReplay | null> {
   try {
     // Backend requires {message_id} — the target assistant message id.
-    return await send<Record<string, unknown>>(
+    return await send<PreparedReplay>(
       `/threads/${encodeURIComponent(threadId)}/runs/regenerate/prepare`,
       "POST",
       { message_id: messageId }
@@ -533,10 +544,10 @@ export async function prepareEditRegenerate(
   threadId: string,
   humanMessageId: string,
   replacementText: string
-): Promise<Record<string, unknown> | null> {
+): Promise<PreparedReplay | null> {
   try {
     // Backend requires {human_message_id, replacement_text}.
-    return await send<Record<string, unknown>>(
+    return await send<PreparedReplay>(
       `/threads/${encodeURIComponent(threadId)}/runs/edit-regenerate/prepare`,
       "POST",
       { human_message_id: humanMessageId, replacement_text: replacementText }

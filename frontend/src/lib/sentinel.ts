@@ -76,7 +76,7 @@ function strList(v: unknown): string[] {
  * the record itself otherwise serves both without inventing a second shape.
  */
 function recordBody(raw: Record<string, unknown>): Record<string, unknown> {
-  return isRecord(raw.body) ? raw.body : raw;
+  return isRecord(raw["body"]) ? raw["body"] : raw;
 }
 
 /* ── Analytics ───────────────────────────────────────────────────────────── */
@@ -102,16 +102,16 @@ export interface SentinelAnalytics {
 }
 
 function toAnalytics(d: Record<string, unknown>): SentinelAnalytics {
-  const escalations = isRecord(d.escalations) ? d.escalations : {};
+  const escalations = isRecord(d["escalations"]) ? d["escalations"] : {};
   return {
-    signals: intOrZero(d.signals),
-    by_kind: countMap(d.by_kind),
-    by_severity: countMap(d.by_severity),
+    signals: intOrZero(d["signals"]),
+    by_kind: countMap(d["by_kind"]),
+    by_severity: countMap(d["by_severity"]),
     escalations: {
-      total: intOrZero(escalations.total),
-      open: intOrZero(escalations.open),
-      acknowledged: intOrZero(escalations.acknowledged),
-      resolved: intOrZero(escalations.resolved),
+      total: intOrZero(escalations["total"]),
+      open: intOrZero(escalations["open"]),
+      acknowledged: intOrZero(escalations["acknowledged"]),
+      resolved: intOrZero(escalations["resolved"]),
     },
   };
 }
@@ -145,9 +145,9 @@ export interface SentinelKinds {
 export async function getSentinelKinds(): Promise<SentinelKinds> {
   const d = (await get<Record<string, unknown>>("/autonomy/sentinel/kinds")) ?? {};
   return {
-    kinds: records(d.kinds).map((entry) => ({
+    kinds: records(d["kinds"]).map((entry) => ({
       kind: String(pick(entry, ["kind"], "")),
-      detail: strOrNull(entry.detail),
+      detail: strOrNull(entry["detail"]),
     })),
   };
 }
@@ -180,15 +180,15 @@ function toEscalation(raw: Record<string, unknown>): SentinelEscalation {
   const body = recordBody(raw);
   return {
     escalation_id: String(pick(raw, ["id", "escalation_id"], "")),
-    state: strOrNull(raw.state),
-    kind: strOrNull(body.kind),
-    subject: strOrNull(body.subject),
-    detail: strOrNull(body.detail),
-    signal_id: strOrNull(body.signal_id),
-    report_id: strOrNull(body.report_id),
-    raised_at: strOrNull(body.raised_at),
-    created_at: strOrNull(raw.created_at),
-    updated_at: strOrNull(raw.updated_at),
+    state: strOrNull(raw["state"]),
+    kind: strOrNull(body["kind"]),
+    subject: strOrNull(body["subject"]),
+    detail: strOrNull(body["detail"]),
+    signal_id: strOrNull(body["signal_id"]),
+    report_id: strOrNull(body["report_id"]),
+    raised_at: strOrNull(body["raised_at"]),
+    created_at: strOrNull(raw["created_at"]),
+    updated_at: strOrNull(raw["updated_at"]),
   };
 }
 
@@ -200,16 +200,16 @@ export async function getSentinelEscalations(
   const bounded = clampLimit(limit);
   const query = status ? `&status=${encodeURIComponent(status)}` : "";
   const d = (await get<Record<string, unknown>>(`/autonomy/sentinel/escalations?limit=${bounded}${query}`)) ?? {};
-  const escalations = records(d.escalations).map(toEscalation);
-  const returned = numOrNull(d.returned);
-  const total = numOrNull(d.total);
+  const escalations = records(d["escalations"]).map(toEscalation);
+  const returned = numOrNull(d["returned"]);
+  const total = numOrNull(d["total"]);
   return {
     escalations,
     total: total === null ? escalations.length : total,
     returned: returned === null ? escalations.length : returned,
     // `truncated` is derived as well as read: a Gateway that bounds the list
     // without declaring it would otherwise look internally consistent.
-    truncated: d.truncated === true || (returned !== null && total !== null && returned < total),
+    truncated: d["truncated"] === true || (returned !== null && total !== null && returned < total),
   };
 }
 
@@ -238,21 +238,21 @@ export interface SentinelReports {
 function toPassReport(raw: Record<string, unknown>): SentinelPassReport {
   const body = recordBody(raw);
   const checked: Record<string, boolean> = {};
-  if (isRecord(body.checked)) {
-    for (const [key, value] of Object.entries(body.checked)) {
+  if (isRecord(body["checked"])) {
+    for (const [key, value] of Object.entries(body["checked"])) {
       if (typeof value === "boolean") checked[key] = value;
     }
   }
   return {
     id: String(pick(raw, ["id"], "")),
-    state: strOrNull(raw.state),
-    created_at: strOrNull(raw.created_at),
-    finished_at: strOrNull(body.finished_at),
-    signals: numOrNull(body.signals),
-    escalations: numOrNull(body.escalations),
-    by_kind: countMap(body.by_kind),
-    signal_ids: strList(body.signal_ids),
-    escalation_ids: strList(body.escalation_ids),
+    state: strOrNull(raw["state"]),
+    created_at: strOrNull(raw["created_at"]),
+    finished_at: strOrNull(body["finished_at"]),
+    signals: numOrNull(body["signals"]),
+    escalations: numOrNull(body["escalations"]),
+    by_kind: countMap(body["by_kind"]),
+    signal_ids: strList(body["signal_ids"]),
+    escalation_ids: strList(body["escalation_ids"]),
     checked,
   };
 }
@@ -261,7 +261,7 @@ function toPassReport(raw: Record<string, unknown>): SentinelPassReport {
 export async function getSentinelReports(limit = DEFAULT_ANALYTICS_LIMIT): Promise<SentinelReports> {
   const bounded = clampLimit(limit);
   const d = (await get<Record<string, unknown>>(`/autonomy/sentinel/reports?limit=${bounded}`)) ?? {};
-  return { reports: records(d.reports).map(toPassReport) };
+  return { reports: records(d["reports"]).map(toPassReport) };
 }
 
 /**
@@ -298,20 +298,20 @@ export interface SentinelSignals {
 /** GET /sentinel/signals — read-only collection; the run route is what acts. */
 export async function getSentinelSignals(): Promise<SentinelSignals> {
   const d = (await get<Record<string, unknown>>("/autonomy/sentinel/signals")) ?? {};
-  const signals = records(d.signals).map((raw) => {
+  const signals = records(d["signals"]).map((raw) => {
     const body = recordBody(raw);
     return {
       id: String(pick(raw, ["id"], "")),
-      state: strOrNull(raw.state),
-      kind: strOrNull(body.kind),
-      severity: strOrNull(body.severity),
-      subject: strOrNull(body.subject),
-      detail: strOrNull(body.detail),
-      report_id: strOrNull(body.report_id),
-      at: strOrNull(body.at),
+      state: strOrNull(raw["state"]),
+      kind: strOrNull(body["kind"]),
+      severity: strOrNull(body["severity"]),
+      subject: strOrNull(body["subject"]),
+      detail: strOrNull(body["detail"]),
+      report_id: strOrNull(body["report_id"]),
+      at: strOrNull(body["at"]),
     };
   });
-  const count = numOrNull(d.count);
+  const count = numOrNull(d["count"]);
   return { count: count === null ? signals.length : count, signals };
 }
 
@@ -343,10 +343,10 @@ const MAX_RESOLUTION_NOTE_CHARS = 2000;
 export async function resolveSentinelEscalation(escalationId: string, note = ""): Promise<SentinelEscalationDecision> {
   const trimmed = note.trim();
   // The server counts characters (Unicode scalar values) after trimming.
-  // `[...s]` counts the same unit; `s.length` counts UTF-16 code units and
-  // would refuse a note the server accepts (2000 astral code points are 4000
-  // code units).
-  if ([...trimmed].length > MAX_RESOLUTION_NOTE_CHARS) {
+  // `Array.from` iterates the same unit; `s.length` counts UTF-16 code units
+  // and would refuse a note the server accepts (2000 astral code points are
+  // 4000 code units).
+  if (Array.from(trimmed).length > MAX_RESOLUTION_NOTE_CHARS) {
     throw new Error(`resolution note must be <= ${MAX_RESOLUTION_NOTE_CHARS} characters`);
   }
   return decideEscalation(escalationId, "resolve", "resolved", trimmed);
@@ -366,7 +366,7 @@ async function decideEscalation(
       "POST",
       payload,
     )) ?? {};
-  const record = isRecord(d.escalation) ? d.escalation : d;
+  const record = isRecord(d["escalation"]) ? d["escalation"] : d;
   const escalation = toEscalation(record);
   return {
     escalation,
@@ -456,7 +456,7 @@ export interface SentinelHealthView {
  * empty ledger is stated as a measurement ("none on record"), never as success.
  */
 export function analyticsHealthView(a: SentinelAnalytics): SentinelHealthView {
-  const high = (a.by_severity.high ?? 0) + (a.by_severity.critical ?? 0);
+  const high = (a.by_severity["high"] ?? 0) + (a.by_severity["critical"] ?? 0);
   if (a.escalations.open > 0) {
     return {
       tone: "red",

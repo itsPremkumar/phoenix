@@ -371,7 +371,7 @@ export interface TeamOpsSummaryInput {
  * fleet.
  */
 export function teamOpsSummary(input: TeamOpsSummaryInput): SummaryTile[] {
-  const healthSummary = input.health?.summary;
+  const healthSummary = input.health?.["summary"];
   const healthRow = healthSummary && typeof healthSummary === "object" ? (healthSummary as Record<string, unknown>) : null;
   const total = numberField(healthRow, "total");
   const healthy = numberField(healthRow, "healthy");
@@ -448,14 +448,14 @@ export interface OrgChartGroup {
 }
 
 function orgChartRow(row: Record<string, unknown>, department: string, index: number): OrgChartRow {
-  const name = textOf(row.name) ?? textOf(row.label) ?? textOf(row.bot_name) ?? textOf(row.id) ?? `member ${index + 1}`;
-  const manager = textOf(row.reports_to) ?? textOf(row.manager) ?? textOf(row.parent) ?? textOf(row.lead);
+  const name = textOf(row["name"]) ?? textOf(row["label"]) ?? textOf(row["bot_name"]) ?? textOf(row["id"]) ?? `member ${index + 1}`;
+  const manager = textOf(row["reports_to"]) ?? textOf(row["manager"]) ?? textOf(row["parent"]) ?? textOf(row["lead"]);
   return {
-    key: `${department}-${textOf(row.bot_id) ?? textOf(row.id) ?? name}-${index}`,
+    key: `${department}-${textOf(row["bot_id"]) ?? textOf(row["id"]) ?? name}-${index}`,
     name,
-    role: textOf(row.role) ?? "role not reported",
+    role: textOf(row["role"]) ?? "role not reported",
     reportsTo: manager ?? "not reported",
-    state: textOf(row.state) ?? textOf(row.status),
+    state: textOf(row["state"]) ?? textOf(row["status"]),
   };
 }
 
@@ -469,12 +469,12 @@ function orgChartRow(row: Record<string, unknown>, department: string, index: nu
 export function orgChartGroups(chart: Record<string, unknown> | null): OrgChartGroup[] {
   if (!chart) return [];
   const groups: OrgChartGroup[] = [];
-  if (Array.isArray(chart.data)) {
-    chart.data.forEach((entry) => {
+  if (Array.isArray(chart["data"])) {
+    chart["data"].forEach((entry) => {
       if (!entry || typeof entry !== "object") return;
       const group = entry as Record<string, unknown>;
-      const department = textOf(group.department) ?? "No department reported";
-      const members = Array.isArray(group.members) ? group.members : [];
+      const department = textOf(group["department"]) ?? "No department reported";
+      const members = Array.isArray(group["members"]) ? group["members"] : [];
       groups.push({
         department,
         rows: members.map((member, index) =>
@@ -485,14 +485,14 @@ export function orgChartGroups(chart: Record<string, unknown> | null): OrgChartG
   }
   if (groups.length > 0) return groups;
 
-  const graph = chart.graph;
-  const nodes = graph && typeof graph === "object" ? (graph as Record<string, unknown>).nodes : null;
+  const graph = chart["graph"];
+  const nodes = graph && typeof graph === "object" ? (graph as Record<string, unknown>)["nodes"] : null;
   if (Array.isArray(nodes)) {
     const byDepartment = new Map<string, OrgChartRow[]>();
     nodes.forEach((node, index) => {
       if (!node || typeof node !== "object") return;
       const row = node as Record<string, unknown>;
-      const department = textOf(row.department) ?? "No department reported";
+      const department = textOf(row["department"]) ?? "No department reported";
       const rows = byDepartment.get(department) ?? [];
       rows.push(orgChartRow(row, department, index));
       byDepartment.set(department, rows);
@@ -533,18 +533,18 @@ export function orgEventRows(events: Array<Record<string, unknown>> | null): Org
   if (!events) return [];
   return events.map((event, index) => {
     const extra: Array<[string, string]> = [];
-    const entityKind = textOf(event.entity_kind);
-    const entityId = textOf(event.entity_id);
+    const entityKind = textOf(event["entity_kind"]);
+    const entityId = textOf(event["entity_id"]);
     if (entityKind || entityId) extra.push(["entity", [entityKind, entityId].filter(Boolean).join(" · ")]);
-    const sequence = event.sequence ?? event.seq;
+    const sequence = event["sequence"] ?? event["seq"];
     if (typeof sequence === "number") extra.push(["sequence", String(sequence)]);
-    if (event.payload !== undefined && event.payload !== null) extra.push(["payload", describeServerValue(event.payload)]);
+    if (event["payload"] !== undefined && event["payload"] !== null) extra.push(["payload", describeServerValue(event["payload"])]);
     return {
       key: rowKey(event, index, "event"),
-      time: timeOf(event.created_at ?? event.timestamp),
-      type: textOf(event.event_type) ?? textOf(event.kind) ?? "event",
-      summary: textOf(event.message) ?? textOf(event.summary) ?? "No summary was reported.",
-      actor: textOf(event.actor) ?? "actor not reported",
+      time: timeOf(event["created_at"] ?? event["timestamp"]),
+      type: textOf(event["event_type"]) ?? textOf(event["kind"]) ?? "event",
+      summary: textOf(event["message"]) ?? textOf(event["summary"]) ?? "No summary was reported.",
+      actor: textOf(event["actor"]) ?? "actor not reported",
       extra,
     };
   });
@@ -562,15 +562,15 @@ export interface MatchBotsRow {
 export function matchBotsRows(matches: Array<Record<string, unknown>> | null): MatchBotsRow[] {
   if (!matches) return [];
   return matches.map((match, index) => {
-    const reasons = Array.isArray(match.reasons)
-      ? match.reasons.filter((reason): reason is string => typeof reason === "string" && reason.trim() !== "")
+    const reasons = Array.isArray(match["reasons"])
+      ? match["reasons"].filter((reason): reason is string => typeof reason === "string" && reason.trim() !== "")
       : [];
     return {
       key: rowKey(match, index, "match"),
       rank: index + 1,
-      bot: textOf(match.bot_name) ?? textOf(match.name) ?? textOf(match.display_name) ?? "candidate",
+      bot: textOf(match["bot_name"]) ?? textOf(match["name"]) ?? textOf(match["display_name"]) ?? "candidate",
       score: numberField(match, "match_score") ?? numberField(match, "score"),
-      reason: reasons.length > 0 ? reasons.join(" · ") : textOf(match.reason) ?? "No reason was reported.",
+      reason: reasons.length > 0 ? reasons.join(" · ") : textOf(match["reason"]) ?? "No reason was reported.",
     };
   });
 }
@@ -588,7 +588,7 @@ export function describeServerValue(value: unknown): string {
     if (entries.length === 0) return "none";
     return entries.map(([key, item]) => `${key}: ${describeServerValue(item)}`).join(" · ").slice(0, 240);
   }
-  return String(value);
+  return typeof value === "bigint" ? value.toString() : "not reported";
 }
 
 function unprojectedFields(source: Record<string, unknown>, projected: string[]): Record<string, unknown> {
@@ -919,7 +919,7 @@ export function OpsConsole(props: OpsConsoleProps) {
                 <p className="text-xs text-agent-ink-secondary">
                   The stop state could not be read, so it is <strong>unknown</strong> - not off.
                 </p>
-                <ErrorBox message={`Emergency stop unavailable: ${killRead.reason}`} onRetry={loadKill} />
+                <ErrorBox message={`Emergency stop unavailable: ${killRead.reason}`} onRetry={() => void loadKill()} />
               </div>
             ) : (
               <div className="space-y-3">
@@ -943,7 +943,7 @@ export function OpsConsole(props: OpsConsoleProps) {
                     {kill === null || kill.active === null ? (
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="min-w-40 flex-1 text-xs text-agent-ink-secondary">Retry the read before treating the team as running.</p>
-                        <Btn variant="ghost" onClick={loadKill}>
+                        <Btn variant="ghost" onClick={() => void loadKill()}>
                           <RefreshCw className="size-3.5" aria-hidden="true" /> Retry
                         </Btn>
                       </div>
@@ -1168,11 +1168,11 @@ export function OpsConsole(props: OpsConsoleProps) {
                 <EmptyState
                   title="No organization chart reported"
                   hint="The Gateway returned no departments or bots for the chart."
-                  action={<Btn variant="ghost" onClick={loadChart}><RefreshCw className="size-3.5" aria-hidden="true" /> Retry</Btn>}
+                  action={<Btn variant="ghost" onClick={() => void loadChart()}><RefreshCw className="size-3.5" aria-hidden="true" /> Retry</Btn>}
                 />
               }
               skeleton={<SkeletonList rows={3} />}
-              onRetry={loadChart}
+              onRetry={() => void loadChart()}
             >
               
                 <div className="space-y-3">
@@ -1225,11 +1225,11 @@ export function OpsConsole(props: OpsConsoleProps) {
                 <EmptyState
                   title="No events recorded"
                   hint="The Gateway returned an empty audit trail."
-                  action={<Btn variant="ghost" onClick={loadEvents}><RefreshCw className="size-3.5" aria-hidden="true" /> Retry</Btn>}
+                  action={<Btn variant="ghost" onClick={() => void loadEvents()}><RefreshCw className="size-3.5" aria-hidden="true" /> Retry</Btn>}
                 />
               }
               skeleton={<SkeletonList rows={4} />}
-              onRetry={loadEvents}
+              onRetry={() => void loadEvents()}
             >
               <ol className="max-h-96 space-y-3 overflow-y-auto pr-1">
                 {eventRows.map((event) => (
@@ -1323,6 +1323,23 @@ export function followVisibility(
   };
 }
 
+/**
+ * One failure flag per read, so a failed read names itself.
+ *
+ * The named keys are the reads this section performs; the index signature
+ * keeps the tab counter (`readErrors[key]`) working for any key.
+ */
+interface ReadErrorMap {
+  groups?: string | null;
+  workers?: string | null;
+  swarms?: string | null;
+  jobs?: string | null;
+  mcp?: string | null;
+  digest?: string | null;
+  kpis?: string | null;
+  [key: string]: string | null | undefined;
+}
+
 export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailable: boolean | null }) {
   const [tab, setTab] = useState<SubTab>("groups");
   const [loading, setLoading] = useState(true);
@@ -1391,7 +1408,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
    * `MessagesSection` already models this with per-list flags
    * (MessagesSection.tsx:44-50); this is the same house pattern.
    */
-  const [readErrors, setReadErrors] = useState<Record<string, string | null>>({
+  const [readErrors, setReadErrors] = useState<ReadErrorMap>({
     groups: null, workers: null, swarms: null, jobs: null, mcp: null, digest: null, kpis: null,
   });
   const markRead = useCallback(
@@ -1649,7 +1666,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
             bots={workerFleet?.workers ?? null}
             botsLoading={loading && workerFleet === null}
             botsError={readErrors.workers ?? null}
-            onRetryBots={load}
+            onRetryBots={() => void load()}
             refreshToken={opsRefresh}
           />
         </section>
@@ -1661,16 +1678,16 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               Several agents working together: group chats with turn-taking, swarms for parallel jobs, background jobs, and the autonomous-company briefing.
             </p>
           </div>
-      {error && <ErrorBox message={error} onRetry={load} />}
+      {error && <ErrorBox message={error} onRetry={() => void load()} />}
       {/* Each read names itself, so "the Gateway is down" is never the whole
           story and no list silently reports an empty result for a failure. */}
-      {readErrors.groups && <ErrorBox message={`Group rooms unavailable — failed to load, not empty. (${readErrors.groups})`} onRetry={load} />}
-      {readErrors.workers && <ErrorBox message={`Worker fleet unavailable — heartbeat records could not be loaded. (${readErrors.workers})`} onRetry={load} />}
-      {readErrors.swarms && <ErrorBox message={`Swarms unavailable — failed to load, not empty. (${readErrors.swarms})`} onRetry={load} />}
-      {readErrors.jobs && <ErrorBox message={`Background jobs unavailable — failed to load, not empty. (${readErrors.jobs})`} onRetry={load} />}
-      {readErrors.mcp && <ErrorBox message={`Durable tool tasks unavailable — failed to load, not empty. (${readErrors.mcp})`} onRetry={load} />}
-      {readErrors.digest && <ErrorBox message={`Executive briefing unavailable — failed to load. (${readErrors.digest})`} onRetry={load} />}
-      {readErrors.kpis && <ErrorBox message={`Key figures unavailable — failed to load, not zero. (${readErrors.kpis})`} onRetry={load} />}
+      {readErrors.groups && <ErrorBox message={`Group rooms unavailable — failed to load, not empty. (${readErrors.groups})`} onRetry={() => void load()} />}
+      {readErrors.workers && <ErrorBox message={`Worker fleet unavailable — heartbeat records could not be loaded. (${readErrors.workers})`} onRetry={() => void load()} />}
+      {readErrors.swarms && <ErrorBox message={`Swarms unavailable — failed to load, not empty. (${readErrors.swarms})`} onRetry={() => void load()} />}
+      {readErrors.jobs && <ErrorBox message={`Background jobs unavailable — failed to load, not empty. (${readErrors.jobs})`} onRetry={() => void load()} />}
+      {readErrors.mcp && <ErrorBox message={`Durable tool tasks unavailable — failed to load, not empty. (${readErrors.mcp})`} onRetry={() => void load()} />}
+      {readErrors.digest && <ErrorBox message={`Executive briefing unavailable — failed to load. (${readErrors.digest})`} onRetry={() => void load()} />}
+      {readErrors.kpis && <ErrorBox message={`Key figures unavailable — failed to load, not zero. (${readErrors.kpis})`} onRetry={() => void load()} />}
       {notice && <Notice message={notice} />}
 
       <PageTabs
@@ -1684,7 +1701,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
       {tab === "workers" ? (
         <div role="tabpanel" aria-label="Workers" className="focus-visible:outline-none">
           <OpsCard id="teamops-workers" title="Worker fleet" description="Heartbeat-backed inventory of the workers the Gateway reports." icon={<Bot className="size-4" />}>
-            <WorkerFleetPanel fleet={workerFleet ?? null} error={readErrors.workers ?? null} onRefresh={load} />
+            <WorkerFleetPanel fleet={workerFleet ?? null} error={readErrors.workers ?? null} onRefresh={() => void load()} />
           </OpsCard>
         </div>
       ) : tab === "groups" ? (
@@ -1694,7 +1711,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               <div className="flex flex-col sm:flex-row gap-2">
                 <input value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="Room name…" className={inputCls} aria-label="Group room name" />
                 <input value={groupMembers} onChange={(e) => setGroupMembers(e.target.value)} placeholder="researcher, reviewer" className={inputCls} aria-label="Group members" />
-                <Btn onClick={() => groupName.trim() && act(() => createGroup(groupName.trim(), groupMembers.split(",").map((m) => m.trim()).filter(Boolean)).then(() => { setGroupName(""); setGroupMembers(""); }), "Room created.")} disabled={!groupName.trim()}>
+                <Btn onClick={() => { if (groupName.trim()) void act(() => createGroup(groupName.trim(), groupMembers.split(",").map((m) => m.trim()).filter(Boolean)).then(() => { setGroupName(""); setGroupMembers(""); }), "Room created."); }} disabled={!groupName.trim()}>
                   <Plus className="size-3.5" /> Create
                 </Btn>
               </div>
@@ -1704,7 +1721,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
           {loading ? (
             <SkeletonList rows={4} />
           ) : readErrors.groups ? (
-            <ErrorBox message={`Group rooms could not be read — this is a fetch failure, not an empty room list. (${readErrors.groups})`} onRetry={load} />
+            <ErrorBox message={`Group rooms could not be read — this is a fetch failure, not an empty room list. (${readErrors.groups})`} onRetry={() => void load()} />
           ) : groups.length === 0 ? (
             <EmptyState title="No group rooms" hint="Create one above to let several bots discuss with turn-taking." />
           ) : (
@@ -1714,7 +1731,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               const loaded = groupMsgs[g.name];
               return (
               <div key={g.name} className="rounded-xl border border-border/60 bg-card">
-                <button type="button" className="flex items-center gap-2 px-4 py-3 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus" onClick={() => openMessages(g.name)}>
+                <button type="button" className="flex items-center gap-2 px-4 py-3 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus" onClick={() => void openMessages(g.name)}>
                   <span className="block text-sm font-semibold flex-1">{g.name || "unnamed room — the server sent no name"}</span>
                   {/* "0 members" claims a measured empty roster. A room whose
                       member list the server did not send has an unknown one. */}
@@ -1760,10 +1777,10 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                         <p className="text-xs text-muted-foreground">No messages yet — say hello below.</p>
                       ) : (
                         loaded.slice(-20).map((m) => (
-                          <div key={`${String(m.author ?? m.bot ?? m.role ?? "bot")}-${String(m.created_at ?? m.timestamp ?? m.at ?? "")}-${String(m.content ?? m.text ?? "").slice(0, 40)}`} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
-                            <span className="font-semibold">{String(m.author ?? m.bot ?? m.role ?? "bot")}: </span>
-                            {String(m.content ?? m.text ?? JSON.stringify(m)).slice(0, 500)}
-                            {rowStamp((m.created_at ?? m.timestamp ?? m.at ?? null) as TimeInput)}
+                          <div key={`${textOf(m["author"]) ?? textOf(m["bot"]) ?? textOf(m["role"]) ?? "bot"}-${textOf(m["created_at"]) ?? textOf(m["timestamp"]) ?? textOf(m["at"]) ?? ""}-${(textOf(m["content"]) ?? textOf(m["text"]) ?? "").slice(0, 40)}`} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
+                            <span className="font-semibold">{textOf(m["author"]) ?? textOf(m["bot"]) ?? textOf(m["role"]) ?? "bot"}: </span>
+                            {(textOf(m["content"]) ?? textOf(m["text"]) ?? JSON.stringify(m) ?? "").slice(0, 500)}
+                            {rowStamp((m["created_at"] ?? m["timestamp"] ?? m["at"] ?? null) as TimeInput)}
                           </div>
                         ))
                       )}
@@ -1791,7 +1808,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                           an EMPTY input. */}
                       <Btn
                         variant="ghost"
-                        onClick={() => groupObjective.trim() && autoRun(g.name)}
+                        onClick={() => { if (groupObjective.trim()) void autoRun(g.name); }}
                         disabled={!groupObjective.trim() || runningGroup === g.name}
                       >
                         <Play className="size-3.5" /> {runningGroup === g.name ? "Starting…" : "Auto-run"}
@@ -1816,14 +1833,14 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
           <div className="rounded-2xl border border-border/60 bg-card p-4">
             <Field label="Create a swarm plan" hint="Create a bounded DAG, then run it explicitly when you are ready.">
               <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
-                <input value={swarmObjective} onChange={(e) => setSwarmObjective(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submitSwarmPlan()} placeholder="Objective…" className={inputCls} aria-label="Swarm objective" />
+                <input value={swarmObjective} onChange={(e) => setSwarmObjective(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void submitSwarmPlan(); }} placeholder="Objective…" className={inputCls} aria-label="Swarm objective" />
                 <label className="sr-only" htmlFor="swarm-mode">Swarm coordination mode</label>
                 <select id="swarm-mode" aria-label="Swarm coordination mode" title="Choose the swarm topology; Auto routes from the goal and task graph" value={swarmMode} onChange={(event) => setSwarmMode(event.target.value)} className={inputCls}>
                   {SWARM_MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
                 <label className="sr-only" htmlFor="swarm-concurrency">Maximum concurrent swarm tasks</label>
                 <input id="swarm-concurrency" type="number" min={1} max={16} value={swarmConcurrency} aria-label="Maximum concurrent swarm tasks; current server ceiling is 16" title="Requested active task ceiling. The current Phoenix storage contract caps each swarm at 16 concurrent tasks; graph width, provider capacity and budget may lower actual parallelism." onChange={(event) => { const value = Number(event.target.value); if (Number.isInteger(value) && value >= 1 && value <= 16) setSwarmConcurrency(value); }} className={inputCls} />
-                <Btn onClick={submitSwarmPlan} disabled={!swarmObjective.trim()}>
+                <Btn onClick={() => void submitSwarmPlan()} disabled={!swarmObjective.trim()}>
                   <Play className="size-3.5" /> Create plan
                 </Btn>
               </div>
@@ -1866,7 +1883,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
           {loading ? (
             <SkeletonList rows={3} />
           ) : readErrors.swarms ? (
-            <ErrorBox message={`Swarms could not be read — this is a fetch failure, not an empty swarm list. (${readErrors.swarms})`} onRetry={load} />
+            <ErrorBox message={`Swarms could not be read — this is a fetch failure, not an empty swarm list. (${readErrors.swarms})`} onRetry={() => void load()} />
           ) : swarms.length === 0 ? (
             <EmptyState title="No swarms" hint="Create a bounded plan above, then run it when ready." />
           ) : (
@@ -1957,7 +1974,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                       variant="ghost"
                       disabled={locked}
                       title={locked ? "A swarm request is still in flight" : "Cancel this recovered swarm; the reason is recorded on the plan"}
-                      onClick={() => runSwarmAction(s.id, "cancel", { reason: "abandoned_after_restart" })}
+                      onClick={() => void runSwarmAction(s.id, "cancel", { reason: "abandoned_after_restart" })}
                     >
                       Abandon
                     </Btn>
@@ -1974,7 +1991,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                             ? "Another swarm's request is still in flight"
                             : undefined
                       }
-                      onClick={() => runSwarmAction(s.id, a)}
+                      onClick={() => void runSwarmAction(s.id, a)}
                     >
                       {busy ? "Working…" : SWARM_ACTION_LABEL[a]}
                     </Btn>
@@ -2008,11 +2025,14 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               ) : mcpTasks.length === 0 ? (
                 <p className="text-xs text-muted-foreground">None — durable tool work appears here.</p>
               ) : (
-                mcpTasks.slice(0, 10).map((t) => (
-                  <p key={String(t.task_id ?? t.id ?? JSON.stringify(t))} className="text-xs font-mono rounded-lg bg-muted/40 px-2.5 py-1.5 mb-1 break-all">
-                    {String(t.task_id ?? t.id ?? JSON.stringify(t)).slice(0, 200)}
-                  </p>
-                ))
+                mcpTasks.slice(0, 10).map((t) => {
+                  const taskId = textOf(t["task_id"]) ?? textOf(t["id"]) ?? JSON.stringify(t) ?? "";
+                  return (
+                    <p key={taskId} className="text-xs font-mono rounded-lg bg-muted/40 px-2.5 py-1.5 mb-1 break-all">
+                      {taskId.slice(0, 200)}
+                    </p>
+                  );
+                })
               )}
             </div>
           )}
@@ -2020,7 +2040,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
           {loading ? (
             <SkeletonList rows={2} />
           ) : readErrors.jobs ? (
-            <ErrorBox message={`Background jobs could not be read — this is a fetch failure, not an empty list. (${readErrors.jobs})`} onRetry={load} />
+            <ErrorBox message={`Background jobs could not be read — this is a fetch failure, not an empty list. (${readErrors.jobs})`} onRetry={() => void load()} />
           ) : jobs.length === 0 ? (
             <EmptyState title="No background jobs" hint="Jobs are created by the server for long operations." />
           ) : (
@@ -2091,19 +2111,23 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                   // without a value, and invented the name "KPI 3" for one
                   // without a label. Both are fabrications: an unnamed,
                   // unvalued tile is a claim the server never made.
-                  const raw = k.value ?? k.current;
+                  const raw = k["value"] ?? k["current"];
                   const value =
                     raw === null || raw === undefined || raw === ""
                       ? "not reported"
-                      : String(raw);
-                  const name = k.name ?? k.label ?? k.metric;
+                      : typeof raw === "number" || typeof raw === "boolean"
+                        ? String(raw)
+                        : textOf(raw) ?? "not reported";
+                  const name = k["name"] ?? k["label"] ?? k["metric"];
+                  const nameText =
+                    typeof name === "number" || typeof name === "boolean" ? String(name) : textOf(name);
                   return (
-                  <div key={name ? String(name) : JSON.stringify(k)} className="rounded-xl bg-muted/40 p-2.5">
+                  <div key={nameText ?? JSON.stringify(k)} className="rounded-xl bg-muted/40 p-2.5">
                     <p className={`text-sm font-bold ${value === "not reported" ? "text-xs font-normal text-muted-foreground" : ""}`}>
                       {value}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {name ? String(name) : `unnamed figure ${i + 1} — the server sent no label`}
+                      {nameText ?? `unnamed figure ${i + 1} — the server sent no label`}
                     </p>
                   </div>
                   );
@@ -2189,12 +2213,12 @@ function SwarmStructurePanel(props: { swarmId: string }) {
       // rejected refresh the previously measured badge stays visible, like the
       // other reads.
       const root = (detail.value ?? {}) as Record<string, unknown>;
-      setModeBadge(swarmModeBadge(root.mode));
+      setModeBadge(swarmModeBadge(root["mode"]));
       // A plan correlated to a run (Bot Mode 1.x) also gets the run's whole
       // task projection — the one read the graph plane and Team Ops share.
       // It is a separate request settling on its own: a swarm whose run
       // projection fails still has a DAG worth showing.
-      const correlated = typeof root.run_id === "string" && root.run_id ? root.run_id : null;
+      const correlated = typeof root["run_id"] === "string" && root["run_id"] ? root["run_id"] : null;
       setRunId(correlated);
       if (correlated) {
         const forRun = correlated;
@@ -2240,19 +2264,19 @@ function SwarmStructurePanel(props: { swarmId: string }) {
       {detailError && (
         <ErrorBox
           message={`This swarm's structure could not be read — the DAG below is empty because the read failed, not because the plan has no tasks. (${detailError})`}
-          onRetry={load}
+          onRetry={() => void load()}
         />
       )}
       {eventsError && (
         <ErrorBox
           message={`This swarm's event log could not be read, so no timeline is shown. (${eventsError})`}
-          onRetry={load}
+          onRetry={() => void load()}
         />
       )}
       {metricsError && (
         <ErrorBox
           message={`This swarm's measured telemetry could not be read. (${metricsError})`}
-          onRetry={load}
+          onRetry={() => void load()}
         />
       )}
 
@@ -2470,7 +2494,7 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
         empty={messages.length === 0}
         emptyState={<p className="text-xs text-muted-foreground">No messages on this swarm blackboard yet.</p>}
         skeleton={<SkeletonList rows={2} />}
-        onRetry={load}
+        onRetry={() => void load()}
       >
         
           <div className="space-y-1.5 max-h-56 overflow-y-auto">
@@ -2492,7 +2516,7 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
           </p>
         
       </StateBoundary>
-      {postError && <ErrorBox message={`Could not post: ${postError}`} onRetry={post} />}
+      {postError && <ErrorBox message={`Could not post: ${postError}`} onRetry={() => void post()} />}
       {props.bots.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           No bot identity is available to post as: the route attributes every message to an existing bot
@@ -2520,12 +2544,12 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
         <input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && post()}
+          onKeyDown={(e) => { if (e.key === "Enter") void post(); }}
           placeholder="Post to the blackboard…"
           className={inputCls}
           aria-label={`Post to the blackboard of swarm ${props.swarmId}`}
         />
-        <Btn onClick={post} disabled={posting || !draft.trim() || !sender}>
+        <Btn onClick={() => void post()} disabled={posting || !draft.trim() || !sender}>
           <Send className="size-3.5" /> Post
         </Btn>
       </div>
@@ -2730,7 +2754,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
         {notConfigured ? (
           <EmptyState title={NO_COMPANY_CONFIGURED_VIEW.title} hint={NO_COMPANY_CONFIGURED_VIEW.hint} />
         ) : (
-          <ErrorBox message={`Work board could not be read — this is a fetch failure, not an empty board. (${loadError})`} onRetry={load} />
+          <ErrorBox message={`Work board could not be read — this is a fetch failure, not an empty board. (${loadError})`} onRetry={() => void load()} />
         )}
       </div>
     );
@@ -2777,7 +2801,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
             <CircleSlash className="size-3" aria-hidden="true" /> Another card's move is still saving; all moves are locked.
           </span>
         )}
-        <Btn variant="ghost" onClick={load}>
+        <Btn variant="ghost" onClick={() => void load()}>
           <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
         </Btn>
       </div>
@@ -2815,7 +2839,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
                   <div className="flex gap-1 mt-1.5">
                     <button
                       type="button"
-                      onClick={() => move(t, -1)}
+                      onClick={() => void move(t, -1)}
                       disabled={!back || locked}
                       className="p-0.5 rounded bg-muted hover:bg-muted/70 disabled:opacity-30"
                       title={lockedReason ?? (back ? `Move "${label}" back to ${kanbanStatusLabel(back) ?? back}` : "This card is in the first column the board shows")}
@@ -2825,7 +2849,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
                     </button>
                     <button
                       type="button"
-                      onClick={() => move(t, 1)}
+                      onClick={() => void move(t, 1)}
                       disabled={!fwd || locked}
                       className="p-0.5 rounded bg-muted hover:bg-muted/70 disabled:opacity-30"
                       title={lockedReason ?? (fwd ? `Move "${label}" forward to ${kanbanStatusLabel(fwd) ?? fwd}` : "This card is in the last column the board shows, or its stage is not one the board can move")}
@@ -2950,7 +2974,7 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
       <div className="rounded-2xl border border-border/60 bg-card p-4">
         <div className="flex items-center gap-2 mb-2">
           <p className="text-xs font-semibold flex-1">Who's in this chat ({readCount(roster)})</p>
-          <Btn variant="ghost" onClick={loadRoster}>
+          <Btn variant="ghost" onClick={() => void loadRoster()}>
             <RefreshCw className="size-3.5" /> Refresh
           </Btn>
           <Btn variant="ghost" onClick={() => setShowRegister((v) => !v)}>
@@ -2959,14 +2983,14 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
         </div>
         {showRegister && (
           <div className="flex gap-2 mb-2">
-            <input value={regName} onChange={(e) => setRegName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && regName.trim() && props.threadId && registerRosterAgent(props.threadId, regName.trim()).then(() => { setRegName(""); setShowRegister(false); loadRoster(); }).catch((e) => props.onError(errMsg(e)))} placeholder="Agent name, e.g. researcher…" className={inputCls} aria-label="Agent name" />
-            <Btn onClick={() => regName.trim() && props.threadId && registerRosterAgent(props.threadId, regName.trim()).then(() => { setRegName(""); setShowRegister(false); loadRoster(); }).catch((e) => props.onError(errMsg(e)))}>Add</Btn>
+            <input value={regName} onChange={(e) => setRegName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && regName.trim() && props.threadId) void registerRosterAgent(props.threadId, regName.trim()).then(() => { setRegName(""); setShowRegister(false); void loadRoster(); }).catch((e) => props.onError(errMsg(e))); }} placeholder="Agent name, e.g. researcher…" className={inputCls} aria-label="Agent name" />
+            <Btn onClick={() => { if (regName.trim() && props.threadId) void registerRosterAgent(props.threadId, regName.trim()).then(() => { setRegName(""); setShowRegister(false); void loadRoster(); }).catch((e) => props.onError(errMsg(e))); }}>Add</Btn>
           </div>
         )}
         <StateBoundary
           loading={roster.status === "loading"}
           error={roster.status === "error" ? `The bot roster could not be read: ${roster.reason}` : null}
-          onRetry={loadRoster}
+          onRetry={() => void loadRoster()}
           empty={roster.status === "ready" && roster.value.length === 0}
           emptyState={<p className="text-xs text-muted-foreground">Nobody registered yet — add the agents working here.</p>}
         >
@@ -2987,7 +3011,7 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
             <StateBoundary
               loading={msgs.status === "loading"}
               error={msgs.status === "error" ? `The inbox could not be read: ${msgs.reason}` : null}
-              onRetry={() => loadInbox(who)}
+              onRetry={() => void loadInbox(who)}
               empty={msgs.status === "ready" && msgs.value.length === 0}
               emptyState={<p className="text-xs text-muted-foreground">No messages — write one below.</p>}
             >
@@ -3007,8 +3031,8 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
                 <option key={a.name} value={a.name}>{a.name}</option>
               ))}
             </select>
-            <input value={sendText} onChange={(e) => setSendText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendText.trim() && props.threadId && sendAgentMessage(props.threadId, who, sendTo || "all", sendText.trim()).then(() => { setSendText(""); loadInbox(who); }).catch((er) => props.onError(errMsg(er)))} placeholder={`Message as ${who}…`} className={inputCls} aria-label="Agent message" />
-            <Btn onClick={() => sendText.trim() && props.threadId && sendAgentMessage(props.threadId, who, sendTo || "all", sendText.trim()).then(() => { setSendText(""); loadInbox(who); }).catch((er) => props.onError(errMsg(er)))}>
+            <input value={sendText} onChange={(e) => setSendText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && sendText.trim() && props.threadId) void sendAgentMessage(props.threadId, who, sendTo || "all", sendText.trim()).then(() => { setSendText(""); void loadInbox(who); }).catch((er) => props.onError(errMsg(er))); }} placeholder={`Message as ${who}…`} className={inputCls} aria-label="Agent message" />
+            <Btn onClick={() => { if (sendText.trim() && props.threadId) void sendAgentMessage(props.threadId, who, sendTo || "all", sendText.trim()).then(() => { setSendText(""); void loadInbox(who); }).catch((er) => props.onError(errMsg(er))); }}>
               <Send className="size-3.5" /> Send
             </Btn>
           </div>

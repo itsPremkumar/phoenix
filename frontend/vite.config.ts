@@ -18,16 +18,16 @@ export default defineConfig(({ command, mode }) => {
   const frontend = fileURLToPath(new URL(".", import.meta.url));
   const root = path.resolve(frontend, "..");
   const environment = loadEnv(mode, frontend, "");
-  if (environment.VITE_PHOENIX_API_TOKEN || process.env.VITE_PHOENIX_API_TOKEN) {
+  if (environment["VITE_PHOENIX_API_TOKEN"] || process.env["VITE_PHOENIX_API_TOKEN"]) {
     throw new Error("Never put a machine API token in VITE_* configuration; browser authentication uses session cookies");
   }
-  const dist = process.env.PHOENIX_FRONTEND_VERIFY_DIST;
+  const dist = process.env["PHOENIX_FRONTEND_VERIFY_DIST"];
   const outDir = dist ? requireFreshVerificationDirectory(root, dist) : "dist";
   const fingerprint = dist && command === "build" ? inspectRepository(root).verification_input_fingerprint : null;
   const endpoints = JSON.parse(
     readFileSync(path.resolve(root, "config/endpoints.json"), "utf8"),
   ) as { host: string; phoenix: number; dev_ui: number };
-  const target = process.env.PHOENIX_API_URL || `http://${endpoints.host}:${endpoints.phoenix}`;
+  const target = process.env["PHOENIX_API_URL"] || `http://${endpoints.host}:${endpoints.phoenix}`;
   const plugins: PluginOption[] = [tailwindcss(), react({
     // React Compiler through Oxc's Rust port (oxc-transform-react, an
     // optional peer pinned in package.json): the Babel preset route needs
@@ -154,7 +154,7 @@ export default defineConfig(({ command, mode }) => {
   // `bun run analyze`. The script itself is a plain `vite build` because
   // npm scripts cannot set an environment variable portably on Windows.
   // The report lands beside the build output: dist/stats.html by default.
-  if (process.env.ANALYZE) plugins.push(visualizer({
+  if (process.env["ANALYZE"]) plugins.push(visualizer({
     filename: path.resolve(frontend, outDir, "stats.html"),
     gzipSize: true,
     brotliSize: true,

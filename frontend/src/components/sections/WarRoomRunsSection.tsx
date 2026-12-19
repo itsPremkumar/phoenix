@@ -362,7 +362,7 @@ export function WarRoomRunsSection() {
           title="Deliberation"
           description="Staged, clock-bounded group deliberation with a recorded quorum: open a room, watch its stages, and read what the engine decided."
           actions={
-            <Btn variant="ghost" onClick={loadIndex} title="Re-read the run list">
+            <Btn variant="ghost" onClick={() => void loadIndex()} title="Re-read the run list">
               <RefreshCw className="size-3.5" /> Refresh
             </Btn>
           }
@@ -376,7 +376,7 @@ export function WarRoomRunsSection() {
           }
         />
 
-        {error && <ErrorBox message={error} onRetry={loadIndex} />}
+        {error && <ErrorBox message={error} onRetry={() => void loadIndex()} />}
 
         {subTab === "runs" && (
           <div role="tabpanel" aria-label={SUBTAB_LABELS.runs} className="space-y-4">
@@ -387,7 +387,7 @@ export function WarRoomRunsSection() {
               error={createError}
               onQuestion={setCreateQuestion}
               onPolicy={setCreatePolicy}
-              onSubmit={createRoom}
+              onSubmit={(event) => void createRoom(event)}
             />
 
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
@@ -499,7 +499,7 @@ export function WarRoomRunsSection() {
                       placeholder="e.g. should we drop the prod table vs roll back"
                       className="flex-1 rounded-md border border-border bg-transparent px-2 py-1 text-sm"
                     />
-                    <Btn onClick={runProbe} disabled={probing || !probe.trim()}>
+                    <Btn onClick={() => void runProbe()} disabled={probing || !probe.trim()}>
                       {probing ? "Evaluating..." : "Evaluate"}
                     </Btn>
                   </div>

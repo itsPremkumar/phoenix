@@ -229,7 +229,7 @@ test("AgentsSection never fetches the disabled API", () => {
   // Calling listAgents() while the Gateway reports the route 403s
   // (`routers/agents.py:114-120`) would paint a refusal as a load failure.
   const src = read("../../src/components/sections/AgentsSection.tsx");
-  assert.match(src, /if \(props\.enabled\) load\(\);/);
+  assert.match(src, /if \(props\.enabled\) void load\(\);/);
 });
 
 /* ══ 4. The badge surfaces render `null` truthfully ══════════════════════ */

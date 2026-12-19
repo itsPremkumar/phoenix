@@ -32,18 +32,18 @@ export interface ProjectMember {
 }
 
 function toProject(p: Record<string, unknown>): Project {
-  const id = p.id ?? p.project_id;
-  const name = p.name;
+  const id = p["id"] ?? p["project_id"];
+  const name = p["name"];
   if (typeof id !== "string" || !id || typeof name !== "string") {
     throw new Error("The server returned an invalid project record.");
   }
   return {
     id,
     name,
-    instructions: typeof p.instructions === "string" ? p.instructions : "",
+    instructions: typeof p["instructions"] === "string" ? p["instructions"] : "",
     presentation:
-      p.presentation && typeof p.presentation === "object"
-        ? (p.presentation as Record<string, unknown>)
+      p["presentation"] && typeof p["presentation"] === "object"
+        ? (p["presentation"] as Record<string, unknown>)
         : {},
     // An absent status is an absent status. `pick`'s fallback used to be
     // `"active"`, which made "the Gateway reported nothing" indistinguishable
@@ -52,8 +52,8 @@ function toProject(p: Record<string, unknown>): Project {
     // panel painted an emerald dot on it. The empty string is the honest
     // absence, and `projectStatusText` renders it as "status not reported".
     status: String(pick(p, ["status"], "")),
-    company_id: typeof p.company_id === "string" && p.company_id.trim() ? p.company_id.trim() : null,
-    folder: typeof p.folder === "string" && p.folder.trim() ? p.folder.trim() : null,
+    company_id: typeof p["company_id"] === "string" && p["company_id"].trim() ? p["company_id"].trim() : null,
+    folder: typeof p["folder"] === "string" && p["folder"].trim() ? p["folder"].trim() : null,
     created_at: String(pick(p, ["created_at"], "")),
     updated_at: String(pick(p, ["updated_at"], "")),
   };
@@ -116,10 +116,10 @@ export async function createProject(
   options?: CreateProjectOptions,
 ): Promise<Project> {
   const body: Record<string, unknown> = { name, instructions, agents };
-  if (options?.company_id?.trim()) body.company_id = options.company_id.trim();
-  if (options?.folder?.trim()) body.folder = options.folder.trim();
-  if (options?.constitution) body.constitution = options.constitution;
-  if (options?.presentation) body.presentation = options.presentation;
+  if (options?.company_id?.trim()) body["company_id"] = options.company_id.trim();
+  if (options?.folder?.trim()) body["folder"] = options.folder.trim();
+  if (options?.constitution) body["constitution"] = options.constitution;
+  if (options?.presentation) body["presentation"] = options.presentation;
   const d = await send<Record<string, unknown>>("/projects", "POST", body);
   return toProject(d);
 }
@@ -250,16 +250,16 @@ export async function projectThreads(id: string): Promise<ProjectThread[]> {
         // Absent is not "no bot" and not zero: only a server-sent value is
         // mapped, so a row from an older server stays honestly unknown.
         bot_name:
-          typeof record.bot_name === "string" && record.bot_name.trim()
-            ? record.bot_name.trim()
+          typeof record["bot_name"] === "string" && record["bot_name"].trim()
+            ? record["bot_name"].trim()
             : null,
         message_count:
-          typeof record.message_count === "number" && Number.isFinite(record.message_count)
-            ? record.message_count
+          typeof record["message_count"] === "number" && Number.isFinite(record["message_count"])
+            ? record["message_count"]
             : null,
         metadata:
-          record.metadata && typeof record.metadata === "object" && !Array.isArray(record.metadata)
-            ? (record.metadata as Record<string, unknown>)
+          record["metadata"] && typeof record["metadata"] === "object" && !Array.isArray(record["metadata"])
+            ? (record["metadata"] as Record<string, unknown>)
             : null,
       };
     });
@@ -316,18 +316,18 @@ function toProjectMember(row: unknown, projectId: string): ProjectMember {
     throw new Error("The server returned an invalid project team row.");
   }
   const record = row as Record<string, unknown>;
-  const botName = record.bot_name;
+  const botName = record["bot_name"];
   if (typeof botName !== "string" || !botName.trim()) {
     throw new Error("The server returned a project team row without a bot name.");
   }
   return {
-    project_id: typeof record.project_id === "string" && record.project_id ? record.project_id : projectId,
+    project_id: typeof record["project_id"] === "string" && record["project_id"] ? record["project_id"] : projectId,
     bot_name: botName,
     role_in_project: String(pick(record, ["role_in_project", "role"], "worker")),
     // Render the server's own enum string; an unknown status stays unknown.
     status: String(pick(record, ["status"], "unknown")),
-    current_task_id: typeof record.current_task_id === "string" && record.current_task_id ? record.current_task_id : null,
-    blocked_reason: typeof record.blocked_reason === "string" && record.blocked_reason ? record.blocked_reason : null,
+    current_task_id: typeof record["current_task_id"] === "string" && record["current_task_id"] ? record["current_task_id"] : null,
+    blocked_reason: typeof record["blocked_reason"] === "string" && record["blocked_reason"] ? record["blocked_reason"] : null,
     joined_at: String(pick(record, ["joined_at"], "")),
     last_activity: String(pick(record, ["last_activity"], "")),
   };
@@ -395,18 +395,18 @@ export async function listBotProjects(botName: string): Promise<BotProjectMember
   const handle = botName.trim();
   if (!handle) throw new Error("A bot name is required to list its projects.");
   const data = await get<Record<string, unknown>>(`/bots/${encodeURIComponent(handle)}/projects`);
-  const rows = data?.projects;
+  const rows = data?.["projects"];
   if (!Array.isArray(rows)) {
     throw new Error("The server returned an unreadable project membership list.");
   }
   return rows.map((row) => {
     const record = row as Record<string, unknown>;
-    const id = typeof record.id === "string" ? record.id : "";
+    const id = typeof record["id"] === "string" ? record["id"] : "";
     if (!id) throw new Error("The server returned a project membership without a project id.");
     return {
       id,
-      name: typeof record.name === "string" && record.name ? record.name : id,
-      role: typeof record.role === "string" ? record.role : "",
+      name: typeof record["name"] === "string" && record["name"] ? record["name"] : id,
+      role: typeof record["role"] === "string" ? record["role"] : "",
     };
   });
 }
@@ -476,17 +476,17 @@ function toCrewLock(value: unknown): CrewLock | null {
   if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;
     const resource =
-      typeof record.resource === "string" && record.resource
-        ? record.resource
-        : typeof record.scope === "string"
-          ? record.scope
+      typeof record["resource"] === "string" && record["resource"]
+        ? record["resource"]
+        : typeof record["scope"] === "string"
+          ? record["scope"]
           : "";
     if (!resource) return null;
     const holder =
-      typeof record.holder === "string" && record.holder
-        ? record.holder
-        : typeof record.owner_bot === "string" && record.owner_bot
-          ? record.owner_bot
+      typeof record["holder"] === "string" && record["holder"]
+        ? record["holder"]
+        : typeof record["owner_bot"] === "string" && record["owner_bot"]
+          ? record["owner_bot"]
           : null;
     return { resource, holder };
   }
@@ -591,7 +591,7 @@ function toCrewMember(row: unknown): CrewMember {
     throw new Error("The server returned an invalid project crew member.");
   }
   const record = row as Record<string, unknown>;
-  const botName = record.bot_name ?? record.agent;
+  const botName = record["bot_name"] ?? record["agent"];
   if (typeof botName !== "string" || !botName.trim()) {
     throw new Error("The server returned a project crew member without a bot name.");
   }
@@ -599,8 +599,8 @@ function toCrewMember(row: unknown): CrewMember {
     bot_name: botName,
     role_in_project: String(pick(record, ["role_in_project", "role"], "worker")),
     status: String(pick(record, ["status", "presence", "state"], "unknown")),
-    current_task_id: typeof record.current_task_id === "string" && record.current_task_id ? record.current_task_id : null,
-    blocked_reason: typeof record.blocked_reason === "string" && record.blocked_reason ? record.blocked_reason : null,
+    current_task_id: typeof record["current_task_id"] === "string" && record["current_task_id"] ? record["current_task_id"] : null,
+    blocked_reason: typeof record["blocked_reason"] === "string" && record["blocked_reason"] ? record["blocked_reason"] : null,
     last_activity: String(pick(record, ["last_activity", "joined_at"], "")),
   };
 }
@@ -619,10 +619,10 @@ function toCrewRoom(value: unknown): CrewRoom | null {
   return {
     name: String(pick(record, ["name"], "")),
     mode: String(pick(record, ["mode"], "unknown")),
-    moderator: typeof record.moderator === "string" && record.moderator ? record.moderator : null,
-    members: Array.isArray(record.members) ? record.members.map((m) => String(m)) : [],
-    message_count: typeof record.message_count === "number" ? record.message_count : 0,
-    parked: record.parked === true,
+    moderator: typeof record["moderator"] === "string" && record["moderator"] ? record["moderator"] : null,
+    members: Array.isArray(record["members"]) ? record["members"].map((m) => String(m)) : [],
+    message_count: typeof record["message_count"] === "number" ? record["message_count"] : 0,
+    parked: record["parked"] === true,
   };
 }
 
@@ -640,7 +640,7 @@ function toCollaboration(value: unknown): CollaborationSettings {
     throw new Error("The server returned an unreadable collaboration settings block.");
   }
   const record = value as Record<string, unknown>;
-  const mode = record.orchestration_mode;
+  const mode = record["orchestration_mode"];
   if (typeof mode !== "string" || !mode) {
     throw new Error("The server returned collaboration settings without an orchestration mode.");
   }
@@ -648,13 +648,13 @@ function toCollaboration(value: unknown): CollaborationSettings {
     typeof record[key] === "number" ? (record[key] as number) : fallback;
   return {
     orchestration_mode: mode,
-    moderator: typeof record.moderator === "string" && record.moderator ? record.moderator : null,
+    moderator: typeof record["moderator"] === "string" && record["moderator"] ? record["moderator"] : null,
     max_concurrent_speakers: int("max_concurrent_speakers", 3),
     mention_policy: String(pick(record, ["mention_policy"], "strict")),
-    auto_handoff: record.auto_handoff !== false,
+    auto_handoff: record["auto_handoff"] !== false,
     conflict_policy: String(pick(record, ["conflict_policy"], "moderator")),
     lock_policy: String(pick(record, ["lock_policy"], "advisory")),
-    require_evidence: record.require_evidence !== false,
+    require_evidence: record["require_evidence"] !== false,
     memory_budget_chars: int("memory_budget_chars", 6000),
     transcript_digest_n: int("transcript_digest_n", 40),
     standup_interval_turns: int("standup_interval_turns", 10),
@@ -668,19 +668,19 @@ function toCrewView(value: unknown, fallbackProjectId?: string): CrewView {
   const record = value as Record<string, unknown>;
   const hasExplicitId = "project_id" in record;
   const projectId = hasExplicitId
-    ? record.project_id
-    : Array.isArray(record.data)
+    ? record["project_id"]
+    : Array.isArray(record["data"])
       ? fallbackProjectId
       : undefined;
   if (typeof projectId !== "string" || !projectId) {
     throw new Error("The server returned a project crew without a project id.");
   }
-  const rawMembers = Array.isArray(record.members)
-    ? record.members
-    : Array.isArray(record.data)
-      ? record.data
-      : Array.isArray(record.crew)
-        ? record.crew
+  const rawMembers = Array.isArray(record["members"])
+    ? record["members"]
+    : Array.isArray(record["data"])
+      ? record["data"]
+      : Array.isArray(record["crew"])
+        ? record["crew"]
         : null;
   if (!rawMembers) {
     throw new Error("The server returned a project crew without a member list.");
@@ -688,20 +688,20 @@ function toCrewView(value: unknown, fallbackProjectId?: string): CrewView {
   return {
     project_id: projectId,
     members: rawMembers.map(toCrewMember),
-    room: toCrewRoom(record.room),
-    collaboration: toCollaboration(record.collaboration),
+    room: toCrewRoom(record["room"]),
+    collaboration: toCollaboration(record["collaboration"]),
     shared_memory:
-      record.shared_memory && typeof record.shared_memory === "object"
-        ? (record.shared_memory as Record<string, unknown>)
+      record["shared_memory"] && typeof record["shared_memory"] === "object"
+        ? (record["shared_memory"] as Record<string, unknown>)
         : {},
-    state: record.state && typeof record.state === "object" ? (record.state as Record<string, unknown>) : {},
-    active_locks: Array.isArray(record.active_locks)
-      ? record.active_locks
+    state: record["state"] && typeof record["state"] === "object" ? (record["state"] as Record<string, unknown>) : {},
+    active_locks: Array.isArray(record["active_locks"])
+      ? record["active_locks"]
           .map(toCrewLock)
           .filter((lock): lock is CrewLock => lock !== null)
       : [],
-    recent_events: Array.isArray(record.recent_events)
-      ? (record.recent_events as Array<Record<string, unknown>>)
+    recent_events: Array.isArray(record["recent_events"])
+      ? (record["recent_events"] as Array<Record<string, unknown>>)
       : [],
     updated_at: String(pick(record, ["updated_at"], "")),
   };
@@ -765,7 +765,7 @@ export async function getCrew(projectId: string): Promise<CrewView> {
 
 /** Does this body carry actual crew member rows? */
 function hasCrewRows(record: Record<string, unknown>): boolean {
-  return Array.isArray(record.members) || Array.isArray(record.data) || Array.isArray(record.crew);
+  return Array.isArray(record["members"]) || Array.isArray(record["data"]) || Array.isArray(record["crew"]);
 }
 
 /**
@@ -800,13 +800,13 @@ export async function updateCollaboration(
     data && typeof data === "object" && !Array.isArray(data)
       ? (data as Record<string, unknown>)
       : null;
-  if (record && record.updated === true && !hasCrewRows(record)) {
+  if (record && record["updated"] === true && !hasCrewRows(record)) {
     // The acknowledged settings are the server's reconciled answer; the roster
     // itself only comes back from a read.
     const view = await getCrew(projectId);
-    return record.collaboration === undefined
+    return record["collaboration"] === undefined
       ? view
-      : { ...view, collaboration: toCollaboration(record.collaboration) };
+      : { ...view, collaboration: toCollaboration(record["collaboration"]) };
   }
   return withProjectRoom(toCrewView(data));
 }
@@ -874,7 +874,7 @@ export async function getProjectMemory(projectId: string): Promise<ProjectMemory
   const record = data as Record<string, unknown>;
   // The route always echoes the project it read, so its absence means this is
   // not the memory envelope — an unreadable answer, not "nothing shared yet".
-  if (typeof record.project_id !== "string" || !record.project_id) {
+  if (typeof record["project_id"] !== "string" || !record["project_id"]) {
     throw new Error("The server returned a project memory block without a project id.");
   }
   const text = (key: string): string | null =>
@@ -883,12 +883,12 @@ export async function getProjectMemory(projectId: string): Promise<ProjectMemory
   // The digest is an object, not a string. Anything else is a shape this build
   // cannot read, so it stays null rather than being stringified into a lie.
   const digest = (): TranscriptDigest | null => {
-    const value = record.transcript_digest;
+    const value = record["transcript_digest"];
     if (!value || typeof value !== "object") return null;
     const block = value as Record<string, unknown>;
     const messages: TranscriptMessage[] = [];
-    if (Array.isArray(block.messages)) {
-      for (const entry of block.messages) {
+    if (Array.isArray(block["messages"])) {
+      for (const entry of block["messages"]) {
         if (!entry || typeof entry !== "object") continue;
         const row = entry as Record<string, unknown>;
         messages.push({
@@ -901,20 +901,20 @@ export async function getProjectMemory(projectId: string): Promise<ProjectMemory
     }
     return {
       messages,
-      total: typeof block.total === "number" ? block.total : messages.length,
-      compacted_upto: typeof block.compacted_upto === "number" ? block.compacted_upto : 0,
-      summary: typeof block.summary === "string" && block.summary ? block.summary : null,
+      total: typeof block["total"] === "number" ? block["total"] : messages.length,
+      compacted_upto: typeof block["compacted_upto"] === "number" ? block["compacted_upto"] : 0,
+      summary: typeof block["summary"] === "string" && block["summary"] ? block["summary"] : null,
     };
   };
   const briefs: Record<string, string> = {};
-  if (record.member_briefs && typeof record.member_briefs === "object") {
-    for (const [bot, brief] of Object.entries(record.member_briefs as Record<string, unknown>)) {
+  if (record["member_briefs"] && typeof record["member_briefs"] === "object") {
+    for (const [bot, brief] of Object.entries(record["member_briefs"] as Record<string, unknown>)) {
       if (typeof brief === "string") briefs[bot] = brief;
     }
   }
   const pending: Record<string, Array<Record<string, unknown>>> = {};
-  if (record.pending_mentions && typeof record.pending_mentions === "object") {
-    for (const [bot, items] of Object.entries(record.pending_mentions as Record<string, unknown>)) {
+  if (record["pending_mentions"] && typeof record["pending_mentions"] === "object") {
+    for (const [bot, items] of Object.entries(record["pending_mentions"] as Record<string, unknown>)) {
       if (Array.isArray(items)) pending[bot] = items as Array<Record<string, unknown>>;
     }
   }
@@ -922,17 +922,17 @@ export async function getProjectMemory(projectId: string): Promise<ProjectMemory
     project_id: String(pick(record, ["project_id"], projectId)),
     goal: text("goal"),
     phase: text("phase"),
-    recent_decisions: Array.isArray(record.recent_decisions)
-      ? (record.recent_decisions as Array<Record<string, unknown>>)
+    recent_decisions: Array.isArray(record["recent_decisions"])
+      ? (record["recent_decisions"] as Array<Record<string, unknown>>)
       : [],
-    active_locks: Array.isArray(record.active_locks)
-      ? (record.active_locks as string[]).filter((l): l is string => typeof l === "string")
+    active_locks: Array.isArray(record["active_locks"])
+      ? (record["active_locks"] as string[]).filter((l): l is string => typeof l === "string")
       : [],
     // "none" is the server's explicit no-constitution marker, not a real hash.
     constitution_hash: String(pick(record, ["constitution_hash"], "")),
     transcript_digest: digest(),
-    open_questions: Array.isArray(record.open_questions)
-      ? (record.open_questions as Array<Record<string, unknown>>)
+    open_questions: Array.isArray(record["open_questions"])
+      ? (record["open_questions"] as Array<Record<string, unknown>>)
       : [],
     member_briefs: briefs,
     pending_mentions: pending,

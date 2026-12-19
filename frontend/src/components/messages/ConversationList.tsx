@@ -385,7 +385,7 @@ export function ConversationList({
                   setNewGroupParent("");
                   setCreateTemplate("none");
                   setShowNewGroup(false);
-                  load();
+                  void load();
                 };
                 // Nesting is a separate step so every creation path supports it,
                 // including company-scoped groups and template-provisioned rooms.
@@ -416,8 +416,8 @@ export function ConversationList({
                     await nest(name);
                   } else if (newGroupCompany) {
                     const result = await createCompanyGroup(newGroupCompany, { name, members });
-                    const row = result?.result as Record<string, unknown> | undefined;
-                    const created = typeof row?.name === "string" && row.name ? row.name : name;
+                    const row = result?.["result"] as Record<string, unknown> | undefined;
+                    const created = typeof row?.["name"] === "string" && row["name"] ? row["name"] : name;
                     await nest(created);
                   } else if (createTemplate !== "none") {
                     await createRoomFromTemplate({
@@ -854,19 +854,25 @@ export function ConversationList({
               {roomsError && (
                 <ErrorBox
                   message={`Group list unavailable — failed to load, not empty. (${roomsError})`}
-                  onRetry={() => load()}
+                  onRetry={() => {
+                    void load();
+                  }}
                 />
               )}
               {dmsError && (
                 <ErrorBox
                   message={`A2A threads unavailable — failed to load, not empty. (${dmsError})`}
-                  onRetry={() => load()}
+                  onRetry={() => {
+                    void load();
+                  }}
                 />
               )}
               {rosterError && (
                 <ErrorBox
                   message={`Agent roster unavailable — statuses may show as unknown. (${rosterError})`}
-                  onRetry={() => load()}
+                  onRetry={() => {
+                    void load();
+                  }}
                 />
               )}
             </div>
@@ -885,13 +891,20 @@ export function ConversationList({
               </div>
             ) : error && convs.length === 0 ? (
               <div className="p-3">
-                <ErrorBox message={error} onRetry={() => load()} />
+                <ErrorBox
+                  message={error}
+                  onRetry={() => {
+                    void load();
+                  }}
+                />
               </div>
             ) : convs.length === 0 && (roomsError || dmsError) ? (
               <div className="p-3">
                 <ErrorBox
                   message="Conversations couldn't be loaded — this is a fetch failure, not an empty inbox."
-                  onRetry={() => load()}
+                  onRetry={() => {
+                    void load();
+                  }}
                 />
               </div>
             ) : scopedConvs.length === 0 && allConvs.length > 0 ? (
@@ -981,7 +994,9 @@ export function ConversationList({
                         <div className="p-3">
                           <ErrorBox
                             message={`Group structure unavailable — subgroups could not be read, not empty. (${treeError})`}
-                            onRetry={() => load()}
+                            onRetry={() => {
+                              void load();
+                            }}
                           />
                         </div>
                         {scopedGroupRows.map(renderConvRow)}
@@ -1009,7 +1024,7 @@ export function ConversationList({
                             // 768-1023: picking a room is the end of that
                             // sheet's job, exactly as a row selection is.
                             setListSheetOpen(false);
-                            openRoom(name);
+                            void openRoom(name);
                           }}
                           onNewSubgroup={(name) => setSubgroupFor(name)}
                           onMerge={setMergingRoom}

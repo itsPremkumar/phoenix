@@ -239,7 +239,7 @@ function parseSectionValue<S extends BotSettingSection>(section: S, value: unkno
  * their value is unreadable; keys it did not send are absent from both maps.
  */
 export function parseBotSettings(body: unknown): BotSettings {
-  const raw = objectOr(objectOr(body).sections);
+  const raw = objectOr(objectOr(body)["sections"]);
   const sections: BotSettingsSections = {};
   const reportedSections: BotSettingSection[] = [];
   for (const section of BOT_SETTING_SECTIONS) {
@@ -253,12 +253,12 @@ export function parseBotSettings(body: unknown): BotSettings {
 /** Parse the single-section envelope, using the requested section as the parser. */
 function parseBotSetting<S extends BotSettingSection>(body: unknown, section: S): BotSettingEntry<S> {
   const raw = objectOr(body);
-  const reported = optStr(raw.section);
+  const reported = optStr(raw["section"]);
   return {
     section: (reported ?? section) as S,
-    value: parseSectionValue(section, raw.value),
-    version: optNum(raw.version),
-    updated_at: optStr(raw.updated_at),
+    value: parseSectionValue(section, raw["value"]),
+    version: optNum(raw["version"]),
+    updated_at: optStr(raw["updated_at"]),
   };
 }
 

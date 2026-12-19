@@ -59,7 +59,7 @@ function findMessageRow(
 ): HTMLElement | null {
   const rows = container?.querySelectorAll<HTMLElement>("[data-message-id]");
   if (!rows) return null;
-  return Array.from(rows).find((el) => el.dataset.messageId === messageId) ?? null;
+  return Array.from(rows).find((el) => el.dataset["messageId"] === messageId) ?? null;
 }
 
 export function RoomTranscript({ model }: { model: MessagesModel }) {
@@ -624,7 +624,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                     e.key === "Enter" &&
                                     (e.metaKey || e.ctrlKey)
                                   )
-                                    onSaveEdit(m.id);
+                                    void onSaveEdit(m.id);
                                   if (e.key === "Escape") {
                                     // The editor owns Escape: cancelling the
                                     // edit must not clear the composer draft
@@ -645,7 +645,9 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                   Cancel
                                 </Btn>
                                 <Btn
-                                  onClick={() => onSaveEdit(m.id)}
+                                  onClick={() => {
+                                    void onSaveEdit(m.id);
+                                  }}
                                   disabled={savingEdit || !editing.text.trim()}
                                 >
                                   {savingEdit ? "Saving…" : "Save"}
@@ -667,7 +669,9 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                 <button
                                   key={emoji}
                                   type="button"
-                                  onClick={() => onReact(m, emoji)}
+                                  onClick={() => {
+                                    void onReact(m, emoji);
+                                  }}
                                   disabled={busy}
                                   title={who.join(", ")}
                                   aria-label={`${emoji} reacted by ${who.join(", ")}`}
@@ -689,7 +693,9 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                 <button
                                   key={emoji}
                                   type="button"
-                                  onClick={() => onReact(m, emoji)}
+                                  onClick={() => {
+                                    void onReact(m, emoji);
+                                  }}
                                   disabled={busy}
                                   aria-label={`React with ${emoji}`}
                                   className="text-sm px-1 rounded hover:bg-muted disabled:opacity-50"
@@ -876,7 +882,9 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                               )}
                               <BubbleAction
                                 title={copied === m.id ? "Copied" : "Copy"}
-                                onClick={() => onCopy(m)}
+                                onClick={() => {
+                                  void onCopy(m);
+                                }}
                               >
                                 <Copy className="size-3" aria-hidden="true" />
                                 <span className="sr-only">

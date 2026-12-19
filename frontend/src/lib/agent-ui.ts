@@ -473,7 +473,7 @@ export function extractQuery(
 export function extractDepth(
   args: Record<string, unknown> | undefined | null,
 ): number | null {
-  const value = args?.depth;
+  const value = args?.["depth"];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
@@ -499,7 +499,7 @@ export function extractUrl(
 export function extractBrowserAction(
   args: Record<string, unknown> | undefined | null,
 ): string {
-  const value = args?.action;
+  const value = args?.["action"];
   return typeof value === "string" && value.trim() ? value : "";
 }
 
@@ -563,25 +563,25 @@ export function parseSearchResults(
       if (!item || typeof item !== "object") continue;
       const row = item as Record<string, unknown>;
       const title =
-        typeof row.title === "string"
-          ? row.title
-          : typeof row.name === "string"
-            ? row.name
+        typeof row["title"] === "string"
+          ? row["title"]
+          : typeof row["name"] === "string"
+            ? row["name"]
             : "";
       const url =
-        typeof row.url === "string"
-          ? row.url
-          : typeof row.link === "string"
-            ? row.link
+        typeof row["url"] === "string"
+          ? row["url"]
+          : typeof row["link"] === "string"
+            ? row["link"]
             : "";
       const snippet =
-        typeof row.description === "string"
-          ? row.description
-          : typeof row.snippet === "string"
-            ? row.snippet
+        typeof row["description"] === "string"
+          ? row["description"]
+          : typeof row["snippet"] === "string"
+            ? row["snippet"]
             : "";
       const source =
-        typeof row.source === "string" ? row.source : domainOf(url);
+        typeof row["source"] === "string" ? row["source"] : domainOf(url);
       if (!title && !url) continue;
       results.push({ title: title || url, url, snippet, source });
     }
@@ -599,8 +599,8 @@ export function parseSearchResults(
       ? parsed
       : parsed &&
           typeof parsed === "object" &&
-          Array.isArray((parsed as Record<string, unknown>).results)
-        ? ((parsed as Record<string, unknown>).results as unknown[])
+          Array.isArray((parsed as Record<string, unknown>)["results"])
+        ? ((parsed as Record<string, unknown>)["results"] as unknown[])
         : [];
     return fromObjects(list);
   }

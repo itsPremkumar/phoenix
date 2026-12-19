@@ -275,7 +275,7 @@ export function claimsBySubject(claims: WorkClaim[]): { subject: string; claims:
 
 /** A failure reason short enough for an `ErrorBox` title. */
 export function failureTitle(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error ?? "");
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   if (/abort/i.test(message)) return "The read was cancelled";
   if (/network|fetch|failed to fetch/i.test(message)) return "Could not reach the Gateway";
   return "Could not load coordination";

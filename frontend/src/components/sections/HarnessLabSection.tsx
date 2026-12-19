@@ -260,9 +260,9 @@ function StoreCard({ store }: { store: HarnessStatus["store"] }) {
         <p className="text-xs text-muted-foreground">Store readability is not reported, so no count below can be read as a measurement.</p>
       ) : (
         <div className="grid grid-cols-3 gap-2">
-          <StatCard label="bundles" value={countText(store.counts === null ? null : store.counts.bundles ?? null)} sub="stored manifests" />
-          <StatCard label="runs" value={countText(store.counts === null ? null : store.counts.runs ?? null)} sub="run records" />
-          <StatCard label="experiences" value={countText(store.counts === null ? null : store.counts.experiences ?? null)} sub="lesson entries" />
+          <StatCard label="bundles" value={countText(store.counts === null ? null : store.counts["bundles"] ?? null)} sub="stored manifests" />
+          <StatCard label="runs" value={countText(store.counts === null ? null : store.counts["runs"] ?? null)} sub="run records" />
+          <StatCard label="experiences" value={countText(store.counts === null ? null : store.counts["experiences"] ?? null)} sub="lesson entries" />
         </div>
       )}
       {store.counts === null && store.readable === true && <p className="text-xs text-muted-foreground">The Gateway sent no counts block; every count here would read "not reported" rather than 0.</p>}
@@ -1109,7 +1109,7 @@ export function HarnessLabSection() {
           title="Harness Lab"
           description="Recursive harness improvement: probe candidate harness edits against the baseline, contrast the evidence, and promote a successor only through the gated ladder."
           actions={
-            <Btn variant="ghost" onClick={reloadAll} disabled={statusLoading && runsLoading && bundlesLoading}>
+            <Btn variant="ghost" onClick={() => void reloadAll()} disabled={statusLoading && runsLoading && bundlesLoading}>
               <RefreshCw className="size-3.5" />
               Refresh
             </Btn>
@@ -1139,7 +1139,7 @@ export function HarnessLabSection() {
             {statusLoading && status === null ? (
               <LoadingRows what="the harness posture (/api/harness/status)" rows={2} />
             ) : statusError !== null ? (
-              <UnavailableNotice what="the harness posture" reason={statusError} onRetry={loadStatus} retrying={statusLoading} />
+              <UnavailableNotice what="the harness posture" reason={statusError} onRetry={() => void loadStatus()} retrying={statusLoading} />
             ) : status === null ? null : (
               <div className="space-y-3">
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -1209,7 +1209,7 @@ export function HarnessLabSection() {
                   placeholder="Outcome: the measurable result that tells whether the task succeeded"
                 />
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Btn onClick={submitStart} disabled={busy}>
+                  <Btn onClick={() => void submitStart()} disabled={busy}>
                     <FlaskConical className="size-3.5" />
                     Start run
                   </Btn>
@@ -1225,13 +1225,13 @@ export function HarnessLabSection() {
             <Block
               title="Improvement runs"
               hint="Newest-first timeline rows. Open one for the full record, its journal tail, and the resume/cancellation controls."
-              actions={bundles === null && runs === null ? undefined : <Btn variant="ghost" onClick={loadRuns} disabled={runsLoading}>Reload runs</Btn>}
+              actions={bundles === null && runs === null ? undefined : <Btn variant="ghost" onClick={() => void loadRuns()} disabled={runsLoading}>Reload runs</Btn>}
             >
               <div className="space-y-2">
                 {runsLoading && runs === null ? (
                   <LoadingRows what="the run timeline (/api/harness/runs)" rows={2} />
                 ) : runsError !== null ? (
-                  <UnavailableNotice what="the run timeline" reason={runsError} onRetry={loadRuns} retrying={runsLoading} />
+                  <UnavailableNotice what="the run timeline" reason={runsError} onRetry={() => void loadRuns()} retrying={runsLoading} />
                 ) : runs === null ? null : (
                   <>
                     {runs.complete === false && <Notice tone="warn" message="The run list is partial: the store reported that it could not be read completely, so absent run ids below are not a claim that no run exists." />}
@@ -1282,7 +1282,7 @@ export function HarnessLabSection() {
               {bundlesLoading && bundles === null ? (
                 <LoadingRows what="the bundle tree (/api/harness/bundles)" rows={2} />
               ) : bundlesError !== null ? (
-                <UnavailableNotice what="the bundle tree" reason={bundlesError} onRetry={loadBundles} retrying={bundlesLoading} />
+                <UnavailableNotice what="the bundle tree" reason={bundlesError} onRetry={() => void loadBundles()} retrying={bundlesLoading} />
               ) : bundles === null ? null : (
                 <>
                   <div className="text-xs text-muted-foreground" data-harness-active-pointer>
@@ -1327,7 +1327,7 @@ export function HarnessLabSection() {
               {promotionsLoading && promotions === null ? (
                 <LoadingRows what="the promotion history (/api/harness/promotions)" rows={2} />
               ) : promotionsError !== null ? (
-                <UnavailableNotice what="the promotion history" reason={promotionsError} onRetry={loadPromotions} retrying={promotionsLoading} />
+                <UnavailableNotice what="the promotion history" reason={promotionsError} onRetry={() => void loadPromotions()} retrying={promotionsLoading} />
               ) : promotions === null ? null : (
                 <>
                   {promotions.ladder === null ? (
@@ -1380,16 +1380,16 @@ export function HarnessLabSection() {
                       description="Nothing is painted as promoted from a click: every decision re-reads the promotion log, the bundle tree and the posture, and a refusal is shown exactly as the server wrote it."
                     >
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <Btn onClick={submitApprove} disabled={busy || selectedBundleId === null}>
+                        <Btn onClick={() => void submitApprove()} disabled={busy || selectedBundleId === null}>
                           Approve candidate
                         </Btn>
-                        <Btn variant="ghost" onClick={submitReject} disabled={busy || selectedBundleId === null}>
+                        <Btn variant="ghost" onClick={() => void submitReject()} disabled={busy || selectedBundleId === null}>
                           Reject candidate
                         </Btn>
-                        <Btn onClick={submitActivate} disabled={busy || selectedBundleId === null}>
+                        <Btn onClick={() => void submitActivate()} disabled={busy || selectedBundleId === null}>
                           Activate
                         </Btn>
-                        <Btn variant="danger" onClick={submitRollback} disabled={busy || activeBundleId === null} ariaLabel="Roll back the active bundle: restores the active pointer's previous known-good bundle">
+                        <Btn variant="danger" onClick={() => void submitRollback()} disabled={busy || activeBundleId === null} ariaLabel="Roll back the active bundle: restores the active pointer's previous known-good bundle">
                           Roll back the active bundle
                         </Btn>
                       </div>
@@ -1426,7 +1426,7 @@ export function HarnessLabSection() {
               {experiencesLoading && experiences === null ? (
                 <LoadingRows what="the experience library (/api/harness/experiences)" rows={2} />
               ) : experiencesError !== null ? (
-                <UnavailableNotice what="the experience library" reason={experiencesError} onRetry={loadExperiences} retrying={experiencesLoading} />
+                <UnavailableNotice what="the experience library" reason={experiencesError} onRetry={() => void loadExperiences()} retrying={experiencesLoading} />
               ) : experiences === null ? null : (
                 <>
                   {experiences.complete === false && <Notice tone="warn" message="The experience listing is partial: the store reported that it could not be read completely." />}
@@ -1463,7 +1463,7 @@ export function HarnessLabSection() {
               {budgetsLoading && budgets === null ? (
                 <LoadingRows what="the budget ledger (/api/harness/budgets)" rows={2} />
               ) : budgetsError !== null ? (
-                <UnavailableNotice what="the budget ledger" reason={budgetsError} onRetry={loadBudgets} retrying={budgetsLoading} />
+                <UnavailableNotice what="the budget ledger" reason={budgetsError} onRetry={() => void loadBudgets()} retrying={budgetsLoading} />
               ) : budgets === null ? null : (
                 <>
                   <div className="flex items-center gap-2 flex-wrap">

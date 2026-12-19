@@ -153,24 +153,24 @@ function rec(v: unknown): Rec {
 export function mapEntry(raw: unknown): SideEffectEntry {
   const e = rec(raw);
   return {
-    tool_call_id: optStr(e.tool_call_id) ?? "",
-    tool_name: optStr(e.tool_name) ?? "",
-    status: optStr(e.status) ?? "",
-    level: optStr(e.level) ?? "",
-    thread_id: optStr(e.thread_id),
-    run_id: optStr(e.run_id),
-    user_id: optStr(e.user_id),
-    arguments_digest: optStr(e.arguments_digest),
-    result_digest: optStr(e.result_digest),
-    verdict: optStr(e.verdict),
-    detail: optStr(e.detail),
-    owner_worker_id: optStr(e.owner_worker_id),
-    lease_expires_at: optStr(e.lease_expires_at),
-    attempt: optNum(e.attempt),
-    created_at: optStr(e.created_at),
-    updated_at: optStr(e.updated_at),
-    needs_reconciliation: optBool(e.needs_reconciliation),
-    reconcilable: optBool(e.reconcilable),
+    tool_call_id: optStr(e["tool_call_id"]) ?? "",
+    tool_name: optStr(e["tool_name"]) ?? "",
+    status: optStr(e["status"]) ?? "",
+    level: optStr(e["level"]) ?? "",
+    thread_id: optStr(e["thread_id"]),
+    run_id: optStr(e["run_id"]),
+    user_id: optStr(e["user_id"]),
+    arguments_digest: optStr(e["arguments_digest"]),
+    result_digest: optStr(e["result_digest"]),
+    verdict: optStr(e["verdict"]),
+    detail: optStr(e["detail"]),
+    owner_worker_id: optStr(e["owner_worker_id"]),
+    lease_expires_at: optStr(e["lease_expires_at"]),
+    attempt: optNum(e["attempt"]),
+    created_at: optStr(e["created_at"]),
+    updated_at: optStr(e["updated_at"]),
+    needs_reconciliation: optBool(e["needs_reconciliation"]),
+    reconcilable: optBool(e["reconcilable"]),
   };
 }
 
@@ -178,27 +178,27 @@ export function mapEntry(raw: unknown): SideEffectEntry {
 export function mapSummary(raw: unknown): SideEffectSummary {
   const s = rec(raw);
   return {
-    reported: s.reported === true,
-    scope: optStr(s.scope),
-    total: optNum(s.total),
-    by_status: optCounts(s.by_status),
-    by_level: optCounts(s.by_level),
-    unknown: optNum(s.unknown),
-    oldest_unknown_age_seconds: optNum(s.oldest_unknown_age_seconds),
-    generated_at: optStr(s.generated_at),
+    reported: s["reported"] === true,
+    scope: optStr(s["scope"]),
+    total: optNum(s["total"]),
+    by_status: optCounts(s["by_status"]),
+    by_level: optCounts(s["by_level"]),
+    unknown: optNum(s["unknown"]),
+    oldest_unknown_age_seconds: optNum(s["oldest_unknown_age_seconds"]),
+    generated_at: optStr(s["generated_at"]),
   };
 }
 
 /** Map the list envelope. Pure; exported for tests. */
 export function mapList(raw: unknown): SideEffectList {
   const l = rec(raw);
-  const entries = Array.isArray(l.entries) ? l.entries : null;
+  const entries = Array.isArray(l["entries"]) ? l["entries"] : null;
   return {
-    reported: l.reported === true,
-    scope: optStr(l.scope),
-    status_filter: optStr(l.status_filter),
-    order: optStr(l.order),
-    count: optNum(l.count),
+    reported: l["reported"] === true,
+    scope: optStr(l["scope"]),
+    status_filter: optStr(l["status_filter"]),
+    order: optStr(l["order"]),
+    count: optNum(l["count"]),
     entries: entries ? entries.map(mapEntry) : null,
   };
 }
@@ -206,14 +206,14 @@ export function mapList(raw: unknown): SideEffectList {
 /** Map the reconcile response. Pure; exported for tests. */
 export function mapReconcileResult(raw: unknown): ReconcileResult {
   const r = rec(raw);
-  const entry = r.entry === undefined || r.entry === null ? null : mapEntry(r.entry);
+  const entry = r["entry"] === undefined || r["entry"] === null ? null : mapEntry(r["entry"]);
   return {
-    tool_call_id: optStr(r.tool_call_id) ?? "",
-    verdict: optStr(r.verdict),
-    status: optStr(r.status),
-    reopened: optBool(r.reopened),
-    escalated: optBool(r.escalated),
-    reconcilable: optBool(r.reconcilable),
+    tool_call_id: optStr(r["tool_call_id"]) ?? "",
+    verdict: optStr(r["verdict"]),
+    status: optStr(r["status"]),
+    reopened: optBool(r["reopened"]),
+    escalated: optBool(r["escalated"]),
+    reconcilable: optBool(r["reconcilable"]),
     entry,
   };
 }

@@ -24,6 +24,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const source = readFileSync(new URL("../../src/lib/project-hub.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -117,6 +118,7 @@ function loadHub(handlers = {}) {
 
   const exports = {};
   const stubs = {
+    "./api-envelope": stubModuleExports("./api-envelope"),
     "./http": http,
     "./comm": comm,
     "./groups-profile": groupsProfile,

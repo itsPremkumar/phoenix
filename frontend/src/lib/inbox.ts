@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { text } from "./api-envelope";
 
 const base = (threadId: string) => `/threads/${encodeURIComponent(threadId)}/agent-messages`;
 
@@ -76,7 +77,7 @@ export async function fetchInbox(threadId: string, agent: string): Promise<Inbox
       kind: String(pick(m, ["kind"], "message")),
       // Absent stays absent: `""` would read as a real (empty) stamp and
       // `String(null)` would render the word "null" next to the message.
-      createdAt: at === null || at === undefined || at === "" ? null : String(at),
+      createdAt: at === null || at === undefined || at === "" ? null : text(at) || null,
     };
   });
 }

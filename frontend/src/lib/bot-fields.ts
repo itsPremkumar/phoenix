@@ -19,6 +19,8 @@
  * because that split is a judgement while the field list is a fact.
  */
 
+import { text } from "./api-envelope";
+
 /** How a value is entered. Derived from the server's type, never guessed. */
 export type BotFieldKind = "text" | "longtext" | "number" | "stringlist" | "objectlist";
 
@@ -289,12 +291,12 @@ export function assertAgainstServerSchema(
     return { checked: 0, divergences: [], status: "unavailable" };
   }
   const openapi = schema as Record<string, unknown>;
-  const body = asRecord(asRecord(asRecord(openapi.components).schemas).BotUpdateRequest);
-  if (!body.properties) {
+  const body = asRecord(asRecord(asRecord(openapi["components"])["schemas"])["BotUpdateRequest"]);
+  if (!body["properties"]) {
     return { checked: 0, divergences: [], status: "unavailable" };
   }
 
-  const properties = body.properties as Record<string, unknown>;
+  const properties = body["properties"] as Record<string, unknown>;
   const serverKeys = Object.keys(properties);
   const ours = BOT_FIELDS.map((f) => f.key).sort();
   const theirs = [...serverKeys].sort();
@@ -317,19 +319,19 @@ export function assertAgainstServerSchema(
     if (!prop) continue;
     checked += 1;
     const spec = prop as Record<string, unknown>;
-    const serverMax = spec.maxLength ?? spec.maxItems ?? undefined;
+    const serverMax = spec["maxLength"] ?? spec["maxItems"] ?? undefined;
     const declared = field.maxLength ?? field.maxItems;
     if (serverMax !== undefined && declared !== undefined && serverMax !== declared) {
       divergences.push(
-        `${field.key}: this form allows ${declared}, the server allows ${String(serverMax)}`,
+        `${field.key}: this form allows ${declared}, the server allows ${text(serverMax)}`,
       );
     }
     if (field.kind === "number") {
-      if (spec.minimum !== undefined && spec.minimum !== field.min) {
-        divergences.push(`${field.key}: minimum ${String(spec.minimum)} here vs ${String(field.min)}`);
+      if (spec["minimum"] !== undefined && spec["minimum"] !== field.min) {
+        divergences.push(`${field.key}: minimum ${text(spec["minimum"])} here vs ${String(field.min)}`);
       }
-      if (spec.maximum !== undefined && spec.maximum !== field.max) {
-        divergences.push(`${field.key}: maximum ${String(spec.maximum)} here vs ${String(field.max)}`);
+      if (spec["maximum"] !== undefined && spec["maximum"] !== field.max) {
+        divergences.push(`${field.key}: maximum ${text(spec["maximum"])} here vs ${String(field.max)}`);
       }
     }
   }

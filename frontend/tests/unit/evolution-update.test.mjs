@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const source = readFileSync(new URL("../../src/lib/evolution.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -34,6 +35,7 @@ function loadEvolution(overrides = {}) {
     },
   };
   new Function("exports", "require", compiled)(exports, (dependency) => {
+    if (dependency === "./api-envelope") return stubModuleExports("./api-envelope");
     assert.equal(dependency, "./http");
     return http;
   });

@@ -66,13 +66,13 @@ export function rows(body: unknown, ...keys: string[]): unknown[] {
  */
 export function toThreadRow(row: unknown): Record<string, unknown> {
   const source = record(row);
-  const id = str(source.id);
+  const id = str(source["id"]);
   return {
     thread_id: id,
-    title: str(source.title),
-    created_at: str(source.created_at),
-    updated_at: str(source.updated_at),
-    ...(source.workspace ? { workspace: source.workspace } : {}),
+    title: str(source["title"]),
+    created_at: str(source["created_at"]),
+    updated_at: str(source["updated_at"]),
+    ...(source["workspace"] ? { workspace: source["workspace"] } : {}),
   };
 }
 
@@ -85,13 +85,13 @@ export function threadList(body: unknown): Record<string, unknown> {
 export function threadTokenUsage(body: unknown): Record<string, unknown> {
   const source = record(body);
   const usage = { ...source };
-  if (!("total_input_tokens" in source) && "tokens_in" in source) usage.total_input_tokens = source.tokens_in;
-  if (!("total_output_tokens" in source) && "tokens_out" in source) usage.total_output_tokens = source.tokens_out;
-  const input = usage.total_input_tokens;
-  const output = usage.total_output_tokens;
+  if (!("total_input_tokens" in source) && "tokens_in" in source) usage["total_input_tokens"] = source["tokens_in"];
+  if (!("total_output_tokens" in source) && "tokens_out" in source) usage["total_output_tokens"] = source["tokens_out"];
+  const input = usage["total_input_tokens"];
+  const output = usage["total_output_tokens"];
   if (!("total_tokens" in source) && typeof input === "number" && typeof output === "number"
       && Number.isSafeInteger(input) && Number.isSafeInteger(output) && input >= 0 && output >= 0
-      && Number.isSafeInteger(input + output)) usage.total_tokens = input + output;
+      && Number.isSafeInteger(input + output)) usage["total_tokens"] = input + output;
   return usage;
 }
 
@@ -104,9 +104,9 @@ export function threadTokenUsage(body: unknown): Record<string, unknown> {
  */
 export function createThreadRequest(body: unknown): Record<string, unknown> {
   const source = record(body);
-  const metadata = record(source.metadata);
-  const title = str(metadata.title) || str(source.title);
-  const workspace = str(metadata.workspace) || str(source.workspace);
+  const metadata = record(source["metadata"]);
+  const title = str(metadata["title"]) || str(source["title"]);
+  const workspace = str(metadata["workspace"]) || str(source["workspace"]);
   return {
     ...(title ? { title } : {}),
     ...(workspace ? { workspace } : {}),
@@ -116,12 +116,12 @@ export function createThreadRequest(body: unknown): Record<string, unknown> {
 /** The created conversation as the UI's client reads it. */
 export function createThreadResponse(body: unknown): Record<string, unknown> {
   const source = record(body);
-  const id = str(source.id) || str(source.thread_id);
+  const id = str(source["id"]) || str(source["thread_id"]);
   return {
     thread_id: id,
-    title: str(source.title),
-    created_at: str(source.created_at),
-    updated_at: str(source.updated_at),
+    title: str(source["title"]),
+    created_at: str(source["created_at"]),
+    updated_at: str(source["updated_at"]),
   };
 }
 
@@ -138,9 +138,9 @@ export function createThreadResponse(body: unknown): Record<string, unknown> {
 export function searchThreadsRequest(body: unknown): Record<string, unknown> {
   const source = record(body);
   return {
-    q: str(source.q),
-    limit: Math.max(1, Math.min(200, Math.floor(num(source.limit) ?? 200))),
-    offset: Math.max(0, Math.floor(num(source.offset) ?? 0)),
+    q: str(source["q"]),
+    limit: Math.max(1, Math.min(200, Math.floor(num(source["limit"]) ?? 200))),
+    offset: Math.max(0, Math.floor(num(source["offset"]) ?? 0)),
   };
 }
 
@@ -152,18 +152,18 @@ export function searchThreadsRequest(body: unknown): Record<string, unknown> {
  */
 export function searchThreadsResponse(body: unknown, context?: { body?: unknown }): Record<string, unknown> {
   const request = record(context?.body);
-  const offset = num(request.offset) ?? 0;
-  const limit = num(request.limit) ?? 200;
+  const offset = num(request["offset"]) ?? 0;
+  const limit = num(request["limit"]) ?? 200;
   const all = rows(body, "data", "threads").map(toThreadRow);
   const response = record(body);
   // The Phoenix API now pages in the database. Do not apply the requested
   // offset a second time at the gateway boundary.
-  if (typeof response.offset === "number" && typeof response.has_more === "boolean") {
+  if (typeof response["offset"] === "number" && typeof response["has_more"] === "boolean") {
     return {
       threads: all,
-      offset: response.offset,
-      limit: typeof response.limit === "number" ? response.limit : limit,
-      has_more: response.has_more,
+      offset: response["offset"],
+      limit: typeof response["limit"] === "number" ? response["limit"] : limit,
+      has_more: response["has_more"],
     };
   }
   const start = Math.max(0, Math.floor(offset));
@@ -195,25 +195,25 @@ export function partsText(parts: unknown): string {
     .map((part) => {
       if (typeof part === "string") return part;
       const block = record(part);
-      return typeof block.text === "string" ? block.text : "";
+      return typeof block["text"] === "string" ? block["text"] : "";
     })
     .join("");
 }
 
 /** The tool calls a Phoenix message row carries. */
 export function toolCallsOf(row: Record<string, unknown>): Array<Record<string, unknown>> {
-  const calls = row.tool_calls;
+  const calls = row["tool_calls"];
   if (!Array.isArray(calls)) return [];
   const mapped: Array<Record<string, unknown>> = [];
   for (const call of calls) {
     const source = record(call);
-    const id = str(source.id);
-    const name = str(source.name);
+    const id = str(source["id"]);
+    const name = str(source["name"]);
     if (!id && !name) continue;
     mapped.push({
       ...(id ? { id } : {}),
       ...(name ? { name } : {}),
-      args: source.arguments ?? source.args ?? {},
+      args: source["arguments"] ?? source["args"] ?? {},
     });
   }
   return mapped;
@@ -221,7 +221,7 @@ export function toolCallsOf(row: Record<string, unknown>): Array<Record<string, 
 
 /** The Phoenix role as the role names the contract uses. */
 function roleOf(row: Record<string, unknown>): "human" | "ai" | "tool" {
-  const role = str(row.role).toLowerCase();
+  const role = str(row["role"]).toLowerCase();
   if (role === "user" || role === "human") return "human";
   if (role === "tool" || role === "tool_result") return "tool";
   if (role === "system") return "ai";
@@ -243,21 +243,21 @@ function roleOf(row: Record<string, unknown>): "human" | "ai" | "tool" {
 export function toMessageRow(row: unknown, seq: number): Record<string, unknown> {
   const source = record(row);
   const kind = roleOf(source);
-  const id = str(source.id);
-  const runId = str(source.run_id);
-  const text = partsText(source.parts);
+  const id = str(source["id"]);
+  const runId = str(source["run_id"]);
+  const text = partsText(source["parts"]);
   const toolCalls = toolCallsOf(source);
   const content: Record<string, unknown> = {
     id,
     type: kind === "human" ? "human" : kind === "tool" ? "tool" : "ai",
     content: text,
-    additional_kwargs: record(source.additional_kwargs),
+    additional_kwargs: record(source["additional_kwargs"]),
   };
-  if (kind !== "tool" && toolCalls.length) content.tool_calls = toolCalls;
+  if (kind !== "tool" && toolCalls.length) content["tool_calls"] = toolCalls;
   if (kind === "tool") {
-    content.tool_call_id = str(source.tool_call_id);
-    if (str(source.name)) content.name = str(source.name);
-    content.status = toolStatus(source.status, source.is_error === true);
+    content["tool_call_id"] = str(source["tool_call_id"]);
+    if (str(source["name"])) content["name"] = str(source["name"]);
+    content["status"] = toolStatus(source["status"], source["is_error"] === true);
     // The history client joins this result to the exact call, without turning
     // the output into an assistant answer. Preserve its text and unknown verdict.
   }
@@ -265,7 +265,7 @@ export function toMessageRow(row: unknown, seq: number): Record<string, unknown>
     seq,
     event_type: kind === "human" ? "human_message" : kind === "tool" ? "tool_message" : "ai_message",
     content,
-    created_at: str(source.created_at),
+    created_at: str(source["created_at"]),
     ...(runId ? { run_id: runId } : {}),
   };
 }
@@ -292,17 +292,17 @@ export function modelCatalog(body: unknown): Record<string, unknown> {
   const source = record(body);
   const models = rows(source, "data", "models").map((entry) => {
     const model = record(entry);
-    const id = str(model.id);
-    const contextWindow = num(model.context_window);
-    const pricing = record(model.pricing);
-    const inputPrice = num(pricing.input_per_million);
-    const outputPrice = num(pricing.output_per_million);
+    const id = str(model["id"]);
+    const contextWindow = num(model["context_window"]);
+    const pricing = record(model["pricing"]);
+    const inputPrice = num(pricing["input_per_million"]);
+    const outputPrice = num(pricing["output_per_million"]);
     return {
       id,
-      name: str(model.display_name) || str(model.name) || id,
-      provider: str(model.provider),
-      model: str(model.model),
-      description: str(model.description),
+      name: str(model["display_name"]) || str(model["name"]) || id,
+      provider: str(model["provider"]),
+      model: str(model["model"]),
+      description: str(model["description"]),
       ...(contextWindow === null ? {} : { context_window: contextWindow }),
       ...(inputPrice === null ? {} : { input_price_per_million: inputPrice }),
       ...(outputPrice === null ? {} : { output_price_per_million: outputPrice }),
@@ -310,7 +310,7 @@ export function modelCatalog(body: unknown): Record<string, unknown> {
   });
   return {
     models,
-    ...(source.default_model ? { default_model: source.default_model } : {}),
+    ...(source["default_model"] ? { default_model: source["default_model"] } : {}),
   };
 }
 
@@ -326,7 +326,7 @@ export function agentList(body: unknown): Record<string, unknown> {
   const source = record(body);
   return {
     agents: rows(source, "data", "agents"),
-    ...(num(source.max_concurrency) === null ? {} : { max_concurrency: source.max_concurrency }),
+    ...(num(source["max_concurrency"]) === null ? {} : { max_concurrency: source["max_concurrency"] }),
   };
 }
 
@@ -347,26 +347,26 @@ export function agentList(body: unknown): Record<string, unknown> {
  */
 export function toScheduledTask(row: unknown): Record<string, unknown> {
   const source = record(row);
-  const payload = record(source.payload);
-  const schedule = record(source.schedule);
-  const state = record(source.state);
-  const prompt = str(payload.message) || str(payload.text);
+  const payload = record(source["payload"]);
+  const schedule = record(source["schedule"]);
+  const state = record(source["state"]);
+  const prompt = str(payload["message"]) || str(payload["text"]);
   const status =
-    source.enabled === false
+    source["enabled"] === false
       ? "disabled"
-      : state.auto_disabled
+      : state["auto_disabled"]
         ? "auto-disabled"
-        : str(state.last_status) || "unknown";
-  const nextRun = str(state.next_run_at) || str(source.next_run_at);
+        : str(state["last_status"]) || "unknown";
+  const nextRun = str(state["next_run_at"]) || str(source["next_run_at"]);
   // The zone the runtime stored with the job, wherever it reports it. An
   // absent zone stays absent: this bridge does not claim the job runs in UTC
   // when the row never said so.
-  const timezone = str(source.timezone) || str(schedule.timezone);
+  const timezone = str(source["timezone"]) || str(schedule["timezone"]);
   return {
-    id: str(source.id),
-    title: str(source.name),
+    id: str(source["id"]),
+    title: str(source["name"]),
     ...(prompt ? { prompt } : {}),
-    schedule_type: str(schedule.kind) || "cron",
+    schedule_type: str(schedule["kind"]) || "cron",
     schedule_spec: schedule,
     ...(timezone ? { timezone } : {}),
     status,
@@ -382,7 +382,7 @@ export function scheduledTaskList(body: unknown): Record<string, unknown> {
 /** One automation as the scheduled-task contract. */
 export function scheduledTask(body: unknown): Record<string, unknown> {
   const source = record(body);
-  const data = record(source.data);
+  const data = record(source["data"]);
   return toScheduledTask(Object.keys(data).length ? data : source);
 }
 
@@ -398,11 +398,11 @@ export function scheduledTask(body: unknown): Record<string, unknown> {
  */
 export function createScheduledTaskRequest(body: unknown): Record<string, unknown> {
   const source = record(body);
-  const spec = record(source.schedule_spec);
-  const prompt = str(source.prompt);
-  const cron = str(spec.cron);
-  const every = typeof spec.every_seconds === "number" ? spec.every_seconds : null;
-  const timezone = (str(source.timezone) || str(spec.timezone)).trim();
+  const spec = record(source["schedule_spec"]);
+  const prompt = str(source["prompt"]);
+  const cron = str(spec["cron"]);
+  const every = typeof spec["every_seconds"] === "number" ? spec["every_seconds"] : null;
+  const timezone = (str(source["timezone"]) || str(spec["timezone"])).trim();
   // The draft contract spells the interval mode "interval" (the runtime calls
   // the resulting schedule kind "every"). Matching only the runtime spelling
   // silently turned every interval draft into the default cron below. When the
@@ -410,12 +410,12 @@ export function createScheduledTaskRequest(body: unknown): Record<string, unknow
   // empty cron so the runtime's validation answers with its reason; this
   // bridge never invents a schedule the operator did not choose.
   const interval =
-    (source.schedule_type === "interval" || source.schedule_type === "every") && every !== null;
+    (source["schedule_type"] === "interval" || source["schedule_type"] === "every") && every !== null;
   const schedule = interval
     ? { kind: "every", every_seconds: every }
     : { kind: "cron", expr: cron };
   return {
-    name: str(source.title) || "Scheduled task",
+    name: str(source["title"]) || "Scheduled task",
     schedule,
     ...(timezone ? { timezone } : {}),
     payload: prompt ? { kind: "agent_message", message: prompt } : { kind: "system_event", text: prompt },

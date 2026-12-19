@@ -230,7 +230,7 @@ function stringList(value: unknown): string[] {
 
 function tierList(value: unknown): MemoryTierCount[] {
   return asList(value, ["tiers"])
-    .map((row) => ({ tier: text(row.tier), count: optNum(row.count) }))
+    .map((row) => ({ tier: text(row["tier"]), count: optNum(row["count"]) }))
     .filter((row) => row.tier.length > 0);
 }
 
@@ -244,84 +244,84 @@ function toFact(row: Record<string, unknown>, index: number): MemoryFact {
 
 function toWorkingItem(row: Record<string, unknown>): WorkingMemoryItem {
   return {
-    id: text(row.id),
-    scope: asTrimmedText(row.scope),
-    task_id: text(row.task_id),
-    key: text(row.key),
-    value: text(row.value),
-    created_at: asTrimmedText(row.created_at),
-    expires_at: asTrimmedText(row.expires_at),
+    id: text(row["id"]),
+    scope: asTrimmedText(row["scope"]),
+    task_id: text(row["task_id"]),
+    key: text(row["key"]),
+    value: text(row["value"]),
+    created_at: asTrimmedText(row["created_at"]),
+    expires_at: asTrimmedText(row["expires_at"]),
   };
 }
 
 function toEpisodicItem(row: Record<string, unknown>): EpisodicMemoryItem {
   return {
-    id: text(row.id),
-    scope: asTrimmedText(row.scope),
-    content: text(row.content),
-    outcome: asTrimmedText(row.outcome),
-    strength: optNum(row.strength),
-    trace: row.trace ?? null,
-    sources: row.sources ?? null,
-    created_at: asTrimmedText(row.created_at),
-    expires_at: asTrimmedText(row.expires_at),
+    id: text(row["id"]),
+    scope: asTrimmedText(row["scope"]),
+    content: text(row["content"]),
+    outcome: asTrimmedText(row["outcome"]),
+    strength: optNum(row["strength"]),
+    trace: row["trace"] ?? null,
+    sources: row["sources"] ?? null,
+    created_at: asTrimmedText(row["created_at"]),
+    expires_at: asTrimmedText(row["expires_at"]),
   };
 }
 
 function toSemanticNode(row: Record<string, unknown>): SemanticNodeItem {
   return {
-    id: text(row.id),
-    scope: asTrimmedText(row.scope),
-    subject: text(row.subject),
-    predicate: asTrimmedText(row.predicate),
-    object: asTrimmedText(row.object),
-    content: text(row.content),
-    state: asTrimmedText(row.state) ?? "not reported",
-    confidence: optNum(row.confidence),
-    sources: row.sources ?? null,
-    created_at: asTrimmedText(row.created_at),
-    updated_at: asTrimmedText(row.updated_at),
-    superseded_by: asTrimmedText(row.superseded_by),
+    id: text(row["id"]),
+    scope: asTrimmedText(row["scope"]),
+    subject: text(row["subject"]),
+    predicate: asTrimmedText(row["predicate"]),
+    object: asTrimmedText(row["object"]),
+    content: text(row["content"]),
+    state: asTrimmedText(row["state"]) ?? "not reported",
+    confidence: optNum(row["confidence"]),
+    sources: row["sources"] ?? null,
+    created_at: asTrimmedText(row["created_at"]),
+    updated_at: asTrimmedText(row["updated_at"]),
+    superseded_by: asTrimmedText(row["superseded_by"]),
   };
 }
 
 function toProceduralSkill(row: Record<string, unknown>): ProceduralSkillItem {
   return {
-    id: text(row.id),
-    scope: asTrimmedText(row.scope),
-    skill_id: text(row.skill_id),
-    title: text(row.title),
-    steps: stringList(row.steps),
-    success_count: optNum(row.success_count),
-    failure_count: optNum(row.failure_count),
-    created_at: asTrimmedText(row.created_at),
-    updated_at: asTrimmedText(row.updated_at),
+    id: text(row["id"]),
+    scope: asTrimmedText(row["scope"]),
+    skill_id: text(row["skill_id"]),
+    title: text(row["title"]),
+    steps: stringList(row["steps"]),
+    success_count: optNum(row["success_count"]),
+    failure_count: optNum(row["failure_count"]),
+    created_at: asTrimmedText(row["created_at"]),
+    updated_at: asTrimmedText(row["updated_at"]),
   };
 }
 
 function toProspectiveItem(row: Record<string, unknown>): ProspectiveMemoryItem {
   return {
-    id: text(row.id),
-    scope: asTrimmedText(row.scope),
-    intent: text(row.intent),
-    state: asTrimmedText(row.state) ?? "not reported",
-    trigger: row.trigger ?? null,
-    due_at: asTrimmedText(row.due_at),
-    created_at: asTrimmedText(row.created_at),
-    completed_at: asTrimmedText(row.completed_at),
+    id: text(row["id"]),
+    scope: asTrimmedText(row["scope"]),
+    intent: text(row["intent"]),
+    state: asTrimmedText(row["state"]) ?? "not reported",
+    trigger: row["trigger"] ?? null,
+    due_at: asTrimmedText(row["due_at"]),
+    created_at: asTrimmedText(row["created_at"]),
+    completed_at: asTrimmedText(row["completed_at"]),
   };
 }
 
 function toCognitiveHit(row: Record<string, unknown>): CognitiveMemoryHit {
   return {
     ...row,
-    id: text(row.id),
-    tier: asTrimmedText(row.tier) ?? "not reported",
+    id: text(row["id"]),
+    tier: asTrimmedText(row["tier"]) ?? "not reported",
     content: String(pick(row, ["content", "value", "intent", "title"], "")),
-    title: asTrimmedText(row.title),
-    state: asTrimmedText(row.state),
-    confidence: optNum(row.confidence),
-    strength: optNum(row.strength),
+    title: asTrimmedText(row["title"]),
+    state: asTrimmedText(row["state"]),
+    confidence: optNum(row["confidence"]),
+    strength: optNum(row["strength"]),
   };
 }
 
@@ -353,12 +353,12 @@ export async function fetchMemoryStatus(): Promise<MemoryStatus> {
   const value = asRecord(raw);
   if (!value) throw new Error("Phoenix returned a malformed memory status response.");
   return {
-    scope: asTrimmedText(value.scope),
-    retrieval_enabled: optBool(value.retrieval_enabled),
-    retrieval_limit: optNum(value.retrieval_limit),
-    retention_days: optNum(value.retention_days),
-    local_items: optNum(value.local_items),
-    tiers: tierList(value.tiers),
+    scope: asTrimmedText(value["scope"]),
+    retrieval_enabled: optBool(value["retrieval_enabled"]),
+    retrieval_limit: optNum(value["retrieval_limit"]),
+    retention_days: optNum(value["retention_days"]),
+    local_items: optNum(value["local_items"]),
+    tiers: tierList(value["tiers"]),
   };
 }
 
@@ -372,8 +372,8 @@ export async function fetchCognitiveOverview(): Promise<CognitiveOverview> {
   const value = asRecord(raw);
   if (!value) throw new Error("Phoenix returned a malformed cognitive overview response.");
   return {
-    scope: asTrimmedText(value.scope),
-    tiers: tierList(value.tiers),
+    scope: asTrimmedText(value["scope"]),
+    tiers: tierList(value["tiers"]),
   };
 }
 
@@ -382,9 +382,9 @@ export async function recallCognitiveMemory(opts: RecallQueryOptions): Promise<R
   const value = asRecord(raw);
   if (!value) throw new Error("Phoenix returned a malformed recall response.");
   return {
-    hits: asList(value.hits, []).map(toCognitiveHit),
-    tiers: stringList(value.tiers),
-    count: optNum(value.count),
+    hits: asList(value["hits"], []).map(toCognitiveHit),
+    tiers: stringList(value["tiers"]),
+    count: optNum(value["count"]),
   };
 }
 
@@ -431,29 +431,29 @@ export async function fetchSemanticGraph(): Promise<SemanticGraph> {
 export async function fetchSemanticConflictEvidence(): Promise<SemanticConflictEvidence[]> {
   const body = await get<Record<string, unknown>>("/memory/cognitive/conflicts");
   return asList(body, ["data"]).map((row) => ({
-    id: text(row.id),
-    scope: asTrimmedText(row.scope),
-    subject: text(row.subject),
-    predicate: text(row.predicate),
-    record_a: text(row.record_a),
-    record_b: text(row.record_b),
-    detail: text(row.detail),
-    outcome: text(row.outcome, "not reported"),
-    created_at: asTrimmedText(row.created_at),
+    id: text(row["id"]),
+    scope: asTrimmedText(row["scope"]),
+    subject: text(row["subject"]),
+    predicate: text(row["predicate"]),
+    record_a: text(row["record_a"]),
+    record_b: text(row["record_b"]),
+    detail: text(row["detail"]),
+    outcome: text(row["outcome"], "not reported"),
+    created_at: asTrimmedText(row["created_at"]),
   }));
 }
 
 function toSemanticEdge(row: Record<string, unknown>): SemanticEdgeItem {
   return {
-    id: text(row.id),
-    from_id: text(row.from_id),
-    to_id: text(row.to_id),
-    relation: text(row.relation, "not reported"),
-    weight: optNum(row.weight),
-    metadata: row.metadata ?? null,
-    valid_from: asTrimmedText(row.valid_from),
-    valid_to: asTrimmedText(row.valid_to),
-    created_at: asTrimmedText(row.created_at),
+    id: text(row["id"]),
+    from_id: text(row["from_id"]),
+    to_id: text(row["to_id"]),
+    relation: text(row["relation"], "not reported"),
+    weight: optNum(row["weight"]),
+    metadata: row["metadata"] ?? null,
+    valid_from: asTrimmedText(row["valid_from"]),
+    valid_to: asTrimmedText(row["valid_to"]),
+    created_at: asTrimmedText(row["created_at"]),
   };
 }
 
@@ -509,29 +509,29 @@ export async function transitionProspectiveMemory(
 export async function triggerConsolidation(): Promise<ConsolidationResult> {
   const body = await send<Record<string, unknown>>("/memory/cognitive/consolidate", "POST", {});
   return {
-    scope: asTrimmedText(body.scope),
-    moved: optNum(body.moved),
-    facts: stringList(body.facts),
+    scope: asTrimmedText(body["scope"]),
+    moved: optNum(body["moved"]),
+    facts: stringList(body["facts"]),
   };
 }
 
 export async function triggerBeliefReconciliation(): Promise<ReconciliationResult> {
   const body = await send<Record<string, unknown>>("/memory/cognitive/reconcile", "POST", {});
   return {
-    scope: asTrimmedText(body.scope),
-    reconciled_count: optNum(body.reconciled_count),
-    conflicts_detected_count: optNum(body.conflicts_detected_count),
-    conflicts_truncated: typeof body.conflicts_truncated === "boolean" ? body.conflicts_truncated : null,
+    scope: asTrimmedText(body["scope"]),
+    reconciled_count: optNum(body["reconciled_count"]),
+    conflicts_detected_count: optNum(body["conflicts_detected_count"]),
+    conflicts_truncated: typeof body["conflicts_truncated"] === "boolean" ? body["conflicts_truncated"] : null,
     details: asList(body, ["details"]).map((row) => ({
-      n1: text(row.n1),
-      n2: text(row.n2),
-      reason: text(row.reason),
-      first_id: asTrimmedText(row.first_id),
-      second_id: asTrimmedText(row.second_id),
+      n1: text(row["n1"]),
+      n2: text(row["n2"]),
+      reason: text(row["reason"]),
+      first_id: asTrimmedText(row["first_id"]),
+      second_id: asTrimmedText(row["second_id"]),
     })),
-    expired_working: optNum(body.expired_working),
-    cleared_working: optNum(body.cleared_working),
-    cancelled_intentions: optNum(body.cancelled_intentions),
+    expired_working: optNum(body["expired_working"]),
+    cleared_working: optNum(body["cleared_working"]),
+    cancelled_intentions: optNum(body["cancelled_intentions"]),
   };
 }
 
@@ -674,66 +674,66 @@ export async function fetchSubstrateRecords(filters: SubstrateFilters = {}): Pro
   const suffix = params.toString() ? `?${params.toString()}` : "";
   const body = await get<Record<string, unknown>>(`/memory/substrate${suffix}`);
   return asList(body, ["records"]).map((row) => ({
-    id: asTrimmedText(row.id) ?? "",
-    content: text(row.content),
-    pillar: text(row.pillar),
-    category: text(row.category),
-    state: text(row.state),
-    confidence: optNum(row.confidence),
-    trust: optNum(row.trust),
-    salience: optNum(row.salience),
-    about: asNullableText(row.about),
-    source_kind: asNullableText(row.source_kind),
-    source_ref: asNullableText(row.source_ref),
-    asserted_at: asNullableText(row.asserted_at),
-    valid_from: asNullableText(row.valid_from),
-    valid_until: asNullableText(row.valid_until),
-    supersedes: asNullableText(row.supersedes),
-    created_at: asNullableText(row.created_at),
+    id: asTrimmedText(row["id"]) ?? "",
+    content: text(row["content"]),
+    pillar: text(row["pillar"]),
+    category: text(row["category"]),
+    state: text(row["state"]),
+    confidence: optNum(row["confidence"]),
+    trust: optNum(row["trust"]),
+    salience: optNum(row["salience"]),
+    about: asNullableText(row["about"]),
+    source_kind: asNullableText(row["source_kind"]),
+    source_ref: asNullableText(row["source_ref"]),
+    asserted_at: asNullableText(row["asserted_at"]),
+    valid_from: asNullableText(row["valid_from"]),
+    valid_until: asNullableText(row["valid_until"]),
+    supersedes: asNullableText(row["supersedes"]),
+    created_at: asNullableText(row["created_at"]),
   }));
 }
 
 /** Provenance, recall traces and association edges for one canonical record. */
 export async function fetchSubstrateDetail(recordId: string): Promise<SubstrateDetail> {
   const body = await get<Record<string, unknown>>(`/memory/substrate/${encodeURIComponent(recordId)}`);
-  const raw = body.record;
+  const raw = body["record"];
   const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   return {
     record: record
       ? {
-          id: asTrimmedText(record.id) ?? recordId,
-          content: text(record.content),
-          pillar: text(record.pillar),
-          category: text(record.category),
-          state: text(record.state),
-          confidence: optNum(record.confidence),
-          trust: optNum(record.trust),
-          salience: optNum(record.salience),
-          about: asNullableText(record.about),
-          source_kind: asNullableText(record.source_kind),
-          source_ref: asNullableText(record.source_ref),
-          asserted_at: asNullableText(record.asserted_at),
-          valid_from: asNullableText(record.valid_from),
-          valid_until: asNullableText(record.valid_until),
-          supersedes: asNullableText(record.supersedes),
-          created_at: asNullableText(record.created_at),
+          id: asTrimmedText(record["id"]) ?? recordId,
+          content: text(record["content"]),
+          pillar: text(record["pillar"]),
+          category: text(record["category"]),
+          state: text(record["state"]),
+          confidence: optNum(record["confidence"]),
+          trust: optNum(record["trust"]),
+          salience: optNum(record["salience"]),
+          about: asNullableText(record["about"]),
+          source_kind: asNullableText(record["source_kind"]),
+          source_ref: asNullableText(record["source_ref"]),
+          asserted_at: asNullableText(record["asserted_at"]),
+          valid_from: asNullableText(record["valid_from"]),
+          valid_until: asNullableText(record["valid_until"]),
+          supersedes: asNullableText(record["supersedes"]),
+          created_at: asNullableText(record["created_at"]),
         }
       : null,
     recent_traces: asList(body, ["recent_traces"]).map((row) => ({
-      record_id: text(row.record_id),
-      query: text(row.query),
-      rank: optNum(row.rank) ?? 0,
-      at: asNullableText(row.at),
-      session: asNullableText(row.session),
+      record_id: text(row["record_id"]),
+      query: text(row["query"]),
+      rank: optNum(row["rank"]) ?? 0,
+      at: asNullableText(row["at"]),
+      session: asNullableText(row["session"]),
     })),
     associations: asList(body, ["associations"]).map((row) => ({
-      from: text(row.from),
-      to: text(row.to),
-      kind: text(row.kind),
-      confidence: optNum(row.confidence) ?? 0,
-      at: asNullableText(row.at),
+      from: text(row["from"]),
+      to: text(row["to"]),
+      kind: text(row["kind"]),
+      confidence: optNum(row["confidence"]) ?? 0,
+      at: asNullableText(row["at"]),
     })),
-    corroboration_count: optNum(body.corroboration_count) ?? 0,
+    corroboration_count: optNum(body["corroboration_count"]) ?? 0,
   };
 }
 
@@ -742,12 +742,12 @@ export async function rememberSubstrateRecord(
   input: SubstrateRememberInput,
 ): Promise<SubstrateRememberResult> {
   const body = await send<Record<string, unknown>>("/memory/substrate/remember", "POST", input);
-  const outcome = asRecord(body.outcome) ?? {};
+  const outcome = asRecord(body["outcome"]) ?? {};
   return {
-    record_id: asNullableText(body.record_id) ?? asNullableText(outcome.new_record_id),
-    mode: text(outcome.mode, "committed"),
-    superseded_record_id: asNullableText(outcome.superseded_record_id),
-    uncertainty_record_id: asNullableText(outcome.uncertainty_record_id),
+    record_id: asNullableText(body["record_id"]) ?? asNullableText(outcome["new_record_id"]),
+    mode: text(outcome["mode"], "committed"),
+    superseded_record_id: asNullableText(outcome["superseded_record_id"]),
+    uncertainty_record_id: asNullableText(outcome["uncertainty_record_id"]),
   };
 }
 
@@ -762,16 +762,16 @@ export async function recallSubstrateRecords(opts: {
 }): Promise<SubstrateRecallHit[]> {
   const body = await send<Record<string, unknown>>("/memory/substrate/recall", "POST", opts);
   return asList(body, ["hits"]).map((row) => ({
-    record_id: text(row.record_id),
-    text: text(row.text),
-    score: optNum(row.score) ?? 0,
-    pillar: text(row.pillar, "experiential"),
-    category: text(row.category, "knowledge"),
-    confidence: optNum(row.confidence),
-    trust: optNum(row.trust),
-    source: text(row.source, "unknown"),
-    at: text(row.at),
-    about: asNullableText(row.about),
+    record_id: text(row["record_id"]),
+    text: text(row["text"]),
+    score: optNum(row["score"]) ?? 0,
+    pillar: text(row["pillar"], "experiential"),
+    category: text(row["category"], "knowledge"),
+    confidence: optNum(row["confidence"]),
+    trust: optNum(row["trust"]),
+    source: text(row["source"], "unknown"),
+    at: text(row["at"]),
+    about: asNullableText(row["about"]),
   }));
 }
 
@@ -782,7 +782,7 @@ export async function forgetSubstrateRecord(recordId: string): Promise<boolean> 
     "POST",
     {},
   );
-  return Boolean(body.forgotten);
+  return Boolean(body["forgotten"]);
 }
 
 /** Corroborate a substrate record and optionally auto-promote to authoritative (`POST /api/memory/substrate/{recordId}/corroborate`). */
@@ -797,8 +797,8 @@ export async function corroborateSubstrateRecord(
     { by_agent: byAgent, promotion_threshold: promotionThreshold },
   );
   return {
-    corroboration_count: optNum(body.corroboration_count) ?? 1,
-    promoted: Boolean(body.promoted),
+    corroboration_count: optNum(body["corroboration_count"]) ?? 1,
+    promoted: Boolean(body["promoted"]),
   };
 }
 
@@ -814,8 +814,8 @@ export async function recordSubstrateOutcome(
     { succeeded, ...(failureNote ? { failure_note: failureNote } : {}) },
   );
   return {
-    confidence: optNum(body.confidence) ?? 0.5,
-    failure_lesson_id: asNullableText(body.failure_lesson_id),
+    confidence: optNum(body["confidence"]) ?? 0.5,
+    failure_lesson_id: asNullableText(body["failure_lesson_id"]),
   };
 }
 
@@ -825,13 +825,13 @@ export async function fetchBlackboardSection(section: string): Promise<Substrate
     `/memory/substrate/blackboard/${encodeURIComponent(section)}`,
   );
   return asList(body, ["entries"]).map((row) => ({
-    id: text(row.id),
-    topic: text(row.topic, section),
-    key: text(row.key),
-    payload: row.payload ?? null,
-    written_by: text(row.written_by),
-    created_at: asNullableText(row.created_at),
-    updated_at: asNullableText(row.updated_at),
+    id: text(row["id"]),
+    topic: text(row["topic"], section),
+    key: text(row["key"]),
+    payload: row["payload"] ?? null,
+    written_by: text(row["written_by"]),
+    created_at: asNullableText(row["created_at"]),
+    updated_at: asNullableText(row["updated_at"]),
   }));
 }
 
@@ -847,7 +847,7 @@ export async function postBlackboardEntry(
     "POST",
     { key, payload, by_agent: byAgent },
   );
-  return text(body.entry_id);
+  return text(body["entry_id"]);
 }
 
 /** Audit-safely tombstone-clear a substrate blackboard section (`DELETE /api/memory/substrate/blackboard/{section}`). */
@@ -856,29 +856,29 @@ export async function clearBlackboardSection(section: string): Promise<number> {
     `/memory/substrate/blackboard/${encodeURIComponent(section)}`,
     "DELETE",
   );
-  return optNum(body.cleared_keys) ?? 0;
+  return optNum(body["cleared_keys"]) ?? 0;
 }
 
 /** List due prospective intentions from the substrate (`GET /api/memory/substrate/prospective/due`). */
 export async function fetchDueIntentions(): Promise<SubstrateRecord[]> {
   const body = await get<Record<string, unknown>>("/memory/substrate/prospective/due");
   return asList(body, ["intentions"]).map((row) => ({
-    id: asTrimmedText(row.id) ?? "",
-    content: text(row.content),
-    pillar: text(row.pillar),
-    category: text(row.category),
-    state: text(row.state),
-    confidence: optNum(row.confidence),
-    trust: optNum(row.trust),
-    salience: optNum(row.salience),
-    about: asNullableText(row.about),
-    source_kind: asNullableText(row.source_kind),
-    source_ref: asNullableText(row.source_ref),
-    asserted_at: asNullableText(row.asserted_at),
-    valid_from: asNullableText(row.valid_from),
-    valid_until: asNullableText(row.valid_until),
-    supersedes: asNullableText(row.supersedes),
-    created_at: asNullableText(row.created_at),
+    id: asTrimmedText(row["id"]) ?? "",
+    content: text(row["content"]),
+    pillar: text(row["pillar"]),
+    category: text(row["category"]),
+    state: text(row["state"]),
+    confidence: optNum(row["confidence"]),
+    trust: optNum(row["trust"]),
+    salience: optNum(row["salience"]),
+    about: asNullableText(row["about"]),
+    source_kind: asNullableText(row["source_kind"]),
+    source_ref: asNullableText(row["source_ref"]),
+    asserted_at: asNullableText(row["asserted_at"]),
+    valid_from: asNullableText(row["valid_from"]),
+    valid_until: asNullableText(row["valid_until"]),
+    supersedes: asNullableText(row["supersedes"]),
+    created_at: asNullableText(row["created_at"]),
   }));
 }
 
@@ -886,15 +886,15 @@ export async function fetchDueIntentions(): Promise<SubstrateRecord[]> {
 export async function fetchParametricRegistry(): Promise<ParametricRegistryItem[]> {
   const body = await get<Record<string, unknown>>("/memory/substrate/parametric");
   return asList(body, ["entries"]).map((row) => ({
-    record_id: text(row.record_id),
-    model_id: text(row.model_id),
-    model_name: asNullableText(row.model_name),
-    provider: asNullableText(row.provider),
-    version: asNullableText(row.version),
-    base_model: asNullableText(row.base_model),
-    training_method: asNullableText(row.training_method),
-    notes: asNullableText(row.notes),
-    created_at: asNullableText(row.created_at),
+    record_id: text(row["record_id"]),
+    model_id: text(row["model_id"]),
+    model_name: asNullableText(row["model_name"]),
+    provider: asNullableText(row["provider"]),
+    version: asNullableText(row["version"]),
+    base_model: asNullableText(row["base_model"]),
+    training_method: asNullableText(row["training_method"]),
+    notes: asNullableText(row["notes"]),
+    created_at: asNullableText(row["created_at"]),
   }));
 }
 
@@ -908,7 +908,7 @@ export async function upsertParametricEntry(input: {
   notes?: string;
 }): Promise<string> {
   const body = await send<Record<string, unknown>>("/memory/substrate/parametric", "POST", input);
-  return text(body.record_id);
+  return text(body["record_id"]);
 }
 
 export interface LifecyclePassReport {
@@ -1011,7 +1011,7 @@ export async function promoteSensoryFrame(
 /** The server's own account of a failed blackboard stream, kept as a sentence. */
 function blackboardErrorMessage(data: unknown): string {
   const payload = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
-  const message = typeof payload.message === "string" ? payload.message.trim() : "";
+  const message = typeof payload["message"] === "string" ? payload["message"].trim() : "";
   return message || "the blackboard stream reported an error";
 }
 

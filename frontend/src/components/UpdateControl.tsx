@@ -118,7 +118,7 @@ export function UpdateControl() {
       // `true` confirms an attended handoff only; the server still enforces
       // canApply, a clean worktree, ancestry, and post-restart health checks.
       const result = await requestEvolutionUpdate(true);
-      const id = typeof result.transaction_id === "string" ? result.transaction_id : "";
+      const id = typeof result["transaction_id"] === "string" ? result["transaction_id"] : "";
       flash(id ? `Update transaction ${id} queued. Phoenix will restart and verify it.` : "The update was queued.");
       await loadPersisted();
     } catch (err) {

@@ -348,14 +348,14 @@ export async function deleteGoalTask(goalId: string, taskId: string): Promise<vo
   if (payload === null || payload === undefined || payload === "") return;
   const row = recordOf(payload);
   if (row === null) throw new Error("The server returned an unreadable task-delete answer.");
-  const envelope = recordOf(row.data) ?? row;
-  if (envelope.deleted === false) throw new Error("The server did not delete the task.");
-  const echoedGoal = typeof envelope.goal_id === "string" ? envelope.goal_id : null;
-  const echoedTask = typeof envelope.task_id === "string" ? envelope.task_id : null;
+  const envelope = recordOf(row["data"]) ?? row;
+  if (envelope["deleted"] === false) throw new Error("The server did not delete the task.");
+  const echoedGoal = typeof envelope["goal_id"] === "string" ? envelope["goal_id"] : null;
+  const echoedTask = typeof envelope["task_id"] === "string" ? envelope["task_id"] : null;
   if ((echoedGoal !== null && echoedGoal !== goalId) || (echoedTask !== null && echoedTask !== taskId)) {
     throw new Error("The server answered for a different task; refresh before retrying.");
   }
-  if (envelope.deleted !== undefined && envelope.deleted !== true) {
+  if (envelope["deleted"] !== undefined && envelope["deleted"] !== true) {
     throw new Error("The server did not delete the task.");
   }
 }
@@ -420,14 +420,14 @@ function admissionRules(value: unknown): ProactiveAdmissionRule[] {
   const rules: ProactiveAdmissionRule[] = [];
   for (const entry of value) {
     const row = recordOf(entry);
-    if (row === null || typeof row.source_id !== "string") continue;
-    const explicit = admissionCell(row.explicit_cell);
-    const inferred = admissionCell(row.inferred_cell);
+    if (row === null || typeof row["source_id"] !== "string") continue;
+    const explicit = admissionCell(row["explicit_cell"]);
+    const inferred = admissionCell(row["inferred_cell"]);
     if (explicit === null || inferred === null) continue;
     rules.push({
-      id: typeof row.id === "string" ? row.id : null,
-      source_id: row.source_id,
-      scope: typeof row.scope === "string" ? row.scope : null,
+      id: typeof row["id"] === "string" ? row["id"] : null,
+      source_id: row["source_id"],
+      scope: typeof row["scope"] === "string" ? row["scope"] : null,
       explicit_cell: explicit,
       inferred_cell: inferred,
     });
@@ -627,14 +627,14 @@ export async function fetchProactiveEngineStatus(): Promise<ProactiveEngineStatu
 // preserving the full raw object so a PUT never drops required fields.
 function normalizeConfig(raw: Record<string, unknown>): ProactiveEngineConfig {
   return {
-    enabled: raw.enabled === true,
-    judgment_mode: (raw.judgment ?? raw.judgment_mode ?? "heuristic") as ProactiveJudgmentMode,
-    autonomous_mode: (raw.autonomous_mode ?? "off") as ProactiveAutonomousMode,
-    max_suggestions_per_hour: Number(raw.max_items_per_day ?? raw.max_suggestions_per_hour ?? 0),
-    cooldown_minutes: Number(raw.min_gap_minutes ?? raw.cooldown_minutes ?? 0),
-    model_calls_per_tick: Number(raw.model_calls_per_tick_cap ?? raw.model_calls_per_tick ?? 0),
-    ...(raw.policy_version !== undefined ? { policy_version: Number(raw.policy_version) } : {}),
-    ...(Array.isArray(raw.admission) ? { admission: admissionRules(raw.admission) } : {}),
+    enabled: raw["enabled"] === true,
+    judgment_mode: (raw["judgment"] ?? raw["judgment_mode"] ?? "heuristic") as ProactiveJudgmentMode,
+    autonomous_mode: (raw["autonomous_mode"] ?? "off") as ProactiveAutonomousMode,
+    max_suggestions_per_hour: Number(raw["max_items_per_day"] ?? raw["max_suggestions_per_hour"] ?? 0),
+    cooldown_minutes: Number(raw["min_gap_minutes"] ?? raw["cooldown_minutes"] ?? 0),
+    model_calls_per_tick: Number(raw["model_calls_per_tick_cap"] ?? raw["model_calls_per_tick"] ?? 0),
+    ...(raw["policy_version"] !== undefined ? { policy_version: Number(raw["policy_version"]) } : {}),
+    ...(Array.isArray(raw["admission"]) ? { admission: admissionRules(raw["admission"]) } : {}),
     __raw: raw,
   };
 }

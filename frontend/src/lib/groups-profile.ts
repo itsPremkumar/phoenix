@@ -72,10 +72,10 @@ export interface GroupLinkList {
 export async function fetchGroupLinks(room: string): Promise<GroupLinkList> {
   const d = await get<Record<string, unknown>>(`/groups/${enc(room)}/links`);
   return {
-    room: typeof d?.room === "string" ? d.room : room,
+    room: typeof d?.["room"] === "string" ? d["room"] : room,
     links: rows(d, ["links"]) as unknown as GroupLink[],
-    count: typeof d?.count === "number" ? d.count : rows(d, ["links"]).length,
-    valid_types: Array.isArray(d?.valid_types) ? (d.valid_types as string[]) : [],
+    count: typeof d?.["count"] === "number" ? d["count"] : rows(d, ["links"]).length,
+    valid_types: Array.isArray(d?.["valid_types"]) ? (d["valid_types"] as string[]) : [],
   };
 }
 
@@ -96,7 +96,7 @@ export async function reorderGroupLinks(room: string, linkIds: string[]): Promis
     string,
     unknown
   >;
-  return (d.links as GroupLink[]) ?? [];
+  return (d["links"] as GroupLink[]) ?? [];
 }
 
 // ── Goals ──────────────────────────────────────────────────────────────────
@@ -131,7 +131,7 @@ export interface ProjectLink {
 export async function fetchGroupProjectLink(room: string): Promise<ProjectLink | null> {
   const d = await get<Record<string, unknown>>(`/groups/${enc(room)}/project-link`);
   // Server returns {project_id}; older builds used {project_link:{...}}.
-  const raw = d.project_link ?? d.project_id;
+  const raw = d["project_link"] ?? d["project_id"];
   if (raw && typeof raw === "object") return raw as ProjectLink;
   if (typeof raw === "string" && raw) return { project_id: raw };
   return null;
@@ -272,7 +272,7 @@ export async function markMessageRead(room: string, messageId: string, actor: st
 
 export async function fetchMessageReaders(room: string, messageId: string): Promise<string[]> {
   const d = await get<Record<string, unknown>>(`/groups/${enc(room)}/messages/${enc(messageId)}/readers`);
-  return (d.readers as string[]) ?? [];
+  return (d["readers"] as string[]) ?? [];
 }
 
 // ── Typing ─────────────────────────────────────────────────────────────────
@@ -283,7 +283,7 @@ export async function setTyping(room: string, botName: string, isTyping: boolean
 
 export async function fetchTyping(room: string): Promise<string[]> {
   const d = await get<Record<string, unknown>>(`/groups/${enc(room)}/typing`);
-  return ((d.typing as Array<{ bot_name?: string }>) ?? []).map((entry) => entry.bot_name ?? "");
+  return ((d["typing"] as Array<{ bot_name?: string }>) ?? []).map((entry) => entry.bot_name ?? "");
 }
 
 // ── Real-time events (SSE) ─────────────────────────────────────────────────

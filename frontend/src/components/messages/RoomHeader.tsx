@@ -196,7 +196,9 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
             <GroupBreadcrumbs
               chain={ancestorCrumbs.slice(0, -1)}
               current={ancestorCrumbs.at(-1)?.name ?? ""}
-              onOpen={(name) => openRoom(name)}
+              onOpen={(name) => {
+                void openRoom(name);
+              }}
             />
           )}
           <p className="flex items-center gap-1.5 min-w-0 text-sm font-semibold leading-tight">

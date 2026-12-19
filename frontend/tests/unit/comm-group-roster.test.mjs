@@ -102,6 +102,7 @@ function client(responder) {
         return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
       }
       if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
+      if (dependency === "./api-envelope") return envelope;
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { env: {} },

@@ -28,10 +28,10 @@ export async function fetchFeatures(): Promise<FeatureFlags> {
   try {
     const d = await get<Record<string, unknown>>("/features");
     return {
-      agentsApi: capability(d.agents_api, ["enabled"]),
-      browserControl: capability(d.browser_control, ["enabled"]),
-      mcpTasks: capability(d.mcp_tasks, ["enabled"]),
-      subagentBatches: capability(d.subagent_batches, ["worker_running", "enabled"]),
+      agentsApi: capability(d["agents_api"], ["enabled"]),
+      browserControl: capability(d["browser_control"], ["enabled"]),
+      mcpTasks: capability(d["mcp_tasks"], ["enabled"]),
+      subagentBatches: capability(d["subagent_batches"], ["worker_running", "enabled"]),
     };
   } catch {
     // Every capability becomes "not reported" rather than "off".
@@ -87,12 +87,12 @@ export async function fetchConsoleStats(): Promise<ConsoleStats> {
     runs: count(d, ["runs", "total_runs"]) ?? 0,
     threads: count(d, ["threads", "total_threads"]) ?? 0,
     agents: count(d, ["agents", "total_agents"]),
-    agentsReason: (d.total_agents_reason as string | null) ?? null,
+    agentsReason: (d["total_agents_reason"] as string | null) ?? null,
     tokens: count(d, ["tokens", "total_tokens"]) ?? 0,
     // `null` here means the server reported no total. It is NOT a zero, and it
     // is the only honest reading of an unpriced workspace.
-    cost: (d.cost as number | null) ?? (d.total_cost as number | null) ?? null,
-    currency: (d.currency as string | null) ?? null,
+    cost: (d["cost"] as number | null) ?? (d["total_cost"] as number | null) ?? null,
+    currency: (d["currency"] as string | null) ?? null,
     raw: d,
   };
 }
@@ -157,16 +157,16 @@ export async function fetchConsoleUsage(): Promise<{ series: UsagePoint[]; byMod
   // `/usage/dashboard` (daily[] + models[]). Ask for the endpoint that
   // actually carries the series instead of rendering "No daily data yet."
   const d = await get<Record<string, unknown>>("/usage/dashboard");
-  const series = asList(d.daily ?? d.days ?? d.series, []).map((p) => ({
+  const series = asList(d["daily"] ?? d["days"] ?? d["series"], []).map((p) => ({
     day: String(pick(p, ["day", "date"], "")),
     tokens:
       Number(pick(p, ["tokens", "total_tokens"], 0)) ||
-      Number(p.input_tokens ?? 0) + Number(p.output_tokens ?? 0),
+      Number(p["input_tokens"] ?? 0) + Number(p["output_tokens"] ?? 0),
   }));
   // `by_model` is keyed by model id, so the map's KEY is the model name — a
   // plain `asList` here dropped every row. Accept either shape, and keep the
   // server's `cost: null` (unpriced) as null rather than 0.
-  const byModelRaw = d.by_model ?? d.models ?? d.breakdown;
+  const byModelRaw = d["by_model"] ?? d["models"] ?? d["breakdown"];
   const byModelRows: Array<Record<string, unknown>> = Array.isArray(byModelRaw)
     ? (byModelRaw as Array<Record<string, unknown>>)
     : byModelRaw && typeof byModelRaw === "object"
@@ -179,8 +179,8 @@ export async function fetchConsoleUsage(): Promise<{ series: UsagePoint[]; byMod
     model: String(pick(m, ["model", "model_name"], "unknown")),
     tokens:
       Number(pick(m, ["tokens", "total_tokens"], 0)) ||
-      Number(m.input_tokens ?? 0) + Number(m.output_tokens ?? 0),
-    cost: (m.cost as number | null) ?? (m.cost_micros != null ? Number(m.cost_micros) / 1_000_000 : null),
+      Number(m["input_tokens"] ?? 0) + Number(m["output_tokens"] ?? 0),
+    cost: (m["cost"] as number | null) ?? (m["cost_micros"] != null ? Number(m["cost_micros"]) / 1_000_000 : null),
   }));
   return { series, byModel };
 }
@@ -243,20 +243,20 @@ export async function fetchConsoleUsageRecords(
   if (runId) params.set("run_id", runId);
   const d = await get<Record<string, unknown>>(`/usage?${params.toString()}`);
   return asList(d, ["data", "records"]).map((row) => ({
-    id: textOrNull(row.id),
-    at: textOrNull(row.ts ?? row.at ?? row.created_at),
-    runId: textOrNull(row.run_id),
-    provider: textOrNull(row.provider),
-    model: textOrNull(row.model),
-    inputTokens: numberOrNull(row.input_tokens),
-    outputTokens: numberOrNull(row.output_tokens),
-    costMicros: numberOrNull(row.cost_micros),
+    id: textOrNull(row["id"]),
+    at: textOrNull(row["ts"] ?? row["at"] ?? row["created_at"]),
+    runId: textOrNull(row["run_id"]),
+    provider: textOrNull(row["provider"]),
+    model: textOrNull(row["model"]),
+    inputTokens: numberOrNull(row["input_tokens"]),
+    outputTokens: numberOrNull(row["output_tokens"]),
+    costMicros: numberOrNull(row["cost_micros"]),
     // A missing cost is unknown, never a measured zero. The server's explicit
     // marker wins when it is present.
     costUnknown:
-      row.cost_unknown === true ||
-      row.cost_micros === null ||
-      row.cost_micros === undefined,
+      row["cost_unknown"] === true ||
+      row["cost_micros"] === null ||
+      row["cost_micros"] === undefined,
   }));
 }
 
@@ -302,7 +302,7 @@ export interface EvolutionIdentity {
 export async function fetchEvolutionIdentity(): Promise<EvolutionIdentity> {
   try {
     const d = await get<Record<string, unknown>>("/evolution/identity");
-    const repo = (d.repository ?? {}) as Record<string, unknown>;
+    const repo = (d["repository"] ?? {}) as Record<string, unknown>;
     return {
       agentId: String(pick(d, ["agentId"], "unknown")),
       alphaVersion: String(pick(d, ["alphaVersion"], "unknown")),

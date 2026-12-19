@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import ts from "@typescript/typescript6";
 import { assertRustRoutes, assertParityWired, assertHostFamilyWired, parityMount } from "../support/rust-route-contract.mjs";
-import { installFetchTransport, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
+import { installFetchTransport, requireStub, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
 
 afterEach(restoreFetchTransport);
 
@@ -32,10 +32,7 @@ function load(source, dependencies = {}) {
   const exports = {};
   new Function("exports", "require", "process", "console", "fetch", source)(
     exports,
-    (dependency) => {
-      assert.ok(Object.hasOwn(dependencies, dependency), `Unexpected dependency: ${dependency}`);
-      return dependencies[dependency];
-    },
+    requireStub(dependencies),
     { env: {} },
     console,
     () => {

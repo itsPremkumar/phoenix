@@ -196,9 +196,15 @@ export const MessageItem = React.memo(function MessageItem({
   useEffect(() => () => stopSpeech(), [stopSpeech]);
 
   const copyToClipboard = () => {
-    navigator.clipboard.writeText(displayContent);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    navigator.clipboard
+      .writeText(displayContent)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => {
+        /* clipboard unavailable — the button simply stays un-checked */
+      });
   };
 
   const downloadResponse = () => {

@@ -34,8 +34,8 @@ function CharterForm({ data, onReload }: { data: Overview; onReload: () => Promi
     setErr(null);
     try {
       const patch: Record<string, unknown> = { autonomy_tier: tier };
-      if (daily.trim() !== "") patch.budget_daily_usd = Number(daily);
-      if (name.trim() !== "" && name.trim() !== company.name) patch.name = name.trim();
+      if (daily.trim() !== "") patch["budget_daily_usd"] = Number(daily);
+      if (name.trim() !== "" && name.trim() !== company.name) patch["name"] = name.trim();
       await api.setLoopPolicy(company.company_id, {});
       await api.patchCompany(company.company_id, patch);
       await onReload();
@@ -220,7 +220,7 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
           </div>
           <p className="text-xs text-agent-ink-secondary">
             {data.loop.enabled
-              ? `Runs every ${String(data.company.loop_policy.interval_seconds ?? "?")}s, at most ${String(data.company.loop_policy.max_actions_per_tick ?? "?")} action(s) per tick.`
+              ? `Runs every ${String(data.company.loop_policy["interval_seconds"] ?? "?")}s, at most ${String(data.company.loop_policy["max_actions_per_tick"] ?? "?")} action(s) per tick.`
               : "Disabled - the loop will not run until you enable it here or in config."}
           </p>
           {data.loop.consecutive_no_progress_ticks > 0 ? (
@@ -260,8 +260,8 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
           value={<MeasuredCount value={data.loop.recent_outcomes.length} />}
           sub="in the storm window"
         />
-        <Tile label="Standup cadence" value={String(data.rituals.cadence.standup ?? "not reported")} />
-        <Tile label="Review cadence" value={String(data.rituals.cadence.review ?? "not reported")} />
+        <Tile label="Standup cadence" value={String(data.rituals.cadence["standup"] ?? "not reported")} />
+        <Tile label="Review cadence" value={String(data.rituals.cadence["review"] ?? "not reported")} />
       </div>
 
       <CompanyReadState
@@ -294,8 +294,8 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
               {tick.dispatched.length > 0 ? (
                 <ul className="mt-1 text-xs text-agent-ink-secondary">
                   {tick.dispatched.map((entry) => (
-                    <li key={`${String(entry.kind)}:${String(entry.reason)}`}>
-                      → {String(entry.kind)}: {String(entry.reason)}
+                    <li key={`${String(entry["kind"])}:${String(entry["reason"])}`}>
+                      → {String(entry["kind"])}: {String(entry["reason"])}
                     </li>
                   ))}
                 </ul>
@@ -303,8 +303,8 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
               {tick.failures.length > 0 ? (
                 <ul className="mt-1 text-xs text-agent-status-error">
                   {tick.failures.map((entry) => (
-                    <li key={`${String(entry.kind)}:${String(entry.error ?? entry.reason ?? "")}`}>
-                      ✗ {String(entry.kind)}: {String(entry.error ?? entry.reason ?? "")}
+                    <li key={`${String(entry["kind"])}:${String(entry["error"] ?? entry["reason"] ?? "")}`}>
+                      ✗ {String(entry["kind"])}: {String(entry["error"] ?? entry["reason"] ?? "")}
                     </li>
                   ))}
                 </ul>

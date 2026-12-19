@@ -270,7 +270,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
           title="Subagents"
           description="Big jobs get split into helpers that work in the background: see what's running, stop a stuck one, or start one yourself."
           actions={
-            <Btn variant="ghost" onClick={load}>
+            <Btn variant="ghost" onClick={() => void load()}>
               <RefreshCw className="size-3.5" /> Refresh
             </Btn>
           }
@@ -284,7 +284,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
           }
         />
 
-        {error && <ErrorBox message={error} onRetry={load} />}
+        {error && <ErrorBox message={error} onRetry={() => void load()} />}
         {notice && <Notice message={notice} />}
 
         <SubagentsTabPanel id="running" active={tab === "running"}>
@@ -298,7 +298,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
                     ? `The helper fleet could not be read — this is a fetch failure, not an empty fleet. (${liveError})`
                     : null
                 }
-                onRetry={load}
+                onRetry={() => void load()}
                 empty={!loading && !liveError && live.length === 0}
                 emptyState={
                   <EmptyState
@@ -346,7 +346,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
                         <div className="flex gap-2 mt-2">
                           <Btn
                             variant="ghost"
-                            onClick={() => onViewResult(s)}
+                            onClick={() => void onViewResult(s)}
                             disabled={readingId === s.id}
                           >
                             <Eye className="size-3.5" aria-hidden="true" />{" "}
@@ -398,13 +398,13 @@ export function SubagentsSection(props: { threadId: string | null }) {
               <input
                 value={objective}
                 onChange={(e) => setObjective(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && onSpawn()}
+                onKeyDown={(e) => e.key === "Enter" && void onSpawn()}
                 placeholder="What should the helper do?…"
                 className={`${inputCls} min-w-0 flex-1`}
                 aria-label="Helper objective"
               />
               <Btn
-                onClick={onSpawn}
+                onClick={() => void onSpawn()}
                 disabled={!objective.trim() || spawning}
                 title={
                   spawning ? "A spawn request is still in flight" : undefined
@@ -430,7 +430,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
             catalog={catalog}
             loading={loading}
             error={catalogError}
-            onRetry={load}
+            onRetry={() => void load()}
           />
         </SubagentsTabPanel>
 
@@ -1072,7 +1072,7 @@ function BatchesBlock(props: {
           Work batches (
           {loading ? "…" : listError ? "count unavailable" : batches.length})
         </h2>
-        <Btn variant="ghost" onClick={load}>
+        <Btn variant="ghost" onClick={() => void load()}>
           <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
         </Btn>
       </div>
@@ -1084,7 +1084,7 @@ function BatchesBlock(props: {
             ? `Work batches could not be read — this is a fetch failure, not an empty list. (${listError})`
             : null
         }
-        onRetry={load}
+        onRetry={() => void load()}
         empty={!loading && !listError && batches.length === 0}
         emptyState={
           <EmptyState
@@ -1105,7 +1105,7 @@ function BatchesBlock(props: {
                 <button
                   type="button"
                   className="flex items-center gap-2 px-4 py-2.5 cursor-pointer text-left"
-                  onClick={() => openBatch(b)}
+                  onClick={() => void openBatch(b)}
                 >
                   <span
                     className="block text-xs font-mono flex-1 min-w-24 break-all"
@@ -1128,7 +1128,7 @@ function BatchesBlock(props: {
                     {itemErrors[b.id] ? (
                       <ErrorBox
                         message={`Items could not be read — this is a fetch failure, not an empty batch. (${itemErrors[b.id]})`}
-                        onRetry={() => openBatch(b)}
+                        onRetry={() => void openBatch(b)}
                       />
                     ) : !batchItems ? (
                       <p className="text-xs text-muted-foreground">
@@ -1152,7 +1152,7 @@ function BatchesBlock(props: {
                               <button
                                 type="button"
                                 onClick={() =>
-                                  act(b, () =>
+                                  void act(b, () =>
                                     retryBatchItem(threadId, b.id, it.id),
                                   )
                                 }
@@ -1194,7 +1194,7 @@ function BatchesBlock(props: {
                         variant="ghost"
                         disabled={busy}
                         onClick={() =>
-                          act(b, () => pauseBatch(threadId, b.id))
+                          void act(b, () => pauseBatch(threadId, b.id))
                         }
                       >
                         <Pause className="size-3.5" aria-hidden="true" /> Pause
@@ -1203,7 +1203,7 @@ function BatchesBlock(props: {
                         variant="ghost"
                         disabled={busy}
                         onClick={() =>
-                          act(b, () => resumeBatch(threadId, b.id))
+                          void act(b, () => resumeBatch(threadId, b.id))
                         }
                       >
                         <Play className="size-3.5" aria-hidden="true" /> Resume

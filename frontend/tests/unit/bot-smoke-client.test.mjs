@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { requireStub } from "../support/transitive-import-stubs.mjs";
 
 /**
  * The smoke probe's client (`lib/bots.ts` → `runBotSmoke` / `botSmokeBadge`)
@@ -35,10 +36,7 @@ function load(name, dependencies = {}) {
   const exports = {};
   new Function("exports", "require", "process", "console", "fetch", compiled.get(name))(
     exports,
-    (dependency) => {
-      assert.ok(Object.hasOwn(dependencies, dependency), `Unexpected dependency: ${dependency}`);
-      return dependencies[dependency];
-    },
+    requireStub(dependencies),
     { env: {} },
     { error: () => {} },
     () => {

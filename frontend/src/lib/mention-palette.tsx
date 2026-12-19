@@ -75,7 +75,13 @@ export function mentionSections(
   rows.forEach((row, index) => {
     const bucket = row.mode === "switch" ? 1 : row.mode === "mention" ? 0 : 2;
     const section = groups[bucket];
-    if (section) section.rows.push({ row, index });
+    if (!section) return;
+    // One row per id per group. A repeated row is a dead option - the second can
+    // only repeat the first - so it is not rendered. Dedupe stays per group on
+    // purpose: a bot's tag row and switch row are different actions, and the
+    // switch row's text says so.
+    if (section.rows.some((entry) => entry.row.id === row.id)) return;
+    section.rows.push({ row, index });
   });
   const sections = groups.filter((g) => g.rows.length > 0);
   // `buildMentionRows` always emits an `@everyone` row, even for an empty

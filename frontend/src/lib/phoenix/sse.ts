@@ -208,8 +208,8 @@ function translateOne(frame: UpstreamFrame, state: StreamState, threadId: string
     }];
   }
   const event = payload as Record<string, unknown>;
-  const type = typeof event.type === "string" ? event.type : "";
-  const runId = typeof event.run_id === "string" ? event.run_id : "";
+  const type = typeof event["type"] === "string" ? event["type"] : "";
+  const runId = typeof event["run_id"] === "string" ? event["run_id"] : "";
 
   if (type === "started" && runId && !state.started) {
     state.started = true;
@@ -229,38 +229,38 @@ function translateOne(frame: UpstreamFrame, state: StreamState, threadId: string
   }
 
   if (type === "text_delta") {
-    const delta = typeof event.text === "string" ? event.text : "";
+    const delta = typeof event["text"] === "string" ? event["text"] : "";
     if (!delta) return [];
     state.text += delta;
     return [answerFrame(state)];
   }
 
   if (type === "tool_call_started") {
-    const callId = typeof event.call_id === "string" ? event.call_id : "";
-    const name = typeof event.tool === "string" ? event.tool : "";
+    const callId = typeof event["call_id"] === "string" ? event["call_id"] : "";
+    const name = typeof event["tool"] === "string" ? event["tool"] : "";
     if (!callId) return [];
     if (!state.calls.some((call) => call.id === callId)) {
-      state.calls.push({ id: callId, name, args: event.arguments ?? {} });
+      state.calls.push({ id: callId, name, args: event["arguments"] ?? {} });
     }
     return [answerFrame(state)];
   }
 
   if (type === "tool_call_completed") {
-    const callId = typeof event.call_id === "string" ? event.call_id : "";
+    const callId = typeof event["call_id"] === "string" ? event["call_id"] : "";
     if (!callId) return [];
-    const output = typeof event.output === "string" ? event.output : JSON.stringify(event.structured ?? "");
-    const status = toolStatus(event.status, event.is_error === true);
+    const output = typeof event["output"] === "string" ? event["output"] : JSON.stringify(event["structured"] ?? "");
+    const status = toolStatus(event["status"], event["is_error"] === true);
     return [toolResultFrame(callId, output, status)];
   }
 
   if (type === "completed") {
     state.ended = true;
-    return [{ event: "end", data: { run_id: state.runId, message_id: event.message_id ?? null } }];
+    return [{ event: "end", data: { run_id: state.runId, message_id: event["message_id"] ?? null } }];
   }
 
   if (type === "error") {
-    const message = typeof event.message === "string" ? event.message : "The run failed.";
-    const cancelled = event.cancelled === true;
+    const message = typeof event["message"] === "string" ? event["message"] : "The run failed.";
+    const cancelled = event["cancelled"] === true;
     // The run is over: a failure is a terminal frame, so the stream is not
     // closed a second time when the runtime hangs up.
     state.ended = true;

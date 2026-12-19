@@ -209,13 +209,13 @@ function StatusPanel(_props: { refreshKey: number }) {
     <StateBoundary
       loading={loading && !status}
       error={error && !status ? `Autonomy status unavailable: ${error}` : null}
-      onRetry={load}
+      onRetry={() => void load()}
       skeleton={<SkeletonList rows={3} />}
     >
       {status ? (
         <div className="space-y-4">
           {error && (
-            <ErrorBox message={`Autonomy status could not be refreshed: ${error}`} onRetry={load} />
+            <ErrorBox message={`Autonomy status could not be refreshed: ${error}`} onRetry={() => void load()} />
           )}
           <SettingsCard
             title="Sentinel state"
@@ -279,7 +279,7 @@ function RunPanel(props: { onNotice: (m: string) => void; onRan: () => void }) {
         <div className="flex flex-wrap items-center gap-2">
           <Btn
             disabled={running}
-            onClick={runPass}
+            onClick={() => void runPass()}
             ariaLabel="Run pass: POST /api/autonomy/sentinel/run"
           >
             <Play className="size-3.5" /> {running ? "Running…" : autoHeal ? "Run repair pass" : "Run observe pass"}
@@ -341,7 +341,7 @@ function HistoryPanel(_props: { refreshKey: number }) {
         <StateBoundary
           loading={!historyError && reports === null}
           error={historyError ? `Sentinel report ledger unreadable: ${historyError}` : null}
-          onRetry={loadHistory}
+          onRetry={() => void loadHistory()}
           skeleton={<SkeletonList rows={2} />}
           empty={!historyError && reports !== null && reports.count === 0}
           emptyState={
@@ -467,7 +467,7 @@ function SignalsPanel() {
       description="GET /api/autonomy/sentinel/signals lists the sentinel_signal records persisted by earlier passes. Reading this list fixes nothing."
       footer={
         <div className="flex flex-wrap items-center gap-2">
-          <Btn variant="ghost" disabled={loadingSignals} onClick={observeSignals}>
+          <Btn variant="ghost" disabled={loadingSignals} onClick={() => void observeSignals()}>
             <Radar className="size-3.5" /> Read signals
           </Btn>
         </div>
@@ -475,7 +475,7 @@ function SignalsPanel() {
     >
       <div className="space-y-3 py-3">
         {signalsError && (
-          <ErrorBox message={`Signal read failed: ${signalsError}`} onRetry={observeSignals} />
+          <ErrorBox message={`Signal read failed: ${signalsError}`} onRetry={() => void observeSignals()} />
         )}
         {signals && (
           <div className="space-y-1.5">

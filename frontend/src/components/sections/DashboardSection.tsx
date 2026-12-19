@@ -7,6 +7,7 @@ import { formatCost, formatTokenCount } from "@/lib/runs";
 import { AgentStatusPanel } from "@/components/AgentStatusPanel";
 import { Section, EmptyState, ErrorBox, StatCard, Btn, Badge, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { optStr } from "@/lib/api-envelope";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 
 function Bar(props: { label: string; value: number; max: number }) {
@@ -74,13 +75,13 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
       actions={
         <>
           {version && <Badge tone="gray">server {version}</Badge>}
-          <Btn variant="ghost" onClick={load}>
+          <Btn variant="ghost" onClick={() => void load()}>
             <RefreshCw className="size-3.5" /> Refresh
           </Btn>
         </>
       }
     >
-      {error && <ErrorBox message={error} onRetry={load} />}
+      {error && <ErrorBox message={error} onRetry={() => void load()} />}
 
       {/* Agent status runs on its own endpoints, so it stays visible even when usage stats fail. */}
       <AgentStatusPanel />
@@ -88,7 +89,7 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
       {loading ? (
         <SkeletonList rows={5} />
       ) : !stats ? (
-        <EmptyState title="No data" hint="Usage reporting needs a SQL database on the server." action={<Btn variant="ghost" onClick={load}>Try again</Btn>} />
+        <EmptyState title="No data" hint="Usage reporting needs a SQL database on the server." action={<Btn variant="ghost" onClick={() => void load()}>Try again</Btn>} />
       ) : (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -387,12 +388,13 @@ function WatchdogBlock() {
       ) : (
         <div className="space-y-1.5">
           {anomalies.slice(0, 8).map((a, i) => {
-            const worker = String(a.worker_id ?? a.worker ?? "worker");
+            const worker = optStr(a["worker_id"]) ?? optStr(a["worker"]) ?? "worker";
+            const anomaly = optStr(a["anomaly_type"]) ?? optStr(a["type"]) ?? optStr(a["description"]) ?? "anomaly";
             return (
-              <div key={`${worker}-${String(a.anomaly_type ?? a.type ?? a.description ?? "anomaly")}`} className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-2 flex-wrap">
+              <div key={`${worker}-${anomaly}`} className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-2 flex-wrap">
                 <span className="text-xs font-mono font-semibold flex-1 min-w-32">{worker}</span>
-                <span className="text-xs text-muted-foreground flex-1 min-w-40">{String(a.anomaly_type ?? a.type ?? a.description ?? "anomaly").slice(0, 120)}</span>
-                <Btn variant="ghost" onClick={() => recoverWorker(worker).then(() => { setMsg(`Recovery started for ${worker}.`); setAnomalies((prev) => prev.filter((_, j) => j !== i)); }).catch((e) => setMsg(errMsg(e)))}>
+                <span className="text-xs text-muted-foreground flex-1 min-w-40">{anomaly.slice(0, 120)}</span>
+                <Btn variant="ghost" onClick={() => { void recoverWorker(worker).then(() => { setMsg(`Recovery started for ${worker}.`); setAnomalies((prev) => prev.filter((_, j) => j !== i)); }).catch((e) => setMsg(errMsg(e))); }}>
                   Fix it
                 </Btn>
               </div>

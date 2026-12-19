@@ -142,7 +142,8 @@ function sanitiseValue(value: unknown, depth: number, seen: WeakSet<object>): un
     seen.delete(value);
     return out;
   }
-  return String(value);
+  // Every typeof branch is handled above; this is unreachable for real values.
+  return "[unserializable]";
 }
 
 /** Sanitised one-line stringification used for messages and entry data. */
@@ -162,7 +163,7 @@ function stringifyForDebug(value: unknown): string {
     if (value instanceof Date) return value.toISOString();
     if (typeof URL !== "undefined" && value instanceof URL) return truncate(safeUrlText(value.href), MAX_MESSAGE_LENGTH);
     const json = JSON.stringify(sanitiseValue(value, 0, new WeakSet<object>()));
-    return truncate(redactText(json ?? String(value)), MAX_MESSAGE_LENGTH);
+    return truncate(redactText(json ?? "[unserializable]"), MAX_MESSAGE_LENGTH);
   } catch {
     return "[unserializable]";
   }
@@ -228,9 +229,9 @@ export const debugLog: DebugLog = createDebugLog();
 
 /* ── Global browser error capture ─────────────────────────────────────────*/
 
-export interface DebugLogTarget {
-  addEventListener?: (type: string, listener: (event: never) => void) => void;
-  removeEventListener?: (type: string, listener: (event: never) => void) => void;
+export interface GlobalErrorCaptureHost {
+  addEventListener?(type: string, listener: (event: Event) => void): void;
+  removeEventListener?(type: string, listener: (event: Event) => void): void;
 }
 
 interface ErrorEventLike {
@@ -244,53 +245,56 @@ interface RejectionEventLike {
   reason?: unknown;
 }
 
-const installedByTarget = new WeakMap<object, () => void>();
+const installedByHost = new WeakMap<object, () => void>();
 
 /**
  * Install `error` (the `window.onerror` equivalent) and
- * `unhandledrejection` capture on `target`, recording into `log`.
- * Idempotent per target. Returns an uninstall function.
- * Only the error message / rejection reason summary is recorded — never a
- * filename or URL, so no credentialed URL can enter the log.
+ * `unhandledrejection` capture on `host`, recording into `log`.
+ * Idempotent per host. Returns a disposer that removes exactly the listeners
+ * that were installed.
+ * Only the error message / rejection reason summary is recorded — never the
+ * raw event object and never a filename or URL, so no credentialed URL can
+ * enter the log.
  */
-export function installDebugLog(
-  target: DebugLogTarget = globalThis as unknown as DebugLogTarget,
+export function installGlobalErrorCapture(
+  host: GlobalErrorCaptureHost,
   log: DebugLog = debugLog,
 ): () => void {
-  if (!target || typeof target.addEventListener !== "function") return () => {};
-  const existing = installedByTarget.get(target);
+  if (!host || typeof host.addEventListener !== "function") return () => {};
+  const existing = installedByHost.get(host);
   if (existing) return existing;
 
-  const onError = (event: ErrorEventLike) => {
-    const hasLine = typeof event?.lineno === "number" && event.lineno > 0;
+  const onError = (event: Event) => {
+    const { message, error: errorValue, lineno, colno } = event as Event & ErrorEventLike;
+    const hasLine = typeof lineno === "number" && lineno > 0;
     const where = hasLine
-      ? ` (line ${event.lineno}${typeof event.colno === "number" && event.colno > 0 ? `:${event.colno}` : ""})`
+      ? ` (line ${lineno}${typeof colno === "number" && colno > 0 ? `:${colno}` : ""})`
       : "";
     let detail = "Unknown error";
-    if (event?.error !== undefined && event?.error !== null) detail = stringifyForDebug(event.error);
-    else if (typeof event?.message === "string" && event.message) detail = event.message;
+    if (errorValue !== undefined && errorValue !== null) detail = stringifyForDebug(errorValue);
+    else if (typeof message === "string" && message) detail = message;
     log.error(`Uncaught error${where}: ${detail}`);
   };
-  const onUnhandledRejection = (event: RejectionEventLike) => {
-    log.error("Unhandled rejection", event?.reason);
+  const onUnhandledRejection = (event: Event) => {
+    log.error("Unhandled rejection", (event as Event & RejectionEventLike).reason);
   };
 
-  target.addEventListener("error", onError as (event: never) => void);
-  target.addEventListener("unhandledrejection", onUnhandledRejection as (event: never) => void);
+  host.addEventListener("error", onError);
+  host.addEventListener("unhandledrejection", onUnhandledRejection);
 
-  const uninstall = () => {
+  const dispose = () => {
     try {
-      target.removeEventListener?.("error", onError as (event: never) => void);
-      target.removeEventListener?.("unhandledrejection", onUnhandledRejection as (event: never) => void);
+      host.removeEventListener?.("error", onError);
+      host.removeEventListener?.("unhandledrejection", onUnhandledRejection);
     } finally {
-      installedByTarget.delete(target);
+      installedByHost.delete(host);
     }
   };
-  installedByTarget.set(target, uninstall);
-  return uninstall;
+  installedByHost.set(host, dispose);
+  return dispose;
 }
 
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  installDebugLog(window as unknown as DebugLogTarget);
+  installGlobalErrorCapture(window);
 }

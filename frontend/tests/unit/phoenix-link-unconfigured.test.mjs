@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -63,6 +64,7 @@ function load(getImpl) {
           },
         };
       }
+      if (id === "./api-envelope") return stubModuleExports("./api-envelope");
       throw new Error(`unexpected require ${id}`);
     },
   );

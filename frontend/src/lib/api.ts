@@ -4,6 +4,7 @@ import type { ChatMessage, Thread, AIModel, SlashCommandInfo, SlashCommandResult
 const TODO_STATUSES: ReadonlySet<string> = new Set(["pending", "in_progress", "completed", "cancelled"]);
 
 import { apiFetch, ApiClientError, configuredFetchWithTimeout } from "./api-client";
+import { text } from "./api-envelope";
 import { honestToolStatus } from "./sse-reducer";
 import { FALLBACK_LADDER } from "./reasoning-effort";
 import type { ToolCallStatus } from "@/types/chat";
@@ -125,29 +126,29 @@ function threadFromResponse(thread: unknown): Thread {
   const row = asRecord(thread);
   // The Gateway names a thread's identifier `id`; `thread_id` is the older
   // spelling. Both are accepted so a mixed-runtime list still reads.
-  const threadId = asString(row.thread_id) || asString(row.id);
+  const threadId = asString(row["thread_id"]) || asString(row["id"]);
   if (!threadId) {
     throw new Error("The server returned an invalid thread record.");
   }
-  const metadata = asRecord(row.metadata);
-  const values = asRecord(row.values);
+  const metadata = asRecord(row["metadata"]);
+  const values = asRecord(row["values"]);
   const mapped: Thread = {
     thread_id: threadId,
     // Empty optional strings let mergeThreads preserve a known local value
     // when an older Gateway omits the field entirely.
-    title: asString(metadata.title) || asString(values.title) || asString(row.title),
-    created_at: asString(row.created_at),
-    updated_at: asString(row.updated_at),
+    title: asString(metadata["title"]) || asString(values["title"]) || asString(row["title"]),
+    created_at: asString(row["created_at"]),
+    updated_at: asString(row["updated_at"]),
   };
   if (Object.hasOwn(metadata, "bot_name") || Object.hasOwn(row, "bot_name")) {
-    const botName = metadata.bot_name ?? row.bot_name;
+    const botName = metadata["bot_name"] ?? row["bot_name"];
     mapped.botName = typeof botName === "string" && botName ? botName : null;
   }
   if (Object.hasOwn(row, "assistant_id")) {
-    mapped.assistantId = asString(row.assistant_id) || null;
+    mapped.assistantId = asString(row["assistant_id"]) || null;
   }
   if (Object.hasOwn(metadata, "alpha_project_id") || Object.hasOwn(row, "project_id")) {
-    const projectId = metadata.alpha_project_id ?? row.project_id;
+    const projectId = metadata["alpha_project_id"] ?? row["project_id"];
     mapped.projectId = typeof projectId === "string" && projectId ? projectId : null;
   }
   return mapped;
@@ -243,7 +244,7 @@ export interface CreateThreadOptions {
 
 export async function createThread(title?: string, opts?: CreateThreadOptions): Promise<string> {
   const metadata: Record<string, string> = { title: title || "New Conversation" };
-  if (opts?.botName) metadata.bot_name = opts.botName;
+  if (opts?.botName) metadata["bot_name"] = opts.botName;
   const body: Record<string, unknown> = {
     metadata,
     ...(opts?.botName ? { assistant_id: opts.botName } : {}),
@@ -282,9 +283,9 @@ function textOf(content: unknown): string {
         if (typeof b === "string") return b;
         if (b && typeof b === "object") {
           const blk = b as Record<string, unknown>;
-          if (typeof blk.text === "string") return blk.text;
-          if (blk.type === "tool_use") return `[tool: ${String(blk.name ?? "unknown")}]`;
-          if (blk.type === "image" || blk.type === "image_url") return "[image]";
+          if (typeof blk["text"] === "string") return blk["text"];
+          if (blk["type"] === "tool_use") return `[tool: ${text(blk["name"], "unknown")}]`;
+          if (blk["type"] === "image" || blk["type"] === "image_url") return "[image]";
           return JSON.stringify(blk);
         }
         return "";
@@ -307,7 +308,7 @@ type ToolHistoryResult = { callId: string; runId: string; name: string; status: 
 const TOOL_RESULT_TYPES = new Set(["tool", "ToolMessage", "tool_message"]);
 
 function historyRunId(row: Record<string, unknown>, inner: Record<string, unknown> = row): string {
-  return typeof row.run_id === "string" ? row.run_id : typeof inner.run_id === "string" ? inner.run_id : "";
+  return typeof row["run_id"] === "string" ? row["run_id"] : typeof inner["run_id"] === "string" ? inner["run_id"] : "";
 }
 
 function toolHistoryKey(runId: string, callId: string): string {
@@ -350,28 +351,28 @@ function indexToolResults(rows: unknown[]): Map<string, ToolHistoryResult> {
   for (const [index, value] of rows.entries()) {
     if (value === null || typeof value !== "object") continue;
     const row = value as Record<string, unknown>;
-    const content = row.content;
+    const content = row["content"];
     const inner = content !== null && typeof content === "object" ? content as Record<string, unknown> : row;
     const runId = historyRunId(row, inner);
-    const toolCalls = inner.tool_calls;
+    const toolCalls = inner["tool_calls"];
     for (const callValue of Array.isArray(toolCalls) ? toolCalls : []) {
       const call = asRecord(callValue);
-      if (typeof call.id !== "string" || !call.id) continue;
-      const key = toolHistoryKey(runId, call.id);
-      const owner = String(inner.id || row.id || (row.seq !== undefined ? `seq-${String(row.seq)}` : `row-${index}`));
+      if (typeof call["id"] !== "string" || !call["id"]) continue;
+      const key = toolHistoryKey(runId, call["id"]);
+      const owner = text(inner["id"] || row["id"] || (row["seq"] !== undefined ? `seq-${text(row["seq"])}` : `row-${index}`));
       const seen = owners.get(key) ?? new Set<string>();
       seen.add(owner);
       owners.set(key, seen);
     }
-    if (!TOOL_RESULT_TYPES.has(String(inner.type || inner.role || ""))) continue;
-    const callId = typeof inner.tool_call_id === "string" ? inner.tool_call_id : "";
+    if (!TOOL_RESULT_TYPES.has(text(inner["type"] || inner["role"]))) continue;
+    const callId = typeof inner["tool_call_id"] === "string" ? inner["tool_call_id"] : "";
     if (!callId) continue;
     // A later result wins only within this exact run/call identity.
-    const output = textOf(inner.content);
+    const output = textOf(inner["content"]);
     results.set(toolHistoryKey(runId, callId), {
       callId,
       runId,
-      name: typeof inner.name === "string" ? inner.name : "",
+      name: typeof inner["name"] === "string" ? inner["name"] : "",
       status: honestToolStatus(inner),
       output: output.length > MAX_HISTORY_TOOL_OUTPUT_CHARS
         ? `${output.slice(0, MAX_HISTORY_TOOL_OUTPUT_CHARS)}\n[+${output.length - MAX_HISTORY_TOOL_OUTPUT_CHARS} chars truncated]` : output,
@@ -388,9 +389,9 @@ function resultForHistoryCall(
   runId: string,
   call: Record<string, unknown>,
 ) {
-  if (typeof call.id !== "string" || !call.id) return {};
-  const result = results?.get(toolHistoryKey(runId, call.id));
-  if (!result || result.ambiguous || result.name && result.name !== call.name) return {};
+  if (typeof call["id"] !== "string" || !call["id"]) return {};
+  const result = results?.get(toolHistoryKey(runId, call["id"]));
+  if (!result || result.ambiguous || result.name && result.name !== call["name"]) return {};
   return { status: result.status, output: result.output };
 }
 
@@ -399,38 +400,38 @@ function messageFromRow(message: unknown, index: number, toolResults?: Map<strin
   const row = message as Record<string, unknown>;
   // Event-store row shape (current backend).
   if ("event_type" in row || "seq" in row) {
-    const content = row.content;
+    const content = row["content"];
     const inner = content !== null && typeof content === "object" ? content as Record<string, unknown> : {};
-    const messageType = String(inner.type || "");
-    const eventType = String(row.event_type || "");
+    const messageType = text(inner["type"]);
+    const eventType = text(row["event_type"]);
     let role: ChatMessage["role"] = "assistant";
     if (messageType === "human" || eventType === "human_message") role = "user";
     else if (messageType === "system") role = "system";
     else if (TOOL_RESULT_TYPES.has(messageType)) return [];
-    const text = textOf(inner.content ?? row.content ?? "");
-    const feedback = row.feedback as { rating?: unknown } | null | undefined;
+    const messageText = textOf(inner["content"] ?? row["content"] ?? "");
+    const feedback = row["feedback"] as { rating?: unknown } | null | undefined;
     const rating = feedback?.rating === 1 || feedback?.rating === -1 ? feedback.rating : undefined;
     // The plan is read back off the stored message so a reloaded thread still
     // shows the steps that produced its answer. Absent simply means the run
     // never published one -- never an empty list, which would render as an
     // agent that planned nothing rather than one that never said.
-    const storedTodos = todosFromStored(asRecord(inner.additional_kwargs).todos ?? row.todos);
-    const toolCalls = Array.isArray(inner.tool_calls) ? inner.tool_calls : [];
-    const invalidToolCalls = Array.isArray(inner.invalid_tool_calls) ? inner.invalid_tool_calls : [];
+    const storedTodos = todosFromStored(asRecord(inner["additional_kwargs"])["todos"] ?? row["todos"]);
+    const toolCalls = Array.isArray(inner["tool_calls"]) ? inner["tool_calls"] : [];
+    const invalidToolCalls = Array.isArray(inner["invalid_tool_calls"]) ? inner["invalid_tool_calls"] : [];
     return [
       {
-        id: String(inner.id || (row.seq !== undefined ? `seq-${String(row.seq)}` : `msg-${index}`)),
+        id: text(inner["id"] || (row["seq"] !== undefined ? `seq-${text(row["seq"])}` : `msg-${index}`)),
         role,
-        content: text,
-        thinking: asString(asRecord(inner.additional_kwargs).thinking),
+        content: messageText,
+        thinking: asString(asRecord(inner["additional_kwargs"])["thinking"]),
         ...(storedTodos?.length ? { todos: storedTodos } : {}),
         toolCalls: [
           ...toolCalls.map((toolCallValue) => {
             const toolCall = asRecord(toolCallValue);
             return {
-              id: asString(toolCall.id),
-              name: asString(toolCall.name),
-              args: asRecord(toolCall.args),
+              id: asString(toolCall["id"]),
+              name: asString(toolCall["name"]),
+              args: asRecord(toolCall["args"]),
               // Resolved from the matching result row; absent only when the run
               // genuinely produced no result for this call.
               ...resultForHistoryCall(toolResults, historyRunId(row, inner), toolCall),
@@ -439,9 +440,9 @@ function messageFromRow(message: unknown, index: number, toolResults?: Map<strin
           ...invalidToolCalls.map((toolCallValue, toolIndex) => {
             const toolCall = asRecord(toolCallValue);
             return {
-              id: asString(toolCall.id) || `invalid-${index}-${toolIndex}`,
-              name: asString(toolCall.name) || "invalid_tool",
-              args: asRecord(toolCall.args),
+              id: asString(toolCall["id"]) || `invalid-${index}-${toolIndex}`,
+              name: asString(toolCall["name"]) || "invalid_tool",
+              args: asRecord(toolCall["args"]),
               status: "failed" as const,
             };
           }),
@@ -449,36 +450,36 @@ function messageFromRow(message: unknown, index: number, toolResults?: Map<strin
         // `null` when the Gateway stamped no time — never "now". Painting the
         // page-load instant onto an unstamped history row makes a fabricated
         // time indistinguishable from a measured one (see lib/time.ts).
-        createdAt: asString(row.created_at) || asString(inner.created_at) || null,
-        sequence: typeof row.seq === "number" ? row.seq : undefined,
+        createdAt: asString(row["created_at"]) || asString(inner["created_at"]) || null,
+        sequence: typeof row["seq"] === "number" ? row["seq"] : undefined,
         raw: message,
-        runId: asString(row.run_id) || undefined,
+        runId: asString(row["run_id"]) || undefined,
         rating,
       } as ChatMessage,
     ];
   }
 
   // Legacy LangChain message shape (kept for cached/offline data).
-  if (TOOL_RESULT_TYPES.has(String(row.type || row.role))) return [];
-  const legacyTodos = todosFromStored(asRecord(row.additional_kwargs).todos);
-  const legacyToolCalls = Array.isArray(row.tool_calls) ? row.tool_calls : [];
+  if (TOOL_RESULT_TYPES.has(String(row["type"] || row["role"]))) return [];
+  const legacyTodos = todosFromStored(asRecord(row["additional_kwargs"])["todos"]);
+  const legacyToolCalls = Array.isArray(row["tool_calls"]) ? row["tool_calls"] : [];
   return [
     {
-      id: asString(row.id) || `msg-${index}`,
-      role: row.type === "human" || row.role === "user" ? "user" : "assistant",
-      content: typeof row.content === "string" ? row.content : JSON.stringify(row.content),
-      thinking: asString(asRecord(row.additional_kwargs).thinking),
+      id: asString(row["id"]) || `msg-${index}`,
+      role: row["type"] === "human" || row["role"] === "user" ? "user" : "assistant",
+      content: typeof row["content"] === "string" ? row["content"] : JSON.stringify(row["content"]),
+      thinking: asString(asRecord(row["additional_kwargs"])["thinking"]),
       ...(legacyTodos?.length ? { todos: legacyTodos } : {}),
       toolCalls: legacyToolCalls.map((toolCallValue) => {
         const toolCall = asRecord(toolCallValue);
         return {
-          id: asString(toolCall.id),
-          name: asString(toolCall.name),
-          args: asRecord(toolCall.args),
+          id: asString(toolCall["id"]),
+          name: asString(toolCall["name"]),
+          args: asRecord(toolCall["args"]),
           ...resultForHistoryCall(toolResults, historyRunId(row), toolCall),
         };
       }),
-      createdAt: asString(row.created_at) || null,
+      createdAt: asString(row["created_at"]) || null,
       raw: message,
     } as ChatMessage,
   ];
@@ -497,12 +498,12 @@ function todosFromStored(value: unknown): TodoItem[] | undefined {
   for (const entry of value.slice(0, 200)) {
     if (!entry || typeof entry !== "object") continue;
     const raw = entry as Record<string, unknown>;
-    const content = typeof raw.content === "string" ? raw.content : typeof raw.title === "string" ? raw.title : "";
+    const content = typeof raw["content"] === "string" ? raw["content"] : typeof raw["title"] === "string" ? raw["title"] : "";
     const trimmed = content.trim();
     if (!trimmed) continue;
-    const status = typeof raw.status === "string" && TODO_STATUSES.has(raw.status) ? raw.status as TodoItem["status"] : "pending";
+    const status = typeof raw["status"] === "string" && TODO_STATUSES.has(raw["status"]) ? raw["status"] as TodoItem["status"] : "pending";
     items.push({
-      id: typeof raw.id === "string" && raw.id ? raw.id : `todo-${items.length}`,
+      id: typeof raw["id"] === "string" && raw["id"] ? raw["id"] : `todo-${items.length}`,
       content: trimmed.length > 500 ? `${trimmed.slice(0, 499).trimEnd()}…` : trimmed,
       status,
       index: items.length,
@@ -714,44 +715,44 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
       typeof data.default_model === "string" && data.default_model ? data.default_model : null;
     const serverModels: CatalogModel[] = (data.models || []).map((m: unknown) => {
       const row = asRecord(m);
-      const id = asString(row.id) || asString(row.name);
-      const isFree = Boolean(row.is_free || id.startsWith("free:") || id === "alpha-free");
+      const id = asString(row["id"]) || asString(row["name"]);
+      const isFree = Boolean(row["is_free"] || id.startsWith("free:") || id === "alpha-free");
       // A reported row flag wins; an absent one is resolved from the id.
-      const rowDefault = typeof row.default === "boolean" ? row.default : null;
-      const freeStatus = asString(row.free_status) || (isFree ? "no_key_free" : null);
+      const rowDefault = typeof row["default"] === "boolean" ? row["default"] : null;
+      const freeStatus = asString(row["free_status"]) || (isFree ? "no_key_free" : null);
       return {
         id,
-        name: asString(row.display_name) || asString(row.name) || id,
-        provider: asString(row.provider) || (id.startsWith("free:") ? id.split(":")[1] ?? "Standard" : "Standard"),
-        description: asString(row.description),
+        name: asString(row["display_name"]) || asString(row["name"]) || id,
+        provider: asString(row["provider"]) || (id.startsWith("free:") ? id.split(":")[1] ?? "Standard" : "Standard"),
+        description: asString(row["description"]),
         is_free: isFree,
         ...(freeStatus !== null ? { free_status: freeStatus } : {}),
-        quota_type: asString(row.quota_type) || (isFree ? "keyless_free" : "paid"),
+        quota_type: asString(row["quota_type"]) || (isFree ? "keyless_free" : "paid"),
         // Read the capability fields the server actually sends. The previous
         // mapping read `supports_tools`/`supports_reasoning`, which
         // `ModelResponse` has never contained, so both stayed permanently
         // `undefined` and every capability badge read as unknown.
-        supports_vision: typeof row.supports_vision === "boolean" ? row.supports_vision : null,
-        supports_tools: typeof row.supports_tools === "boolean" ? row.supports_tools : null,
-        supports_reasoning: typeof row.supports_reasoning === "boolean"
-          ? row.supports_reasoning
-          : typeof row.supports_thinking === "boolean" ? row.supports_thinking : null,
-        supports_reasoning_effort: typeof row.supports_reasoning_effort === "boolean" ? row.supports_reasoning_effort : null,
+        supports_vision: typeof row["supports_vision"] === "boolean" ? row["supports_vision"] : null,
+        supports_tools: typeof row["supports_tools"] === "boolean" ? row["supports_tools"] : null,
+        supports_reasoning: typeof row["supports_reasoning"] === "boolean"
+          ? row["supports_reasoning"]
+          : typeof row["supports_thinking"] === "boolean" ? row["supports_thinking"] : null,
+        supports_reasoning_effort: typeof row["supports_reasoning_effort"] === "boolean" ? row["supports_reasoning_effort"] : null,
         // Absent stays absent: an entry that declared no ladder must keep
         // reading as "no effort control" rather than "declares zero levels".
-        ...(Array.isArray(row.reasoning_efforts) ? { reasoning_efforts: row.reasoning_efforts as string[] } : {}),
-        ...(typeof row.default_reasoning_effort === "string" && row.default_reasoning_effort
-          ? { default_reasoning_effort: row.default_reasoning_effort }
+        ...(Array.isArray(row["reasoning_efforts"]) ? { reasoning_efforts: row["reasoning_efforts"] as string[] } : {}),
+        ...(typeof row["default_reasoning_effort"] === "string" && row["default_reasoning_effort"]
+          ? { default_reasoning_effort: row["default_reasoning_effort"] }
           : {}),
         // `null` (not 0, not "") because these are "not reported" facts.
-        context_window: typeof row.context_window === "number" ? row.context_window : null,
+        context_window: typeof row["context_window"] === "number" ? row["context_window"] : null,
         default: rowDefault ?? (defaultModelId !== null && id === defaultModelId),
-        ...(typeof row.input_price_per_million === "number" || typeof row.output_price_per_million === "number"
+        ...(typeof row["input_price_per_million"] === "number" || typeof row["output_price_per_million"] === "number"
           ? {
               pricing: {
                 currency: "USD",
-                input_per_million: typeof row.input_price_per_million === "number" ? row.input_price_per_million : null,
-                output_per_million: typeof row.output_price_per_million === "number" ? row.output_price_per_million : null,
+                input_per_million: typeof row["input_price_per_million"] === "number" ? row["input_price_per_million"] : null,
+                output_per_million: typeof row["output_price_per_million"] === "number" ? row["output_price_per_million"] : null,
               },
             }
           : {}),
@@ -883,22 +884,22 @@ export interface CommandCatalog {
  * merge would crash the whole conversation view on one malformed row.
  */
 function toSlashCommandInfo(row: Record<string, unknown>): CommandCatalogEntry | null {
-  const rawName = row.command ?? row.name;
+  const rawName = row["command"] ?? row["name"];
   const name = typeof rawName === "string" ? rawName.trim().replace(/^\/+/, "") : "";
   if (!name) return null;
   return {
     command: `/${name}`,
-    category: typeof row.category === "string" ? row.category : "general",
-    description: typeof row.description === "string" ? row.description : "",
-    usage: typeof row.usage === "string" ? row.usage : `/${name}`,
-    is_core: row.is_core === true || row.built_in === true,
-    is_autonomous_trigger: row.is_autonomous_trigger === true,
-    requires_approval: row.requires_approval === true || row.review_gate === true,
+    category: typeof row["category"] === "string" ? row["category"] : "general",
+    description: typeof row["description"] === "string" ? row["description"] : "",
+    usage: typeof row["usage"] === "string" ? row["usage"] : `/${name}`,
+    is_core: row["is_core"] === true || row["built_in"] === true,
+    is_autonomous_trigger: row["is_autonomous_trigger"] === true,
+    requires_approval: row["requires_approval"] === true || row["review_gate"] === true,
     // Tri-state on purpose: only a boolean is the registry's measurement.
     // Omitted stays null so the palette renders "unreported" instead of
     // claiming runnable (or not) on the server's behalf.
-    has_handler: typeof row.has_handler === "boolean" ? row.has_handler : null,
-    executable: typeof row.executable === "boolean" ? row.executable : null,
+    has_handler: typeof row["has_handler"] === "boolean" ? row["has_handler"] : null,
+    executable: typeof row["executable"] === "boolean" ? row["executable"] : null,
   };
 }
 

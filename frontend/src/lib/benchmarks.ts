@@ -42,7 +42,7 @@ function toSuite(raw: Record<string, unknown>): BenchmarkSuite {
     ...raw,
     name: String(pick(raw, ["name"], "")),
     version: String(pick(raw, ["version"], "")),
-    cases: typeof raw.cases === "number" ? raw.cases : Number(pick(raw, ["cases"], 0)),
+    cases: typeof raw["cases"] === "number" ? raw["cases"] : Number(pick(raw, ["cases"], 0)),
   };
 }
 
@@ -52,11 +52,11 @@ function toResult(raw: Record<string, unknown>): BenchmarkCaseResult {
     result_id: String(pick(raw, ["result_id", "id"], "")),
     suite: String(pick(raw, ["suite"], "")),
     case_id: String(pick(raw, ["case_id"], "")),
-    passed: Boolean(raw.passed),
-    score: typeof raw.score === "number" ? raw.score : Number(pick(raw, ["score"], 0)),
+    passed: Boolean(raw["passed"]),
+    score: typeof raw["score"] === "number" ? raw["score"] : Number(pick(raw, ["score"], 0)),
     detail: String(pick(raw, ["detail"], "")),
-    duration_sec: typeof raw.duration_sec === "number" ? raw.duration_sec : 0,
-    created_at: typeof raw.created_at === "number" ? raw.created_at : 0,
+    duration_sec: typeof raw["duration_sec"] === "number" ? raw["duration_sec"] : 0,
+    created_at: typeof raw["created_at"] === "number" ? raw["created_at"] : 0,
   };
 }
 
@@ -68,7 +68,7 @@ function toRunReport(raw: Record<string, unknown>): BenchmarkRunReport {
     total: Number(pick(raw, ["total"], 0)),
     passed: Number(pick(raw, ["passed"], 0)),
     failed: Number(pick(raw, ["failed"], 0)),
-    results: asList(raw.results, ["results"]).map(toResult),
+    results: asList(raw["results"], ["results"]).map(toResult),
   };
 }
 

@@ -1,3 +1,5 @@
+import { text } from "./api-envelope";
+
 /** Minimal shape needed for CSV export — both Card and KanbanTask satisfy it. */
 export interface KanbanCsvRow {
   id: string;
@@ -15,8 +17,8 @@ export interface KanbanCsvRow {
 
 /** Escape one CSV field: quote it when it contains a comma, quote or newline. */
 function csvField(value: unknown): string {
-  const text = value == null ? "" : String(value);
-  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  const cell = value == null ? "" : text(value);
+  return /[",\n\r]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
 }
 
 /** Export the board's time/mapping data as CSV (no server dependency). */

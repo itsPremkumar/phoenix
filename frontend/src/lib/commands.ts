@@ -12,7 +12,7 @@ function toCmd(c: Record<string, unknown>): SlashCommand {
     name: String(pick(c, ["name", "command"], "")),
     description: String(pick(c, ["description", "summary"], "")),
     category: String(pick(c, ["category"], "general")),
-    usage: typeof c.usage === "string" ? c.usage : undefined,
+    usage: typeof c["usage"] === "string" ? c["usage"] : undefined,
   };
 }
 
@@ -36,7 +36,7 @@ export async function commandCategories(): Promise<Array<{ name: string; count: 
         count: Number(pick(c, ["count", "total"], 0)),
       }));
     }
-    const rec = (d as Record<string, unknown>).categories;
+    const rec = (d as Record<string, unknown>)["categories"];
     if (rec && typeof rec === "object") {
       return Object.entries(rec as Record<string, unknown>).map(([name, count]) => ({
         name,

@@ -18,10 +18,10 @@ export async function listGroups(): Promise<GroupRoom[]> {
     const d = await get<unknown>("/groups");
     return asList(d, ["rooms", "groups", "data"]).map((g) => ({
       name: String(pick(g, ["name"], "")),
-      members: Array.isArray(g.members) ? (g.members as string[]) : [],
+      members: Array.isArray(g["members"]) ? (g["members"] as string[]) : [],
       status: String(pick(g, ["status"], "")),
-      mode: typeof g.mode === "string" ? g.mode : undefined,
-      moderator: typeof g.moderator === "string" ? g.moderator : undefined,
+      mode: typeof g["mode"] === "string" ? g["mode"] : undefined,
+      moderator: typeof g["moderator"] === "string" ? g["moderator"] : undefined,
     }));
   } catch (err) {
     // Owner-visible read: reject with the server's reason, exactly as
@@ -68,11 +68,11 @@ export interface GroupRoster {
 export function normalizeGroupRoster(raw: Record<string, unknown>): GroupRoster {
   const asList = (v: unknown): string[] | null => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null);
   return {
-    room: typeof raw.room === "string" ? raw.room : null,
-    effective: asList(raw.effective),
-    direct: asList(raw.direct),
-    directCount: optNum(raw.direct_count),
-    effectiveCount: optNum(raw.effective_count),
+    room: typeof raw["room"] === "string" ? raw["room"] : null,
+    effective: asList(raw["effective"]),
+    direct: asList(raw["direct"]),
+    directCount: optNum(raw["direct_count"]),
+    effectiveCount: optNum(raw["effective_count"]),
   };
 }
 
@@ -93,7 +93,7 @@ export async function fetchGroupRoster(name: string): Promise<GroupRoster> {
 // which does not catch.
 export async function groupMessages(name: string): Promise<Array<Record<string, unknown>>> {
   const d = await get<Record<string, unknown>>(`/groups/${encodeURIComponent(name)}`);
-  return asList(d.messages ?? d, ["messages", "recent_messages", "data"]);
+  return asList(d["messages"] ?? d, ["messages", "recent_messages", "data"]);
 }
 
 export async function startGroupRun(name: string, objective: string): Promise<void> {
@@ -147,35 +147,35 @@ export interface WorkerFleet {
 
 export async function listWorkers(limit = 500): Promise<WorkerFleet> {
   const raw = await get<Record<string, unknown>>(`/workers?limit=${Math.min(500, Math.max(1, Math.floor(limit)))}`);
-  const data = Array.isArray(raw.data) ? raw.data : [];
-  const summary = raw.summary && typeof raw.summary === "object"
-    ? raw.summary as Record<string, unknown>
+  const data = Array.isArray(raw["data"]) ? raw["data"] : [];
+  const summary = raw["summary"] && typeof raw["summary"] === "object"
+    ? raw["summary"] as Record<string, unknown>
     : {};
   return {
     workers: data.map((item) => {
       const row = item && typeof item === "object" ? item as Record<string, unknown> : {};
-      const liveness = row.liveness === "online" || row.liveness === "stale" ? row.liveness : "unknown";
+      const liveness = row["liveness"] === "online" || row["liveness"] === "stale" ? row["liveness"] : "unknown";
       return {
-        id: typeof row.id === "string" ? row.id : "",
-        name: typeof row.name === "string" ? row.name : "unnamed worker",
-        role: typeof row.role === "string" ? row.role : "role not reported",
-        state: typeof row.state === "string" ? row.state : "state not reported",
+        id: typeof row["id"] === "string" ? row["id"] : "",
+        name: typeof row["name"] === "string" ? row["name"] : "unnamed worker",
+        role: typeof row["role"] === "string" ? row["role"] : "role not reported",
+        state: typeof row["state"] === "string" ? row["state"] : "state not reported",
         liveness,
-        lastHeartbeatAt: typeof row.last_heartbeat_at === "string" ? row.last_heartbeat_at : null,
-        secondsSinceHeartbeat: optNum(row.seconds_since_heartbeat),
-        dispatchable: row.dispatchable === true,
-        pausedReason: typeof row.paused_reason === "string" ? row.paused_reason : null,
+        lastHeartbeatAt: typeof row["last_heartbeat_at"] === "string" ? row["last_heartbeat_at"] : null,
+        secondsSinceHeartbeat: optNum(row["seconds_since_heartbeat"]),
+        dispatchable: row["dispatchable"] === true,
+        pausedReason: typeof row["paused_reason"] === "string" ? row["paused_reason"] : null,
       };
     }),
     summary: {
-      reported: optNum(summary.reported),
-      onlineHeartbeat: optNum(summary.online_heartbeat),
-      staleHeartbeat: optNum(summary.stale_heartbeat),
-      livenessUnknown: optNum(summary.liveness_unknown),
-      limit: optNum(summary.limit),
-      truncated: typeof summary.truncated === "boolean" ? summary.truncated : null,
+      reported: optNum(summary["reported"]),
+      onlineHeartbeat: optNum(summary["online_heartbeat"]),
+      staleHeartbeat: optNum(summary["stale_heartbeat"]),
+      livenessUnknown: optNum(summary["liveness_unknown"]),
+      limit: optNum(summary["limit"]),
+      truncated: typeof summary["truncated"] === "boolean" ? summary["truncated"] : null,
     },
-    staleAfterSeconds: optNum(raw.stale_after_seconds),
+    staleAfterSeconds: optNum(raw["stale_after_seconds"]),
   };
 }
 
@@ -197,16 +197,16 @@ export async function claimWorkerTask(workerId: string, options?: { maxConcurren
     lease_seconds: options?.leaseSeconds ?? 60,
   });
   if (raw == null) return null;
-  const data = raw.data && typeof raw.data === "object" ? raw.data as Record<string, unknown> : {};
-  if (!Object.keys(data).length || typeof raw.lease_expires_at !== "string") return null;
+  const data = raw["data"] && typeof raw["data"] === "object" ? raw["data"] as Record<string, unknown> : {};
+  if (!Object.keys(data).length || typeof raw["lease_expires_at"] !== "string") return null;
   return {
-    id: typeof data.id === "string" ? data.id : "",
-    title: typeof data.title === "string" ? data.title : "",
-    description: typeof data.description === "string" ? data.description : null,
-    state: typeof data.state === "string" ? data.state : "unknown",
-    attempts: typeof data.attempts === "number" ? data.attempts : 0,
-    maxAttempts: typeof data.max_attempts === "number" ? data.max_attempts : 0,
-    leaseExpiresAt: raw.lease_expires_at,
+    id: typeof data["id"] === "string" ? data["id"] : "",
+    title: typeof data["title"] === "string" ? data["title"] : "",
+    description: typeof data["description"] === "string" ? data["description"] : null,
+    state: typeof data["state"] === "string" ? data["state"] : "unknown",
+    attempts: typeof data["attempts"] === "number" ? data["attempts"] : 0,
+    maxAttempts: typeof data["max_attempts"] === "number" ? data["max_attempts"] : 0,
+    leaseExpiresAt: raw["lease_expires_at"],
   };
 }
 
@@ -215,8 +215,8 @@ export async function renewWorkerTaskLease(taskId: string, workerId: string, lea
     worker_id: workerId,
     lease_seconds: leaseSeconds,
   });
-  if (typeof raw.lease_expires_at !== "string") throw new Error("The server did not return a renewed lease expiry.");
-  return raw.lease_expires_at;
+  if (typeof raw["lease_expires_at"] !== "string") throw new Error("The server did not return a renewed lease expiry.");
+  return raw["lease_expires_at"];
 }
 
 export async function completeWorkerTask(taskId: string, workerId: string, result: string, evidence: Record<string, unknown> = {}): Promise<void> {
@@ -230,7 +230,7 @@ export async function failWorkerTask(taskId: string, workerId: string, error: st
 export async function workerCancellationRequested(taskId: string, workerId: string, attempt: number): Promise<boolean> {
   const query = new URLSearchParams({ worker_id: workerId, attempt: String(attempt) });
   const raw = await get<Record<string, unknown>>(`/workers/leases/${encodeURIComponent(taskId)}/cancellation?${query.toString()}`);
-  return raw.cancellation_requested === true;
+  return raw["cancellation_requested"] === true;
 }
 
 export async function acknowledgeWorkerCancellation(taskId: string, workerId: string, attempt: number): Promise<void> {
@@ -239,7 +239,7 @@ export async function acknowledgeWorkerCancellation(taskId: string, workerId: st
 
 export async function recoverExpiredWorkerLeases(): Promise<number> {
   const raw = await send<Record<string, unknown>>("/workers/recover-expired", "POST", {});
-  return typeof raw.recovered === "number" ? raw.recovered : 0;
+  return typeof raw["recovered"] === "number" ? raw["recovered"] : 0;
 }
 
 export interface Swarm {
@@ -416,18 +416,18 @@ export interface SwarmMessage {
 export function mapSwarmMessage(raw: unknown): SwarmMessage {
   const m = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   return {
-    id: optStr(m.id) ?? "",
-    swarmId: optStr(m.swarm_id),
-    topic: optStr(m.topic),
-    fromBot: optStr(m.from_bot),
-    toBot: optStr(m.to_bot),
-    kind: optStr(m.kind),
-    content: optStr(m.content) ?? "",
-    correlationId: optStr(m.correlation_id),
-    status: optStr(m.status),
-    readAt: optStr(m.read_at),
-    ackedAt: optStr(m.acked_at),
-    createdAt: optStr(m.created_at),
+    id: optStr(m["id"]) ?? "",
+    swarmId: optStr(m["swarm_id"]),
+    topic: optStr(m["topic"]),
+    fromBot: optStr(m["from_bot"]),
+    toBot: optStr(m["to_bot"]),
+    kind: optStr(m["kind"]),
+    content: optStr(m["content"]) ?? "",
+    correlationId: optStr(m["correlation_id"]),
+    status: optStr(m["status"]),
+    readAt: optStr(m["read_at"]),
+    ackedAt: optStr(m["acked_at"]),
+    createdAt: optStr(m["created_at"]),
   };
 }
 
@@ -450,14 +450,14 @@ export async function listSwarms(): Promise<Swarm[]> {
     mode: String(pick(s, ["mode"], "")),
     // `max_concurrency` is `ge=1` server-side, so a real 0 cannot occur; a
     // missing value stays absent rather than becoming a measured 0.
-    maxConcurrency: typeof s.max_concurrency === "number" ? s.max_concurrency : undefined,
-    memberLimit: typeof s.member_limit === "number" ? s.member_limit : undefined,
-    progress: (s.progress ?? undefined) as Swarm["progress"],
-    qualityScore: typeof s.quality_score === "number" ? s.quality_score : null,
-    terminalReason: typeof s.terminal_reason === "string" ? s.terminal_reason : null,
+    maxConcurrency: typeof s["max_concurrency"] === "number" ? s["max_concurrency"] : undefined,
+    memberLimit: typeof s["member_limit"] === "number" ? s["member_limit"] : undefined,
+    progress: (s["progress"] ?? undefined) as Swarm["progress"],
+    qualityScore: typeof s["quality_score"] === "number" ? s["quality_score"] : null,
+    terminalReason: typeof s["terminal_reason"] === "string" ? s["terminal_reason"] : null,
     // `|| undefined` used to turn a real revision 0 into "absent". Read the
     // type, not the truthiness.
-    revision: typeof s.revision === "number" ? s.revision : undefined,
+    revision: typeof s["revision"] === "number" ? s["revision"] : undefined,
   }));
 }
 
@@ -469,7 +469,7 @@ export async function createSwarm(objective: string, options?: { mode?: string; 
     items: options?.items,
     budget: options?.maxTasks === undefined ? undefined : { max_tasks: options.maxTasks },
   });
-  const projection = response?.cost_projection;
+  const projection = response?.["cost_projection"];
   return projection && typeof projection === "object" && !Array.isArray(projection)
     ? projection as SwarmCostProjection
     : null;
@@ -561,12 +561,12 @@ export async function publishSwarmMessage(
   message: { from: string; content: string; topic?: string; to?: string; kind?: string; correlationId?: string },
 ): Promise<SwarmMessage> {
   const payload: Record<string, unknown> = { from: message.from, message: message.content };
-  if (message.to) payload.to = message.to;
-  if (message.topic) payload.topic = message.topic;
-  if (message.kind) payload.kind = message.kind;
-  if (message.correlationId) payload.correlation_id = message.correlationId;
+  if (message.to) payload["to"] = message.to;
+  if (message.topic) payload["topic"] = message.topic;
+  if (message.kind) payload["kind"] = message.kind;
+  if (message.correlationId) payload["correlation_id"] = message.correlationId;
   const d = await send<Record<string, unknown>>(`/swarms/${encodeURIComponent(id)}/messages`, "POST", payload);
-  return mapSwarmMessage(d.data);
+  return mapSwarmMessage(d["data"]);
 }
 
 /**
@@ -584,7 +584,7 @@ export interface SwarmLeader {
 
 export async function swarmLeader(id: string): Promise<SwarmLeader> {
   const d = await get<Record<string, unknown>>(`/swarms/${encodeURIComponent(id)}/leader`);
-  return { swarmId: optStr(d.swarm_id), leader: optStr(d.leader) };
+  return { swarmId: optStr(d["swarm_id"]), leader: optStr(d["leader"]) };
 }
 
 /* ---------- Durable MCP tasks ---------- */
@@ -621,8 +621,8 @@ export async function listJobs(): Promise<Job[]> {
   try {
     const d = await get<unknown>("/jobs");
     return asList(d, ["jobs", "data"]).map((j) => {
-      const metadata = j.metadata && typeof j.metadata === "object" && !Array.isArray(j.metadata)
-        ? (j.metadata as Record<string, unknown>)
+      const metadata = j["metadata"] && typeof j["metadata"] === "object" && !Array.isArray(j["metadata"])
+        ? (j["metadata"] as Record<string, unknown>)
         : {};
       const title = pick<unknown>(metadata, ["title"], "");
       return {
@@ -630,7 +630,7 @@ export async function listJobs(): Promise<Job[]> {
         title: typeof title === "string" && title !== "" ? title : "Background job",
         kind: String(pick(j, ["kind", "type"], "")),
         status: String(pick(j, ["status", "state"], "unknown")),
-        error: typeof j.error === "string" && j.error !== "" ? j.error : null,
+        error: typeof j["error"] === "string" && j["error"] !== "" ? j["error"] : null,
       };
     });
   } catch (err) {
@@ -764,10 +764,10 @@ export async function killSwitchState(): Promise<KillSwitchState> {
   // reason. Resolving `active: false` here would re-create the false all-clear.
   const d = await get<Record<string, unknown>>("/bots/kill-switch");
   return {
-    active: typeof d.global_kill_switch_active === "boolean" ? d.global_kill_switch_active : null,
+    active: typeof d["global_kill_switch_active"] === "boolean" ? d["global_kill_switch_active"] : null,
     detail: JSON.stringify(d).slice(0, 300),
-    reason: typeof d.reason === "string" && d.reason !== "" ? d.reason : null,
-    paused_count: typeof d.paused_count === "number" ? d.paused_count : null,
+    reason: typeof d["reason"] === "string" && d["reason"] !== "" ? d["reason"] : null,
+    paused_count: typeof d["paused_count"] === "number" ? d["paused_count"] : null,
   };
 }
 
@@ -797,7 +797,7 @@ export async function matchBots(taskDescription: string, limit = 5): Promise<Arr
     task_description: taskDescription,
     limit,
   });
-  return asList(d.matches ?? d, ["matches", "candidates", "data"]);
+  return asList(d["matches"] ?? d, ["matches", "candidates", "data"]);
 }
 
 export async function orgEvents(limit = 30): Promise<Array<Record<string, unknown>>> {

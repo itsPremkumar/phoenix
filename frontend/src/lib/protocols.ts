@@ -15,6 +15,7 @@
 //   * In-process state (delivery ledger, roster) is stated as such in the UI,
 //     never as durable storage.
 import { get, send, asList, pick } from "./http";
+import { text } from "./api-envelope";
 
 /* ── A2A protocol (a2a.py) ──────────────────────────────────────────── */
 
@@ -41,19 +42,19 @@ function toCard(raw: Record<string, unknown>): A2ACapabilityCard {
     name: String(pick(raw, ["name"], "")),
     description: String(pick(raw, ["description"], "")),
     version: String(pick(raw, ["version"], "")),
-    skills: asList(raw.skills, ["skills"]).map((s) => String(s)),
-    supported_protocols: asList(raw.supported_protocols, ["supported_protocols"]).map((s) => String(s)),
+    skills: asList(raw["skills"], ["skills"]).map((s) => text(s)),
+    supported_protocols: asList(raw["supported_protocols"], ["supported_protocols"]).map((s) => text(s)),
     input_schema:
-      raw.input_schema && typeof raw.input_schema === "object"
-        ? (raw.input_schema as Record<string, unknown>)
+      raw["input_schema"] && typeof raw["input_schema"] === "object"
+        ? (raw["input_schema"] as Record<string, unknown>)
         : {},
     output_schema:
-      raw.output_schema && typeof raw.output_schema === "object"
-        ? (raw.output_schema as Record<string, unknown>)
+      raw["output_schema"] && typeof raw["output_schema"] === "object"
+        ? (raw["output_schema"] as Record<string, unknown>)
         : {},
     auth_mode: String(pick(raw, ["auth_mode"], "")),
     availability: String(pick(raw, ["availability"], "unknown")),
-    endpoint_url: typeof raw.endpoint_url === "string" ? raw.endpoint_url : null,
+    endpoint_url: typeof raw["endpoint_url"] === "string" ? raw["endpoint_url"] : null,
     created_at: typeof created === "number" ? created : null,
   };
 }
@@ -84,7 +85,7 @@ export async function registerA2ACard(card: {
     availability: card.availability ?? "available",
     endpoint_url: card.endpoint_url ?? null,
   });
-  const raw = (d.card && typeof d.card === "object" ? d.card : {}) as Record<string, unknown>;
+  const raw = (d["card"] && typeof d["card"] === "object" ? d["card"] : {}) as Record<string, unknown>;
   return { status: String(pick(d, ["status"], "unknown")), card: toCard(raw) };
 }
 
@@ -119,9 +120,9 @@ export async function delegateA2ATask(payload: {
   return {
     request_id: String(pick(d, ["request_id"], "")),
     status: String(pick(d, ["status"], "unknown")),
-    deliverable: d.deliverable ?? null,
-    evidence: asList(d.evidence, ["evidence"]).map((e) => String(e)),
-    error: typeof d.error === "string" ? d.error : null,
+    deliverable: d["deliverable"] ?? null,
+    evidence: asList(d["evidence"], ["evidence"]).map((e) => text(e)),
+    error: typeof d["error"] === "string" ? d["error"] : null,
     execution_seconds: Number.isFinite(seconds) ? seconds : 0,
     timestamp: typeof timestamp === "number" ? timestamp : null,
   };
@@ -141,14 +142,14 @@ function toRosterAgent(raw: Record<string, unknown>): RosterAgent {
     ...raw,
     name: String(pick(raw, ["name", "agent_name"], "")),
     role: String(pick(raw, ["role"], "")),
-    status: String(pick(raw, ["status"], raw.registered === true ? "idle" : "unknown")),
+    status: String(pick(raw, ["status"], raw["registered"] === true ? "idle" : "unknown")),
   };
 }
 
 /** GET /api/threads/{thread_id}/agent-messages/roster — process-local roster. */
 export async function listAgentRoster(threadId: string): Promise<{ thread_id: string; agents: RosterAgent[]; count: number }> {
   const d = await get<Record<string, unknown>>(`/threads/${encodeURIComponent(threadId)}/agent-messages/roster`);
-  const agents = asList(d.agents, ["agents"]).map((a) => toRosterAgent(a as Record<string, unknown>));
+  const agents = asList(d["agents"], ["agents"]).map((a) => toRosterAgent(a as Record<string, unknown>));
   const count = Number(pick(d, ["count"], agents.length));
   return {
     thread_id: String(pick(d, ["thread_id"], threadId)),
@@ -209,7 +210,7 @@ export async function getAgentInbox(
   const d = await get<Record<string, unknown>>(
     `/threads/${encodeURIComponent(threadId)}/agent-messages/inbox?agent_name=${encodeURIComponent(agentName)}&mark_as_read=${markAsRead}`,
   );
-  const messages = asList(d.messages, ["messages"]) as Array<Record<string, unknown>>;
+  const messages = asList(d["messages"], ["messages"]) as Array<Record<string, unknown>>;
   const count = Number(pick(d, ["count"], messages.length));
   return {
     thread_id: String(pick(d, ["thread_id"], threadId)),
@@ -235,7 +236,7 @@ export async function listTaskDeliveries(
   taskId: string,
 ): Promise<{ task_id: string; deliveries: DeliveryRecord[]; count: number }> {
   const d = await get<Record<string, unknown>>(`/scheduled-tasks/${encodeURIComponent(taskId)}/deliveries`);
-  const deliveries = asList(d.deliveries, ["deliveries"]) as DeliveryRecord[];
+  const deliveries = asList(d["deliveries"], ["deliveries"]) as DeliveryRecord[];
   const count = Number(pick(d, ["count"], deliveries.length));
   return {
     task_id: String(pick(d, ["task_id"], taskId)),
@@ -256,10 +257,10 @@ export async function claimTaskDelivery(
     "POST",
     { occurrence_id: occurrenceId },
   );
-  const record = (d.body && typeof d.body === "object" ? d.body : d) as Record<string, unknown>;
+  const record = (d["body"] && typeof d["body"] === "object" ? d["body"] : d) as Record<string, unknown>;
   const delivery = record && Object.keys(record).length ? (record as DeliveryRecord) : null;
   // A freshly claimed record (version 0) is a new delivery.
-  return { delivery, is_new: d.version === 0 || d.is_new === true };
+  return { delivery, is_new: d["version"] === 0 || d["is_new"] === true };
 }
 
 /** POST .../deliveries/{occurrence_id}/mark — status must be the server's own enum. */
@@ -279,7 +280,7 @@ export async function markTaskDelivery(
     "POST",
     { outcome, detail: body.error ?? body.artifact_ref ?? body.channel ?? null },
   );
-  const row = (d.body && typeof d.body === "object" ? d.body : d) as DeliveryRecord;
+  const row = (d["body"] && typeof d["body"] === "object" ? d["body"] : d) as DeliveryRecord;
   return row ?? {};
 }
 
@@ -310,7 +311,7 @@ export async function listTaskIncidents(
   const d = await get<Record<string, unknown>>(
     `/scheduled-tasks/${encodeURIComponent(taskId)}/incidents?unresolved_only=${unresolvedOnly}`,
   );
-  const incidents = asList(d.incidents, ["incidents"]) as Array<Record<string, unknown>>;
+  const incidents = asList(d["incidents"], ["incidents"]) as Array<Record<string, unknown>>;
   const count = Number(pick(d, ["count"], incidents.length));
   return {
     task_id: String(pick(d, ["task_id"], taskId)),
@@ -349,6 +350,6 @@ export async function polishInput(
     // Rust emits { text, changed } — the old `rewritten_text` key never
     // existed, so every polished rewrite was discarded.
     rewritten_text: String(pick(d, ["rewritten_text", "text"], "")),
-    changed: d.changed === true,
+    changed: d["changed"] === true,
   };
 }

@@ -37,7 +37,7 @@ export async function suggestFollowUps(
     "POST",
     { messages: messages.slice(-8), n }
   );
-  const list = d.suggestions;
+  const list = d["suggestions"];
   return Array.isArray(list) ? list.filter((s): s is string => typeof s === "string") : [];
 }
 

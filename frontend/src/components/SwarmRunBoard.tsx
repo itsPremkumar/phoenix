@@ -91,8 +91,8 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
       const status = String(pick(detail, ["status", "state"], ""));
       const objective = String(pick(detail, ["objective", "goal"], ""));
       const mode = String(pick(detail, ["mode"], ""));
-      const maxConcurrency = typeof detail.max_concurrency === "number" ? detail.max_concurrency : undefined;
-      const progress = (detail.progress ?? undefined) as Record<string, number> | undefined;
+      const maxConcurrency = typeof detail["max_concurrency"] === "number" ? detail["max_concurrency"] : undefined;
+      const progress = (detail["progress"] ?? undefined) as Record<string, number> | undefined;
       const row: SwarmRunRow = {
         id: swarmId,
         objective,
@@ -247,7 +247,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
         structureError,
         metricError,
         telemetry,
-        mode: root ? swarmModeBadge(root.mode) : null,
+        mode: root ? swarmModeBadge(root["mode"]) : null,
       });
     };
 

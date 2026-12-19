@@ -544,21 +544,21 @@ function optPayload(v: unknown): Record<string, string> | null {
 export function mapHealth(raw: unknown): CompletionHealth {
   const h = rec(raw);
   return {
-    readable: optBool(h.readable),
-    error: optStr(h.error),
-    path: optStr(h.path),
-    count: optNum(h.count),
-    events: optNum(h.events),
-    enabled: optBool(h.enabled),
-    mode: optStr(h.mode),
-    enforcing: optBool(h.enforcing),
-    guarding: optBool(h.guarding),
-    policy_id: optStr(h.policy_id),
-    workspace_root: optStr(h.workspace_root),
-    checks: optList(h.checks),
+    readable: optBool(h["readable"]),
+    error: optStr(h["error"]),
+    path: optStr(h["path"]),
+    count: optNum(h["count"]),
+    events: optNum(h["events"]),
+    enabled: optBool(h["enabled"]),
+    mode: optStr(h["mode"]),
+    enforcing: optBool(h["enforcing"]),
+    guarding: optBool(h["guarding"]),
+    policy_id: optStr(h["policy_id"]),
+    workspace_root: optStr(h["workspace_root"]),
+    checks: optList(h["checks"]),
     limits:
-      h.limits === undefined || h.limits === null ? null : mapLimits(h.limits),
-    generated_at: optStr(h.generated_at),
+      h["limits"] === undefined || h["limits"] === null ? null : mapLimits(h["limits"]),
+    generated_at: optStr(h["generated_at"]),
   };
 }
 
@@ -566,13 +566,13 @@ export function mapHealth(raw: unknown): CompletionHealth {
 function mapLimits(raw: unknown): CompletionLimits {
   const l = rec(raw);
   return {
-    max_tasks: optNum(l.max_tasks),
-    max_depth: optNum(l.max_depth),
-    max_concurrency: optNum(l.max_concurrency),
-    max_gate_runs: optNum(l.max_gate_runs),
-    wall_clock_seconds: optNum(l.wall_clock_seconds),
-    no_progress_limit: optNum(l.no_progress_limit),
-    max_scopes: optNum(l.max_scopes),
+    max_tasks: optNum(l["max_tasks"]),
+    max_depth: optNum(l["max_depth"]),
+    max_concurrency: optNum(l["max_concurrency"]),
+    max_gate_runs: optNum(l["max_gate_runs"]),
+    wall_clock_seconds: optNum(l["wall_clock_seconds"]),
+    no_progress_limit: optNum(l["no_progress_limit"]),
+    max_scopes: optNum(l["max_scopes"]),
   };
 }
 
@@ -580,15 +580,15 @@ function mapLimits(raw: unknown): CompletionLimits {
 function mapChecks(raw: unknown): CompletionChecks {
   const c = rec(raw);
   return {
-    checks: optList(c.checks),
-    reverify_modes: optList(c.reverify_modes),
-    scope_statuses: optList(c.scope_statuses),
-    task_states: optList(c.task_states),
-    gate_statuses: optList(c.gate_statuses),
-    event_kinds: optList(c.event_kinds),
-    policy: optRec(c.policy),
+    checks: optList(c["checks"]),
+    reverify_modes: optList(c["reverify_modes"]),
+    scope_statuses: optList(c["scope_statuses"]),
+    task_states: optList(c["task_states"]),
+    gate_statuses: optList(c["gate_statuses"]),
+    event_kinds: optList(c["event_kinds"]),
+    policy: optRec(c["policy"]),
     limits:
-      c.limits === undefined || c.limits === null ? null : mapLimits(c.limits),
+      c["limits"] === undefined || c["limits"] === null ? null : mapLimits(c["limits"]),
   };
 }
 
@@ -596,45 +596,45 @@ function mapChecks(raw: unknown): CompletionChecks {
 export function mapScopeSummary(raw: unknown): ScopeSummary {
   const s = rec(raw);
   return {
-    scope_id: optStr(s.scope_id) ?? "",
-    owner_id: optStr(s.owner_id),
-    thread_id: optStr(s.thread_id),
-    mode: optStr(s.mode),
-    status: optStr(s.status) ?? "",
-    status_reason: optStr(s.status_reason),
-    request_snapshot: optStr(s.request_snapshot),
-    request_revision: optNum(s.request_revision),
-    contract_valid: optBool(s.contract_valid),
-    contract_digest: optStr(s.contract_digest),
-    requirements_total: optNum(s.requirements_total),
-    requirements_met: optNum(s.requirements_met),
-    tasks_total: optNum(s.tasks_total),
-    tasks_verified: optNum(s.tasks_verified),
-    tasks_in_flight: optNum(s.tasks_in_flight),
-    gates_total: optNum(s.gates_total),
-    gates_required: optNum(s.gates_required),
-    gates_passed: optNum(s.gates_passed),
-    gates_stale: optNum(s.gates_stale),
-    evidence_total: optNum(s.evidence_total),
-    dispatches_total: optNum(s.dispatches_total),
-    finalize_attempts: optNum(s.finalize_attempts),
-    no_progress_count: optNum(s.no_progress_count),
-    budget_exhausted: optBool(s.budget_exhausted),
-    created_at: optStr(s.created_at),
-    updated_at: optStr(s.updated_at),
-    finished_at: optStr(s.finished_at),
-    final_status: optStr(s.final_status),
+    scope_id: optStr(s["scope_id"]) ?? "",
+    owner_id: optStr(s["owner_id"]),
+    thread_id: optStr(s["thread_id"]),
+    mode: optStr(s["mode"]),
+    status: optStr(s["status"]) ?? "",
+    status_reason: optStr(s["status_reason"]),
+    request_snapshot: optStr(s["request_snapshot"]),
+    request_revision: optNum(s["request_revision"]),
+    contract_valid: optBool(s["contract_valid"]),
+    contract_digest: optStr(s["contract_digest"]),
+    requirements_total: optNum(s["requirements_total"]),
+    requirements_met: optNum(s["requirements_met"]),
+    tasks_total: optNum(s["tasks_total"]),
+    tasks_verified: optNum(s["tasks_verified"]),
+    tasks_in_flight: optNum(s["tasks_in_flight"]),
+    gates_total: optNum(s["gates_total"]),
+    gates_required: optNum(s["gates_required"]),
+    gates_passed: optNum(s["gates_passed"]),
+    gates_stale: optNum(s["gates_stale"]),
+    evidence_total: optNum(s["evidence_total"]),
+    dispatches_total: optNum(s["dispatches_total"]),
+    finalize_attempts: optNum(s["finalize_attempts"]),
+    no_progress_count: optNum(s["no_progress_count"]),
+    budget_exhausted: optBool(s["budget_exhausted"]),
+    created_at: optStr(s["created_at"]),
+    updated_at: optStr(s["updated_at"]),
+    finished_at: optStr(s["finished_at"]),
+    final_status: optStr(s["final_status"]),
   };
 }
 
 /** Map the list envelope. Pure; exported for tests. */
 export function mapScopeList(raw: unknown): ScopeList {
   const l = rec(raw);
-  const rows = Array.isArray(l.scopes) ? l.scopes : null;
+  const rows = Array.isArray(l["scopes"]) ? l["scopes"] : null;
   return {
-    reported: l.reported === true,
-    scope: optStr(l.scope),
-    count: optNum(l.count),
+    reported: l["reported"] === true,
+    scope: optStr(l["scope"]),
+    count: optNum(l["count"]),
     scopes: rows ? rows.map(mapScopeSummary) : null,
   };
 }
@@ -643,10 +643,10 @@ export function mapScopeList(raw: unknown): ScopeList {
 function mapFinding(raw: unknown): ContractFinding {
   const f = rec(raw);
   return {
-    code: optStr(f.code) ?? "",
-    severity: optStr(f.severity) ?? "",
-    message: optStr(f.message) ?? "",
-    subject_id: optStr(f.subject_id),
+    code: optStr(f["code"]) ?? "",
+    severity: optStr(f["severity"]) ?? "",
+    message: optStr(f["message"]) ?? "",
+    subject_id: optStr(f["subject_id"]),
   };
 }
 
@@ -654,29 +654,29 @@ function mapFinding(raw: unknown): ContractFinding {
 function mapRequirement(raw: unknown): RequirementRow {
   const r = rec(raw);
   return {
-    requirement_id: optStr(r.requirement_id) ?? "",
-    intent: optStr(r.intent),
-    mandatory: optBool(r.mandatory),
-    observable: optStr(r.observable),
-    task_id: optStr(r.task_id),
-    gate_ids: optList(r.gate_ids),
-    status: optStr(r.status),
-    evidence_ids: optList(r.evidence_ids),
-    request_revision: optNum(r.request_revision),
-    notes: optStr(r.notes),
+    requirement_id: optStr(r["requirement_id"]) ?? "",
+    intent: optStr(r["intent"]),
+    mandatory: optBool(r["mandatory"]),
+    observable: optStr(r["observable"]),
+    task_id: optStr(r["task_id"]),
+    gate_ids: optList(r["gate_ids"]),
+    status: optStr(r["status"]),
+    evidence_ids: optList(r["evidence_ids"]),
+    request_revision: optNum(r["request_revision"]),
+    notes: optStr(r["notes"]),
   };
 }
 
 /** Map the contract block. Pure; exported for tests. */
 export function mapContract(raw: unknown): ContractView {
   const c = rec(raw);
-  const findings = Array.isArray(c.findings) ? c.findings : null;
-  const requirements = Array.isArray(c.requirements) ? c.requirements : null;
+  const findings = Array.isArray(c["findings"]) ? c["findings"] : null;
+  const requirements = Array.isArray(c["requirements"]) ? c["requirements"] : null;
   return {
-    contract_id: optStr(c.contract_id),
-    version: optNum(c.version),
-    digest: optStr(c.digest),
-    valid: optBool(c.valid),
+    contract_id: optStr(c["contract_id"]),
+    version: optNum(c["version"]),
+    digest: optStr(c["digest"]),
+    valid: optBool(c["valid"]),
     findings: findings ? findings.map(mapFinding) : null,
     requirements: requirements ? requirements.map(mapRequirement) : null,
   };
@@ -686,22 +686,22 @@ export function mapContract(raw: unknown): ContractView {
 function mapEvidence(raw: unknown): EvidenceRow {
   const e = rec(raw);
   return {
-    evidence_id: optStr(e.evidence_id) ?? "",
-    gate_id: optStr(e.gate_id),
-    task_id: optStr(e.task_id),
-    check_ref: optStr(e.check_ref),
-    check_version: optStr(e.check_version),
-    outcome: optStr(e.outcome) ?? "",
-    reason: optStr(e.reason),
-    summary: optStr(e.summary),
-    exit_code: optNum(e.exit_code),
-    output_preview: optStr(e.output_preview),
-    output_truncated: optBool(e.output_truncated),
-    freshness: optStr(e.freshness),
-    invalidation_reason: optStr(e.invalidation_reason),
-    duration_seconds: optNum(e.duration_seconds),
-    worker: optStr(e.worker),
-    ended_at: optStr(e.ended_at),
+    evidence_id: optStr(e["evidence_id"]) ?? "",
+    gate_id: optStr(e["gate_id"]),
+    task_id: optStr(e["task_id"]),
+    check_ref: optStr(e["check_ref"]),
+    check_version: optStr(e["check_version"]),
+    outcome: optStr(e["outcome"]) ?? "",
+    reason: optStr(e["reason"]),
+    summary: optStr(e["summary"]),
+    exit_code: optNum(e["exit_code"]),
+    output_preview: optStr(e["output_preview"]),
+    output_truncated: optBool(e["output_truncated"]),
+    freshness: optStr(e["freshness"]),
+    invalidation_reason: optStr(e["invalidation_reason"]),
+    duration_seconds: optNum(e["duration_seconds"]),
+    worker: optStr(e["worker"]),
+    ended_at: optStr(e["ended_at"]),
   };
 }
 
@@ -709,27 +709,27 @@ function mapEvidence(raw: unknown): EvidenceRow {
 export function mapTask(raw: unknown): TaskView {
   const t = rec(raw);
   return {
-    task_id: optStr(t.task_id) ?? "",
-    title: optStr(t.title),
-    objective: optStr(t.objective),
-    parent_id: optStr(t.parent_id),
-    depends_on: optList(t.depends_on),
-    gate_ids: optList(t.gate_ids),
-    state: optStr(t.state) ?? "",
-    owner: optStr(t.owner),
-    owns: optList(t.owns),
-    expected_outputs: optList(t.expected_outputs),
-    integration: optBool(t.integration),
-    dispatch_ids: optList(t.dispatch_ids),
-    blocked_reason: optStr(t.blocked_reason),
-    attempts: optNum(t.attempts),
-    max_attempts: optNum(t.max_attempts),
-    depth: optNum(t.depth),
-    children: optList(t.children),
-    gate_statuses: optStrMap(t.gate_statuses),
-    dispatchable: optBool(t.dispatchable),
-    readiness_reason: optStr(t.readiness_reason),
-    blocking: optList(t.blocking),
+    task_id: optStr(t["task_id"]) ?? "",
+    title: optStr(t["title"]),
+    objective: optStr(t["objective"]),
+    parent_id: optStr(t["parent_id"]),
+    depends_on: optList(t["depends_on"]),
+    gate_ids: optList(t["gate_ids"]),
+    state: optStr(t["state"]) ?? "",
+    owner: optStr(t["owner"]),
+    owns: optList(t["owns"]),
+    expected_outputs: optList(t["expected_outputs"]),
+    integration: optBool(t["integration"]),
+    dispatch_ids: optList(t["dispatch_ids"]),
+    blocked_reason: optStr(t["blocked_reason"]),
+    attempts: optNum(t["attempts"]),
+    max_attempts: optNum(t["max_attempts"]),
+    depth: optNum(t["depth"]),
+    children: optList(t["children"]),
+    gate_statuses: optStrMap(t["gate_statuses"]),
+    dispatchable: optBool(t["dispatchable"]),
+    readiness_reason: optStr(t["readiness_reason"]),
+    blocking: optList(t["blocking"]),
   };
 }
 
@@ -737,26 +737,26 @@ export function mapTask(raw: unknown): TaskView {
 export function mapGate(raw: unknown): GateView {
   const g = rec(raw);
   return {
-    gate_id: optStr(g.gate_id) ?? "",
-    task_id: optStr(g.task_id),
-    title: optStr(g.title),
-    required: optBool(g.required),
-    kind: optStr(g.kind),
-    check_ref: optStr(g.check_ref),
-    expectation: g.expectation,
-    status: optStr(g.status) ?? "",
-    evidence_ids: optList(g.evidence_ids),
-    risk_tier: optStr(g.risk_tier),
-    approval_policy: optStr(g.approval_policy),
-    definition_digest: optStr(g.definition_digest),
-    attempts: optNum(g.attempts),
-    last_failure: optStr(g.last_failure),
-    waiver_reason: optStr(g.waiver_reason),
+    gate_id: optStr(g["gate_id"]) ?? "",
+    task_id: optStr(g["task_id"]),
+    title: optStr(g["title"]),
+    required: optBool(g["required"]),
+    kind: optStr(g["kind"]),
+    check_ref: optStr(g["check_ref"]),
+    expectation: g["expectation"],
+    status: optStr(g["status"]) ?? "",
+    evidence_ids: optList(g["evidence_ids"]),
+    risk_tier: optStr(g["risk_tier"]),
+    approval_policy: optStr(g["approval_policy"]),
+    definition_digest: optStr(g["definition_digest"]),
+    attempts: optNum(g["attempts"]),
+    last_failure: optStr(g["last_failure"]),
+    waiver_reason: optStr(g["waiver_reason"]),
     latest_evidence:
-      g.latest_evidence === undefined || g.latest_evidence === null
+      g["latest_evidence"] === undefined || g["latest_evidence"] === null
         ? null
-        : mapEvidence(g.latest_evidence),
-    approval_live: optBool(g.approval_live),
+        : mapEvidence(g["latest_evidence"]),
+    approval_live: optBool(g["approval_live"]),
   };
 }
 
@@ -764,19 +764,19 @@ export function mapGate(raw: unknown): GateView {
 function mapDispatch(raw: unknown): DispatchView {
   const d = rec(raw);
   return {
-    dispatch_id: optStr(d.dispatch_id) ?? "",
-    wave_id: optStr(d.wave_id),
-    task_id: optStr(d.task_id),
-    agent: optStr(d.agent),
-    attempt: optNum(d.attempt),
-    state: optStr(d.state) ?? "",
-    handle: optStr(d.handle),
-    requested_at: optStr(d.requested_at),
-    started_at: optStr(d.started_at),
-    finished_at: optStr(d.finished_at),
-    launch_error: optStr(d.launch_error),
-    terminal_reason: optStr(d.terminal_reason),
-    verified: optBool(d.verified),
+    dispatch_id: optStr(d["dispatch_id"]) ?? "",
+    wave_id: optStr(d["wave_id"]),
+    task_id: optStr(d["task_id"]),
+    agent: optStr(d["agent"]),
+    attempt: optNum(d["attempt"]),
+    state: optStr(d["state"]) ?? "",
+    handle: optStr(d["handle"]),
+    requested_at: optStr(d["requested_at"]),
+    started_at: optStr(d["started_at"]),
+    finished_at: optStr(d["finished_at"]),
+    launch_error: optStr(d["launch_error"]),
+    terminal_reason: optStr(d["terminal_reason"]),
+    verified: optBool(d["verified"]),
   };
 }
 
@@ -784,11 +784,11 @@ function mapDispatch(raw: unknown): DispatchView {
 export function mapOwnership(raw: unknown): OwnershipView {
   const o = rec(raw);
   return {
-    task_id: optStr(o.task_id),
-    owner: optStr(o.owner),
-    paths: optList(o.paths),
-    claimed_at: optStr(o.claimed_at),
-    expires_at: optStr(o.expires_at),
+    task_id: optStr(o["task_id"]),
+    owner: optStr(o["owner"]),
+    paths: optList(o["paths"]),
+    claimed_at: optStr(o["claimed_at"]),
+    expires_at: optStr(o["expires_at"]),
   };
 }
 
@@ -796,14 +796,14 @@ export function mapOwnership(raw: unknown): OwnershipView {
 function mapBudget(raw: unknown): BudgetView {
   const b = rec(raw);
   return {
-    max_tasks: optNum(b.max_tasks),
-    max_depth: optNum(b.max_depth),
-    max_concurrency: optNum(b.max_concurrency),
-    max_gate_runs: optNum(b.max_gate_runs),
-    wall_clock_seconds: optNum(b.wall_clock_seconds),
-    gate_runs_used: optNum(b.gate_runs_used),
-    exhausted: optBool(b.exhausted),
-    exhaustion_reason: optStr(b.exhaustion_reason),
+    max_tasks: optNum(b["max_tasks"]),
+    max_depth: optNum(b["max_depth"]),
+    max_concurrency: optNum(b["max_concurrency"]),
+    max_gate_runs: optNum(b["max_gate_runs"]),
+    wall_clock_seconds: optNum(b["wall_clock_seconds"]),
+    gate_runs_used: optNum(b["gate_runs_used"]),
+    exhausted: optBool(b["exhausted"]),
+    exhaustion_reason: optStr(b["exhaustion_reason"]),
   };
 }
 
@@ -811,10 +811,10 @@ function mapBudget(raw: unknown): BudgetView {
 function mapBlocker(raw: unknown): Blocker {
   const b = rec(raw);
   return {
-    code: optStr(b.code) ?? "",
-    message: optStr(b.message) ?? "",
-    subject_id: optStr(b.subject_id),
-    kind: optStr(b.kind),
+    code: optStr(b["code"]) ?? "",
+    message: optStr(b["message"]) ?? "",
+    subject_id: optStr(b["subject_id"]),
+    kind: optStr(b["kind"]),
   };
 }
 
@@ -822,13 +822,13 @@ function mapBlocker(raw: unknown): Blocker {
 function mapReconciliation(raw: unknown): ReconciliationView {
   const r = rec(raw);
   return {
-    basis: optStr(r.basis),
-    clauses_seen: optNum(r.clauses_seen),
-    unrepresented: optList(r.unrepresented),
-    unmet: optList(r.unmet),
-    unverifiable: optList(r.unverifiable),
-    clean: optBool(r.clean),
-    notes: optStr(r.notes),
+    basis: optStr(r["basis"]),
+    clauses_seen: optNum(r["clauses_seen"]),
+    unrepresented: optList(r["unrepresented"]),
+    unmet: optList(r["unmet"]),
+    unverifiable: optList(r["unverifiable"]),
+    clean: optBool(r["clean"]),
+    notes: optStr(r["notes"]),
   };
 }
 
@@ -841,61 +841,61 @@ function mapReconciliation(raw: unknown): ReconciliationView {
  */
 export function mapFinalReport(raw: unknown): FinalReport {
   const r = rec(raw);
-  const blockers = Array.isArray(r.blockers) ? r.blockers : null;
+  const blockers = Array.isArray(r["blockers"]) ? r["blockers"] : null;
   return {
-    status: optStr(r.status),
-    enforced: optBool(r.enforced),
-    complete: optBool(r.complete),
+    status: optStr(r["status"]),
+    enforced: optBool(r["enforced"]),
+    complete: optBool(r["complete"]),
     blockers: blockers ? blockers.map(mapBlocker) : null,
-    checks_ran: optNum(r.checks_ran),
-    checks_passed: optNum(r.checks_passed),
-    checks_failed: optNum(r.checks_failed),
-    checks_stale: optNum(r.checks_stale),
-    checks_not_run: optNum(r.checks_not_run),
-    requirements_met: optNum(r.requirements_met),
-    requirements_total: optNum(r.requirements_total),
-    not_rerun: optList(r.not_rerun),
+    checks_ran: optNum(r["checks_ran"]),
+    checks_passed: optNum(r["checks_passed"]),
+    checks_failed: optNum(r["checks_failed"]),
+    checks_stale: optNum(r["checks_stale"]),
+    checks_not_run: optNum(r["checks_not_run"]),
+    requirements_met: optNum(r["requirements_met"]),
+    requirements_total: optNum(r["requirements_total"]),
+    not_rerun: optList(r["not_rerun"]),
     reconciliation:
-      r.reconciliation === undefined || r.reconciliation === null
+      r["reconciliation"] === undefined || r["reconciliation"] === null
         ? null
-        : mapReconciliation(r.reconciliation),
-    summary: optStr(r.summary),
-    generated_at: optStr(r.generated_at),
-    attempt: optNum(r.attempt),
-    scope_status: optStr(r.scope_status),
+        : mapReconciliation(r["reconciliation"]),
+    summary: optStr(r["summary"]),
+    generated_at: optStr(r["generated_at"]),
+    attempt: optNum(r["attempt"]),
+    scope_status: optStr(r["scope_status"]),
   };
 }
 
 /** Map the full scope projection. Pure; exported for tests. */
 export function mapScopeDetail(raw: unknown): ScopeDetail {
   const d = rec(raw);
-  const tasks = Array.isArray(d.tasks) ? d.tasks : null;
-  const gates = Array.isArray(d.gates) ? d.gates : null;
-  const dispatches = Array.isArray(d.dispatches) ? d.dispatches : null;
-  const ownership = Array.isArray(d.ownership) ? d.ownership : null;
+  const tasks = Array.isArray(d["tasks"]) ? d["tasks"] : null;
+  const gates = Array.isArray(d["gates"]) ? d["gates"] : null;
+  const dispatches = Array.isArray(d["dispatches"]) ? d["dispatches"] : null;
+  const ownership = Array.isArray(d["ownership"]) ? d["ownership"] : null;
   return {
     scope:
-      d.scope === undefined || d.scope === null
+      d["scope"] === undefined || d["scope"] === null
         ? null
-        : mapScopeSummary(d.scope),
+        : mapScopeSummary(d["scope"]),
     contract:
-      d.contract === undefined || d.contract === null
+      d["contract"] === undefined || d["contract"] === null
         ? null
-        : mapContract(d.contract),
+        : mapContract(d["contract"]),
     tasks: tasks ? tasks.map(mapTask) : null,
     gates: gates ? gates.map(mapGate) : null,
     dispatches: dispatches ? dispatches.map(mapDispatch) : null,
     ownership: ownership ? ownership.map(mapOwnership) : null,
     budget:
-      d.budget === undefined || d.budget === null ? null : mapBudget(d.budget),
+      d["budget"] === undefined || d["budget"] === null ? null : mapBudget(d["budget"]),
     final_report:
-      d.final_report === undefined || d.final_report === null
+      d["final_report"] === undefined || d["final_report"] === null
         ? null
-        : mapFinalReport(d.final_report),
-    scheduling: optRec(d.scheduling),
-    mode: optStr(d.mode),
-    enforcing: optBool(d.enforcing),
-    policy_id: optStr(d.policy_id),
+        : mapFinalReport(d["final_report"]),
+    scheduling: optRec(d["scheduling"]),
+    mode: optStr(d["mode"]),
+    enforcing: optBool(d["enforcing"]),
+    policy_id: optStr(d["policy_id"]),
   };
 }
 
@@ -903,23 +903,23 @@ export function mapScopeDetail(raw: unknown): ScopeDetail {
 export function mapEvent(raw: unknown): CompletionEvent {
   const e = rec(raw);
   return {
-    event_id: optStr(e.event_id) ?? "",
-    kind: optStr(e.kind) ?? "",
-    at: optStr(e.at),
-    producer: optStr(e.producer),
-    task_id: optStr(e.task_id),
-    gate_id: optStr(e.gate_id),
-    payload: optPayload(e.payload),
+    event_id: optStr(e["event_id"]) ?? "",
+    kind: optStr(e["kind"]) ?? "",
+    at: optStr(e["at"]),
+    producer: optStr(e["producer"]),
+    task_id: optStr(e["task_id"]),
+    gate_id: optStr(e["gate_id"]),
+    payload: optPayload(e["payload"]),
   };
 }
 
 /** Map the event envelope. Pure; exported for tests. */
 export function mapEventList(raw: unknown): EventList {
   const l = rec(raw);
-  const rows = Array.isArray(l.events) ? l.events : null;
+  const rows = Array.isArray(l["events"]) ? l["events"] : null;
   return {
-    scope_id: optStr(l.scope_id),
-    count: optNum(l.count),
+    scope_id: optStr(l["scope_id"]),
+    count: optNum(l["count"]),
     events: rows ? rows.map(mapEvent) : null,
   };
 }
@@ -928,10 +928,10 @@ export function mapEventList(raw: unknown): EventList {
 export function mapVerifyResult(raw: unknown): VerifyResult {
   const r = rec(raw);
   return {
-    task_id: optStr(r.task_id),
-    state: optStr(r.state),
-    passed: optBool(r.passed),
-    ran: optNum(r.ran),
+    task_id: optStr(r["task_id"]),
+    state: optStr(r["state"]),
+    passed: optBool(r["passed"]),
+    ran: optNum(r["ran"]),
     ...r,
   };
 }
@@ -940,9 +940,9 @@ export function mapVerifyResult(raw: unknown): VerifyResult {
 function mapApprovalBrief(raw: unknown): ApprovalBrief {
   const r = rec(raw);
   return {
-    gate_id: optStr(r.gate_id),
-    definition_digest: optStr(r.definition_digest),
-    reason: optStr(r.reason),
+    gate_id: optStr(r["gate_id"]),
+    definition_digest: optStr(r["definition_digest"]),
+    reason: optStr(r["reason"]),
     ...r,
   };
 }
@@ -1051,14 +1051,14 @@ interface CompletionRefusal {
  */
 export function mapRefusal(raw: unknown): CompletionRefusal {
   const body = typeof raw === "string" ? { detail: raw } : rec(raw);
-  const findings = Array.isArray(body.findings) ? body.findings : null;
-  const conflicts = Array.isArray(body.conflicts)
-    ? body.conflicts.map((c) => (typeof c === "string" ? c : JSON.stringify(c)))
+  const findings = Array.isArray(body["findings"]) ? body["findings"] : null;
+  const conflicts = Array.isArray(body["conflicts"])
+    ? body["conflicts"].map((c) => (typeof c === "string" ? c : JSON.stringify(c)))
     : null;
   return {
-    detail: optStr(body.detail),
-    code: optStr(body.code),
-    subject: optStr(body.subject),
+    detail: optStr(body["detail"]),
+    code: optStr(body["code"]),
+    subject: optStr(body["subject"]),
     findings: findings ? findings.map(mapFinding) : null,
     conflicts,
   };

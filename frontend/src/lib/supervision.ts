@@ -54,7 +54,7 @@ function toFleetWorker(rec: Record<string, unknown>, key: string): FleetWorker {
     last_heartbeat_elapsed_seconds: num("last_heartbeat_elapsed_seconds"),
     progress_percent: num("progress_percent"),
     current_action: str("current_action"),
-    active_task_id: typeof rec.active_task_id === "string" ? rec.active_task_id : null,
+    active_task_id: typeof rec["active_task_id"] === "string" ? rec["active_task_id"] : null,
     unresolved_anomalies_count: num("unresolved_anomalies_count"),
   };
 }
@@ -104,7 +104,7 @@ function workerEntries(rec: Record<string, unknown>): [string, unknown][] {
 /** The server's own reason when it is not observing a fleet, else `null`. */
 export function observedReason(body: unknown): string | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-  const raw = (body as Record<string, unknown>).observed_reason;
+  const raw = (body as Record<string, unknown>)["observed_reason"];
   if (typeof raw !== "string" || raw === "") return null;
   return raw;
 }
@@ -112,7 +112,7 @@ export function observedReason(body: unknown): string | null {
 /** Whether the server says it is actually watching something. `null` = not stated. */
 export function isWatching(body: unknown): boolean | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-  const raw = (body as Record<string, unknown>).watching;
+  const raw = (body as Record<string, unknown>)["watching"];
   return typeof raw === "boolean" ? raw : null;
 }
 
@@ -127,7 +127,7 @@ export function parseFleetWorkers(body: unknown): FleetWorker[] {
   }
   if (body && typeof body === "object") {
     const rec = body as Record<string, unknown>;
-    const nested = [rec.workers, rec.data].find((v) => Array.isArray(v));
+    const nested = [rec["workers"], rec["data"]].find((v) => Array.isArray(v));
     if (Array.isArray(nested)) {
       return asRecordList(nested, "fleet").map((r, i) => toFleetWorker(r, `worker-${i}`));
     }
@@ -175,7 +175,7 @@ export async function fetchAnomaliesStrict(): Promise<Array<Record<string, unkno
   const d = await get<unknown>("/supervision/anomalies");
   if (Array.isArray(d)) return asRecordList(d, "anomaly");
   if (d && typeof d === "object") {
-    const nested = [(d as Record<string, unknown>).anomalies, (d as Record<string, unknown>).data].find((v) =>
+    const nested = [(d as Record<string, unknown>)["anomalies"], (d as Record<string, unknown>)["data"]].find((v) =>
       Array.isArray(v),
     );
     if (Array.isArray(nested)) return asRecordList(nested, "anomaly");

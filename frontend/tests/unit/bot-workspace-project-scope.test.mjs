@@ -220,15 +220,21 @@ test("the explicit All Projects toggle stays reachable even when the bot has non
 });
 
 test("the rail reads membership once per bot, not once per project", () => {
-  const start = rail.indexOf("listBotProjects(botName).then(");
-  const end = rail.indexOf("}, [botName, membershipRefresh, projects]);");
+  const start = rail.indexOf("listBotProjects(requestedBot).then(");
+  const end = rail.indexOf("}, [membershipRequest]);");
   assert.notEqual(start, -1, "the aggregated membership effect must exist");
   assert.notEqual(
     end,
     -1,
-    "the effect must re-run for a retry and for a project change - the retry button and the documented dependency are otherwise dead",
+    "the effect must depend on the membership request - the retry button and the project-list re-read are otherwise dead",
   );
   assert.ok(end > start);
+  // The request value carries every trigger: the bot, an explicit retry, and
+  // the project list itself (a create, delete or rename re-reads it). A lossy
+  // summary such as projects.length would keep a rename from re-running.
+  assert.match(rail, /const membershipRequest = useMemo\(/);
+  assert.match(rail, /\(\) => \(\{ botName, membershipRefresh, projects \}\)/);
+  assert.match(rail, /\[botName, membershipRefresh, projects\]/);
   // No per-project request for membership anywhere in the rail.
   assert.doesNotMatch(rail, /projects\.map\([^)]*listBotProjects/);
 });

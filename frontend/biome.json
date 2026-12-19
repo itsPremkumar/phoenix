@@ -43,6 +43,9 @@
         "noAssignInExpressions": "warn",
         "noShadowRestrictedNames": "warn"
       },
+      "complexity": {
+        "useLiteralKeys": "off"
+      },
       "a11y": {
         "useSemanticElements": "warn",
         "noNoninteractiveTabindex": "warn",

@@ -144,7 +144,12 @@ export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; o
       {receipt ? (
         receipt
       ) : (
-        <form className="space-y-3" onSubmit={onSubmit}>
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            void onSubmit(e);
+          }}
+        >
           {result && !result.ok && (
             <Notice
               tone="warn"

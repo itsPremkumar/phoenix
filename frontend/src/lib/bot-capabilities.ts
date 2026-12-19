@@ -102,30 +102,30 @@ function normalizeCeiling(raw: unknown): CapabilityCeiling | null {
   const row = asRecord(raw);
   if (!row) return null;
   return {
-    schema_version: optNum(row.schema_version),
-    max_capability_rank: optNum(row.max_capability_rank),
-    allowed_capabilities: asList(row.allowed_capabilities),
-    max_live_profiles: optNum(row.max_live_profiles),
-    max_total_profiles: optNum(row.max_total_profiles),
-    source: asString(row.source),
+    schema_version: optNum(row["schema_version"]),
+    max_capability_rank: optNum(row["max_capability_rank"]),
+    allowed_capabilities: asList(row["allowed_capabilities"]),
+    max_live_profiles: optNum(row["max_live_profiles"]),
+    max_total_profiles: optNum(row["max_total_profiles"]),
+    source: asString(row["source"]),
   };
 }
 
 function normalizeRescope(raw: unknown): CapabilityRescope | null {
   const row = asRecord(raw);
   if (!row) return null;
-  return { by: asString(row.by), reason: asString(row.reason), previous: asList(row.previous) };
+  return { by: asString(row["by"]), reason: asString(row["reason"]), previous: asList(row["previous"]) };
 }
 
 function normalizeDeclared(raw: unknown): CapabilityDeclared | null {
   const row = asRecord(raw);
   if (!row) return null;
   return {
-    toolsets: asList(row.toolsets),
-    skills: asList(row.skills),
-    mcp_servers: asList(row.mcp_servers),
-    memory_scope: asString(row.memory_scope),
-    model: asString(row.model),
+    toolsets: asList(row["toolsets"]),
+    skills: asList(row["skills"]),
+    mcp_servers: asList(row["mcp_servers"]),
+    memory_scope: asString(row["memory_scope"]),
+    model: asString(row["model"]),
   };
 }
 
@@ -133,12 +133,12 @@ function normalizeChange(raw: unknown): CapabilityChange | null {
   const row = asRecord(raw);
   if (!row) return null;
   return {
-    previous_capabilities: asList(row.previous_capabilities),
-    effective_capabilities: asList(row.effective_capabilities),
-    epoch_before: asString(row.epoch_before),
-    epoch_moved: row.epoch_moved === true,
-    version_before: optNum(row.version_before),
-    note: asString(row.note),
+    previous_capabilities: asList(row["previous_capabilities"]),
+    effective_capabilities: asList(row["effective_capabilities"]),
+    epoch_before: asString(row["epoch_before"]),
+    epoch_moved: row["epoch_moved"] === true,
+    version_before: optNum(row["version_before"]),
+    note: asString(row["note"]),
   };
 }
 
@@ -154,17 +154,17 @@ export function normalizeCapabilityScope(raw: unknown): CapabilityScope {
   // `GET` names the bot (`bot`); the save's summary answer carries only the
   // durable `bot_id`. Either is an identity the server reported - neither is
   // invented - so both are accepted and the rest stays honestly absent.
-  const bot = row ? (asString(row.bot) ?? asString(row.bot_id)) : null;
+  const bot = row ? (asString(row["bot"]) ?? asString(row["bot_id"])) : null;
   if (!row || !bot) throw new Error("The Gateway returned an unreadable capability scope.");
-  const known = Array.isArray(row.known_capabilities)
-    ? row.known_capabilities
+  const known = Array.isArray(row["known_capabilities"])
+    ? row["known_capabilities"]
         .map((entry) => asRecord(entry))
         .filter((entry): entry is Record<string, unknown> => entry !== null)
-        .map((entry) => ({ name: typeof entry.name === "string" ? entry.name : "", rank: optNum(entry.rank) }))
+        .map((entry) => ({ name: typeof entry["name"] === "string" ? entry["name"] : "", rank: optNum(entry["rank"]) }))
         .filter((entry) => entry.name !== "")
     : [];
   const enforcement: Record<string, string> = {};
-  const rawEnforcement = asRecord(row.enforcement);
+  const rawEnforcement = asRecord(row["enforcement"]);
   if (rawEnforcement) {
     for (const [key, value] of Object.entries(rawEnforcement)) {
       if (typeof value === "string") enforcement[key] = value;
@@ -174,18 +174,18 @@ export function normalizeCapabilityScope(raw: unknown): CapabilityScope {
     bot,
     // The save answer names the stored grant `capabilities`; the scope read
     // names it `requested_capabilities`. Same fact, one reading.
-    requested: asList(row.requested_capabilities) ?? asList(row.capabilities),
-    effective: asList(row.effective_capabilities),
-    denied: asList(row.denied_capabilities),
-    demoted: asList(row.demoted_capabilities),
-    last_rescope: normalizeRescope(row.last_rescope),
-    ceiling: normalizeCeiling(row.ceiling),
+    requested: asList(row["requested_capabilities"]) ?? asList(row["capabilities"]),
+    effective: asList(row["effective_capabilities"]),
+    denied: asList(row["denied_capabilities"]),
+    demoted: asList(row["demoted_capabilities"]),
+    last_rescope: normalizeRescope(row["last_rescope"]),
+    ceiling: normalizeCeiling(row["ceiling"]),
     known,
-    declared: normalizeDeclared(row.declared),
-    epoch: asString(row.epoch),
-    version: optNum(row.version),
+    declared: normalizeDeclared(row["declared"]),
+    epoch: asString(row["epoch"]),
+    version: optNum(row["version"]),
     enforcement,
-    change: normalizeChange(row.changed),
+    change: normalizeChange(row["changed"]),
   };
 }
 
@@ -213,18 +213,18 @@ export class CapabilityRefusalError extends Error {
 
 /** Pull `detail.violations` out of a captured 422 body (exported for tests). */
 export function violationsFromBody(body: unknown): string[] {
-  const detail = asRecord(body)?.detail;
+  const detail = asRecord(body)?.["detail"];
   const row = asRecord(detail);
   if (!row) return [];
-  return asList(row.violations) ?? [];
+  return asList(row["violations"]) ?? [];
 }
 
 /** Pull `detail.message` (or a string detail) out of a captured body (exported for tests). */
 export function messageFromBody(body: unknown): string | null {
-  const detail = asRecord(body)?.detail;
+  const detail = asRecord(body)?.["detail"];
   if (typeof detail === "string" && detail) return detail;
   const row = asRecord(detail);
-  return row ? asString(row.message) : null;
+  return row ? asString(row["message"]) : null;
 }
 
 interface CapabilityClientOptions {

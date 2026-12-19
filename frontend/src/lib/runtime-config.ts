@@ -269,15 +269,15 @@ function normalizeRuntimeConfigEntry(section: string, raw: unknown): RuntimeConf
     reported: true,
     hasValue: hasValueField || !looksLikeEntry,
     value: hasValueField
-      ? sanitizeConfigValue(record.value)
+      ? sanitizeConfigValue(record["value"])
       : looksLikeEntry
         ? undefined
         : sanitizeConfigValue(record),
-    version: optNum(record.version, { coerce: true }),
-    source: sourceText(record.source ?? record.origin),
-    updatedAt: updatedAtText(record.updated_at ?? record.updatedAt),
-    applied: typeof record.applied === "boolean" ? record.applied : null,
-    note: optStr(record.note),
+    version: optNum(record["version"], { coerce: true }),
+    source: sourceText(record["source"] ?? record["origin"]),
+    updatedAt: updatedAtText(record["updated_at"] ?? record["updatedAt"]),
+    applied: typeof record["applied"] === "boolean" ? record["applied"] : null,
+    note: optStr(record["note"]),
   };
 }
 
@@ -297,9 +297,9 @@ export function normalizeRuntimeConfig(body: unknown): RuntimeConfig {
   // GET /admin/config answers `sections` as an ARRAY of rows
   // (`{section, value, version, source, updated_at}` plus a `count`), while the
   // PUT echo and older documents use a MAP keyed by section id. Both are read.
-  if (root !== null && Array.isArray(root.sections)) {
+  if (root !== null && Array.isArray(root["sections"])) {
     const entries: RuntimeConfigEntry[] = [];
-    for (const raw of root.sections) {
+    for (const raw of root["sections"]) {
       const record = asRecord(raw);
       if (record === null) continue;
       const id = firstString(record, ["section", "id", "name"]).trim();
@@ -308,9 +308,9 @@ export function normalizeRuntimeConfig(body: unknown): RuntimeConfig {
     }
     return { sections: entries };
   }
-  const nested = root === null ? null : asRecord(root.data);
-  const enveloped = root === null ? null : asRecord(root.sections);
-  const nestedSections = nested === null ? null : asRecord(nested.sections);
+  const nested = root === null ? null : asRecord(root["data"]);
+  const enveloped = root === null ? null : asRecord(root["sections"]);
+  const nestedSections = nested === null ? null : asRecord(nested["sections"]);
   const sections = enveloped ?? nestedSections ?? root ?? {};
   const directMap = enveloped === null && nestedSections === null;
 
@@ -427,7 +427,7 @@ function isKnownThemeId(value: unknown): value is UiThemeId {
 }
 
 /** A syntactically valid BCP-47 tag; `Intl.Locale` throws on garbage. */
-function isI18nLocale(value: unknown): value is string {
+function isI18nLocale(value: unknown): boolean {
   if (typeof value !== "string" || !value.trim()) return false;
   try {
     new Intl.Locale(value.trim());
@@ -437,7 +437,7 @@ function isI18nLocale(value: unknown): value is string {
   }
 }
 
-function isPageSize(value: unknown): value is number {
+function isPageSize(value: unknown): boolean {
   return (
     typeof value === "number" &&
     Number.isInteger(value) &&
@@ -450,7 +450,7 @@ function isPageSize(value: unknown): value is number {
 function uiDocument(value: unknown): Record<string, unknown> {
   const root = asRecord(value);
   if (root === null) return {};
-  return asRecord(root.ui) ?? root;
+  return asRecord(root["ui"]) ?? root;
 }
 
 function sizeOrNull(value: unknown): number | null {
@@ -464,20 +464,20 @@ function sizeOrNull(value: unknown): number | null {
 
 export function normalizeUiDefaults(value: unknown): UiDefaults {
   const ui = uiDocument(value);
-  const pagination = asRecord(ui.pagination) ?? {};
-  const refresh = asRecord(ui.refresh) ?? {};
+  const pagination = asRecord(ui["pagination"]) ?? {};
+  const refresh = asRecord(ui["refresh"]) ?? {};
   return {
-    themeId: optStr(ui.theme_id ?? ui.themeId ?? ui.theme),
-    locale: optStr(ui.locale),
-    pageSize: sizeOrNull(ui.page_size ?? ui.pageSize),
+    themeId: optStr(ui["theme_id"] ?? ui["themeId"] ?? ui["theme"]),
+    locale: optStr(ui["locale"]),
+    pageSize: sizeOrNull(ui["page_size"] ?? ui["pageSize"]),
     pagination: {
-      defaultPageSize: sizeOrNull(pagination.default_page_size ?? pagination.defaultPageSize),
-      maxPageSize: sizeOrNull(pagination.max_page_size ?? pagination.maxPageSize),
+      defaultPageSize: sizeOrNull(pagination["default_page_size"] ?? pagination["defaultPageSize"]),
+      maxPageSize: sizeOrNull(pagination["max_page_size"] ?? pagination["maxPageSize"]),
     },
     refresh: {
-      listRefreshMs: sizeOrNull(refresh.list_refresh_ms ?? refresh.listRefreshMs),
-      pollBackoffBaseMs: sizeOrNull(refresh.poll_backoff_base_ms ?? refresh.pollBackoffBaseMs),
-      pollBackoffMaxMs: sizeOrNull(refresh.poll_backoff_max_ms ?? refresh.pollBackoffMaxMs),
+      listRefreshMs: sizeOrNull(refresh["list_refresh_ms"] ?? refresh["listRefreshMs"]),
+      pollBackoffBaseMs: sizeOrNull(refresh["poll_backoff_base_ms"] ?? refresh["pollBackoffBaseMs"]),
+      pollBackoffMaxMs: sizeOrNull(refresh["poll_backoff_max_ms"] ?? refresh["pollBackoffMaxMs"]),
     },
   };
 }
@@ -611,7 +611,7 @@ export function resolveUiDefaults(defaults: UiDefaults, overrides: UiOverrides =
       overrides.locale,
       defaults.locale,
       UI_DEFAULTS_FALLBACK.locale,
-      isI18nLocale,
+      (value): value is string => isI18nLocale(value),
       problems,
     ),
     pageSize: resolveUiField(
@@ -619,7 +619,8 @@ export function resolveUiDefaults(defaults: UiDefaults, overrides: UiOverrides =
       overrides.pageSize,
       defaults.pageSize,
       pageSizeFallback,
-      (value): value is number => isPageSize(value) && (usableMax === null || value <= usableMax),
+      (value): value is number =>
+        typeof value === "number" && isPageSize(value) && (usableMax === null || value <= usableMax),
       problems,
     ),
     problems,
@@ -629,24 +630,24 @@ export function resolveUiDefaults(defaults: UiDefaults, overrides: UiOverrides =
 /** The `[ui]` document to write back, in the wire's snake_case. */
 export function uiDefaultsDocument(defaults: UiDefaults): Record<string, unknown> {
   const ui: Record<string, unknown> = {};
-  if (defaults.themeId !== null) ui.theme_id = defaults.themeId;
-  if (defaults.locale !== null) ui.locale = defaults.locale;
-  if (defaults.pageSize !== null) ui.page_size = defaults.pageSize;
+  if (defaults.themeId !== null) ui["theme_id"] = defaults.themeId;
+  if (defaults.locale !== null) ui["locale"] = defaults.locale;
+  if (defaults.pageSize !== null) ui["page_size"] = defaults.pageSize;
   const pagination: Record<string, unknown> = {};
   if (defaults.pagination.defaultPageSize !== null) {
-    pagination.default_page_size = defaults.pagination.defaultPageSize;
+    pagination["default_page_size"] = defaults.pagination.defaultPageSize;
   }
-  if (defaults.pagination.maxPageSize !== null) pagination.max_page_size = defaults.pagination.maxPageSize;
-  if (Object.keys(pagination).length > 0) ui.pagination = pagination;
+  if (defaults.pagination.maxPageSize !== null) pagination["max_page_size"] = defaults.pagination.maxPageSize;
+  if (Object.keys(pagination).length > 0) ui["pagination"] = pagination;
   const refresh: Record<string, unknown> = {};
-  if (defaults.refresh.listRefreshMs !== null) refresh.list_refresh_ms = defaults.refresh.listRefreshMs;
+  if (defaults.refresh.listRefreshMs !== null) refresh["list_refresh_ms"] = defaults.refresh.listRefreshMs;
   if (defaults.refresh.pollBackoffBaseMs !== null) {
-    refresh.poll_backoff_base_ms = defaults.refresh.pollBackoffBaseMs;
+    refresh["poll_backoff_base_ms"] = defaults.refresh.pollBackoffBaseMs;
   }
   if (defaults.refresh.pollBackoffMaxMs !== null) {
-    refresh.poll_backoff_max_ms = defaults.refresh.pollBackoffMaxMs;
+    refresh["poll_backoff_max_ms"] = defaults.refresh.pollBackoffMaxMs;
   }
-  if (Object.keys(refresh).length > 0) ui.refresh = refresh;
+  if (Object.keys(refresh).length > 0) ui["refresh"] = refresh;
   return ui;
 }
 
@@ -657,7 +658,7 @@ export function uiDefaultsDocument(defaults: UiDefaults): Record<string, unknown
  */
 export function mergeUiDefaults(sectionValue: unknown, defaults: UiDefaults): Record<string, unknown> {
   const root = asRecord(sectionValue) ?? {};
-  const existingUi = asRecord(root.ui) ?? {};
+  const existingUi = asRecord(root["ui"]) ?? {};
   const nextUi: Record<string, unknown> = { ...existingUi };
   const document = uiDefaultsDocument(defaults);
   for (const key of ["theme_id", "locale", "page_size"]) {
@@ -680,8 +681,8 @@ export function mergeUiDefaults(sectionValue: unknown, defaults: UiDefaults): Re
     else delete nextUi[group];
   }
   const next: Record<string, unknown> = { ...root };
-  if (Object.keys(nextUi).length > 0) next.ui = nextUi;
-  else delete next.ui;
+  if (Object.keys(nextUi).length > 0) next["ui"] = nextUi;
+  else delete next["ui"];
   return next;
 }
 
@@ -716,10 +717,10 @@ export function normalizeProviderKeys(body: unknown): ProviderKeyRow[] {
   const root = asRecord(body);
   const list = Array.isArray(body)
     ? body
-    : root !== null && Array.isArray(root.keys)
-      ? root.keys
-      : root !== null && Array.isArray(root.data)
-        ? root.data
+    : root !== null && Array.isArray(root["keys"])
+      ? root["keys"]
+      : root !== null && Array.isArray(root["data"])
+        ? root["data"]
         : [];
   const rows: ProviderKeyRow[] = [];
   for (const item of list) {
@@ -729,8 +730,8 @@ export function normalizeProviderKeys(body: unknown): ProviderKeyRow[] {
     if (!ref) continue;
     rows.push({
       ref,
-      status: statusText(record.status ?? record.state ?? record.health),
-      addedAt: addedAtText(record.added_at ?? record.addedAt ?? record.created_at),
+      status: statusText(record["status"] ?? record["state"] ?? record["health"]),
+      addedAt: addedAtText(record["added_at"] ?? record["addedAt"] ?? record["created_at"]),
     });
   }
   return rows;
@@ -741,8 +742,8 @@ function normalizeProviderKeyReceipt(body: unknown): ProviderKeyReceipt {
   const record = asRecord(body);
   if (record === null) return { ref: null, status: null };
   return {
-    ref: optStr(record.ref ?? record.key_ref ?? record.id),
-    status: statusText(record.status ?? record.state),
+    ref: optStr(record["ref"] ?? record["key_ref"] ?? record["id"]),
+    status: statusText(record["status"] ?? record["state"]),
   };
 }
 
@@ -775,16 +776,16 @@ export interface RuntimeConfigReload {
 function normalizeReloadResult(body: unknown): RuntimeConfigReload {
   const record = asRecord(body);
   return {
-    applied: record !== null && typeof record.applied === "boolean" ? record.applied : null,
-    version: optNum(record?.version, { coerce: true }),
-    reason: record === null ? null : optStr(record.reason),
+    applied: record !== null && typeof record["applied"] === "boolean" ? record["applied"] : null,
+    version: optNum(record?.["version"], { coerce: true }),
+    reason: record === null ? null : optStr(record["reason"]),
   };
 }
 
 /** `{removed: true}`; null = the Gateway did not report a verdict. */
 function normalizeRemoved(body: unknown): boolean | null {
   const record = asRecord(body);
-  return record !== null && typeof record.removed === "boolean" ? record.removed : null;
+  return record !== null && typeof record["removed"] === "boolean" ? record["removed"] : null;
 }
 
 /* ── JSON editor helpers ───────────────────────────────────────────────── */
@@ -863,7 +864,7 @@ function providerKeysPath(providerId: string): string {
 function entryFromResponse(section: string, body: unknown): RuntimeConfigEntry {
   const record = asRecord(body);
   if (record !== null) {
-    const sections = asRecord(record.sections);
+    const sections = asRecord(record["sections"]);
     if (sections !== null && sections[section] !== undefined) {
       return normalizeRuntimeConfigEntry(section, sections[section]);
     }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { requireStub, stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 /**
  * Regression coverage for the bot routines client.
@@ -26,10 +26,7 @@ function load(dependencies = {}) {
   const exports = {};
   new Function("exports", "require", "module", compiled)(
     exports,
-    (dependency) => {
-      assert.ok(Object.hasOwn(dependencies, dependency), `Unexpected dependency: ${dependency}`);
-      return dependencies[dependency];
-    },
+    requireStub(dependencies),
     { exports },
   );
   return exports;

@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Send } from "lucide-react";
 
 import { Btn, inputCls } from "@/components/ui";
 import {
+  actionableMentionRows,
+  activeMentionRow,
   applyMention,
   filterMentionRows,
   findMentionAtCaret,
@@ -100,6 +102,13 @@ export function MentionComposer({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** The highlighted option, carried by row id so a re-filter cannot move it. */
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [paletteDismissed, setPaletteDismissed] = useState(false);
+  /** Where the caret belongs after the next draft render, or null. */
+  const [pendingCaret, setPendingCaret] = useState<number | null>(null);
+  const idBase = useId();
+  const listboxId = `${idBase}-mention-composer`;
 
   // A different room supersedes the roster read: reset during render (React's
   // prop-change pattern) instead of in an effect.
@@ -108,6 +117,25 @@ export function MentionComposer({
     setReadRoom(room);
     setRosterError(null);
   }
+
+  // Escape hides the palette only until the draft changes again: a sticky
+  // dismissal would silence `@` for the rest of the message.
+  const [lastDraft, setLastDraft] = useState(draft);
+  if (lastDraft !== draft) {
+    setLastDraft(draft);
+    setPaletteDismissed(false);
+  }
+
+  // A controlled input parks the caret at the end after an insertion; put it
+  // back where the tag actually ended (UX-21: the caret is the insertion point).
+  useEffect(() => {
+    if (pendingCaret === null) return;
+    setPendingCaret(null);
+    const node = inputRef.current;
+    if (!node) return;
+    node.focus();
+    node.setSelectionRange(pendingCaret, pendingCaret);
+  }, [pendingCaret]);
 
   // The roster is the grammar's input; without it the palette has nothing
   // honest to offer, and the preview still works (it is server-side).
@@ -158,12 +186,28 @@ export function MentionComposer({
     return built;
   }, [roster]);
 
-  const trigger = useMemo(() => findMentionAtCaret(draft, caret), [draft, caret]);
+  const trigger = useMemo(
+    () => (paletteDismissed ? null : findMentionAtCaret(draft, caret)),
+    [draft, caret, paletteDismissed],
+  );
   const palette = useMemo(() => {
     if (!trigger) return null;
     const { visible, hidden } = filterMentionRows(rows, trigger);
     return { visible, hidden };
   }, [trigger, rows]);
+
+  // A refused row is a disclosure, not an option: it is never rendered as a
+  // row and Enter can never land on it. The reason stays visible beside the
+  // list. The highlight is derived from the selected id so a re-sorted filter
+  // keeps the selected bot rather than moving to whatever now sits at its old
+  // index.
+  const actionable = useMemo(() => actionableMentionRows(palette?.visible ?? []), [palette]);
+  const refused = useMemo(
+    () => (palette?.visible ?? []).filter((row) => row.refusal !== null),
+    [palette],
+  );
+  const active = activeMentionRow(actionable, activeId);
+  const optionId = (id: string) => `${listboxId}-${id}`;
 
   // The preview is the server's answer about THIS draft, debounced so every
   // keystroke does not become a request. A result is kept with the draft and
@@ -188,10 +232,13 @@ export function MentionComposer({
       : { status: "checking" };
 
   const choose = (row: MentionRow) => {
-    if (!trigger) return;
+    if (!trigger || row.refusal !== null) return;
     const next = applyMention(draft, trigger, row);
     setDraft(next.text);
     setCaret(next.caret);
+    setPendingCaret(next.caret);
+    setPaletteDismissed(true);
+    setActiveId(null);
     inputRef.current?.focus();
   };
 
@@ -212,12 +259,42 @@ export function MentionComposer({
     }
   };
 
+  /** Move the highlight through the options that can act, wrapping. */
+  const moveActive = (delta: number) => {
+    if (actionable.length === 0) return;
+    const next = (active.index + delta + actionable.length) % actionable.length;
+    const row = actionable[next];
+    if (row) setActiveId(row.id);
+  };
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (palette) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        moveActive(1);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        moveActive(-1);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        // An open palette owns Enter: sending under a half-typed tag would
+        // post the text the operator is still choosing for.
+        e.preventDefault();
+        if (active.row) choose(active.row);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setPaletteDismissed(true);
+        return;
+      }
+    }
     if (e.key !== "Enter") return;
     e.preventDefault();
-    const first = palette?.visible[0];
-    if (first) choose(first);
-    else void send();
+    void send();
   };
 
   const modeSentence = mode ? MODE_SENTENCES[mode] : null;
@@ -244,7 +321,10 @@ export function MentionComposer({
           <input
             ref={inputRef}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setCaret(e.target.selectionStart ?? e.target.value.length);
+            }}
             onKeyDown={onKeyDown}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onKeyUp={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
@@ -253,6 +333,8 @@ export function MentionComposer({
             maxLength={20000}
             className={inputCls}
             aria-label={`Message ${room}`}
+            aria-controls={palette ? listboxId : undefined}
+            aria-activedescendant={palette && active.row ? optionId(active.row.id) : undefined}
           />
           <Btn onClick={() => void send()} disabled={sending || !draft.trim()}>
             <Send className="size-3.5" aria-hidden="true" />
@@ -267,27 +349,37 @@ export function MentionComposer({
                 The roster could not be read ({rosterError}) — the palette is incomplete, the preview is not.
               </p>
             )}
-            {palette.visible.length === 0 && !rosterError && (
+            {actionable.length === 0 && refused.length === 0 && !rosterError && (
               <p className="px-3 py-2 text-[11px] text-muted-foreground">
                 No roster entry matches — an unknown handle will not route.
               </p>
             )}
-            {palette.visible.map((row) => (
-              <button
-                key={row.id}
-                type="button"
-                disabled={row.refusal !== null}
-                onClick={() => choose(row)}
-                title={row.refusal ?? row.subtitle}
-                className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <span className="min-w-0">
-                  <span className="font-mono">{row.title}</span>
-                  <span className="ml-1.5 text-[11px] text-muted-foreground">{row.subtitle}</span>
-                  {row.refusal && <span className="block text-[11px] text-destructive">{row.refusal}</span>}
-                </span>
-                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{row.badge}</span>
-              </button>
+            <div id={listboxId} role="listbox" aria-label={`Mention a bot in ${room}`}>
+              {actionable.map((row) => (
+                <button
+                  key={row.id}
+                  id={optionId(row.id)}
+                  type="button"
+                  role="option"
+                  aria-selected={row.id === active.row?.id}
+                  onClick={() => choose(row)}
+                  title={row.subtitle}
+                  className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted/40 ${
+                    row.id === active.row?.id ? "bg-muted/60" : ""
+                  }`}
+                >
+                  <span className="min-w-0">
+                    <span className="font-mono">{row.title}</span>
+                    <span className="ml-1.5 text-[11px] text-muted-foreground">{row.subtitle}</span>
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{row.badge}</span>
+                </button>
+              ))}
+            </div>
+            {refused.map((row) => (
+              <p key={row.id} className="border-t border-border/40 px-3 py-1.5 text-[11px] text-destructive">
+                <span className="font-mono">{row.title}</span> cannot be used: {row.refusal}
+              </p>
             ))}
             {palette.hidden > 0 && (
               <p className="border-t border-border/40 px-3 py-1 text-[11px] text-muted-foreground">

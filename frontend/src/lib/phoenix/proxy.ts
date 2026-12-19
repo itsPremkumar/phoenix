@@ -154,7 +154,7 @@ export async function relay(request: Request, path: string): Promise<Response> {
     headers.set("Content-Type", "text/event-stream");
     headers.set("Cache-Control", "no-cache");
     headers.set("X-Accel-Buffering", "no");
-    return new Response(translateRunStream(response.body, context.params.id ?? ""), {
+    return new Response(translateRunStream(response.body, context.params["id"] ?? ""), {
       status: response.status,
       headers,
     });

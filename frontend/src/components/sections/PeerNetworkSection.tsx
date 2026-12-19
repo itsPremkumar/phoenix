@@ -44,6 +44,7 @@ import {
   type PeerNetworkStatus,
 } from "@/lib/peer-network";
 import { errMsg } from "@/lib/http";
+import { optStr } from "@/lib/api-envelope";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { PeerConnectPanel } from "@/components/sections/PeerConnectPanel";
 
@@ -399,7 +400,7 @@ export function PeerNetworkSection() {
               <Btn onClick={() => void runDiscover()} disabled={busy}>
                 <RadioIcon /> Discover LAN peers
               </Btn>
-              {status && fieldValue(status.discovery, "github") && (fieldValue(status.discovery.github as Record<string, unknown>, "writable") === true) && (
+              {status && fieldValue(status.discovery, "github") && (fieldValue(status.discovery["github"] as Record<string, unknown>, "writable") === true) && (
                 <Btn variant="ghost" onClick={() => setConfirmPublish(true)} disabled={busy}>
                   <Link2 className="size-3.5" /> Publish card
                 </Btn>
@@ -446,7 +447,7 @@ export function PeerNetworkSection() {
                       <Badge tone={status.enabled ? "green" : "gray"}>{status.enabled ? "network enabled" : "network disabled"}</Badge>
                       <span className="font-mono text-muted-foreground">{String(status.identity.agent_id || "unknown id")}</span>
                     </div>
-                    <p className="text-muted-foreground">Local persistence: {String(fieldValue(status.persistence, "backend") || "unknown")} · no broker required.</p>
+                    <p className="text-muted-foreground">Local persistence: {optStr(fieldValue(status.persistence, "backend")) || "unknown"} · no broker required.</p>
                   </div>
                 )}
               </StateBoundary>

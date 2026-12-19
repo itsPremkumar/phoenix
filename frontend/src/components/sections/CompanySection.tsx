@@ -40,6 +40,7 @@ import { PageTabs } from "@/components/patterns/PageTabs";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { CompanyDirectoryCard } from "@/components/common/CompanyDirectoryCard";
 import { serverReason } from "@/lib/server-reasons";
+import { optStr } from "@/lib/api-envelope";
 import * as api from "@/lib/company";
 import { companyOsEntry } from "@/lib/company-directory";
 import { listProjects, type Project } from "@/lib/projects";
@@ -1451,7 +1452,7 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
   };
 
   const headcount = useMemo(() => {
-    const blueprint = (preview?.blueprint ?? null) as { headcount?: number } | null;
+    const blueprint = (preview?.["blueprint"] ?? null) as { headcount?: number } | null;
     return blueprint?.headcount ?? null;
   }, [preview]);
 
@@ -1528,11 +1529,11 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
           <p className="text-agent-ink-secondary">
             Headcount: <MeasuredCount value={headcount} />
           </p>
-          {Array.isArray(preview.employees) ? (
+          {Array.isArray(preview["employees"]) ? (
             <ul className="space-y-0.5 text-agent-ink-secondary">
-              {(preview.employees as Array<Record<string, unknown>>).map((employee) => (
-                <li key={String(employee.handle ?? employee.id ?? employee.role ?? JSON.stringify(employee))}>
-                  • {String(employee.handle)} - {String(employee.role)} ({String(employee.unit)})
+              {(preview["employees"] as Array<Record<string, unknown>>).map((employee) => (
+                <li key={optStr(employee["handle"]) ?? optStr(employee["id"]) ?? optStr(employee["role"]) ?? JSON.stringify(employee)}>
+                  • {String(employee["handle"])} - {String(employee["role"])} ({String(employee["unit"])})
                 </li>
               ))}
             </ul>

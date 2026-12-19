@@ -1736,7 +1736,9 @@ export function Composer({
             onSelectModel={onSelectModel}
             providers={freeProviders ?? []}
             refreshing={refreshingFree === true}
-            onRefresh={onRefreshFree}
+            onRefresh={() => {
+              void onRefreshFree?.();
+            }}
             note={freeNote ?? null}
             readFailed={freeReadError != null}
             onOpenSettings={onOpenModelSettings}

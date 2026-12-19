@@ -957,7 +957,7 @@ test("a confirmed switch change re-reads the rest of the panel, not just the swi
   );
   assert.match(
     source,
-    /onChanged=\{refresh\}/,
+    /onChanged=\{\(\) => void refresh\(\)\}/,
     "the panel's status read is the thing that re-runs",
   );
   // The notification must sit inside the success path: a refused write leaves

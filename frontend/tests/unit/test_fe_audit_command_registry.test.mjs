@@ -78,6 +78,7 @@ let apiCode = transpile(read("../../src/lib/api.ts"));
 apiCode = apiCode.replace(/from\s+"\.\/api-client"/g, `from "${apiClientUrl}"`);
 apiCode = apiCode.replace(/from\s+"\.\/sse-reducer"/g, `from "${moduleUrl("sse-reducer")}"`);
 apiCode = apiCode.replace(/from\s+"\.\/reasoning-effort"/g, `from "${moduleUrl("reasoning-effort")}"`);
+apiCode = apiCode.replace(/from\s+"\.\/api-envelope"/g, `from "${moduleUrl("api-envelope")}"`);
 assert.equal(apiCode.includes('"./api-client"'), false, "api.ts api-client specifier survived");
 
 const { fetchCommands, fetchCommandCatalog, searchCommands } = await import(toDataUrl(apiCode));

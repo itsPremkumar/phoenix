@@ -96,29 +96,29 @@ function isAttentionKind(value: unknown): value is AttentionKind {
 function parseAgent(raw: unknown): AgentRosterItem | null {
   const row = asRecord(raw);
   if (!row) return null;
-  const name = optStr(row.name);
+  const name = optStr(row["name"]);
   if (!name) return null;
-  const status = isAgentStatus(row.status) ? row.status : null;
-  const attentionKind = isAttentionKind(row.attention_kind) ? row.attention_kind : null;
+  const status = isAgentStatus(row["status"]) ? row["status"] : null;
+  const attentionKind = isAttentionKind(row["attention_kind"]) ? row["attention_kind"] : null;
   return {
     name,
-    displayName: optStr(row.display_name) ?? name,
-    title: optStr(row.title),
-    description: optStr(row.description),
-    avatar: optStr(row.avatar),
+    displayName: optStr(row["display_name"]) ?? name,
+    title: optStr(row["title"]),
+    description: optStr(row["description"]),
+    avatar: optStr(row["avatar"]),
     status: status ?? "offline",
     // A status nobody sent is not a live status: keep it visibly unreported.
-    statusReported: optBool(row.status_reported) ?? status !== null,
-    machine: optStr(row.machine),
-    sectionId: optStr(row.section_id),
-    hidden: optBool(row.hidden) ?? false,
-    pinned: optBool(row.pinned) ?? false,
-    isDefault: optBool(row.is_default) ?? false,
-    sortOrder: optNum(row.sort_order) ?? 0,
+    statusReported: optBool(row["status_reported"]) ?? status !== null,
+    machine: optStr(row["machine"]),
+    sectionId: optStr(row["section_id"]),
+    hidden: optBool(row["hidden"]) ?? false,
+    pinned: optBool(row["pinned"]) ?? false,
+    isDefault: optBool(row["is_default"]) ?? false,
+    sortOrder: optNum(row["sort_order"]) ?? 0,
     // `null` means the server did not report a count; `0` means it measured 0.
-    unreadCount: measuredCount(row.unread_count),
+    unreadCount: measuredCount(row["unread_count"]),
     attentionKind,
-    lastActive: optStr(row.last_active),
+    lastActive: optStr(row["last_active"]),
   };
 }
 
@@ -126,13 +126,13 @@ function parseAgent(raw: unknown): AgentRosterItem | null {
 function parseAgentSection(raw: unknown): AgentSection | null {
   const row = asRecord(raw);
   if (!row) return null;
-  const id = optStr(row.id);
+  const id = optStr(row["id"]);
   if (!id) return null;
   return {
     id,
     // The id is a truthful stand-in for a missing name, never an invented one.
-    name: optStr(row.name) ?? id,
-    sortOrder: optNum(row.sort_order) ?? 0,
+    name: optStr(row["name"]) ?? id,
+    sortOrder: optNum(row["sort_order"]) ?? 0,
   };
 }
 
@@ -149,20 +149,20 @@ export function parseAgentRoster(body: unknown): AgentRosterSnapshot {
       `the roster read answered with an unreadable body: expected one of ${ROSTER_PAYLOAD_KEYS.join(", ")}`,
     );
   }
-  const agents = rows(raw.agents)
+  const agents = rows(raw["agents"])
     .map(parseAgent)
     .filter((agent): agent is AgentRosterItem => agent !== null);
-  const sections = rows(raw.sections)
+  const sections = rows(raw["sections"])
     .map(parseAgentSection)
     .filter((section): section is AgentSection => section !== null);
-  const reportedHidden = measuredCount(raw.hidden_count);
+  const reportedHidden = measuredCount(raw["hidden_count"]);
   return {
     agents,
     sections,
     // A missing count is derived from the rows that were actually read; it is
     // never defaulted to zero.
     hiddenCount: reportedHidden ?? agents.filter((agent) => agent.hidden).length,
-    readAt: optStr(raw.read_at) ?? "",
+    readAt: optStr(raw["read_at"]) ?? "",
   };
 }
 
@@ -171,11 +171,11 @@ function rosterPatchBody(patch: AgentRosterPatch): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   // `section_id` must be sent as an explicit `null` to move a bot out of a
   // section, so presence is checked with `in`, not against `undefined`.
-  if ("sectionId" in patch) body.section_id = patch.sectionId ?? null;
-  if (patch.hidden !== undefined) body.hidden = patch.hidden;
-  if (patch.pinned !== undefined) body.pinned = patch.pinned;
-  if (patch.sortOrder !== undefined) body.sort_order = patch.sortOrder;
-  if (patch.isDefault !== undefined) body.is_default = patch.isDefault;
+  if ("sectionId" in patch) body["section_id"] = patch.sectionId ?? null;
+  if (patch.hidden !== undefined) body["hidden"] = patch.hidden;
+  if (patch.pinned !== undefined) body["pinned"] = patch.pinned;
+  if (patch.sortOrder !== undefined) body["sort_order"] = patch.sortOrder;
+  if (patch.isDefault !== undefined) body["is_default"] = patch.isDefault;
   return body;
 }
 

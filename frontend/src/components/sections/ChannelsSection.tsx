@@ -117,8 +117,8 @@ export function ChannelsSection() {
     if (!beginAction(key)) return;
     try {
       const res = await activateChannel(providerId);
-      const health = typeof res.health === "string" ? res.health : "unknown";
-      flash(res.health === "unavailable" ? "Adapter registered but unhealthy — check the credentials." : `Adapter live (health: ${health}). Delivery starts immediately.`);
+      const health = typeof res["health"] === "string" ? res["health"] : "unknown";
+      flash(res["health"] === "unavailable" ? "Adapter registered but unhealthy — check the credentials." : `Adapter live (health: ${health}). Delivery starts immediately.`);
       await load();
     } catch (e) {
       setActionError(errMsg(e));
@@ -132,8 +132,8 @@ export function ChannelsSection() {
     if (!beginAction(key)) return;
     try {
       const res = await connectProvider(providerId);
-      const url = typeof res.url === "string" ? res.url : typeof res.auth_url === "string" ? res.auth_url : null;
-      const code = typeof res.code === "string" ? res.code : typeof res.pairing_code === "string" ? res.pairing_code : null;
+      const url = typeof res["url"] === "string" ? res["url"] : typeof res["auth_url"] === "string" ? res["auth_url"] : null;
+      const code = typeof res["code"] === "string" ? res["code"] : typeof res["pairing_code"] === "string" ? res["pairing_code"] : null;
       setConnectInfo(url ? `Open this link to finish connecting: ${url}` : code ? `Enter this code in the app: ${code}` : "Follow the provider's instructions, then refresh this page.");
       await load();
     } catch (e) {
@@ -268,7 +268,7 @@ export function ChannelsSection() {
           title="Channels"
           description="Talk to the agent from Telegram, Slack, Discord, Feishu and more."
           actions={
-            <Btn variant="ghost" onClick={load}>
+            <Btn variant="ghost" onClick={() => void load()}>
               <RefreshCw className="size-3.5" /> Refresh
             </Btn>
           }
@@ -278,7 +278,7 @@ export function ChannelsSection() {
         {failedDomains.length > 0 && (
           <ErrorBox
             message={`Some reads failed: ${failedDomains.map((domain) => `${channelsTabLabel(domain)} (${readErrors[domain]})`).join("; ")}`}
-            onRetry={load}
+            onRetry={() => void load()}
           />
         )}
         {actionError && <ErrorBox message={actionError} />}
@@ -322,7 +322,7 @@ export function ChannelsSection() {
                               <Btn
                                 variant="ghost"
                                 disabled={isBusy(busyKey("restart", c.name))}
-                                onClick={() => onRestart(c.name)}
+                                onClick={() => void onRestart(c.name)}
                               >
                                 {isBusy(busyKey("restart", c.name)) ? "Restarting…" : "Restart"}
                               </Btn>
@@ -380,7 +380,7 @@ export function ChannelsSection() {
                         <div className="mt-2 flex flex-wrap items-center gap-2">
                           <Btn
                             variant="ghost"
-                            onClick={() => onConnect(p.id)}
+                            onClick={() => void onConnect(p.id)}
                             disabled={p.connectable === false || isBusy(busyKey("connect", p.id))}
                             title={p.connectable === false ? (p.unavailableReason ?? "The server reports this provider cannot connect.") : undefined}
                           >

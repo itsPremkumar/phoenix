@@ -171,7 +171,7 @@ export function SkillsSection() {
           title="Skills"
           description="Skills are abilities the agent can use — web research, presentations, spreadsheets and more. Switch off anything you don't need."
           actions={
-            <Btn variant="ghost" onClick={() => reloadSkills().then((m) => flash(m)).catch((e) => setError(errMsg(e)))}>
+            <Btn variant="ghost" onClick={() => void reloadSkills().then((m) => flash(m)).catch((e) => setError(errMsg(e)))}>
               <RefreshCw className="size-3.5" /> Reload
             </Btn>
           }
@@ -187,7 +187,7 @@ export function SkillsSection() {
           }
         />
 
-        {error && <ErrorBox message={error} onRetry={load} />}
+        {error && <ErrorBox message={error} onRetry={() => void load()} />}
         {notice && <Notice message={notice} />}
 
         {/* ── Skill library ───────────────────────────────────────────── */}
@@ -253,7 +253,7 @@ export function SkillsSection() {
                                 role="switch"
                                 aria-checked={s.enabled}
                                 aria-label={`${s.enabled ? "Disable" : "Enable"} skill ${s.name}`}
-                                onClick={() => toggle(s)}
+                                onClick={() => void toggle(s)}
                                 className={`relative w-10 h-6 rounded-full transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas ${s.enabled ? "bg-agent-accent-1" : "bg-agent-surface-raised"}`}
                               >
                                 <span className={`absolute top-0.5 size-5 rounded-full bg-agent-surface-card shadow transition-all ${s.enabled ? "left-[18px]" : "left-0.5"}`} />
@@ -274,7 +274,7 @@ export function SkillsSection() {
               <Field label="Install a skill by name" hint="The name of a skill pack, e.g. a team-shared skill.">
                 <div className="flex gap-2">
                   <input value={installName} onChange={(e) => setInstallName(e.target.value)} placeholder="skill-name…" className={inputCls} aria-label="Skill name to install" />
-                  <Btn onClick={() => installSkill(installName.trim()).then((m) => { flash(m); setInstallName(""); load(); }).catch((e) => setError(errMsg(e)))} disabled={!installName.trim()}>
+                  <Btn onClick={() => void installSkill(installName.trim()).then((m) => { flash(m); setInstallName(""); void load(); }).catch((e) => setError(errMsg(e)))} disabled={!installName.trim()}>
                     <Download className="size-3.5" /> Install
                   </Btn>
                 </div>
@@ -301,8 +301,8 @@ export function SkillsSection() {
                       <SettingsRow key={p.id} label={p.name} {...(p.description ? { description: p.description } : {})}>
                         <div className="flex items-center gap-2 flex-wrap justify-end">
                           <Badge tone="amber">{p.status}</Badge>
-                          <Btn onClick={() => approveProposal(p.id).then(load).catch((e) => setError(errMsg(e)))}>Approve</Btn>
-                          <Btn variant="ghost" onClick={() => rejectProposal(p.id).then(load).catch((e) => setError(errMsg(e)))}>Reject</Btn>
+                          <Btn onClick={() => void approveProposal(p.id).then(load).catch((e) => setError(errMsg(e)))}>Approve</Btn>
+                          <Btn variant="ghost" onClick={() => void rejectProposal(p.id).then(load).catch((e) => setError(errMsg(e)))}>Reject</Btn>
                         </div>
                       </SettingsRow>
                     ))}

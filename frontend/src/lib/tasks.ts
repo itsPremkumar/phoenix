@@ -54,40 +54,40 @@ export function normalizeRunTask(raw: Record<string, unknown>): RunTask {
   const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
   const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
   return {
-    task_id: str(raw.task_id),
-    run_id: str(raw.run_id),
-    parent_task_id: str(raw.parent_task_id),
-    title: str(raw.title),
-    objective: str(raw.objective),
-    engine: str(raw.engine),
-    status: str(raw.status),
-    native_status: str(raw.native_status),
-    native_type: str(raw.native_type),
-    attempt_count: num(raw.attempt_count),
-    max_attempts: num(raw.max_attempts),
+    task_id: str(raw["task_id"]),
+    run_id: str(raw["run_id"]),
+    parent_task_id: str(raw["parent_task_id"]),
+    title: str(raw["title"]),
+    objective: str(raw["objective"]),
+    engine: str(raw["engine"]),
+    status: str(raw["status"]),
+    native_status: str(raw["native_status"]),
+    native_type: str(raw["native_type"]),
+    attempt_count: num(raw["attempt_count"]),
+    max_attempts: num(raw["max_attempts"]),
   };
 }
 
 /** Map the route's envelope (exported for tests). */
 export function normalizeRunTasksProjection(raw: Record<string, unknown>, runId: string): RunTasksProjection {
   const engines: Record<string, number> = {};
-  if (raw.engines && typeof raw.engines === "object") {
-    for (const [engine, count] of Object.entries(raw.engines as Record<string, unknown>)) {
+  if (raw["engines"] && typeof raw["engines"] === "object") {
+    for (const [engine, count] of Object.entries(raw["engines"] as Record<string, unknown>)) {
       if (typeof count === "number" && Number.isFinite(count)) engines[engine] = count;
     }
   }
   const errors: Record<string, string> = {};
-  if (raw.engine_errors && typeof raw.engine_errors === "object") {
-    for (const [engine, reason] of Object.entries(raw.engine_errors as Record<string, unknown>)) {
+  if (raw["engine_errors"] && typeof raw["engine_errors"] === "object") {
+    for (const [engine, reason] of Object.entries(raw["engine_errors"] as Record<string, unknown>)) {
       if (typeof reason === "string") errors[engine] = reason;
     }
   }
-  const tasks = Array.isArray(raw.tasks)
-    ? (raw.tasks as unknown[]).filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object").map(normalizeRunTask)
+  const tasks = Array.isArray(raw["tasks"])
+    ? (raw["tasks"] as unknown[]).filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object").map(normalizeRunTask)
     : [];
   return {
-    run_id: typeof raw.run_id === "string" ? raw.run_id : runId,
-    count: typeof raw.count === "number" && Number.isFinite(raw.count) ? raw.count : null,
+    run_id: typeof raw["run_id"] === "string" ? raw["run_id"] : runId,
+    count: typeof raw["count"] === "number" && Number.isFinite(raw["count"]) ? raw["count"] : null,
     engines,
     engine_errors: errors,
     tasks,

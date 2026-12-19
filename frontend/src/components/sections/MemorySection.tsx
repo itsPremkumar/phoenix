@@ -1228,13 +1228,13 @@ export function MemorySection() {
           }
           actions={
             <>
-              <Btn variant="ghost" onClick={() => reloadMemory().then(loadAll).catch((e) => setError(errMsg(e)))}>
+              <Btn variant="ghost" onClick={() => void reloadMemory().then(loadAll).catch((e) => setError(errMsg(e)))}>
                 <RefreshCw className="size-3.5" /> Reload
               </Btn>
-              <Btn variant="ghost" onClick={onTriggerConsolidation} disabled={actionBusy} ariaLabel="Run consolidation: move eligible episodic memories into semantic facts">
+              <Btn variant="ghost" onClick={() => void onTriggerConsolidation()} disabled={actionBusy} ariaLabel="Run consolidation: move eligible episodic memories into semantic facts">
                 <Moon className="size-3.5 text-agent-accent-2" /> Run consolidation
               </Btn>
-              <Btn variant="ghost" onClick={onTriggerReconciliation} disabled={actionBusy} ariaLabel="Reconcile: clear expired working memory and due reminders">
+              <Btn variant="ghost" onClick={() => void onTriggerReconciliation()} disabled={actionBusy} ariaLabel="Reconcile: clear expired working memory and due reminders">
                 <Sparkles className="size-3.5 text-agent-status-attention" /> Reconcile
               </Btn>
             </>
@@ -1249,7 +1249,7 @@ export function MemorySection() {
           }
         />
 
-        {error && <ErrorBox message={error} onRetry={loadAll} />}
+        {error && <ErrorBox message={error} onRetry={() => void loadAll()} />}
         {notice && <Notice message={notice} />}
         {statusError && (
           <output className="block rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
@@ -1283,7 +1283,7 @@ export function MemorySection() {
                           hint="The runtime answered the overview route with an empty tier list. That is a measured empty response, not a failed read."
                         />
                       }
-                      onRetry={loadAll}
+                      onRetry={() => void loadAll()}
                     >
                       {cognitive ? (
                         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
@@ -1334,7 +1334,7 @@ export function MemorySection() {
                           hint="The runtime returned an empty prospective-memory list. This is a measured empty response."
                         />
                       }
-                      onRetry={loadProspective}
+                      onRetry={() => void loadProspective()}
                     >
                       <div className="space-y-2">
                         {prospectiveItems.map((item) => {
@@ -1400,7 +1400,7 @@ export function MemorySection() {
                             className="w-20 bg-card border border-border/70 rounded-xl px-2 py-2 text-xs"
                           />
                         </label>
-                        <Btn onClick={onRunRecall} disabled={searching || !recallQuery.trim()}>
+                        <Btn onClick={() => void onRunRecall()} disabled={searching || !recallQuery.trim()}>
                           <Search className="size-3.5" /> Recall
                         </Btn>
                       </div>
@@ -1431,7 +1431,7 @@ export function MemorySection() {
                           <EmptyState title="No matches found" hint="The runtime returned zero hits for this query." />
                         )
                       }
-                      onRetry={onRunRecall}
+                      onRetry={() => void onRunRecall()}
                     >
                       <div className="space-y-2">
                         {recallResult?.hits.map((item) => {
@@ -1491,7 +1491,7 @@ export function MemorySection() {
                       />
                     </div>
                     <div className="flex justify-end">
-                      <Btn onClick={onAddBelief} disabled={!draftSub.trim() || !draftPred.trim() || !draftObj.trim()}>
+                      <Btn onClick={() => void onAddBelief()} disabled={!draftSub.trim() || !draftPred.trim() || !draftObj.trim()}>
                         <Plus className="size-3.5" /> Save belief
                       </Btn>
                     </div>
@@ -1511,7 +1511,7 @@ export function MemorySection() {
                       }
                       empty={semanticNodes.length === 0}
                       emptyState={<EmptyState title="No semantic beliefs" hint="Add a belief above or consolidate episodic memory." />}
-                      onRetry={loadBeliefs}
+                      onRetry={() => void loadBeliefs()}
                     >
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                         {semanticNodes.map((node) => (
@@ -1619,7 +1619,7 @@ export function MemorySection() {
                       className={inputCls}
                     />
                     <div className="flex justify-end">
-                      <Btn onClick={onRegisterSkill} disabled={!draftSkillId.trim() || !draftSkillTitle.trim()}>
+                      <Btn onClick={() => void onRegisterSkill()} disabled={!draftSkillId.trim() || !draftSkillTitle.trim()}>
                         <Plus className="size-3.5" /> Save skill
                       </Btn>
                     </div>
@@ -1639,7 +1639,7 @@ export function MemorySection() {
                       }
                       empty={proceduralSkills.length === 0}
                       emptyState={<EmptyState title="No procedural skills" hint="Register a skill above. The runtime returns an empty list when none are stored." />}
-                      onRetry={loadSkills}
+                      onRetry={() => void loadSkills()}
                     >
                       <div className="space-y-2">
                         {proceduralSkills.map((skill) => {
@@ -1731,7 +1731,7 @@ export function MemorySection() {
                         placeholder="Value"
                         className={inputCls}
                       />
-                      <Btn onClick={onAddWorking} disabled={!draftWmTask.trim() || !draftWmValue.trim()}>
+                      <Btn onClick={() => void onAddWorking()} disabled={!draftWmTask.trim() || !draftWmValue.trim()}>
                         <Plus className="size-3.5" /> Add
                       </Btn>
                     </div>
@@ -1751,7 +1751,7 @@ export function MemorySection() {
                       }
                       empty={workingItems.length === 0}
                       emptyState={<EmptyState title="Working memory empty" hint="The runtime returned no working-memory rows." />}
-                      onRetry={loadWorking}
+                      onRetry={() => void loadWorking()}
                     >
                       <div className="space-y-2">
                         {workingItems.map((item) => (
@@ -1789,7 +1789,7 @@ export function MemorySection() {
                 {substrateError && substrateTab !== "records" && (
                   <ErrorBox
                     message={`The substrate records list could not be read: ${substrateError}`}
-                    onRetry={loadSubstrate}
+                    onRetry={() => void loadSubstrate()}
                   />
                 )}
                 {substrateActionError && (
@@ -1843,7 +1843,7 @@ export function MemorySection() {
                           }
                           empty={substrateRecords.length === 0}
                           emptyState={<EmptyState title="No canonical records" hint="Remember something through the memory tools and it will appear here." />}
-                          onRetry={loadSubstrate}
+                          onRetry={() => void loadSubstrate()}
                         >
                           <div className="space-y-2">
                             {substrateRecords.map((record) => (
@@ -2515,7 +2515,7 @@ export function MemorySection() {
                           className={inputCls}
                           aria-label="New memory fact"
                         />
-                        <Btn onClick={onAddFact} disabled={!draftFact.trim()}>
+                        <Btn onClick={() => void onAddFact()} disabled={!draftFact.trim()}>
                           <Plus className="size-3.5" /> Remember
                         </Btn>
                       </div>
@@ -2536,7 +2536,7 @@ export function MemorySection() {
                       }
                       empty={facts.length === 0}
                       emptyState={<EmptyState title="No facts stored" hint="The runtime returned an empty semantic-facts list." />}
-                      onRetry={loadAll}
+                      onRetry={() => void loadAll()}
                     >
                       <div className="space-y-2">
                         {facts.map((fact) => (

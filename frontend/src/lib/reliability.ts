@@ -127,52 +127,52 @@ function toWorkload(raw: unknown, index: number): ReliabilityWorkload {
   return {
     // A row with no key still needs an identity; the index keeps it visible
     // rather than rendering an unnamed row.
-    key: str(d.workload) ?? `row ${index + 1}`,
-    title: str(d.title),
-    kind: str(d.kind),
+    key: str(d["workload"]) ?? `row ${index + 1}`,
+    title: str(d["title"]),
+    kind: str(d["kind"]),
     // Preserved verbatim: a verdict this build has never heard of is shown as
     // the monitor wrote it rather than coerced into a known bucket.
-    verdict: str(d.verdict) ?? "UNKNOWN",
-    detail: str(d.detail),
-    runId: str(d.run_id),
-    threadId: str(d.thread_id),
-    elapsedSeconds: num(d.elapsed_s),
-    model: str(d.model),
-    serverError: str(d.server_error),
-    checkedAt: str(d.checked_at),
+    verdict: str(d["verdict"]) ?? "UNKNOWN",
+    detail: str(d["detail"]),
+    runId: str(d["run_id"]),
+    threadId: str(d["thread_id"]),
+    elapsedSeconds: num(d["elapsed_s"]),
+    model: str(d["model"]),
+    serverError: str(d["server_error"]),
+    checkedAt: str(d["checked_at"]),
   };
 }
 
 export function toReliability(body: unknown): ReliabilityMatrix {
   const d = rec(body);
-  const rows = Array.isArray(d.workloads) ? d.workloads : [];
+  const rows = Array.isArray(d["workloads"]) ? d["workloads"] : [];
   const counts: Record<string, number> = {};
-  const rawCounts = rec(d.counts);
+  const rawCounts = rec(d["counts"]);
   for (const [verdict, value] of Object.entries(rawCounts)) {
     const measured = num(value);
     if (measured !== null) counts[verdict] = measured;
   }
-  const reason = str(d.reason) ?? "unknown";
+  const reason = str(d["reason"]) ?? "unknown";
 
   // The route's own run counts. They are the primary reading; the matrix
   // fields are a richer view of the same runs. Each field falls back to the
   // other shape so an older or newer Gateway still renders a real number
   // instead of a blank.
-  const runs = num(d.runs);
-  const completed = num(d.completed);
-  const failed = num(d.failed);
-  const cancelled = num(d.cancelled);
-  const total = count(d.total) ?? runs;
-  const passed = count(d.passed) ?? completed;
+  const runs = num(d["runs"]);
+  const completed = num(d["completed"]);
+  const failed = num(d["failed"]);
+  const cancelled = num(d["cancelled"]);
+  const total = count(d["total"]) ?? runs;
+  const passed = count(d["passed"]) ?? completed;
   // A run that neither completed nor was cancelled is failed or unverified;
   // both are "not passing". Derived only when every count needed was reported.
   const broken =
-    count(d.broken) ??
+    count(d["broken"]) ??
     (runs !== null && completed !== null && cancelled !== null
       ? Math.max(0, runs - completed - cancelled)
       : null);
 
-  const rawRate = num(d.success_rate);
+  const rawRate = num(d["success_rate"]);
   const measuredRuns = runs ?? total;
   const successRate = measuredRuns === 0 ? null : rawRate;
   const successRateReason =
@@ -185,15 +185,15 @@ export function toReliability(body: unknown): ReliabilityMatrix {
   return {
     // A body carrying run counts is an answered read even when the older
     // payload had no `reported` flag; only an explicit `false` is a failure.
-    reported: d.reported === true || (d.reported === undefined && measuredRuns !== null),
+    reported: d["reported"] === true || (d["reported"] === undefined && measuredRuns !== null),
     reason,
-    ledgerPath: str(d.ledger_path),
+    ledgerPath: str(d["ledger_path"]),
     total,
     passed,
     broken,
     counts,
-    returned: num(d.returned) ?? rows.length,
-    truncated: d.truncated === true,
+    returned: num(d["returned"]) ?? rows.length,
+    truncated: d["truncated"] === true,
     workloads: rows.map(toWorkload),
     reasonText: REASON_TEXT[reason] ?? `The Gateway reported an unfamiliar reason "${reason}".`,
     runs,

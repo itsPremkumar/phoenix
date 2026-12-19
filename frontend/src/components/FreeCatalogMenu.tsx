@@ -245,7 +245,9 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                   re-read from the router after it lands. */}
               <button
                 type="button"
-                onClick={onSync}
+                onClick={() => {
+                  void onSync();
+                }}
                 disabled={syncing}
                 className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2 py-1.5 text-[11px] font-medium text-foreground hover:bg-muted/70 transition-colors disabled:opacity-50"
               >

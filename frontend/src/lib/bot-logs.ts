@@ -116,10 +116,10 @@ export function parseBotLogLine(raw: unknown): BotLogLine | null {
   const row = recordOf(raw);
   if (!row) return null;
   return {
-    at: textOf(row.at) ?? "not reported",
-    level: normalizeLogLevel(row.level),
-    component: textOf(row.component),
-    message: textOf(row.message),
+    at: textOf(row["at"]) ?? "not reported",
+    level: normalizeLogLevel(row["level"]),
+    component: textOf(row["component"]),
+    message: textOf(row["message"]),
   };
 }
 
@@ -128,8 +128,8 @@ export function parseBotLogLines(body: unknown): BotLogLine[] {
   const record = recordOf(body);
   const rows: unknown[] = Array.isArray(body)
     ? body
-    : Array.isArray(record?.lines)
-      ? record.lines
+    : Array.isArray(record?.["lines"])
+      ? record["lines"]
       : [];
   const lines: BotLogLine[] = [];
   for (const row of rows) {
@@ -144,7 +144,7 @@ export function parseBotLogsPage(body: unknown): BotLogsPage {
   return {
     available: true,
     lines: parseBotLogLines(body),
-    next_cursor: textOf(recordOf(body)?.next_cursor),
+    next_cursor: textOf(recordOf(body)?.["next_cursor"]),
   };
 }
 

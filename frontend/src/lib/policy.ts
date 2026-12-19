@@ -70,7 +70,7 @@ function toPolicyRule(raw: Record<string, unknown>): PolicyRule {
     project_id: String(pick(raw, ["project_id"], "*")),
     auto: String(pick(raw, ["auto", "verdict"], "allow")),
     note: String(pick(raw, ["note"], "")),
-    created_at: toIsoOrNull(raw.created_at),
+    created_at: toIsoOrNull(raw["created_at"]),
   };
 }
 
@@ -83,8 +83,8 @@ function toApproval(raw: Record<string, unknown>): ApprovalRequest {
     project_id: String(pick(raw, ["project_id"], "*")),
     reason: String(pick(raw, ["reason"], "")),
     status: String(pick(raw, ["status"], "pending")),
-    decided_by: typeof raw.decided_by === "string" ? raw.decided_by : null,
-    created_at: toIsoOrNull(raw.created_at),
+    decided_by: typeof raw["decided_by"] === "string" ? raw["decided_by"] : null,
+    created_at: toIsoOrNull(raw["created_at"]),
   };
 }
 
@@ -110,7 +110,7 @@ export async function evaluateAction(
     ...raw,
     verdict: String(pick(raw, ["verdict"], "approval")),
     reason: String(pick(raw, ["reason"], "")),
-    matched_rule: typeof raw.matched_rule === "string" ? raw.matched_rule : null,
+    matched_rule: typeof raw["matched_rule"] === "string" ? raw["matched_rule"] : null,
   };
 }
 

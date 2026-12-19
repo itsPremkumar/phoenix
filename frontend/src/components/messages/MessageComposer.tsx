@@ -189,7 +189,9 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                 className={inputCls}
               />
               <Btn
-                onClick={onForward}
+                onClick={() => {
+                  void onForward();
+                }}
                 disabled={!forwardRoom.trim() || forwardingBusy}
               >
                 {forwardingBusy ? "Forwarding…" : "Forward"}
@@ -717,7 +719,9 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
             <button
               type="button"
               data-composer-action="send"
-              onClick={send}
+              onClick={() => {
+                void send();
+              }}
               disabled={!draft.trim() || sending}
               className={`size-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0 disabled:opacity-40 hover:opacity-90 motion-safe:transition-opacity motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
               title={

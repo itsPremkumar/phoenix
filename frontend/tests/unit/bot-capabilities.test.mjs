@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { requireStub, stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 /**
  * The capability scoping client: `GET`/`PUT /api/bots/{name}/capabilities`.
@@ -22,10 +22,7 @@ const compile = (name) =>
 function instantiate(source, { exports = {}, requireMap = {}, processEnv = {}, consoleSink = [], fetchImpl } = {}) {
   new Function("exports", "require", "process", "console", "fetch", source)(
     exports,
-    (dependency) => {
-      assert.ok(Object.hasOwn(requireMap, dependency), `Unexpected dependency: ${dependency}`);
-      return requireMap[dependency];
-    },
+    requireStub(requireMap),
     { env: processEnv },
     { error: (...args) => consoleSink.push(args) },
     fetchImpl ||

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createArenaRun, listArenaRuns, startArenaRun, type ArenaRun } from "@/lib/arena";
 import { get, send, errMsg } from "@/lib/http";
+import { optStr } from "@/lib/api-envelope";
 import { Badge, Btn, EmptyState, ErrorBox, Field, inputCls } from "@/components/ui";
 import { Play, RefreshCw, Swords } from "lucide-react";
 
@@ -56,10 +57,12 @@ export function ArenaPanel() {
     try {
       if (mode === "plan") {
         const estimatePayload: Record<string, unknown> = { task: task.trim(), agents, mode };
-        if (profile !== "custom") estimatePayload.profile = profile;
+        if (profile !== "custom") estimatePayload["profile"] = profile;
         const estimate = await send<Record<string, unknown>>("/arena/estimate", "POST", estimatePayload);
-        const plan = estimate.plan as Record<string, unknown> | undefined;
-        setNotice(`Estimate ready: ${String(plan?.total_calls ?? "call count not reported")} projected subagent calls. No agents were started.`);
+        const plan = estimate["plan"] as Record<string, unknown> | undefined;
+        const totalCalls = plan?.["total_calls"];
+        const totalCallsText = typeof totalCalls === "number" ? String(totalCalls) : optStr(totalCalls) ?? "call count not reported";
+        setNotice(`Estimate ready: ${totalCallsText} projected subagent calls. No agents were started.`);
       } else {
         const row = await createArenaRun(task.trim(), { mode: "decide", profile, agents });
         setNotice(`Arena draft created (${row.run_id}). Start it below when ready.`);

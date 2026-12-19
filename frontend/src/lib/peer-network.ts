@@ -4,7 +4,7 @@
 import { get, send, asList, pick } from "./http";
 // Local `record()` semantics were "a nested object, or {}" — the canonical
 // `objectOr`. (api-envelope's own `record` returns null instead; not this.)
-import { objectOr as record } from "./api-envelope";
+import { objectOr as record, text } from "./api-envelope";
 
 export type PeerConversationMode =
   | "direct"
@@ -114,7 +114,7 @@ export interface RedeemInviteResult {
 
 export interface PeerConversation {
   conversation_id: string;
-  mode: PeerConversationMode | string;
+  mode: PeerConversationMode | (string & {});
   title: string;
   status: string;
   participants: string[];
@@ -186,7 +186,7 @@ function toPairing(raw: Record<string, unknown> | null): PeerPairing | null {
     peer_id: str(raw, "peer_id"),
     state,
     scope: str(raw, "scope"),
-    hide_from_ui: raw.hide_from_ui === true,
+    hide_from_ui: raw["hide_from_ui"] === true,
     paired_at: str(raw, "paired_at"),
     revoked_at: nullableStr(raw, "revoked_at"),
   };
@@ -208,7 +208,7 @@ function toTrustState(raw: Record<string, unknown> | null): PeerTrustState | nul
 /** An auto-reply ledger body, or null when `enabled` is absent. */
 function toAutoReplyState(raw: Record<string, unknown> | null): PeerAutoReplyState | null {
   if (!raw) return null;
-  const enabled = raw.enabled;
+  const enabled = raw["enabled"];
   if (typeof enabled !== "boolean") return null;
   return {
     peer_id: str(raw, "peer_id"),
@@ -226,14 +226,14 @@ function toPeer(raw: Record<string, unknown>): Peer {
     url: str(raw, "url"),
     websocket_url: nullableStr(raw, "websocket_url"),
     preferred_transport: str(raw, "preferred_transport", "unknown"),
-    capabilities: asList(raw.capabilities, ["capabilities"]).map((item) => String(item)),
-    skills: Array.isArray(raw.skills) ? raw.skills : [],
+    capabilities: asList(raw["capabilities"], ["capabilities"]).map((item) => text(item)),
+    skills: Array.isArray(raw["skills"]) ? raw["skills"] : [],
     source: str(raw, "source", "unknown"),
     trust: str(raw, "trust", "unknown"),
     first_seen: str(raw, "first_seen"),
     last_seen: str(raw, "last_seen"),
     paired_at: nullableStr(raw, "paired_at"),
-    card: record(raw.card),
+    card: record(raw["card"]),
   };
 }
 
@@ -243,8 +243,8 @@ function toConversation(raw: Record<string, unknown>): PeerConversation {
     mode: str(raw, "mode", "unknown"),
     title: str(raw, "title", "Untitled peer conversation"),
     status: str(raw, "status", "unknown"),
-    participants: asList(raw.participants, ["participants"]).map((item) => String(item)),
-    metadata: record(raw.metadata),
+    participants: asList(raw["participants"], ["participants"]).map((item) => text(item)),
+    metadata: record(raw["metadata"]),
     created_at: str(raw, "created_at"),
     updated_at: str(raw, "updated_at"),
   };
@@ -274,30 +274,30 @@ function toMessage(raw: Record<string, unknown>): PeerMessage {
     message_id: str(raw, "message_id"),
     conversation_id: str(raw, "conversation_id"),
     sender_id: str(raw, "sender_id"),
-    recipients: asList(raw.recipients, ["recipients"]).map((item) => String(item)),
+    recipients: asList(raw["recipients"], ["recipients"]).map((item) => text(item)),
     kind: str(raw, "kind", "message"),
     text: str(raw, "text"),
-    payload: record(raw.payload),
+    payload: record(raw["payload"]),
     status: str(raw, "status", "unknown"),
     direction: str(raw, "direction", "unknown"),
     created_at: str(raw, "created_at"),
     delivered_at: nullableStr(raw, "delivered_at"),
     read_at: nullableStr(raw, "read_at"),
     delivery_error: nullableStr(raw, "delivery_error"),
-    deliveries: asList(raw.deliveries, ["deliveries"]).map((item) => toDelivery(item as Record<string, unknown>)),
+    deliveries: asList(raw["deliveries"], ["deliveries"]).map((item) => toDelivery(item as Record<string, unknown>)),
   };
 }
 
 function statusFrom(raw: Record<string, unknown>): PeerNetworkStatus {
   return {
-    enabled: raw.enabled === true,
-    identity: record(raw.identity),
-    discovery: record(raw.discovery),
-    transports: record(raw.transports),
-    persistence: record(raw.persistence),
+    enabled: raw["enabled"] === true,
+    identity: record(raw["identity"]),
+    discovery: record(raw["discovery"]),
+    transports: record(raw["transports"]),
+    persistence: record(raw["persistence"]),
     pairing_code: nullableStr(raw, "pairing_code"),
     limits: Object.fromEntries(
-      Object.entries(record(raw.limits)).flatMap(([key, value]) =>
+      Object.entries(record(raw["limits"])).flatMap(([key, value]) =>
         typeof value === "number" && Number.isFinite(value) ? [[key, value] as [string, number]] : [],
       ),
     ),
@@ -332,7 +332,7 @@ export async function pairPeer(body: { endpoint: string; pairing_code: string; e
     pairing_code: body.pairing_code,
     expected_agent_id: body.expected_agent_id ?? null,
   });
-  return toPeer(record(response.peer));
+  return toPeer(record(response["peer"]));
 }
 
 export async function rotatePairingCode(): Promise<string> {
@@ -346,9 +346,9 @@ export async function fetchPeer(agentId: string): Promise<PeerDetail> {
   const response = await get<Record<string, unknown>>(`/peer-network/peers/${encodeURIComponent(agentId)}`);
   return {
     peer_id: str(response, "peer_id"),
-    pairing: toPairing(nullableRecord(response.pairing)),
-    trust: toTrustState(nullableRecord(response.trust)),
-    auto_reply: toAutoReplyState(nullableRecord(response.auto_reply)),
+    pairing: toPairing(nullableRecord(response["pairing"])),
+    trust: toTrustState(nullableRecord(response["trust"])),
+    auto_reply: toAutoReplyState(nullableRecord(response["auto_reply"])),
   };
 }
 
@@ -356,7 +356,7 @@ export async function setPeerAutoReply(agentId: string, enabled: boolean): Promi
   const response = await send<Record<string, unknown>>(`/peer-network/peers/${encodeURIComponent(agentId)}/auto-reply`, "PATCH", { enabled });
   // The route answers a ledger record `{id, collection, state, version, body, ...}`:
   // the policy lives in `body`, and there is no peer wrapper to read.
-  const state = toAutoReplyState(nullableRecord(response.body));
+  const state = toAutoReplyState(nullableRecord(response["body"]));
   if (!state) throw new Error("Gateway did not return the auto-reply record for this peer");
   return state;
 }
@@ -373,21 +373,21 @@ export async function buildInvite(options: { includeSecret?: boolean; ttlSeconds
   query.set("include_secret", String(options.includeSecret ?? true));
   if (options.ttlSeconds !== undefined) query.set("ttl_seconds", String(options.ttlSeconds));
   const body = await get<Record<string, unknown>>(`/peer-network/invite?${query.toString()}`);
-  const summary = record(body.summary);
+  const summary = record(body["summary"]);
   return {
     invite: str(body, "invite"),
-    includes_pairing_code: body.includes_pairing_code === true,
-    single_use: body.single_use === true,
-    epoch: typeof body.epoch === "number" && Number.isFinite(body.epoch) ? body.epoch : null,
-    expires_at: typeof body.expires_at === "number" && Number.isFinite(body.expires_at) ? body.expires_at : null,
+    includes_pairing_code: body["includes_pairing_code"] === true,
+    single_use: body["single_use"] === true,
+    epoch: typeof body["epoch"] === "number" && Number.isFinite(body["epoch"]) ? body["epoch"] : null,
+    expires_at: typeof body["expires_at"] === "number" && Number.isFinite(body["expires_at"]) ? body["expires_at"] : null,
     summary: {
       agent_id: str(summary, "agent_id"),
       name: nullableStr(summary, "name"),
       url: str(summary, "url"),
       websocket_url: nullableStr(summary, "websocket_url"),
-      expires_at: typeof summary.expires_at === "number" && Number.isFinite(summary.expires_at) ? summary.expires_at : null,
-      epoch: typeof summary.epoch === "number" && Number.isFinite(summary.epoch) ? summary.epoch : null,
-      has_pairing_code: summary.has_pairing_code === true,
+      expires_at: typeof summary["expires_at"] === "number" && Number.isFinite(summary["expires_at"]) ? summary["expires_at"] : null,
+      epoch: typeof summary["epoch"] === "number" && Number.isFinite(summary["epoch"]) ? summary["epoch"] : null,
+      has_pairing_code: summary["has_pairing_code"] === true,
     },
     note: str(body, "note"),
   };
@@ -398,12 +398,12 @@ export async function redeemInvite(invite: string, expectedAgentId?: string | nu
     invite,
     expected_agent_id: expectedAgentId ?? null,
   });
-  const peer = record(body.peer);
+  const peer = record(body["peer"]);
   return {
     agent_id: str(body, "agent_id"),
     name: nullableStr(body, "name"),
     url: str(body, "url"),
-    epoch: typeof body.epoch === "number" && Number.isFinite(body.epoch) ? body.epoch : null,
+    epoch: typeof body["epoch"] === "number" && Number.isFinite(body["epoch"]) ? body["epoch"] : null,
     note: str(body, "note"),
     peer: Object.keys(peer).length > 0 ? toPeer(peer) : null,
   };
@@ -412,7 +412,7 @@ export async function redeemInvite(invite: string, expectedAgentId?: string | nu
 export async function setPeerTrust(agentId: string, trust: "discovered" | "blocked"): Promise<PeerTrustState> {
   const response = await send<Record<string, unknown>>(`/peer-network/peers/${encodeURIComponent(agentId)}/trust`, "PATCH", { trust });
   // Same ledger-record envelope as auto-reply: the trust body is under `body`.
-  const state = toTrustState(nullableRecord(response.body));
+  const state = toTrustState(nullableRecord(response["body"]));
   if (!state) throw new Error("Gateway did not return the trust record for this peer");
   return state;
 }
@@ -470,5 +470,5 @@ export async function sendPeerMessage(body: {
 
 export async function markPeerMessageRead(messageId: string): Promise<PeerMessage> {
   const response = await send<Record<string, unknown>>(`/peer-network/messages/${encodeURIComponent(messageId)}/read`, "POST", {});
-  return toMessage(record(response.message));
+  return toMessage(record(response["message"]));
 }

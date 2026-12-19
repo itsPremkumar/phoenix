@@ -40,15 +40,15 @@ export async function getMoaStatus(): Promise<MoaStatus> {
   const d = await get<Record<string, unknown>>("/models/moa");
   return {
     capability_id: String(pick(d, ["capability_id"], "moa_engine")),
-    engine: objOrNull(d.engine),
-    engine_error: errOrNull(d.engine_error),
-    command: objOrNull(d.command),
-    command_error: errOrNull(d.command_error),
-    limits: objOrNull(d.limits) ?? {},
-    limits_error: errOrNull(d.limits_error),
-    orchestrator: objOrNull(d.orchestrator) ?? {},
-    redaction: objOrNull(d.redaction) ?? {},
-    tool: objOrNull(d.tool) ?? {},
+    engine: objOrNull(d["engine"]),
+    engine_error: errOrNull(d["engine_error"]),
+    command: objOrNull(d["command"]),
+    command_error: errOrNull(d["command_error"]),
+    limits: objOrNull(d["limits"]) ?? {},
+    limits_error: errOrNull(d["limits_error"]),
+    orchestrator: objOrNull(d["orchestrator"]) ?? {},
+    redaction: objOrNull(d["redaction"]) ?? {},
+    tool: objOrNull(d["tool"]) ?? {},
   };
 }
 
@@ -60,7 +60,7 @@ interface MoaCandidate {
   duration_ms: number;
 }
 
-type MoaEvidenceKind = "real" | "simulated" | "failed" | string;
+type MoaEvidenceKind = "real" | "simulated" | "failed" | (string & {});
 
 export interface MoaRunResult {
   /** The engine-normalized (redacted) prompt that was actually used. */
@@ -85,7 +85,7 @@ export async function runMoaRound(body: { prompt: string; candidate_models: stri
     candidate_models: body.candidate_models,
   });
   const total = Number(pick(d, ["total_duration_ms"], 0));
-  const candidates = Array.isArray(d.candidates) ? (d.candidates as Array<Record<string, unknown>>) : [];
+  const candidates = Array.isArray(d["candidates"]) ? (d["candidates"] as Array<Record<string, unknown>>) : [];
   return {
     prompt: String(pick(d, ["prompt"], "")),
     consensus_response: String(pick(d, ["consensus_response"], "")),
@@ -93,13 +93,13 @@ export async function runMoaRound(body: { prompt: string; candidate_models: stri
       const duration = Number(pick(c, ["duration_ms"], 0));
       return {
         model_name: String(pick(c, ["model_name"], "")),
-        success: c.success === true,
-        response: typeof c.response === "string" ? c.response : "",
-        error: errOrNull(c.error),
+        success: c["success"] === true,
+        response: typeof c["response"] === "string" ? c["response"] : "",
+        error: errOrNull(c["error"]),
         duration_ms: Number.isFinite(duration) ? duration : 0,
       };
     }),
-    candidate_models: Array.isArray(d.candidate_models) ? d.candidate_models.map((m) => String(m)) : [],
+    candidate_models: Array.isArray(d["candidate_models"]) ? d["candidate_models"].map((m) => String(m)) : [],
     total_duration_ms: Number.isFinite(total) ? total : 0,
     evidence_kind: String(pick(d, ["evidence_kind"], "unknown")),
     evidence_note: String(pick(d, ["evidence_note"], "")),

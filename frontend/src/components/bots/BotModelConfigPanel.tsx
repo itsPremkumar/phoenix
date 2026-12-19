@@ -794,10 +794,22 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
 
         {/* ---- Actions ---- */}
         <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
-          <Btn onClick={doSave} disabled={!dirty || busy !== null} title={dirty ? undefined : "No changes to save."}>
+          <Btn
+            onClick={() => {
+              void doSave();
+            }}
+            disabled={!dirty || busy !== null}
+            title={dirty ? undefined : "No changes to save."}
+          >
             {busy === "save" ? "Saving…" : <><Check className="size-3" /> Save</>}
           </Btn>
-          <Btn variant="ghost" onClick={doPreview} disabled={busy !== null}>
+          <Btn
+            variant="ghost"
+            onClick={() => {
+              void doPreview();
+            }}
+            disabled={busy !== null}
+          >
             {busy === "preview" ? "Previewing…" : <><Eye className="size-3" /> Preview (no save)</>}
           </Btn>
 
@@ -812,7 +824,13 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
               <span className="text-xs text-muted-foreground">
                 Remove this bot&apos;s block entirely? It inherits from the profile/global config.
               </span>
-              <Btn variant="danger" onClick={doClear} disabled={busy !== null}>
+              <Btn
+                variant="danger"
+                onClick={() => {
+                  void doClear();
+                }}
+                disabled={busy !== null}
+              >
                 {busy === "clear" ? "Clearing…" : "Confirm clear"}
               </Btn>
               <Btn variant="ghost" onClick={() => setConfirmClear(false)} disabled={busy !== null}>

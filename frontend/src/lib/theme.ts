@@ -19,5 +19,5 @@ export function applyThemeMode(mode: ThemeMode): void {
 
 export function applyDensity(mode: "comfortable" | "compact"): void {
   if (typeof document === "undefined") return;
-  document.documentElement.dataset.density = mode;
+  document.documentElement.dataset["density"] = mode;
 }

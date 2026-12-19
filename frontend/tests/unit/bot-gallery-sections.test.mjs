@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 /**
  * Section filing in the bot gallery.
@@ -20,6 +21,7 @@ function instantiate(relative) {
   }).outputText;
   const exports = {};
   new Function("exports", "require", source)(exports, (dependency) => {
+    if (dependency === "./api-envelope") return stubModuleExports("./api-envelope");
     throw new Error(`Unexpected dependency: ${dependency}`);
   });
   return exports;

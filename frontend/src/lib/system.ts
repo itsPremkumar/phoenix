@@ -99,12 +99,12 @@ export async function probeAll(): Promise<Probe[]> {
   // Raw fetch (no swallowed errors): the Gateway probe must fail honestly when offline.
   const feats = await get<Record<string, unknown>>("/features")
     .then((d) => ({
-      agentsApi: flag(d.agents_api, ["enabled"]),
-      browserControl: flag(d.browser_control, ["enabled"]),
-      webSearch: flag(d.web_search, ["enabled"]),
-      webRead: flag(d.web_read, ["enabled"]),
-      mcpTasks: flag(d.mcp_tasks, ["enabled"]),
-      subagentBatches: flag(d.subagent_batches, ["worker_running", "enabled"]),
+      agentsApi: flag(d["agents_api"], ["enabled"]),
+      browserControl: flag(d["browser_control"], ["enabled"]),
+      webSearch: flag(d["web_search"], ["enabled"]),
+      webRead: flag(d["web_read"], ["enabled"]),
+      mcpTasks: flag(d["mcp_tasks"], ["enabled"]),
+      subagentBatches: flag(d["subagent_batches"], ["worker_running", "enabled"]),
     }))
     .catch(() => null);
   return Promise.all([

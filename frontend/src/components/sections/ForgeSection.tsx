@@ -257,7 +257,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
         ...(dTitle.trim() ? { title: dTitle.trim() } : {}),
       });
       setDraft(out);
-      setPMarkdown(typeof out.body === "string" ? out.body : "");
+      setPMarkdown(typeof out["body"] === "string" ? out["body"] : "");
       props.onNotice(`Distilled proposal ${out.id || "(id not returned)"} from ${sources.length} source(s) — review the body below before publishing.`);
     } catch (e) {
       setFormError(errMsg(e));
@@ -349,7 +349,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                   />
                 }
                 skeleton={<SkeletonList rows={4} />}
-                onRetry={load}
+                onRetry={() => void load()}
               >
                 <div className="space-y-2">
                   {actionError && <ErrorBox message={actionError} />}
@@ -443,7 +443,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                         <Btn
                           variant="ghost"
                           disabled={busyId === p.id}
-                          onClick={() => onEvaluate(p)}
+                          onClick={() => void onEvaluate(p)}
                           ariaLabel="Evaluate: run the offline validation + moderation pass"
                         >
                           Evaluate
@@ -489,10 +489,10 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                   <textarea className={`${inputCls} font-mono h-20`} value={dSources} onChange={(e) => setDSources(e.target.value)} placeholder={"research\nwriting"} />
                 </Field>
                 <div className="flex gap-1.5 flex-wrap">
-                  <Btn disabled={busy} onClick={onDistill}>
+                  <Btn disabled={busy} onClick={() => void onDistill()}>
                     Distill draft
                   </Btn>
-                  <Btn variant="ghost" disabled={busy || !pMarkdown} onClick={onPublish} ariaLabel="Publish: stores the markdown shown below as a review proposal">
+                  <Btn variant="ghost" disabled={busy || !pMarkdown} onClick={() => void onPublish()} ariaLabel="Publish: stores the markdown shown below as a review proposal">
                     <Plus className="size-3.5" /> Publish
                   </Btn>
                 </div>
@@ -546,7 +546,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                     onChange={(e) => setPropEvidence(e.target.value)}
                   />
                 </Field>
-                <Btn disabled={busy} onClick={onPropose}>
+                <Btn disabled={busy} onClick={() => void onPropose()}>
                   Propose
                 </Btn>
               </div>
@@ -725,7 +725,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
               empty={identity === null}
               emptyState={<EmptyState title="No identity record" hint="The gateway returned no identity payload." />}
               skeleton={<SkeletonList rows={3} />}
-              onRetry={load}
+              onRetry={() => void load()}
             >
               {identity && (
                 <div className="space-y-1.5 text-xs">
@@ -761,7 +761,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
                 loading={updateError === null && updateState === null}
                 error={updateError ? `Update state is unavailable, not idle. (${updateError})` : null}
                 skeleton={<SkeletonList rows={1} />}
-                onRetry={load}
+                onRetry={() => void load()}
               >
                 {updateState && (
                   <div className="space-y-1 text-xs">
@@ -774,7 +774,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
                       {updateState.latestTag ?? "no tag recorded"}
                     </p>
                     {updateState.error && <p className="text-destructive">{updateState.error}</p>}
-                    <Btn variant="ghost" disabled={checking} onClick={onCheck} ariaLabel="Check for updates: runs a GitHub latest-release check from the gateway">
+                    <Btn variant="ghost" disabled={checking} onClick={() => void onCheck()} ariaLabel="Check for updates: runs a GitHub latest-release check from the gateway">
                       {checking ? "Checking…" : "Check for updates"}
                     </Btn>
                   </div>
@@ -798,7 +798,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
                 />
               }
               skeleton={<SkeletonList rows={3} />}
-              onRetry={load}
+              onRetry={() => void load()}
             >
               <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
                 {events.map((ev) => (
@@ -829,7 +829,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
               <Field label="Payload (JSON object)">
                 <textarea className={`${inputCls} font-mono h-16`} value={payload} onChange={(e) => setPayload(e.target.value)} />
               </Field>
-              <Btn disabled={busy} onClick={onPropose}>
+              <Btn disabled={busy} onClick={() => void onPropose()}>
                 Propose candidate
               </Btn>
             </div>
@@ -840,7 +840,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
               <Field label="Benchmark report (JSON)">
                 <textarea className={`${inputCls} font-mono h-16`} value={benchmarkJson} onChange={(e) => setBenchmarkJson(e.target.value)} />
               </Field>
-              <Btn variant="ghost" disabled={busy} onClick={onRecordBenchmark}>
+              <Btn variant="ghost" disabled={busy} onClick={() => void onRecordBenchmark()}>
                 Record benchmark
               </Btn>
               <Field label="Gate baseline (JSON)">
@@ -852,7 +852,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
               <SettingsRow label="autonomous_mode" description="off unless a human explicitly grants it">
                 <input type="checkbox" aria-label="autonomous_mode (off unless a human explicitly grants it)" checked={autonomous} onChange={(e) => setAutonomous(e.target.checked)} />
               </SettingsRow>
-              <Btn disabled={busy} onClick={onGate} ariaLabel="Gate: omission never grants autonomy - both flags default to false">
+              <Btn disabled={busy} onClick={() => void onGate()} ariaLabel="Gate: omission never grants autonomy - both flags default to false">
                 <ShieldCheck className="size-3.5" /> Gate
               </Btn>
               {gateOutcome && (
@@ -1029,7 +1029,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
                 <input className={inputCls} value={projectId} onChange={(e) => setProjectId(e.target.value)} />
               </Field>
             </div>
-            <Btn disabled={evalBusy} onClick={onEvaluate}>
+            <Btn disabled={evalBusy} onClick={() => void onEvaluate()}>
               {evalBusy ? "Evaluating…" : "Evaluate"}
             </Btn>
             {evalError && <ErrorBox message={`Evaluation failed — ${evalError}`} />}
@@ -1069,7 +1069,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
                 />
               }
               skeleton={<SkeletonList rows={3} />}
-              onRetry={load}
+              onRetry={() => void load()}
             >
               <div className="space-y-1.5">
                 {policies.map((p) => (
@@ -1106,7 +1106,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
             <Field label="Note">
               <input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} />
             </Field>
-            <Btn disabled={busy} onClick={onAdd}>
+            <Btn disabled={busy} onClick={() => void onAdd()}>
               <Plus className="size-3.5" /> Add policy
             </Btn>
           </div>
@@ -1123,7 +1123,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
               <EmptyState title="No approval requests" hint="Nothing is waiting on a human decision right now." />
             }
             skeleton={<SkeletonList rows={2} />}
-            onRetry={load}
+            onRetry={() => void load()}
           >
             <div className="space-y-1.5">
               {approvals.map((r) => (
@@ -1139,10 +1139,10 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
                   {r.decided_by && <span className="text-xs text-muted-foreground">decided by {r.decided_by}</span>}
                   {r.status === "pending" && (
                     <span className="ml-auto flex gap-1.5">
-                      <Btn disabled={busy} onClick={() => onDecide(r, true)}>
+                      <Btn disabled={busy} onClick={() => void onDecide(r, true)}>
                         <Check className="size-3.5" /> Approve
                       </Btn>
-                      <Btn variant="danger" disabled={busy} onClick={() => onDecide(r, false)}>
+                      <Btn variant="danger" disabled={busy} onClick={() => void onDecide(r, false)}>
                         <X className="size-3.5" /> Reject
                       </Btn>
                     </span>
@@ -1159,7 +1159,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
           <Field label="Reason">
             <input className={inputCls} value={newReason} onChange={(e) => setNewReason(e.target.value)} />
           </Field>
-          <Btn disabled={busy} onClick={onCreateApproval}>
+          <Btn disabled={busy} onClick={() => void onCreateApproval()}>
             <Plus className="size-3.5" /> Request approval
           </Btn>
         </div>
@@ -1268,7 +1268,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
                 />
               }
               skeleton={<SkeletonList rows={3} />}
-              onRetry={load}
+              onRetry={() => void load()}
             >
               <div className="space-y-1.5">
                 {suites.map((s) => (
@@ -1281,7 +1281,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
                       variant="ghost"
                       className="ml-auto"
                       disabled={running !== null}
-                      onClick={() => onRun(s.name)}
+                      onClick={() => void onRun(s.name)}
                       ariaLabel="Run every case in this suite now"
                     >
                       <Play className="size-3.5" /> {running === s.name ? "Running…" : "Run"}
@@ -1337,7 +1337,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
                 />
               }
               skeleton={<SkeletonList rows={3} />}
-              onRetry={load}
+              onRetry={() => void load()}
             >
               <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
                 {results.map((r) => (

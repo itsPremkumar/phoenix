@@ -275,12 +275,12 @@ function optRecord(v: unknown): Rec | null {
 export function mapChainRow(raw: unknown): ChainRow {
   const c = rec(raw);
   return {
-    order: optNum(c.order),
-    mod: str(c.mod),
-    version: optStr(c.version),
-    priority: optNum(c.priority),
-    first_party: optBool(c.first_party),
-    subscribed_events: optStrList(c.subscribed_events),
+    order: optNum(c["order"]),
+    mod: str(c["mod"]),
+    version: optStr(c["version"]),
+    priority: optNum(c["priority"]),
+    first_party: optBool(c["first_party"]),
+    subscribed_events: optStrList(c["subscribed_events"]),
   };
 }
 
@@ -288,18 +288,18 @@ export function mapChainRow(raw: unknown): ChainRow {
 export function mapModDescription(raw: unknown): ModDescription {
   const m = rec(raw);
   return {
-    name: str(m.name),
-    version: optStr(m.version),
-    description: optStr(m.description),
-    priority: optNum(m.priority),
-    first_party: optBool(m.first_party),
-    granted_capabilities: optStrList(m.granted_capabilities),
-    required_capabilities: optStrList(m.required_capabilities),
-    subscribed_events: optStrList(m.subscribed_events),
-    declared: optRecord(m.declared),
-    observed: optRecord(m.observed),
-    discrepancies: optStrList(m.discrepancies),
-    error: optStr(m.error),
+    name: str(m["name"]),
+    version: optStr(m["version"]),
+    description: optStr(m["description"]),
+    priority: optNum(m["priority"]),
+    first_party: optBool(m["first_party"]),
+    granted_capabilities: optStrList(m["granted_capabilities"]),
+    required_capabilities: optStrList(m["required_capabilities"]),
+    subscribed_events: optStrList(m["subscribed_events"]),
+    declared: optRecord(m["declared"]),
+    observed: optRecord(m["observed"]),
+    discrepancies: optStrList(m["discrepancies"]),
+    error: optStr(m["error"]),
   };
 }
 
@@ -310,16 +310,16 @@ export function mapModDescription(raw: unknown): ModDescription {
  */
 function unwrapData(raw: unknown): unknown {
   const r = rec(raw);
-  return r.data !== undefined && r.data !== null ? r.data : raw;
+  return r["data"] !== undefined && r["data"] !== null ? r["data"] : raw;
 }
 
 /** Map the `GET /mods` envelope. Pure; exported for tests. */
 export function mapFleet(raw: unknown): ModFleet {
   const f = rec(unwrapData(raw));
   return {
-    total: optNum(f.total),
-    chain: Array.isArray(f.chain) ? f.chain.map(mapChainRow) : null,
-    mods: Array.isArray(f.mods) ? f.mods.map(mapModDescription) : null,
+    total: optNum(f["total"]),
+    chain: Array.isArray(f["chain"]) ? f["chain"].map(mapChainRow) : null,
+    mods: Array.isArray(f["mods"]) ? f["mods"].map(mapModDescription) : null,
   };
 }
 
@@ -327,15 +327,15 @@ export function mapFleet(raw: unknown): ModFleet {
 export function mapModCommand(raw: unknown): ModCommand {
   const c = rec(raw);
   return {
-    name: str(c.name),
-    mod_name: str(c.mod_name),
-    description: str(c.description),
+    name: str(c["name"]),
+    mod_name: str(c["mod_name"]),
+    description: str(c["description"]),
     // The wire field is a plain `bool` with a `False` default, so it is always
     // present; an absent one is still `false` rather than `null`, because this
     // flag decides whether the panel may offer a Run button at all and "the
     // Gateway sent no flag" would leave the button's state unknown.
-    requires_approval: c.requires_approval === true,
-    registered_at: optNum(c.registered_at),
+    requires_approval: c["requires_approval"] === true,
+    registered_at: optNum(c["registered_at"]),
   };
 }
 
@@ -343,8 +343,8 @@ export function mapModCommand(raw: unknown): ModCommand {
 export function mapModCommandList(raw: unknown): ModCommandList {
   const l = rec(raw);
   return {
-    total: optNum(l.total),
-    commands: Array.isArray(l.commands) ? l.commands.map(mapModCommand) : null,
+    total: optNum(l["total"]),
+    commands: Array.isArray(l["commands"]) ? l["commands"].map(mapModCommand) : null,
   };
 }
 
@@ -352,29 +352,29 @@ export function mapModCommandList(raw: unknown): ModCommandList {
 export function mapModCommandResult(raw: unknown): ModCommandResult {
   const r = rec(raw);
   return {
-    command: str(r.command),
-    mod_name: optStr(r.mod_name),
-    status: optStr(r.status),
-    output: optStr(r.output),
-    requires_approval: optBool(r.requires_approval),
+    command: str(r["command"]),
+    mod_name: optStr(r["mod_name"]),
+    status: optStr(r["status"]),
+    output: optStr(r["output"]),
+    requires_approval: optBool(r["requires_approval"]),
   };
 }
 
 /** Map one audit record. Pure; exported for tests. */
 export function mapAuditEntry(raw: unknown): AuditEntry {
   const e = rec(raw);
-  const rewrites = Array.isArray(e.rewrites) ? e.rewrites : null;
+  const rewrites = Array.isArray(e["rewrites"]) ? e["rewrites"] : null;
   return {
-    timestamp: optNum(e.timestamp),
-    event: str(e.event),
-    event_id: optStr(e.event_id),
-    source: optStr(e.source),
-    outcome: str(e.outcome),
-    reason: optStr(e.reason),
-    duration_ms: optNum(e.duration_ms),
-    chain: optStrList(e.chain),
-    payload_digest: optStr(e.payload_digest),
-    rewrites: rewrites === null ? null : rewrites.map((r) => ({ mod: optStr(rec(r).mod), reason: optStr(rec(r).reason) })),
+    timestamp: optNum(e["timestamp"]),
+    event: str(e["event"]),
+    event_id: optStr(e["event_id"]),
+    source: optStr(e["source"]),
+    outcome: str(e["outcome"]),
+    reason: optStr(e["reason"]),
+    duration_ms: optNum(e["duration_ms"]),
+    chain: optStrList(e["chain"]),
+    payload_digest: optStr(e["payload_digest"]),
+    rewrites: rewrites === null ? null : rewrites.map((r) => ({ mod: optStr(rec(r)["mod"]), reason: optStr(rec(r)["reason"]) })),
   };
 }
 
@@ -383,11 +383,11 @@ export function mapAuditStats(raw: unknown): AuditStats | null {
   if (raw === null || raw === undefined) return null;
   const s = rec(raw);
   return {
-    retained: optNum(s.retained),
-    capacity: optNum(s.capacity),
-    events: optNum(s.events),
-    by_mod: optCounts(s.by_mod),
-    by_outcome: optCounts(s.by_outcome),
+    retained: optNum(s["retained"]),
+    capacity: optNum(s["capacity"]),
+    events: optNum(s["events"]),
+    by_mod: optCounts(s["by_mod"]),
+    by_outcome: optCounts(s["by_outcome"]),
   };
 }
 
@@ -395,11 +395,11 @@ export function mapAuditStats(raw: unknown): AuditStats | null {
 export function mapAuditPage(raw: unknown): AuditPage {
   const unwrapped = unwrapData(raw);
   const p = rec(unwrapped);
-  const rows = Array.isArray(p.entries) ? p.entries : Array.isArray(unwrapped) ? (unwrapped as unknown[]) : null;
+  const rows = Array.isArray(p["entries"]) ? p["entries"] : Array.isArray(unwrapped) ? (unwrapped as unknown[]) : null;
   return {
-    total: optNum(p.total),
+    total: optNum(p["total"]),
     entries: rows ? rows.map(mapAuditEntry) : null,
-    stats: mapAuditStats(p.stats),
+    stats: mapAuditStats(p["stats"]),
   };
 }
 
@@ -407,20 +407,20 @@ export function mapAuditPage(raw: unknown): AuditPage {
 export function mapHold(raw: unknown): HoldRecord {
   const h = rec(raw);
   return {
-    hold_id: str(h.hold_id),
-    idempotency_key: str(h.idempotency_key),
-    tool_name: str(h.tool_name),
-    risk_level: str(h.risk_level),
-    reason: str(h.reason),
-    run_id: str(h.run_id),
-    tool_call_id: str(h.tool_call_id),
-    created_at: optNum(h.created_at),
-    decided_at: optNum(h.decided_at),
-    decided_by: optStr(h.decided_by),
-    decision: str(h.decision),
-    decision_reason: optStr(h.decision_reason),
-    expires_at: optNum(h.expires_at),
-    impact: optRecord(h.impact),
+    hold_id: str(h["hold_id"]),
+    idempotency_key: str(h["idempotency_key"]),
+    tool_name: str(h["tool_name"]),
+    risk_level: str(h["risk_level"]),
+    reason: str(h["reason"]),
+    run_id: str(h["run_id"]),
+    tool_call_id: str(h["tool_call_id"]),
+    created_at: optNum(h["created_at"]),
+    decided_at: optNum(h["decided_at"]),
+    decided_by: optStr(h["decided_by"]),
+    decision: str(h["decision"]),
+    decision_reason: optStr(h["decision_reason"]),
+    expires_at: optNum(h["expires_at"]),
+    impact: optRecord(h["impact"]),
   };
 }
 
@@ -428,32 +428,32 @@ export function mapHold(raw: unknown): HoldRecord {
 export function mapHoldList(raw: unknown): HoldList {
   const unwrapped = unwrapData(raw);
   const l = rec(unwrapped);
-  const rows = Array.isArray(l.holds) ? l.holds : Array.isArray(unwrapped) ? (unwrapped as unknown[]) : null;
+  const rows = Array.isArray(l["holds"]) ? l["holds"] : Array.isArray(unwrapped) ? (unwrapped as unknown[]) : null;
   return {
-    total: optNum(l.total),
+    total: optNum(l["total"]),
     holds: rows ? rows.map(mapHold) : null,
-    store_file: optStr(l.store_file),
+    store_file: optStr(l["store_file"]),
   };
 }
 
 /** Map a hold decision response. Pure; exported for tests. */
 export function mapHoldDecision(raw: unknown): HoldDecisionResult {
   const r = rec(raw);
-  return { hold: r.hold === undefined || r.hold === null ? null : mapHold(r.hold) };
+  return { hold: r["hold"] === undefined || r["hold"] === null ? null : mapHold(r["hold"]) };
 }
 
 /** Map `POST /mods/preview`. Pure; exported for tests. */
 export function mapImpactPreview(raw: unknown): ImpactPreview {
   const p = rec(raw);
   return {
-    kind: str(p.kind),
-    measurable: optBool(p.measurable),
-    summary: str(p.summary),
-    affected_paths: optStrList(p.affected_paths),
-    truncated: optBool(p.truncated),
-    estimated_bytes: optNum(p.estimated_bytes),
-    reason: optStr(p.reason),
-    evidence: optRecord(p.evidence),
+    kind: str(p["kind"]),
+    measurable: optBool(p["measurable"]),
+    summary: str(p["summary"]),
+    affected_paths: optStrList(p["affected_paths"]),
+    truncated: optBool(p["truncated"]),
+    estimated_bytes: optNum(p["estimated_bytes"]),
+    reason: optStr(p["reason"]),
+    evidence: optRecord(p["evidence"]),
   };
 }
 

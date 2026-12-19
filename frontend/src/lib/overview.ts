@@ -57,10 +57,10 @@ function countOf(body: unknown, keys: string[]): number | null {
       if (Array.isArray(rec[k])) return (rec[k] as unknown[]).length;
     }
     // Some routers answer a map (channels) or a single object (memory).
-    if (keys.includes("channels") && rec.channels && typeof rec.channels === "object") {
-      return Object.keys(rec.channels as Record<string, unknown>).length;
+    if (keys.includes("channels") && rec["channels"] && typeof rec["channels"] === "object") {
+      return Object.keys(rec["channels"] as Record<string, unknown>).length;
     }
-    if (keys.includes("facts") && Array.isArray(rec.facts)) return (rec.facts as unknown[]).length;
+    if (keys.includes("facts") && Array.isArray(rec["facts"])) return (rec["facts"] as unknown[]).length;
     return null;
   }
   return null;
@@ -116,7 +116,7 @@ function botDetail(body: unknown): string | null {
   if (list.length === 0 && !Array.isArray(body)) return null;
   // An absent `status` is not "active" — it is unknown. Counting it as active
   // would dress a failed read up as a healthy fleet.
-  const active = list.filter((b) => b.status === "active").length;
+  const active = list.filter((b) => b["status"] === "active").length;
   return `${active}/${list.length} active`;
 }
 
@@ -125,14 +125,14 @@ function skillDetail(body: unknown): string | null {
   if (list.length === 0 && !Array.isArray(body)) return null;
   // An absent `enabled` is not "enabled" — it is unknown. Counting it as enabled
   // would dress a failed read up as a full catalogue.
-  const on = list.filter((s) => s.enabled === true).length;
+  const on = list.filter((s) => s["enabled"] === true).length;
   return `${on}/${list.length} enabled`;
 }
 
 function channelDetail(body: unknown): string | null {
   if (!body || typeof body !== "object") return null;
   const rec = body as Record<string, unknown>;
-  const raw = rec.channels;
+  const raw = rec["channels"];
   const list =
     raw && typeof raw === "object" && !Array.isArray(raw)
       ? Object.entries(raw as Record<string, unknown>).map(([name, v]) => ({
@@ -141,14 +141,14 @@ function channelDetail(body: unknown): string | null {
         }))
       : asList(raw ?? body, ["channels", "data"]);
   if (list.length === 0) return null;
-  const live = list.filter((c) => Boolean(c.connected ?? c.running ?? false)).length;
+  const live = list.filter((c) => Boolean(c["connected"] ?? c["running"] ?? false)).length;
   return `${live}/${list.length} connected`;
 }
 
 function memoryDetail(body: unknown): string | null {
   if (!body || typeof body !== "object") return null;
   const rec = body as Record<string, unknown>;
-  if (Array.isArray(rec.facts)) return `${(rec.facts as unknown[]).length} facts`;
+  if (Array.isArray(rec["facts"])) return `${(rec["facts"] as unknown[]).length} facts`;
   return null;
 }
 

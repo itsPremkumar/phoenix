@@ -303,7 +303,9 @@ export function VoiceControls({
 
   const toggleAutoplay = useCallback(() => {
     if (autoplay) {
-      writeAutoplayEnabled(false);
+      // The preference write settles itself (its rejection resolves to
+      // `false`), so it stays a background write.
+      void writeAutoplayEnabled(false);
       setAutoplay(false);
       return;
     }
@@ -316,7 +318,9 @@ export function VoiceControls({
         player: (value, signal) => speak(value, { signal }),
       }))
       .then(() => {
-        writeAutoplayEnabled(true);
+        // Settles itself like the disable path above; the chain's own catch
+        // owns the speaker test's failures.
+        void writeAutoplayEnabled(true);
         setAutoplay(true);
         setMediaAccess((current) => ({ ...current, speaker: true }));
         setNote("speaker output ready");

@@ -60,7 +60,7 @@ const TEXT: Record<string, string> = {
 };
 
 function dot(tone: string) {
-  return `size-1.5 shrink-0 rounded-full ${DOT[tone] ?? DOT.unknown}`;
+  return `size-1.5 shrink-0 rounded-full ${DOT[tone] ?? DOT["unknown"]}`;
 }
 
 /** What one row says about itself. Verbatim for a word we do not know. */
@@ -177,7 +177,7 @@ function ActivityRow({ agent }: { agent: AgentActivity }) {
       <span className={`${dot(tone)} mt-1`} aria-hidden="true" />
       <span className="min-w-0 flex-1">
         <span className="font-medium">{agent.bot_name}</span>
-        <span className={`ml-1.5 ${TEXT[tone] ?? TEXT.unknown}`}>{stateText(agent.activity)}</span>
+        <span className={`ml-1.5 ${TEXT[tone] ?? TEXT["unknown"]}`}>{stateText(agent.activity)}</span>
         {agent.health ? <span className="text-muted-foreground"> · health {agent.health}</span> : null}
         {held ? (
           <>

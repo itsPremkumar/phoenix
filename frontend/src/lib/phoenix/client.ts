@@ -43,14 +43,14 @@ function requestIdFromHeaders(response: Response): string | undefined {
 function requestIdFromEnvelope(value: unknown): string | undefined {
   if (!value || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
-  const direct = record.request_id ?? record.requestId;
+  const direct = record["request_id"] ?? record["requestId"];
   if (typeof direct === "string" && direct.trim()) return direct.trim();
   // One nested level covers `{ error: { request_id, … } }` envelopes. Only
   // that single field is read; the rest of the body is never logged.
-  const nested = record.error;
+  const nested = record["error"];
   if (nested && typeof nested === "object") {
-    const inner = (nested as Record<string, unknown>).request_id
-      ?? (nested as Record<string, unknown>).requestId;
+    const inner = (nested as Record<string, unknown>)["request_id"]
+      ?? (nested as Record<string, unknown>)["requestId"];
     if (typeof inner === "string" && inner.trim()) return inner.trim();
   }
   return undefined;

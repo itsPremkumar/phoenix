@@ -72,10 +72,24 @@ interface LearningEdge {
   weight: number;
 }
 
+/**
+ * Counter table on the learning-graph payload. The panel reads these five
+ * counters by name; anything else the server adds stays reachable through the
+ * index signature without being guessed at.
+ */
+export interface LearningGraphStats {
+  nodes?: number;
+  edges?: number;
+  linked_nodes?: number;
+  agent_created?: number;
+  categories?: number;
+  [key: string]: number | undefined;
+}
+
 export interface LearningGraph {
   nodes: LearningNode[];
   edges: LearningEdge[];
-  stats: Record<string, number>;
+  stats: LearningGraphStats;
 }
 
 export interface RecoveryRun {
@@ -204,11 +218,11 @@ export async function confirmApprovalPause(
   const run = await read(`/runs/${encodeURIComponent(runId)}`, 5000);
   if (!run || typeof run !== "object") throw new Error("The runtime returned an unreadable approval run.");
   const record = run as Record<string, unknown>;
-  if (record.id !== runId || record.thread_id !== threadId) {
+  if (record["id"] !== runId || record["thread_id"] !== threadId) {
     throw new Error("The runtime did not confirm the approval's exact run and thread.");
   }
   const expected = approval.state === "pending" ? "awaiting_approval" : "ready";
-  return record.state === expected && record.cancel_requested !== true ? approval : null;
+  return record["state"] === expected && record["cancel_requested"] !== true ? approval : null;
 }
 
 function approvalFromResponse(value: unknown): PendingApproval {
@@ -261,15 +275,15 @@ export async function decideApproval(
 export async function resumeApproval(id: string): Promise<{ run_id: string; thread_id: string }> {
   const response: unknown = await send(`/approvals/${encodeURIComponent(id)}/resume`, "POST");
   const message = response && typeof response === "object" ? response as Record<string, unknown> : null;
-  if (!message || typeof message.run_id !== "string" || !message.run_id
-      || typeof message.thread_id !== "string" || !message.thread_id || message.role !== "assistant") {
+  if (!message || typeof message["run_id"] !== "string" || !message["run_id"]
+      || typeof message["thread_id"] !== "string" || !message["thread_id"] || message["role"] !== "assistant") {
     throw new Error("The runtime returned no confirmed approval continuation.");
   }
-  const run: unknown = await get(`/runs/${encodeURIComponent(message.run_id)}`);
-  if (!run || typeof run !== "object" || (run as Record<string, unknown>).state !== "completed") {
+  const run: unknown = await get(`/runs/${encodeURIComponent(message["run_id"])}`);
+  if (!run || typeof run !== "object" || (run as Record<string, unknown>)["state"] !== "completed") {
     throw new Error("Continuation returned, but the runtime did not confirm a completed run. Inspect the run before retrying.");
   }
-  return { run_id: message.run_id, thread_id: message.thread_id };
+  return { run_id: message["run_id"], thread_id: message["thread_id"] };
 }
 
 export interface ApprovalRevoked {
@@ -293,7 +307,7 @@ function confirmedApprovalRetirement(
   flag: "revoked" | "expired",
 ): Record<string, unknown> {
   const row = response && typeof response === "object" ? (response as Record<string, unknown>) : null;
-  if (!row || row.id !== id || row[flag] !== true) {
+  if (!row || row["id"] !== id || row[flag] !== true) {
     throw new Error(`The runtime did not confirm the approval ${flag === "revoked" ? "revocation" : "expiry"}.`);
   }
   return row;

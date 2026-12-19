@@ -113,9 +113,9 @@ function toLastRun(v: unknown): SentinelLastRun | null {
   const raw = record(v);
   if (Object.keys(raw).length === 0) return null;
   return {
-    id: strOrNull(raw.id),
-    at: strOrNull(raw.at),
-    signals: countOrNull(raw.signals),
+    id: strOrNull(raw["id"]),
+    at: strOrNull(raw["at"]),
+    signals: countOrNull(raw["signals"]),
   };
 }
 
@@ -123,34 +123,34 @@ function toLastRun(v: unknown): SentinelLastRun | null {
 export async function getSupervisorStatus(): Promise<SupervisorStatus> {
   const d = await get<Record<string, unknown>>("/autonomy/status");
   return {
-    sentinel: strOrNull(d.sentinel),
-    last_run: toLastRun(d.last_run),
-    signals_total: countOrNull(d.signals_total),
-    escalations_total: countOrNull(d.escalations_total),
-    escalations_open: countOrNull(d.escalations_open),
+    sentinel: strOrNull(d["sentinel"]),
+    last_run: toLastRun(d["last_run"]),
+    signals_total: countOrNull(d["signals_total"]),
+    escalations_total: countOrNull(d["escalations_total"]),
+    escalations_open: countOrNull(d["escalations_open"]),
   };
 }
 
 /** Map one ledger record (`{id, state, body, created_at, updated_at, ...}`). */
 function toReport(raw: unknown): SentinelReport {
   const entry = record(raw);
-  const body = record(entry.body);
-  const checked = record(body.checked);
+  const body = record(entry["body"]);
+  const checked = record(body["checked"]);
   return {
     id: strOrNull(pick(entry, ["id"], null)),
-    state: strOrNull(entry.state),
-    recorded_at: strOrNull(entry.updated_at),
-    finished_at: strOrNull(body.finished_at),
-    signals: countOrNull(body.signals),
-    escalations: countOrNull(body.escalations),
-    by_kind: countMap(body.by_kind),
-    signal_ids: stringList(body.signal_ids),
-    escalation_ids: stringList(body.escalation_ids),
+    state: strOrNull(entry["state"]),
+    recorded_at: strOrNull(entry["updated_at"]),
+    finished_at: strOrNull(body["finished_at"]),
+    signals: countOrNull(body["signals"]),
+    escalations: countOrNull(body["escalations"]),
+    by_kind: countMap(body["by_kind"]),
+    signal_ids: stringList(body["signal_ids"]),
+    escalation_ids: stringList(body["escalation_ids"]),
     checked: {
       scheduled_jobs:
-        typeof checked.scheduled_jobs === "boolean" ? checked.scheduled_jobs : null,
+        typeof checked["scheduled_jobs"] === "boolean" ? checked["scheduled_jobs"] : null,
       peer_repository:
-        typeof checked.peer_repository === "boolean" ? checked.peer_repository : null,
+        typeof checked["peer_repository"] === "boolean" ? checked["peer_repository"] : null,
     },
   };
 }
@@ -158,10 +158,10 @@ function toReport(raw: unknown): SentinelReport {
 /** GET /autonomy/sentinel/reports → completed passes, newest first. */
 export async function getSentinelReports(): Promise<SentinelReports> {
   const d = await get<Record<string, unknown>>("/autonomy/sentinel/reports");
-  const raw = Array.isArray(d.reports) ? d.reports : [];
+  const raw = Array.isArray(d["reports"]) ? d["reports"] : [];
   return {
     reports: raw.map(toReport),
-    count: countOrNull(d.count) ?? raw.length,
+    count: countOrNull(d["count"]) ?? raw.length,
   };
 }
 
@@ -181,23 +181,23 @@ export async function runSentinelPass(autoHeal = false): Promise<SentinelReport>
 /** GET /autonomy/sentinel/signals → signals persisted by Sentinel passes. */
 export async function getSentinelSignals(): Promise<SentinelSignals> {
   const d = await get<Record<string, unknown>>("/autonomy/sentinel/signals");
-  const raw = Array.isArray(d.signals) ? d.signals : [];
+  const raw = Array.isArray(d["signals"]) ? d["signals"] : [];
   return {
     signals: raw.map((entry) => {
       const row = record(entry);
-      const body = record(row.body);
+      const body = record(row["body"]);
       return {
         id: strOrNull(pick(row, ["id"], null)),
-        state: strOrNull(row.state),
-        kind: strOrNull(body.kind),
-        severity: strOrNull(body.severity),
-        subject: strOrNull(body.subject),
-        detail: strOrNull(body.detail),
-        report_id: strOrNull(body.report_id),
-        at: strOrNull(body.at),
-        recorded_at: strOrNull(row.created_at),
+        state: strOrNull(row["state"]),
+        kind: strOrNull(body["kind"]),
+        severity: strOrNull(body["severity"]),
+        subject: strOrNull(body["subject"]),
+        detail: strOrNull(body["detail"]),
+        report_id: strOrNull(body["report_id"]),
+        at: strOrNull(body["at"]),
+        recorded_at: strOrNull(row["created_at"]),
       };
     }),
-    count: countOrNull(d.count) ?? raw.length,
+    count: countOrNull(d["count"]) ?? raw.length,
   };
 }

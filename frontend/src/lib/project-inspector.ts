@@ -1,5 +1,5 @@
 import { get } from "./http";
-import { asRecord, first } from "./api-envelope";
+import { asRecord, first, text } from "./api-envelope";
 import type { CrewMember, CrewRoom, Project, ProjectMemory, ProjectThread, TranscriptDigest, TranscriptMessage } from "./projects";
 
 /**
@@ -68,7 +68,7 @@ const collection = (
   record: Record<string, unknown>,
   legacyKey: string,
 ): Array<Record<string, unknown>> =>
-  Array.isArray(record.data) ? rows(record.data) : rows(record[legacyKey]);
+  Array.isArray(record["data"]) ? rows(record["data"]) : rows(record[legacyKey]);
 
 /** A list of strings; non-strings are dropped rather than stringified. */
 const texts = (value: unknown): string[] =>
@@ -125,8 +125,8 @@ async function fetchProjectRecord(projectId: string): Promise<ProjectRecord> {
   const body = await get<unknown>(`/projects/${enc(projectId)}`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable project record.");
-  const id = record.id;
-  const name = record.name;
+  const id = record["id"];
+  const name = record["name"];
   // A row without an id or a name cannot be shown, and silently naming it would
   // be worse than reporting the envelope as unreadable.
   if (typeof id !== "string" || !id || typeof name !== "string" || !name) {
@@ -136,7 +136,7 @@ async function fetchProjectRecord(projectId: string): Promise<ProjectRecord> {
     id,
     name,
     instructions: str(record, "instructions") ?? "",
-    presentation: asRecord(record.presentation) ?? {},
+    presentation: asRecord(record["presentation"]) ?? {},
     status: str(record, "status") ?? "",
     created_at: str(record, "created_at") ?? "",
     updated_at: str(record, "updated_at") ?? "",
@@ -202,10 +202,10 @@ async function fetchState(projectId: string): Promise<ProjectStateDigest> {
     goals: num(record, "goals"),
     open_conflicts: num(record, "open_conflicts"),
     pending_approvals: num(record, "pending_approvals"),
-    open_risks: (Array.isArray(record.open_risks) ? record.open_risks : []).map((risk) =>
+    open_risks: (Array.isArray(record["open_risks"]) ? record["open_risks"] : []).map((risk) =>
       typeof risk === "string"
         ? risk
-        : String(asRecord(risk)?.description ?? asRecord(risk)?.title ?? asRecord(risk)?.risk ?? ""),
+        : text(asRecord(risk)?.["description"] ?? asRecord(risk)?.["title"] ?? asRecord(risk)?.["risk"]),
     ),
     // An absent key is "not reported"; an explicit null is "never verified".
     last_verified: "last_verified" in record ? str(record, "last_verified") : undefined,
@@ -266,7 +266,7 @@ export interface CrewView {
 }
 
 function toCrewMember(row: Record<string, unknown>, index: number): CrewMember {
-  const botName = row.bot_name;
+  const botName = row["bot_name"];
   // A member with no bot name cannot be rendered, let alone detached, so it is
   // rejected rather than shown as an agent nobody could remove.
   if (typeof botName !== "string" || !botName.trim()) {
@@ -290,7 +290,7 @@ function toCrewRoom(value: unknown): CrewRoom | null {
     name: str(record, "name") ?? "",
     mode: str(record, "mode") ?? "",
     moderator: str(record, "moderator"),
-    members: texts(record.members),
+    members: texts(record["members"]),
     message_count: num(record, "message_count"),
     parked: bool(record, "parked"),
   };
@@ -301,13 +301,13 @@ function toCollaboration(value: unknown): CollaborationSettings {
   // `orchestration_mode` is never defaulted: it is the one field the settings
   // form keys its options off, so an absent mode is an unreadable envelope
   // rather than a silent "moderated".
-  if (!record || typeof record.orchestration_mode !== "string" || !record.orchestration_mode) {
+  if (!record || typeof record["orchestration_mode"] !== "string" || !record["orchestration_mode"]) {
     throw new Error("The server returned collaboration settings without an orchestration mode.");
   }
   return {
     // Preserved verbatim, so a mode from a newer Gateway is displayed rather
     // than snapped to a value this build happens to know.
-    orchestration_mode: record.orchestration_mode,
+    orchestration_mode: record["orchestration_mode"],
     moderator: str(record, "moderator"),
     max_concurrent_speakers: num(record, "max_concurrent_speakers"),
     mention_policy: str(record, "mention_policy") ?? "",
@@ -325,22 +325,22 @@ async function fetchCrew(projectId: string): Promise<CrewView> {
   const body = await get<unknown>(`/projects/${enc(projectId)}/crew`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable project crew.");
-  const projectId_ = record.project_id;
+  const projectId_ = record["project_id"];
   if (typeof projectId_ !== "string" || !projectId_) {
     throw new Error("The server returned a project crew without a project id.");
   }
-  if (!Array.isArray(record.members)) {
+  if (!Array.isArray(record["members"])) {
     throw new Error("The server returned a project crew without a member list.");
   }
   return {
     project_id: projectId_,
-    members: rows(record.members).map(toCrewMember),
-    room: toCrewRoom(record.room),
-    collaboration: toCollaboration(record.collaboration),
-    shared_memory: asRecord(record.shared_memory) ?? {},
-    state: asRecord(record.state) ?? {},
-    active_locks: rows(record.active_locks),
-    recent_events: rows(record.recent_events),
+    members: rows(record["members"]).map(toCrewMember),
+    room: toCrewRoom(record["room"]),
+    collaboration: toCollaboration(record["collaboration"]),
+    shared_memory: asRecord(record["shared_memory"]) ?? {},
+    state: asRecord(record["state"]) ?? {},
+    active_locks: rows(record["active_locks"]),
+    recent_events: rows(record["recent_events"]),
     updated_at: str(record, "updated_at") ?? "",
   };
 }
@@ -387,7 +387,7 @@ async function fetchConversations(projectId: string): Promise<ProjectConversatio
         display_name: str(record, "display_name") ?? str(record, "title"),
         created_at: str(record, "created_at") ?? "",
         updated_at: str(record, "updated_at") ?? "",
-        metadata: asRecord(record.metadata),
+        metadata: asRecord(record["metadata"]),
       };
     });
     const boundaryFirst = mapped[0];
@@ -427,16 +427,16 @@ async function fetchMemory(projectId: string): Promise<ProjectMemory> {
   if (!record) throw new Error("The server returned an unreadable project memory block.");
   // The route always echoes the project it read, so its absence means this is not
   // the memory envelope — an unreadable answer, not "nothing shared yet".
-  if (typeof record.project_id !== "string" || !record.project_id) {
+  if (typeof record["project_id"] !== "string" || !record["project_id"]) {
     throw new Error("The server returned a project memory block without a project id.");
   }
   // The digest is a structured block. Anything else is a shape this build cannot
   // read, so it stays null rather than being stringified into a plausible lie.
   const digest = (): TranscriptDigest | null => {
-    const block = asRecord(record.transcript_digest);
+    const block = asRecord(record["transcript_digest"]);
     if (!block) return null;
     return {
-      messages: rows(block.messages).map((entry) => ({
+      messages: rows(block["messages"]).map((entry) => ({
         from: str(entry, "from") ?? "",
         intent: str(entry, "intent") ?? "",
         text: str(entry, "text") ?? "",
@@ -448,18 +448,18 @@ async function fetchMemory(projectId: string): Promise<ProjectMemory> {
     };
   };
   return {
-    project_id: record.project_id,
+    project_id: record["project_id"],
     goal: str(record, "goal"),
     phase: str(record, "phase"),
-    recent_decisions: rows(record.recent_decisions),
-    active_locks: texts(record.active_locks),
+    recent_decisions: rows(record["recent_decisions"]),
+    active_locks: texts(record["active_locks"]),
     // "none" is the server's explicit no-constitution marker, not a real hash.
     constitution_hash: str(record, "constitution_hash") ?? "",
     transcript_digest: digest(),
-    open_questions: rows(record.open_questions),
+    open_questions: rows(record["open_questions"]),
     // A bot with no recorded contribution must be ABSENT, not given an empty brief.
-    member_briefs: textMap(record.member_briefs),
-    pending_mentions: textListMap(record.pending_mentions),
+    member_briefs: textMap(record["member_briefs"]),
+    pending_mentions: textListMap(record["pending_mentions"]),
     updated_at: str(record, "updated_at") ?? "",
   };
 }
@@ -495,8 +495,8 @@ function constitutionText(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value === "string") return value;
   const record = asRecord(value);
-  if (record && typeof record.markdown === "string") return record.markdown;
-  if (record && typeof record.text === "string") return record.text;
+  if (record && typeof record["markdown"] === "string") return record["markdown"];
+  if (record && typeof record["text"] === "string") return record["text"];
   return JSON.stringify(value, null, 2);
 }
 
@@ -504,7 +504,7 @@ async function fetchConstitution(projectId: string): Promise<ProjectConstitution
   const body = await get<unknown>(`/projects/${enc(projectId)}/constitution`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable constitution.");
-  const stored = record.constitution;
+  const stored = record["constitution"];
   const markdown = constitutionText(stored);
   return {
     // The route answers with the stored constitution itself; an explicit
@@ -532,7 +532,7 @@ async function fetchContext(projectId: string, botRole: string): Promise<Project
   return {
     project_id: str(record, "project_id") ?? "",
     bot_role: str(record, "bot_role") ?? botRole,
-    sections: asRecord(record.sections) ?? {},
+    sections: asRecord(record["sections"]) ?? {},
     constitution_hash: str(record, "constitution_hash"),
   };
 }
@@ -565,7 +565,7 @@ async function fetchDecisions(projectId: string): Promise<ProjectDecision[]> {
     // The row carries the text as `detail`; `body` is the older envelope's name.
     body: str(row, "detail") ?? str(row, "body") ?? "",
     state: str(row, "state") ?? "",
-    options: texts(row.options),
+    options: texts(row["options"]),
     made_by: str(row, "author") ?? str(row, "made_by") ?? "",
     created_at: str(row, "created_at") ?? "",
     decided_at: str(row, "decided_at"),
@@ -598,7 +598,7 @@ async function fetchEvents(projectId: string): Promise<ProjectEvent[]> {
       actor: str(row, "actor") ?? "",
       message: str(row, "message"),
       created_at: str(row, "created_at") ?? "",
-      payload: asRecord(row.payload),
+      payload: asRecord(row["payload"]),
     }))
     // Newest first, because the point of a feed is what just happened. An
     // undated row sorts last rather than first, so a row the server did not
@@ -695,7 +695,7 @@ async function fetchHandoffs(projectId: string): Promise<HandoffRecord[]> {
   const body = await get<unknown>(`/projects/${enc(projectId)}/handoffs`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable handoff list.");
-  return rows(record.handoffs).map((row, index) => ({
+  return rows(record["handoffs"]).map((row, index) => ({
     handoff_id: str(row, "handoff_id") ?? `handoff-${index}`,
     task_id: str(row, "task_id") ?? "",
     from_bot: str(row, "from_bot") ?? "",
@@ -703,11 +703,11 @@ async function fetchHandoffs(projectId: string): Promise<HandoffRecord[]> {
     objective: str(row, "objective") ?? "",
     completed_work: str(row, "completed_work") ?? "",
     findings: str(row, "findings") ?? "",
-    files_modified: texts(row.files_modified),
-    decisions: texts(row.decisions),
+    files_modified: texts(row["files_modified"]),
+    decisions: texts(row["decisions"]),
     remaining_work: str(row, "remaining_work") ?? "",
-    known_risks: texts(row.known_risks),
-    tests: texts(row.tests),
+    known_risks: texts(row["known_risks"]),
+    tests: texts(row["tests"]),
     recommended_next_action: str(row, "recommended_next_action") ?? "",
     status: str(row, "status") ?? "",
     created_at: str(row, "created_at") ?? "",
@@ -733,12 +733,12 @@ async function fetchApprovals(projectId: string): Promise<ApprovalRequest[]> {
   const body = await get<unknown>(`/projects/${enc(projectId)}/approvals`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable approval queue.");
-  return rows(record.approvals).map((row, index) => ({
+  return rows(record["approvals"]).map((row, index) => ({
     request_id: str(row, "request_id") ?? `approval-${index}`,
     bot_name: str(row, "bot_name") ?? "",
     action_type: str(row, "action_type") ?? "",
     risk_level: str(row, "risk_level") ?? "",
-    details: asRecord(row.details) ?? {},
+    details: asRecord(row["details"]) ?? {},
     diff_preview: str(row, "diff_preview"),
     status: str(row, "status") ?? "",
     resolution_comment: str(row, "resolution_comment") ?? "",
@@ -764,18 +764,18 @@ async function fetchCheckpoints(projectId: string): Promise<WorkspaceCheckpoint[
   const body = await get<unknown>(`/projects/${enc(projectId)}/checkpoints`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable checkpoint list.");
-  return rows(record.checkpoints).map((row, index) => ({
+  return rows(record["checkpoints"]).map((row, index) => ({
     checkpoint_id: str(row, "checkpoint_id") ?? `checkpoint-${index}`,
     tag: str(row, "tag") ?? "",
     created_at: num(row, "created_at"),
     timestamp_iso: str(row, "timestamp_iso") ?? "",
     // The snapshot arrays are counted, not inlined: an operator wants "how much
     // was captured", and a checkpoint with ten locks does not need ten rows here.
-    members: Array.isArray(row.members_snapshot) ? row.members_snapshot.length : null,
-    locks: Array.isArray(row.active_locks) ? row.active_locks.length : null,
-    contracts: Array.isArray(row.contracts) ? row.contracts.length : null,
-    worktrees: Array.isArray(row.worktrees) ? row.worktrees.length : null,
-    metadata: asRecord(row.metadata) ?? {},
+    members: Array.isArray(row["members_snapshot"]) ? row["members_snapshot"].length : null,
+    locks: Array.isArray(row["active_locks"]) ? row["active_locks"].length : null,
+    contracts: Array.isArray(row["contracts"]) ? row["contracts"].length : null,
+    worktrees: Array.isArray(row["worktrees"]) ? row["worktrees"].length : null,
+    metadata: asRecord(row["metadata"]) ?? {},
   }));
 }
 
@@ -963,7 +963,7 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
   if (!record) throw new Error("The server returned an unreadable War Room aggregate.");
   // `state` is the same folded snapshot `/state` serves. It is mapped through
   // the same defaults so the two sections cannot disagree by construction.
-  const state = asRecord(record.state) ?? {};
+  const state = asRecord(record["state"]) ?? {};
   const stateDigest: ProjectStateDigest = {
     project_id: str(state, "project_id"),
     goal: str(state, "goal") ?? "",
@@ -978,39 +978,39 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
     goals: num(state, "goals"),
     open_conflicts: num(state, "open_conflicts"),
     pending_approvals: num(state, "pending_approvals"),
-    open_risks: (Array.isArray(state.open_risks) ? state.open_risks : []).map((risk) =>
-      typeof risk === "string" ? risk : String(asRecord(risk)?.description ?? ""),
+    open_risks: (Array.isArray(state["open_risks"]) ? state["open_risks"] : []).map((risk) =>
+      typeof risk === "string" ? risk : text(asRecord(risk)?.["description"]),
     ),
     last_verified: "last_verified" in state ? str(state, "last_verified") : undefined,
     latest_decision: "latest_decision" in state ? str(state, "latest_decision") : undefined,
     updated_at: str(state, "updated_at") ?? "",
   };
 
-  const livingSpecRecord = asRecord(record.living_spec);
-  const costRecord = asRecord(record.cost_summary);
-  const standupRecord = asRecord(record.standup);
-  const avoRecord = asRecord(record.avo_lineage);
-  const rsiRecord = asRecord(record.rsi_status);
-  const killRecord = asRecord(record.kill_switch);
+  const livingSpecRecord = asRecord(record["living_spec"]);
+  const costRecord = asRecord(record["cost_summary"]);
+  const standupRecord = asRecord(record["standup"]);
+  const avoRecord = asRecord(record["avo_lineage"]);
+  const rsiRecord = asRecord(record["rsi_status"]);
+  const killRecord = asRecord(record["kill_switch"]);
 
   return {
     project_id: str(record, "project_id") ?? projectId,
     status: str(record, "status") ?? "",
     state: stateDigest,
-    contracts: rows(record.contracts).map((row, index) => ({
+    contracts: rows(record["contracts"]).map((row, index) => ({
       task_id: str(row, "task_id") ?? `task-${index}`,
       title: str(row, "title") ?? "",
       assignee_bot: str(row, "assignee_bot") ?? "",
       verifier_bot: str(row, "verifier_bot"),
       status: str(row, "status") ?? "",
-      evidence_count: Array.isArray(row.evidence_receipts) ? row.evidence_receipts.length : null,
+      evidence_count: Array.isArray(row["evidence_receipts"]) ? row["evidence_receipts"].length : null,
       created_at: str(row, "created_at") ?? "",
     })),
     living_spec: livingSpecRecord
       ? {
           title: str(livingSpecRecord, "title") ?? "",
           updated_at: str(livingSpecRecord, "updated_at") ?? "",
-          sections: Object.entries(asRecord(livingSpecRecord.sections) ?? {}).map(([key, value]) => {
+          sections: Object.entries(asRecord(livingSpecRecord["sections"]) ?? {}).map(([key, value]) => {
             const section = asRecord(value) ?? {};
             return {
               section_key: str(section, "section_key") ?? key,
@@ -1029,7 +1029,7 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
           current_spend_24h: num(costRecord, "current_spend_24h"),
           budget_utilized_ratio: num(costRecord, "budget_utilized_ratio"),
           bot_breakdown: Object.fromEntries(
-            Object.entries(asRecord(costRecord.bot_breakdown) ?? {}).map(([bot, value]) => {
+            Object.entries(asRecord(costRecord["bot_breakdown"]) ?? {}).map(([bot, value]) => {
               const entry = asRecord(value) ?? {};
               return [
                 bot,
@@ -1047,9 +1047,9 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
       ? {
           timestamp: str(standupRecord, "timestamp") ?? "",
           executive_summary: str(standupRecord, "executive_summary") ?? "",
-          active_bots: texts(standupRecord.active_bots),
-          blockers: texts(standupRecord.blockers),
-          stagnant_alerts: rows(standupRecord.stagnant_alerts).map((alert) => ({
+          active_bots: texts(standupRecord["active_bots"]),
+          blockers: texts(standupRecord["blockers"]),
+          stagnant_alerts: rows(standupRecord["stagnant_alerts"]).map((alert) => ({
             task_id: str(alert, "task_id") ?? "",
             assignee_bot: str(alert, "assignee_bot") ?? "",
             minutes_inactive: num(alert, "minutes_inactive"),
@@ -1057,7 +1057,7 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
           })),
         }
       : null,
-    leaderboard: rows(record.leaderboard).map((row, index) => ({
+    leaderboard: rows(record["leaderboard"]).map((row, index) => ({
       bot_name: str(row, "bot_name") ?? `bot-${index}`,
       challenges_attempted: num(row, "challenges_attempted"),
       challenges_passed: num(row, "challenges_passed"),
@@ -1065,7 +1065,7 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
       reputation_score: num(row, "reputation_score"),
       rank: num(row, "rank"),
     })),
-    canary_history: rows(record.canary_history).map((row, index) => ({
+    canary_history: rows(record["canary_history"]).map((row, index) => ({
       probe_id: str(row, "probe_id") ?? `probe-${index}`,
       target_url: str(row, "target_url") ?? "",
       status: str(row, "status") ?? "",
@@ -1074,7 +1074,7 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
       recommendation: str(row, "recommendation") ?? "",
       tested_at: str(row, "tested_at") ?? "",
     })),
-    visual_qa: rows(record.visual_qa).map((row, index) => ({
+    visual_qa: rows(record["visual_qa"]).map((row, index) => ({
       receipt_id: str(row, "receipt_id") ?? `receipt-${index}`,
       url: str(row, "url") ?? "",
       passed: bool(row, "passed"),
@@ -1085,12 +1085,12 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
     avo_lineage: avoRecord
       ? {
           head_id: str(avoRecord, "head_id"),
-          versions: rows(avoRecord.versions).map(toAVOVersion),
-          pareto_frontier: rows(avoRecord.pareto_frontier).map(toAVOVersion),
+          versions: rows(avoRecord["versions"]).map(toAVOVersion),
+          pareto_frontier: rows(avoRecord["pareto_frontier"]).map(toAVOVersion),
           supervisor_status: str(avoRecord, "supervisor_status") ?? "",
         }
       : null,
-    epistemic_claims: rows(record.epistemic_claims).map((row, index) => ({
+    epistemic_claims: rows(record["epistemic_claims"]).map((row, index) => ({
       claim_id: str(row, "claim_id") ?? `claim-${index}`,
       text: str(row, "text") ?? "",
       status: str(row, "status") ?? "",
@@ -1099,28 +1099,28 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
       bayesian_posterior: num(row, "bayesian_posterior"),
       falsification_test: str(row, "falsification_test") ?? "",
       verification_method: str(row, "verification_method") ?? "",
-      supporting_evidence: texts(row.supporting_evidence),
-      contradicting_evidence: texts(row.contradicting_evidence),
+      supporting_evidence: texts(row["supporting_evidence"]),
+      contradicting_evidence: texts(row["contradicting_evidence"]),
       is_verified: bool(row, "is_verified"),
     })),
     rsi_status: rsiRecord
       ? {
           stage: str(rsiRecord, "stage") ?? "",
-          active_configurations: asRecord(rsiRecord.active_configurations) ?? {},
+          active_configurations: asRecord(rsiRecord["active_configurations"]) ?? {},
           last_cycle_summary: str(rsiRecord, "last_cycle_summary"),
         }
       : null,
-    trajectories: rows(record.trajectories).map((row, index) => ({
+    trajectories: rows(record["trajectories"]).map((row, index) => ({
       goal_id: str(row, "goal_id") ?? `goal-${index}`,
       total_steps: num(row, "total_steps"),
       created_at: str(row, "created_at") ?? "",
-      steps: rows(row.steps),
+      steps: rows(row["steps"]),
     })),
     kill_switch: {
       // A missing key is unknown, NOT "no kill switch is active".
       active: bool(killRecord ?? {}, "active"),
       reason: str(killRecord ?? {}, "reason") ?? "",
-      paused_bots: asRecord(killRecord?.paused_bots) ?? {},
+      paused_bots: asRecord(killRecord?.["paused_bots"]) ?? {},
     },
   };
 }
@@ -1158,7 +1158,7 @@ async function fetchSelfConfig(projectId: string): Promise<SelfConfigStatus> {
     tunings: num(record, "tunings"),
     // The route sends the profile as an object of arbitrary keys; a missing
     // one is an empty profile, never a fabricated default.
-    profile: asRecord(record.profile) ?? {},
+    profile: asRecord(record["profile"]) ?? {},
   };
 }
 
@@ -1238,7 +1238,7 @@ async function fetchPerpetual(projectId: string): Promise<PerpetualStatus> {
   const body = await get<unknown>(`/projects/${enc(projectId)}/perpetual/status`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable perpetual-daemon status.");
-  const telemetry = asRecord(record.telemetry) ?? {};
+  const telemetry = asRecord(record["telemetry"]) ?? {};
   return {
     state: str(telemetry, "state") ?? "",
     heartbeat_count: num(telemetry, "heartbeat_count"),
@@ -1249,11 +1249,11 @@ async function fetchPerpetual(projectId: string): Promise<PerpetualStatus> {
     stagnation_incidents_recovered: num(telemetry, "stagnation_incidents_recovered"),
     consolidation_cycles_completed: num(telemetry, "consolidation_cycles_completed"),
     last_heartbeat_at: str(telemetry, "last_heartbeat_at") ?? "",
-    active_goal: asRecord(record.active_goal),
-    goals: Array.isArray(record.all_goals) ? record.all_goals.length : null,
-    tasks: Array.isArray(record.tasks) ? record.tasks.length : null,
-    stagnation_incidents: Array.isArray(record.stagnation_incidents) ? record.stagnation_incidents.length : null,
-    latest_consolidation: asRecord(record.latest_consolidation),
+    active_goal: asRecord(record["active_goal"]),
+    goals: Array.isArray(record["all_goals"]) ? record["all_goals"].length : null,
+    tasks: Array.isArray(record["tasks"]) ? record["tasks"].length : null,
+    stagnation_incidents: Array.isArray(record["stagnation_incidents"]) ? record["stagnation_incidents"].length : null,
+    latest_consolidation: asRecord(record["latest_consolidation"]),
   };
 }
 

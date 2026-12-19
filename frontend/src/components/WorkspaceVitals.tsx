@@ -413,7 +413,9 @@ export function WorkspaceVitals({
       vitals={vitals}
       className={className}
       onOpenVitals={onOpenVitals}
-      onRetryConnectivity={onRetryConnectivity}
+      onRetryConnectivity={() => {
+        void onRetryConnectivity().catch((error: unknown) => setRecheckError(errMsg(error)));
+      }}
       rechecking={rechecking}
       recheckError={recheckError}
       compact={compact}

@@ -296,7 +296,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
               </p>
             )}
             {killView.engaged ? (
-              <Btn onClick={() => act(() => setKillSwitch(false, "Released from UI"), "Team resumed.")}>
+              <Btn onClick={() => void act(() => setKillSwitch(false, "Released from UI"), "Team resumed.")}>
                 <Play className="size-3.5" /> Release stop
               </Btn>
             ) : (
@@ -348,7 +348,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
                     {b.status === "paused" ? (
                       <button
                         type="button"
-                        onClick={() => act(() => resumeBot(b.name), `${b.name} resumed.`)}
+                        onClick={() => void act(() => resumeBot(b.name), `${b.name} resumed.`)}
                         className="p-1.5 rounded-lg hover:bg-muted"
                         title={`Resume ${b.name}`}
                         aria-label={`Resume ${b.name}`}
@@ -426,7 +426,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
             </SettingsRow>
             <div className="py-3">
               <Btn
-                onClick={() => act(() => handoffTask({ task_id: handoff.task_id.trim(), from_bot: handoff.from_bot, to_bot: handoff.to_bot, objective: handoff.objective.trim() }), "Work handed over.")}
+                onClick={() => void act(() => handoffTask({ task_id: handoff.task_id.trim(), from_bot: handoff.from_bot, to_bot: handoff.to_bot, objective: handoff.objective.trim() }), "Work handed over.")}
                 disabled={!handoff.task_id.trim() || !handoff.from_bot || !handoff.to_bot || !handoff.objective.trim()}
               >
                 Hand over
@@ -443,11 +443,11 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
                 <input
                   value={matchQuery}
                   onChange={(e) => setMatchQuery(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && onMatch()}
+                  onKeyDown={(e) => { if (e.key === "Enter") void onMatch(); }}
                   placeholder="Review a pull request for security issues…"
                   className={`${inputCls} min-w-0 flex-1`}
                 />
-                <Btn onClick={onMatch} disabled={!matchQuery.trim() || matchLoading}>Find</Btn>
+                <Btn onClick={() => void onMatch()} disabled={!matchQuery.trim() || matchLoading}>Find</Btn>
               </div>
             </SettingsRow>
             {matchLoading && (
@@ -468,10 +468,10 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
             {matches.length > 0 && (
               <div className="py-3 space-y-1.5">
                 {matches.slice(0, 5).map((m, i) => (
-                  <div key={str(m.bot) || str(m.name) || JSON.stringify(m)} className="rounded-xl bg-muted/40 px-3 py-2 text-xs">
-                    <span className="font-semibold">#{i + 1} {str(m.bot) || str(m.name) || "candidate"}</span>
-                    {typeof m.score === "number" && <span className="font-mono text-muted-foreground"> — score {m.score.toFixed(2)}</span>}
-                    {str(m.reason) && <p className="text-muted-foreground mt-0.5">{str(m.reason)}</p>}
+                  <div key={str(m["bot"]) || str(m["name"]) || JSON.stringify(m)} className="rounded-xl bg-muted/40 px-3 py-2 text-xs">
+                    <span className="font-semibold">#{i + 1} {str(m["bot"]) || str(m["name"]) || "candidate"}</span>
+                    {typeof m["score"] === "number" && <span className="font-mono text-muted-foreground"> — score {m["score"].toFixed(2)}</span>}
+                    {str(m["reason"]) && <p className="text-muted-foreground mt-0.5">{str(m["reason"])}</p>}
                   </div>
                 ))}
               </div>
@@ -531,10 +531,10 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
             >
               <div className="py-3 space-y-1.5 max-h-72 overflow-y-auto">
                 {events.map((e) => (
-                  <div key={`${str(e.event_type) || str(e.type)}-${str(e.created_at)}-${str(e.summary) || str(e.description)}`} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex gap-2 flex-wrap">
-                    <Badge tone="blue">{str(e.event_type) || str(e.type) || "event"}</Badge>
-                    <span className="flex-1 min-w-40">{str(e.summary) || str(e.description) || JSON.stringify(e).slice(0, 160)}</span>
-                    {str(e.created_at) && <span className="text-muted-foreground">{new Date(str(e.created_at)).toLocaleString()}</span>}
+                  <div key={`${str(e["event_type"]) || str(e["type"])}-${str(e["created_at"])}-${str(e["summary"]) || str(e["description"])}`} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex gap-2 flex-wrap">
+                    <Badge tone="blue">{str(e["event_type"]) || str(e["type"]) || "event"}</Badge>
+                    <span className="flex-1 min-w-40">{str(e["summary"]) || str(e["description"]) || JSON.stringify(e).slice(0, 160)}</span>
+                    {str(e["created_at"]) && <span className="text-muted-foreground">{new Date(str(e["created_at"])).toLocaleString()}</span>}
                   </div>
                 ))}
               </div>

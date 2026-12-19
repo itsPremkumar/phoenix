@@ -6,6 +6,7 @@ import { SearchField } from "@/components/primitives";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
+import { optStr } from "@/lib/api-envelope";
 import { useAsyncRead } from "@/lib/use-async-read";
 import { ollamaOriginUrl } from "@/lib/phoenix/endpoints";
 import { absoluteStamp, relTime } from "@/lib/time";
@@ -164,7 +165,7 @@ function InboxTab(props: { bots: WorkforceBot[]; refreshToken: number }) {
         <Field label="Message">
           <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={3} className={inputCls} placeholder="Lead with the point; include the concrete ask." />
         </Field>
-        <Btn onClick={send} disabled={sending || !target.trim() || !message.trim()}><Send className="size-3.5" /> Send DM</Btn>
+        <Btn onClick={() => void send()} disabled={sending || !target.trim() || !message.trim()}><Send className="size-3.5" /> Send DM</Btn>
         {notice && <p className="text-xs text-muted-foreground mt-2">{notice}</p>}
       </Panel>
       <Panel title={`Inbox — ${bot || "—"}`} hint="Newest first." actions={<Btn variant="ghost" onClick={inbox.reload}><RefreshCw className="size-3.5" /> Refresh</Btn>}>
@@ -192,7 +193,7 @@ function InboxTab(props: { bots: WorkforceBot[]; refreshToken: number }) {
                     {relTime(m.created_at) ?? "no time recorded"}
                   </time>
                   <span className="ml-auto" />
-                  {m.status !== "acked" && <Btn variant="ghost" onClick={() => ack(m.delivery_id)}>Ack</Btn>}
+                  {m.status !== "acked" && <Btn variant="ghost" onClick={() => void ack(m.delivery_id)}>Ack</Btn>}
                 </div>
                 <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{m.body}</p>
               </li>
@@ -373,7 +374,7 @@ function CuratorTab(props: { refreshToken: number }) {
         title="Skill curator"
         hint="Stored tier rows and the most recent pass. A pass changes skill tiers; it is not a dry run."
         actions={
-          <Btn variant="ghost" onClick={run} disabled={running} ariaLabel="Run curator pass: changes skill tiers">
+          <Btn variant="ghost" onClick={() => void run()} disabled={running} ariaLabel="Run curator pass: changes skill tiers">
             {running ? "Running…" : "Run curator pass"}
           </Btn>
         }
@@ -488,7 +489,7 @@ function AutomationTab(props: { refreshToken: number }) {
                 <div className="flex items-center gap-2">
                   <strong>{b.title}</strong>
                   <span className="ml-auto font-mono text-muted-foreground">{b.cron_expression}</span>
-                  <Btn variant="ghost" onClick={() => launch(b.blueprint_id)} disabled={launching === b.blueprint_id}>
+                  <Btn variant="ghost" onClick={() => void launch(b.blueprint_id)} disabled={launching === b.blueprint_id}>
                     {launching === b.blueprint_id ? "…" : "Schedule"}
                   </Btn>
                 </div>
@@ -515,7 +516,7 @@ function AutomationTab(props: { refreshToken: number }) {
                   <span className="font-mono font-semibold">{s.name}</span>
                   <Badge tone="gray">{s.version} · {s.cases} cases</Badge>
                   <span className="ml-auto" />
-                  <Btn variant="ghost" onClick={() => runSuite(s.name)} disabled={runningSuite === s.name}>
+                  <Btn variant="ghost" onClick={() => void runSuite(s.name)} disabled={runningSuite === s.name}>
                     {runningSuite === s.name ? "…" : "Run"}
                   </Btn>
                 </div>
@@ -531,9 +532,15 @@ function AutomationTab(props: { refreshToken: number }) {
 function OversightTab(props: { refreshToken: number }) {
   const cases = useAsync(() => listCouncilCases(), [props.refreshToken]);
   const approvals = useAsync(() => fetchPendingApprovals(), [props.refreshToken]);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
   const decide = async (id: string, approved: boolean) => {
+    setDecisionError(null);
     try {
       await decideApproval(id, approved);
+    } catch (e) {
+      // A failed decision is surfaced: without this the write's rejection was
+      // unhandled and the operator saw nothing happen.
+      setDecisionError(errMsg(e));
     } finally {
       approvals.reload();
     }
@@ -542,6 +549,7 @@ function OversightTab(props: { refreshToken: number }) {
     <div className="grid gap-3 md:grid-cols-2">
       <Panel title="Pending approvals" hint="Human decisions for risky actions."
         actions={<Btn variant="ghost" onClick={approvals.reload}><RefreshCw className="size-3.5" /> Refresh</Btn>}>
+        {decisionError && <ErrorBox message={decisionError} />}
         <StateBoundary
           loading={approvals.loading}
           error={approvals.error}
@@ -556,8 +564,8 @@ function OversightTab(props: { refreshToken: number }) {
                 <p className="font-mono font-semibold">{a.action}</p>
                 <p className="text-muted-foreground">by {a.actor}{a.reason ? ` — ${a.reason}` : ""}</p>
                 <div className="mt-1.5 flex gap-1.5">
-                  <Btn variant="ghost" onClick={() => decide(a.request_id, true)}>Approve</Btn>
-                  <Btn variant="ghost" onClick={() => decide(a.request_id, false)}>Reject</Btn>
+                  <Btn variant="ghost" onClick={() => void decide(a.request_id, true)}>Approve</Btn>
+                  <Btn variant="ghost" onClick={() => void decide(a.request_id, false)}>Reject</Btn>
                 </div>
               </li>
             ))}
@@ -990,7 +998,7 @@ function WarRoomTab(props: {
     setPerpetualBusy(true);
     try {
       const res = await triggerPerpetualHeartbeat(selectedProject);
-      setApprovalNotice(`Heartbeat #${res.heartbeat} pulsed: State=${res.state}, Progress=${res.goal_progress_percent}%`);
+      setApprovalNotice(`Heartbeat #${optStr(res["heartbeat"], { coerce: true, fallback: "" }) || "?"} pulsed: State=${optStr(res["state"], { coerce: true, fallback: "" }) || "not reported"}, Progress=${optStr(res["goal_progress_percent"], { coerce: true, fallback: "" }) || "not reported"}%`);
       perpetualStatus.reload();
     } catch (e) {
       setApprovalNotice(`Heartbeat error: ${errMsg(e)}`);
@@ -1175,14 +1183,14 @@ function WarRoomTab(props: {
                         <Btn
                           variant="primary"
                           disabled={approvalBusy[req.request_id]}
-                          onClick={() => handleApproval(req.request_id, true)}
+                          onClick={() => void handleApproval(req.request_id, true)}
                         >
                           <Check className="size-3" /> Approve
                         </Btn>
                         <Btn
                           variant="danger"
                           disabled={approvalBusy[req.request_id]}
-                          onClick={() => handleApproval(req.request_id, false)}
+                          onClick={() => void handleApproval(req.request_id, false)}
                         >
                           <Ban className="size-3" /> Reject
                         </Btn>
@@ -1462,7 +1470,7 @@ function WarRoomTab(props: {
             title="Canary Staging Watchdog & Automated Gate"
             hint="Synthetic health probing before promotion to production branch"
             actions={
-              <Btn variant="ghost" disabled={canaryBusy} onClick={handleProbeCanary}>
+              <Btn variant="ghost" disabled={canaryBusy} onClick={() => void handleProbeCanary()}>
                 <Activity className="size-3 mr-1" /> Probe Ephemeral Canary
               </Btn>
             }
@@ -1500,7 +1508,7 @@ function WarRoomTab(props: {
                   aria-label="Checkpoint tag"
                   className="w-32 rounded-lg border border-agent-line-default bg-agent-surface-raised px-2 py-1 font-mono text-xs text-agent-ink-primary placeholder:text-agent-ink-tertiary"
                 />
-                <Btn variant="primary" disabled={checkpointBusy || !checkpointTag.trim()} onClick={handleCreateCheckpoint}>
+                <Btn variant="primary" disabled={checkpointBusy || !checkpointTag.trim()} onClick={() => void handleCreateCheckpoint()}>
                   <Save className="size-3 mr-1" /> Snapshot
                 </Btn>
               </div>
@@ -1616,7 +1624,7 @@ function WarRoomTab(props: {
                     ? avoLineage.supervisor_status || "reported without a status"
                     : "not reported"}
                 </Badge>
-                <Btn variant="ghost" disabled={avoBusy} onClick={handleTriggerAVO}>
+                <Btn variant="ghost" disabled={avoBusy} onClick={() => void handleTriggerAVO()}>
                   <Dna className="size-3 mr-1" /> Mutate & Benchmark
                 </Btn>
               </div>
@@ -1671,10 +1679,10 @@ function WarRoomTab(props: {
                   placeholder="Assert new epistemic claim or prerequisite..."
                   value={claimText}
                   onChange={(e) => setClaimText(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleAddClaim()}
+                  onKeyDown={(e) => { if (e.key === "Enter") void handleAddClaim(); }}
                   className="flex-1 text-xs bg-muted/40 border border-border/60 rounded-lg px-2.5 py-1.5 font-sans"
                 />
-                <Btn variant="ghost" onClick={handleAddClaim}>
+                <Btn variant="ghost" onClick={() => void handleAddClaim()}>
                   <Plus className="size-3 mr-1" /> Add Claim
                 </Btn>
               </div>
@@ -1723,7 +1731,7 @@ function WarRoomTab(props: {
                 <Badge tone="gray">
                   Preview stage: {rsiStatus?.stage || "idle"}
                 </Badge>
-                <Btn variant="ghost" disabled={rsiBusy} onClick={handleTriggerRSI}>
+                <Btn variant="ghost" disabled={rsiBusy} onClick={() => void handleTriggerRSI()}>
                   <Play className="size-3 mr-1" /> Run RSI Preview
                 </Btn>
               </div>
@@ -1809,7 +1817,7 @@ function WarRoomTab(props: {
                           </div>
                           <Btn
                             variant="ghost"
-                            onClick={() => handleReplayTrajectory(currentTrace.goal_id, st.step_index)}
+                            onClick={() => void handleReplayTrajectory(currentTrace.goal_id, st.step_index)}
                             title="Re-simulate execution forward from this historical step"
                           >
                             <RotateCcw className="size-3 mr-1" /> Replay
@@ -1858,7 +1866,7 @@ function WarRoomTab(props: {
                     placeholder="Enter any complex user goal to auto-configure..."
                     className="flex-1 text-xs bg-card border border-border/60 rounded-lg px-3 py-1.5 font-mono"
                   />
-                  <Btn variant="primary" disabled={inferringConfig} onClick={handleInferConfig}>
+                  <Btn variant="primary" disabled={inferringConfig} onClick={() => void handleInferConfig()}>
                     <Zap className="size-3 mr-1" /> {inferringConfig ? "Analyzing..." : "Auto-Configure"}
                   </Btn>
                 </div>
@@ -1899,7 +1907,7 @@ function WarRoomTab(props: {
                   <div className="font-semibold text-foreground flex items-center gap-1.5">
                     <SlidersHorizontal className="size-3.5 text-primary" /> Dynamic In-Flight Parameter Tuner
                   </div>
-                  <Btn variant="ghost" disabled={tuneBusy} onClick={handleTuneConfig}>
+                  <Btn variant="ghost" disabled={tuneBusy} onClick={() => void handleTuneConfig()}>
                     {tuneBusy ? "Applying..." : "Apply Dynamic Tuning"}
                   </Btn>
                 </div>
@@ -1947,7 +1955,7 @@ function WarRoomTab(props: {
                     Preview: Gen {metaLineage.data.active_head.generation} ({metaLineage.data.active_head.architecture_tag})
                   </Badge>
                 )}
-                <Btn variant="primary" disabled={compilingGen} onClick={handleCompileNextGen}>
+                <Btn variant="primary" disabled={compilingGen} onClick={() => void handleCompileNextGen()}>
                   <Sparkles className="size-3 mr-1" /> {compilingGen ? "Synthesizing..." : "Compile Gen N+1"}
                 </Btn>
               </div>
@@ -1979,10 +1987,10 @@ function WarRoomTab(props: {
               {/* Specialist Synthesizers */}
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs font-semibold text-muted-foreground">Synthesize Specialists:</span>
-                <Btn variant="ghost" disabled={compilingGen} onClick={() => handleSynthesizeSpecialist("swe_coding")}>
+                <Btn variant="ghost" disabled={compilingGen} onClick={() => void handleSynthesizeSpecialist("swe_coding")}>
                   <Dna className="size-3 mr-1" /> SWE Specialist
                 </Btn>
-                <Btn variant="ghost" disabled={compilingGen} onClick={() => handleSynthesizeSpecialist("deep_research")}>
+                <Btn variant="ghost" disabled={compilingGen} onClick={() => void handleSynthesizeSpecialist("deep_research")}>
                   <Compass className="size-3 mr-1" /> Research Specialist
                 </Btn>
               </div>
@@ -2020,7 +2028,7 @@ function WarRoomTab(props: {
                           <Btn
                             variant="ghost"
                             disabled={isBenchmarking}
-                            onClick={() => handleBenchmark(bp.blueprint_id)}
+                            onClick={() => void handleBenchmark(bp.blueprint_id)}
                             title="Run synthetic SWE & reasoning benchmarks"
                           >
                             <Trophy className="size-3 mr-1" /> {isBenchmarking ? "Evaluating..." : "Benchmark"}
@@ -2070,11 +2078,11 @@ function WarRoomTab(props: {
                 <Btn
                   variant={perpetualStatus.data?.telemetry.state === "running" ? "ghost" : "primary"}
                   disabled={perpetualBusy}
-                  onClick={() => handleToggleDaemon(perpetualStatus.data?.telemetry.state === "running")}
+                  onClick={() => void handleToggleDaemon(perpetualStatus.data?.telemetry.state === "running")}
                 >
                   {perpetualStatus.data?.telemetry.state === "running" ? "Pause Daemon" : "Resume Daemon"}
                 </Btn>
-                <Btn variant="ghost" disabled={perpetualBusy} onClick={handleHeartbeat}>
+                <Btn variant="ghost" disabled={perpetualBusy} onClick={() => void handleHeartbeat()}>
                   <Play className="size-3 mr-1" /> Pulse Heartbeat
                 </Btn>
               </div>
@@ -2137,10 +2145,10 @@ function WarRoomTab(props: {
                     placeholder="Enter new continuous objective (e.g. Zero-Regression Automated Refactoring)..."
                     className="flex-1 text-xs bg-card border border-border/60 rounded-lg px-3 py-1 font-mono"
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") handleCreateGoal();
+                      if (e.key === "Enter") void handleCreateGoal();
                     }}
                   />
-                  <Btn variant="primary" disabled={!newGoalTitle.trim() || perpetualBusy} onClick={handleCreateGoal}>
+                  <Btn variant="primary" disabled={!newGoalTitle.trim() || perpetualBusy} onClick={() => void handleCreateGoal()}>
                     <Plus className="size-3 mr-1" /> Add Goal
                   </Btn>
                 </div>
@@ -2151,10 +2159,10 @@ function WarRoomTab(props: {
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-muted-foreground text-xs">Proactively Discovered Tasks Queue:</span>
                   <div className="flex items-center gap-1.5">
-                    <Btn variant="ghost" disabled={perpetualBusy} onClick={handleDiscover}>
+                    <Btn variant="ghost" disabled={perpetualBusy} onClick={() => void handleDiscover()}>
                       <Zap className="size-3 mr-1" /> Discover New Tasks
                     </Btn>
-                    <Btn variant="ghost" disabled={perpetualBusy} onClick={handleConsolidate}>
+                    <Btn variant="ghost" disabled={perpetualBusy} onClick={() => void handleConsolidate()}>
                       <Repeat className="size-3 mr-1" /> Consolidate Memory
                     </Btn>
                   </div>

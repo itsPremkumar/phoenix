@@ -87,14 +87,14 @@ export function nodeVerificationViews(events: unknown): NodeVerificationView[] {
   const out: NodeVerificationView[] = [];
   for (const raw of events) {
     const e = objectOr(raw);
-    if (e.event_type !== "node_verification") continue;
-    const payload = objectOr(e.payload ?? e.details ?? {});
+    if (e["event_type"] !== "node_verification") continue;
+    const payload = objectOr(e["payload"] ?? e["details"] ?? {});
 
-    const nodeId = stringOr(payload.node_id) ?? stringOr(e.task_id);
-    const status = stringOr(payload.status);
-    const passed = typeof payload.passed === "boolean" ? payload.passed : null;
-    const command = stringOr(payload.command);
-    const reason = stringOr(payload.reason);
+    const nodeId = stringOr(payload["node_id"]) ?? stringOr(e["task_id"]);
+    const status = stringOr(payload["status"]);
+    const passed = typeof payload["passed"] === "boolean" ? payload["passed"] : null;
+    const command = stringOr(payload["command"]);
+    const reason = stringOr(payload["reason"]);
 
     // `ran` is decided by the server's own status word, never inferred from
     // `passed`: a `not_run` check reports `passed: false` because nothing
@@ -140,8 +140,21 @@ export interface RunAcceptanceView {
   tone: Tone;
 }
 
+/**
+ * `metadata` on a run report. The named keys are the ones this module reads;
+ * the index signature keeps any other server key readable without inventing
+ * a shape.
+ */
+interface RunMetadata {
+  acceptance_passed?: unknown;
+  acceptance_reason?: unknown;
+  execution_label?: unknown;
+  verification?: unknown;
+  [key: string]: unknown;
+}
+
 export function runAcceptanceView(metadata: unknown): RunAcceptanceView {
-  const md = objectOr(metadata);
+  const md: RunMetadata = objectOr(metadata);
   const acceptancePassed = typeof md.acceptance_passed === "boolean" ? md.acceptance_passed : null;
   const reason = stringOr(md.acceptance_reason);
   const executionLabel = stringOr(md.execution_label);
@@ -176,14 +189,14 @@ export interface VerificationPostureView {
 }
 
 export function verificationPostureView(metadata: unknown): VerificationPostureView {
-  const md = objectOr(metadata);
+  const md: RunMetadata = objectOr(metadata);
   const hasBlock = Object.keys(objectOr(md.verification)).length > 0;
   const v = objectOr(md.verification);
 
-  const registeredVerifiers = measuredCount(v.registered_verifiers);
-  const executorBound = typeof v.executor_bound === "boolean" ? v.executor_bound : null;
-  const declaredNodes = Array.isArray(v.declared_nodes)
-    ? v.declared_nodes.filter((n): n is string => typeof n === "string" && n.length > 0)
+  const registeredVerifiers = measuredCount(v["registered_verifiers"]);
+  const executorBound = typeof v["executor_bound"] === "boolean" ? v["executor_bound"] : null;
+  const declaredNodes = Array.isArray(v["declared_nodes"])
+    ? v["declared_nodes"].filter((n): n is string => typeof n === "string" && n.length > 0)
     : [];
 
   let sentence: string;

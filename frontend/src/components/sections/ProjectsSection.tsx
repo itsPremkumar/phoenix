@@ -2408,7 +2408,7 @@ export function ProjectsSection(props: {
                                   <div className="flex gap-2">
                                     <Btn
                                       onClick={() =>
-                                        act(
+                                        void act(
                                           () =>
                                             updateProject(p.id, {
                                               name: editing.name.trim() || p.name,

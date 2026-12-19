@@ -9,7 +9,7 @@ export interface McpServer {
 
 export async function fetchMcpConfig(): Promise<McpServer[]> {
   const d = await get<Record<string, unknown>>("/mcp/config");
-  const servers = d.mcp_servers;
+  const servers = d["mcp_servers"];
   if (!servers || typeof servers !== "object") return [];
   return Object.entries(servers as Record<string, unknown>).map(([name, s]) => {
     const rec = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;

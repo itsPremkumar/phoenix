@@ -317,7 +317,7 @@ function A2APanel(_props: { refreshKey: number }) {
                 <input className={inputCls} value={cardForm.endpoint_url} onChange={(e) => setCardForm({ ...cardForm, endpoint_url: e.target.value })} />
               </Field>
             </div>
-            <Btn disabled={busy || !cardForm.agent_id || !cardForm.name} onClick={registerCard}>
+            <Btn disabled={busy || !cardForm.agent_id || !cardForm.name} onClick={() => void registerCard()}>
               Register
             </Btn>
             {registerError && (
@@ -374,7 +374,7 @@ function A2APanel(_props: { refreshKey: number }) {
           </Field>
         </div>
         <div className="py-3">
-          <Btn disabled={busy || !delegateForm.target_agent_id || !delegateForm.task_objective} onClick={delegate}>
+          <Btn disabled={busy || !delegateForm.target_agent_id || !delegateForm.task_objective} onClick={() => void delegate()}>
             <Send className="size-3.5" /> Dispatch
           </Btn>
         </div>
@@ -566,7 +566,7 @@ function MessagesPanel(_props: { refreshKey: number }) {
             <Field label="Status" hint="idle | busy | completed — the server rejects anything else with 422.">
               <input className={inputCls} value={registerForm.status} onChange={(e) => setRegisterForm({ ...registerForm, status: e.target.value })} />
             </Field>
-            <Btn disabled={busy || !threadId.trim() || !registerForm.name.trim()} onClick={register}>
+            <Btn disabled={busy || !threadId.trim() || !registerForm.name.trim()} onClick={() => void register()}>
               Register
             </Btn>
           </div>
@@ -593,7 +593,7 @@ function MessagesPanel(_props: { refreshKey: number }) {
             </Field>
           </div>
           <div className="py-3">
-            <Btn disabled={busy || !threadId.trim() || !sendForm.sender_name.trim() || !sendForm.receiver_name.trim() || !sendForm.content} onClick={send}>
+            <Btn disabled={busy || !threadId.trim() || !sendForm.sender_name.trim() || !sendForm.receiver_name.trim() || !sendForm.content} onClick={() => void send()}>
               <Send className="size-3.5" /> Send
             </Btn>
           </div>
@@ -605,7 +605,7 @@ function MessagesPanel(_props: { refreshKey: number }) {
           <Field label="Agent name">
             <input className={inputCls} value={inboxAgent} onChange={(e) => setInboxAgent(e.target.value)} />
           </Field>
-          <Btn variant="ghost" disabled={busy || !threadId.trim() || !inboxAgent.trim()} onClick={openInbox}>
+          <Btn variant="ghost" disabled={busy || !threadId.trim() || !inboxAgent.trim()} onClick={() => void openInbox()}>
             <Radio className="size-3.5" /> Fetch inbox
           </Btn>
         </div>
@@ -619,7 +619,7 @@ function MessagesPanel(_props: { refreshKey: number }) {
             empty={inbox !== null && inbox.messages.length === 0}
             emptyState={<EmptyState title="Inbox empty" hint="No messages were returned for this agent — a measurement, not a delivery guarantee." />}
             skeleton={<SkeletonList rows={2} />}
-            onRetry={openInbox}
+            onRetry={() => void openInbox()}
           >
             {inbox && inbox.messages.length > 0 && (
               <ul className="space-y-1.5 text-xs">
@@ -876,7 +876,7 @@ function DeliveriesPanel(_props: { refreshKey: number }) {
             <input className={inputCls} value={claimOccurrence} onChange={(e) => setClaimOccurrence(e.target.value)} />
           </Field>
           <div className="flex items-end">
-            <Btn disabled={busy || !taskId.trim() || !claimOccurrence.trim()} onClick={claim}>
+            <Btn disabled={busy || !taskId.trim() || !claimOccurrence.trim()} onClick={() => void claim()}>
               Claim
             </Btn>
           </div>
@@ -898,7 +898,7 @@ function DeliveriesPanel(_props: { refreshKey: number }) {
             <input className={inputCls} value={markForm.error} onChange={(e) => setMarkForm({ ...markForm, error: e.target.value })} />
           </Field>
           <div className="flex items-end">
-            <Btn disabled={busy || !taskId.trim() || !markForm.occurrence_id.trim()} onClick={mark}>
+            <Btn disabled={busy || !taskId.trim() || !markForm.occurrence_id.trim()} onClick={() => void mark()}>
               Mark delivery
             </Btn>
           </div>
@@ -1010,7 +1010,7 @@ function PolishPanel() {
         <Field label="Locale hint (optional)">
           <input className={inputCls} value={locale} onChange={(e) => setLocale(e.target.value)} placeholder="en-US" />
         </Field>
-        <Btn disabled={busy || !text.trim()} onClick={run}>
+        <Btn disabled={busy || !text.trim()} onClick={() => void run()}>
           <Wand2 className="size-3.5" /> {busy ? "Polishing…" : "Polish draft"}
         </Btn>
       </div>
@@ -1097,7 +1097,7 @@ function MoaPanel(_props: { refreshKey: number }) {
             loading={loading && !status}
             error={statusError ? `MoA status unavailable: ${statusError}` : null}
             skeleton={<SkeletonList rows={3} />}
-            onRetry={load}
+            onRetry={() => void load()}
           >
             {status && (
               <div className="space-y-1.5 text-xs">
@@ -1110,20 +1110,20 @@ function MoaPanel(_props: { refreshKey: number }) {
                       {status.engine ? "engine registered" : "engine entry unavailable"}
                     </Badge>
                   )}
-                  {status.tool.registered === true ? (
+                  {status.tool["registered"] === true ? (
                     <Badge tone="green">tool {field(status.tool, "name")} registered</Badge>
                   ) : (
                     <Badge tone="amber">
                       tool {field(status.tool, "name") || "moa_multi_model_reasoning"} not registered
-                      {status.tool.error ? ` (${field(status.tool, "error")})` : ""}
+                      {status.tool["error"] ? ` (${field(status.tool, "error")})` : ""}
                     </Badge>
                   )}
                 </div>
                 {status.command ? (
                   <p className="text-agent-ink-secondary">
                     command {field(status.command, "command")} · handler{" "}
-                    {status.command.handler_available === true ? "available" : "unavailable"}
-                    {status.command.handler_error ? ` (${field(status.command, "handler_error")})` : ""} ·{" "}
+                    {status.command["handler_available"] === true ? "available" : "unavailable"}
+                    {status.command["handler_error"] ? ` (${field(status.command, "handler_error")})` : ""} ·{" "}
                     {field(status.command, "usage")}
                   </p>
                 ) : (
@@ -1142,9 +1142,9 @@ function MoaPanel(_props: { refreshKey: number }) {
                   <p className="text-agent-ink-secondary">redaction probe unavailable: {field(status.redaction, "error")}</p>
                 ) : (
                   <p className="text-agent-ink-secondary">
-                    redaction probes: email {status.redaction.email_masked === true ? "masked" : "NOT masked"} · phone{" "}
-                    {status.redaction.phone_masked === true ? "masked" : "NOT masked"} · secret{" "}
-                    {status.redaction.secret_masked === true ? "masked" : "NOT masked"}
+                    redaction probes: email {status.redaction["email_masked"] === true ? "masked" : "NOT masked"} · phone{" "}
+                    {status.redaction["phone_masked"] === true ? "masked" : "NOT masked"} · secret{" "}
+                    {status.redaction["secret_masked"] === true ? "masked" : "NOT masked"}
                   </p>
                 )}
               </div>
@@ -1161,7 +1161,7 @@ function MoaPanel(_props: { refreshKey: number }) {
           <Field label="Candidate models" hint="Comma separated model names. The server caps the panel at the engine's max_advisors and re-checks model:use authorization for every one.">
             <input className={inputCls} value={modelsInput} onChange={(e) => setModelsInput(e.target.value)} placeholder="model-a, model-b" />
           </Field>
-          <Btn disabled={busy || !prompt.trim() || candidateModels.length === 0} onClick={runRound}>
+          <Btn disabled={busy || !prompt.trim() || candidateModels.length === 0} onClick={() => void runRound()}>
             <Network className="size-3.5" /> {busy ? "Running round…" : "Run round"}
           </Btn>
           {runError && <ErrorBox message={`MoA round failed: ${runError}`} onRetry={() => setRunError(null)} />}

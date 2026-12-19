@@ -16,7 +16,7 @@ const source = read("../../src/lib/api.ts")
   .replace("const THREAD_LIST_TIMEOUT_RETRY_MS = 2_000;", "const THREAD_LIST_TIMEOUT_RETRY_MS = 1_000;");
 const code = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText.replace(/from "\.\/(api-client|sse-reducer|reasoning-effort)"/g, (_, dependency) => `from "${moduleUrl(dependency)}"`);
+}).outputText.replace(/from "\.\/(api-client|api-envelope|sse-reducer|reasoning-effort)"/g, (_, dependency) => `from "${moduleUrl(dependency)}"`);
 const api = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
 
 function restore() { delete globalThis.__phoenixFetch__; }

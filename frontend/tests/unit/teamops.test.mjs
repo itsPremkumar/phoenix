@@ -439,11 +439,11 @@ test("the agent inbox never renders a failed or loading read as a zero or an emp
   // A failed roster read keeps its reason on screen and can be retried.
   assert.match(inbox, /loading=\{roster\.status === "loading"\}/);
   assert.match(inbox, /error=\{roster\.status === "error"/);
-  assert.match(inbox, /onRetry=\{loadRoster\}/);
+  assert.match(inbox, /onRetry=\{\(\) => void loadRoster\(\)\}/);
 
   // Same for the mailbox: failure stays failure, with a retry for that agent.
   assert.match(inbox, /error=\{msgs\.status === "error"/);
-  assert.match(inbox, /onRetry=\{\(\) => loadInbox\(who\)\}/);
+  assert.match(inbox, /onRetry=\{\(\) => void loadInbox\(who\)\}/);
 
   // "Nobody registered yet" and "No messages" are claims about a SUCCESSFUL
   // read that returned nothing - only reachable through a measured empty.

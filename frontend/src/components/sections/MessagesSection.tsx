@@ -98,7 +98,7 @@ export function MessagesSection(props: {
               </Btn>
               <button
                 type="button"
-                onClick={() => load()}
+                onClick={() => void load()}
                 className="p-2 rounded-lg text-agent-ink-secondary motion-safe:transition-colors motion-reduce:transition-none dur-fast hover:bg-agent-surface-raised hover:text-agent-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                 title="Refresh"
                 aria-label="Refresh conversations"
@@ -150,7 +150,7 @@ export function MessagesSection(props: {
           asynchronously and a screen reader must hear it. */}
       {error && (
         <div className="shrink-0 p-2" role="alert" aria-live="assertive">
-          <ErrorBox message={error} onRetry={() => load()} />
+          <ErrorBox message={error} onRetry={() => void load()} />
         </div>
       )}
       <RoomSwitcher model={model} />
