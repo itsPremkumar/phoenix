@@ -38,12 +38,12 @@ import { lucideReactUrl as lucide } from "../support/lucide-entry.mjs";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
 
 const require = createRequire(import.meta.url);
-const here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
+
 const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 

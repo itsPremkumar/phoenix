@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import { readFileSync, readdirSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
 import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";

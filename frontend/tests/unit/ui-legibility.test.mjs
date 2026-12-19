@@ -41,7 +41,7 @@ import ts from "typescript";
 import { moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
-const here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
+
 const resolveUrl = (specifier) =>
   pathToFileURL(require.resolve(specifier)).href;
 const read = (relative) =>
