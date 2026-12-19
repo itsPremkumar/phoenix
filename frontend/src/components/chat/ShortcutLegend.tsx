@@ -43,5 +43,3 @@ export function ShortcutLegend({ open, onClose }: ShortcutLegendProps) {
     </Dialog>
   );
 }
-
-export default ShortcutLegend;

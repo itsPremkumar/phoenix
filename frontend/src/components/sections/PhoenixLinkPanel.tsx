@@ -273,5 +273,3 @@ export function PhoenixLinkPanel() {
     </section>
   );
 }
-
-export default PhoenixLinkPanel;

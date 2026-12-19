@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 
 import App from "./App";
-import ErrorBoundary from "./components/ErrorBoundary";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { BrowserSessionGate } from "./components/BrowserSessionGate";
 import { installGlobalErrorCapture } from "./lib/debug-log";
 import { installPerfReporting } from "./lib/perf";

@@ -88,9 +88,8 @@ test("the tab is labelled for the cross-installation surface", () => {
   assert.match(entryChunk("external-alpha"), /label: "External Phoenix"/);
 });
 
-test("the section is exported both ways ChatView consumes it", () => {
+test("the section is exported as the named binding the registry loader uses", () => {
   assert.match(section, /export function ExternalAlphaSection\(\{\s*chatOnly = false\s*}/);
-  assert.match(section, /export default ExternalAlphaSection/);
 });
 
 test("the section has every sub-tab", () => {

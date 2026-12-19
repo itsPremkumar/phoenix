@@ -140,5 +140,3 @@ export function DelegationPlanPreview({ draft, delegationEnabled, arena, council
     </div>
   );
 }
-
-export default DelegationPlanPreview;

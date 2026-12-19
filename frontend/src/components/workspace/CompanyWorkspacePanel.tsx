@@ -1357,5 +1357,3 @@ function BotCard({ bot, onMessage }: { bot: Bot; onMessage: () => void }) {
     </section>
   );
 }
-
-export default CompanyWorkspacePanel;

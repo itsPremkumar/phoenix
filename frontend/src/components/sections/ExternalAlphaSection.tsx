@@ -1003,5 +1003,3 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
     </div>
   );
 }
-
-export default ExternalAlphaSection;

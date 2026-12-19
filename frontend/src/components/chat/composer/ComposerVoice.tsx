@@ -84,5 +84,3 @@ export function ComposerVoice(props: ComposerVoiceProps) {
     </Suspense>
   );
 }
-
-export default ComposerVoice;

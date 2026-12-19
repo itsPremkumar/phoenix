@@ -92,5 +92,3 @@ export function SwarmRunCard({
     </section>
   );
 }
-
-export default SwarmRunCard;

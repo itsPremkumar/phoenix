@@ -308,5 +308,3 @@ export function TaskListSummary(props: Omit<TaskListProps, "variant">) {
   const has = (props.reportedAtAll ?? true) || props.todos.length > 0;
   return has ? <TaskList {...props} variant="compact" /> : null;
 }
-
-export default TaskList;

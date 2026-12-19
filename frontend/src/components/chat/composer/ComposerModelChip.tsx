@@ -32,5 +32,3 @@ export function ComposerModelChip({ models, ...menu }: ComposerModelChipProps) {
   );
   return <ModelMenu models={effectiveModels} {...menu} />;
 }
-
-export default ComposerModelChip;

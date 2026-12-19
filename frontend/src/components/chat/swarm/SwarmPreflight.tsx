@@ -93,5 +93,3 @@ export function SwarmPreflight({
     </div>
   );
 }
-
-export default SwarmPreflight;

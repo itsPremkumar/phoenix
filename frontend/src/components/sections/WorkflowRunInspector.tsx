@@ -445,5 +445,3 @@ export function WorkflowRunInspector(props: {
   );
 }
 
-export default WorkflowRunInspector;
-

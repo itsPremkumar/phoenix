@@ -385,5 +385,3 @@ export function ComposerModes({
     </div>
   );
 }
-
-export default ComposerModes;
