@@ -1078,7 +1078,7 @@ impl BotRepository for SurrealBotRepository {
         if actor.trim().is_empty() {
             return Err(PhoenixError::Invalid("actor must be non-empty".into()));
         }
-        if active && reason.map_or(true, |text| text.trim().is_empty()) {
+        if active && reason.is_none_or(|text| text.trim().is_empty()) {
             return Err(PhoenixError::Invalid(
                 "engaging the kill switch requires a reason".into(),
             ));
