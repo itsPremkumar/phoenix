@@ -13,7 +13,8 @@
 // increase. A shrink is always recorded automatically on the next --write.
 // The gzip column is informational; budgets are enforced on raw bytes so
 // the numbers do not depend on the server serving precompressed files
-// (ServeDir in phoenix-api does not today).
+// (phoenix-api serves .br/.gz siblings through ServeDir's precompressed
+// support, but the budget stays runtime-independent).
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import path from "node:path";

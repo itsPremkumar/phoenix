@@ -18,7 +18,7 @@ not add now (reason given).
 | Oxlint | yes | 1.98.0 | 1.9x | KEEP |
 | Oxfmt (formatter) | no | - | 0.83.0 (2026-12-14) | SKIP (still 0.x beta; Biome formats) |
 | Biome | yes | 2.6.11 | 2.6.x | KEEP |
-| React Compiler | enabled this wave | babel-plugin-react-compiler 1.0.0 | 1.x | KEEP (measure) |
+| React Compiler | yes (native Oxc) | oxc-transform-react 0.156 | bundled with plugin-react 6 | KEEP (budget ratified) |
 | TanStack Virtual | yes | 3.15.4 | 3.15.x | KEEP |
 | TanStack Query | no | - | 5.108.x | EVALUATE (big migration, no driver yet) |
 | Zustand | no | - | 5.x | EVALUATE for ChatView state split |
@@ -49,8 +49,15 @@ not add now (reason given).
   modern syntax and minify; `postcss.config.cjs` is deleted on purpose.
 - **TanStack Virtual** - installed this wave; used in the four longest lists
   (transcript, thread sidebar, inbox, subagent list) by the FE-VIRTUALIZE case.
-- **React Compiler** - `babel-plugin-react-compiler@1.0.0` installed and enabled
-  through `@vitejs/plugin-react` 6 (Oxc). Keep only if the profiler shows a win.
+- **React Compiler** - `oxc-transform-react` 0.156 (the Rust port, peer-pinned to
+  plugin-react 6.3's `>=0.152.0 <0.157.0` range) with `react({ compiler: ... })`
+  in `vite.config.ts`. This is the supported Vite 8 path; the Babel preset route
+  needs `@rolldown/plugin-babel` and measured 32-49 s builds versus 7.8 s here.
+  Measured cost, accepted by the operator on 2026-12-19: total JS
+  3844.4 KiB / gzip 1134.3 KiB (the budget is the ratchet record). The compiler
+  still skips components carrying rule-suppression comments (17 sites in 10
+  files at this revision, tracked in the hooks backlog) and code using
+  try/finally (a Rust-port TODO).
 
 ### Upgrade
 **Lucide React 0.475.0 -> 1.91.0** (`frontend/package.json`).
@@ -111,7 +118,11 @@ not add now (reason given).
 | Tauri IPC bindings (if specta) | `frontend/src-tauri/` + generated `frontend/src/lib/tauri-bindings.ts` |
 
 ## Executed in this wave
-- TanStack Virtual, React Compiler, bundle visualizer, PWA plugin installed;
-  virtualizer + compiler + PWA wired by the running agents.
-- Explicit Lightning CSS minify: next small config step.
-- Lucide upgrade: queued as its own measured change.
+- TanStack Virtual, React Compiler (native Oxc path), bundle visualizer and PWA
+  plugin installed; virtualizer + compiler + PWA wired by the running agents.
+- Explicit Lightning CSS minify: `build.cssMinify: "lightningcss"` in
+  `vite.config.ts`.
+- Lucide upgrade 0.475 -> 1.94 with the ESM entry resolved from the package
+  manifest in tests/support/lucide-entry.mjs instead of a pinned dist path.
+- Bundle budget ratified at 3844.4 KiB JS / 148.5 KiB CSS after the compiler
+  decision above (recorded with `check:bundle --write`, reviewed in the commit).

@@ -1,12 +1,11 @@
-import { defineConfig, loadEnv, type Plugin, type PluginOption } from "vite";
-import react, { reactCompilerPreset } from "@vitejs/plugin-react";
+import { defineConfig, loadEnv, type PluginOption } from "vite";
+import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { recordFrontendArtifact, requireFreshVerificationDirectory } from "../scripts/packaging/frontend-artifact.mjs";
 import { inspectRepository } from "../scripts/inventory/production-inventory.mjs";
 import { branding } from "./src/lib/branding";
@@ -14,68 +13,6 @@ import { documentBranding } from "./scripts/document-branding.mjs";
 import { precompressDirectory } from "./scripts/precompress.mjs";
 import { visualizer } from "rollup-plugin-visualizer";
 import { VitePWA } from "vite-plugin-pwa";
-
-// @babel/core ships no TypeScript declarations (they live in the uninstalled
-// @types/babel__core), so load it through require and describe only the small
-// surface the React Compiler pass uses. It resolves from the existing tree
-// (vite-plugin-pwa -> workbox-build -> @babel/core); declaring it in
-// package.json would require a matching bun.lock update.
-interface BabelCore {
-  transformAsync(
-    code: string,
-    options: Record<string, unknown>,
-  ): Promise<{ code: string | null; map: unknown } | null>;
-}
-const babel = createRequire(import.meta.url)("@babel/core") as BabelCore;
-
-/**
- * React Compiler through `@vitejs/plugin-react`'s own Babel preset.
- *
- * The plugin's `compiler: true` option is the native Rust compiler and needs
- * `oxc-transform-react`, which is not installed; the preset route normally
- * pairs `reactCompilerPreset()` with `@rolldown/plugin-babel`, which is not
- * installed either. Both are optional peers of @vitejs/plugin-react, so the
- * preset runs here through a minimal @babel/core pass instead. This is the
- * documented preset, applied before the JSX/Oxc transform so the compiler sees
- * the original component source. It is build-only: dev and Vitest keep the
- * un-compiled source (and Fast Refresh), and `vite build` is what ships.
- */
-function reactCompiler(): Plugin {
-  const preset = reactCompilerPreset();
-  // Same default filter as the preset's Rolldown metadata: only modules that
-  // can contain components or hooks are worth a Babel pass.
-  const componentLike = /forwardRef|memo|\b(?:[A-Z]|use[A-Z0-9])/;
-  return {
-    name: "phoenix-react-compiler",
-    enforce: "pre",
-    apply: "build",
-    async transform(code, id) {
-      const file = id.split("?")[0] ?? id;
-      if (!/\.[jt]sx?$/.test(file) || file.includes("node_modules") || !componentLike.test(code)) {
-        return null;
-      }
-      // .ts cannot contain JSX, and enabling the JSX parser there would turn
-      // `<T>value` type assertions into JSX elements.
-      const extension = path.extname(file);
-      const parserPlugins = extension === ".ts" ? ["typescript"]
-        : extension === ".tsx" ? ["typescript", "jsx"]
-        : ["jsx"];
-      const result = await babel.transformAsync(code, {
-        filename: file,
-        babelrc: false,
-        configFile: false,
-        sourceMaps: true,
-        sourceFileName: file,
-        parserOpts: { sourceType: "module", plugins: parserPlugins },
-        presets: [preset.preset],
-      });
-      if (!result?.code) throw new Error(`The React Compiler produced no output for ${file}`);
-      // Vite accepts a serialized source map; Babel's map object is not
-      // structurally the Rolldown SourceMap type.
-      return { code: result.code, map: result.map ? JSON.stringify(result.map) : null };
-    },
-  };
-}
 
 export default defineConfig(({ command, mode }) => {
   const frontend = fileURLToPath(new URL(".", import.meta.url));
@@ -91,7 +28,14 @@ export default defineConfig(({ command, mode }) => {
     readFileSync(path.resolve(root, "config/endpoints.json"), "utf8"),
   ) as { host: string; phoenix: number; dev_ui: number };
   const target = process.env.PHOENIX_API_URL || `http://${endpoints.host}:${endpoints.phoenix}`;
-  const plugins: PluginOption[] = [tailwindcss(), reactCompiler(), react(), {
+  const plugins: PluginOption[] = [tailwindcss(), react({
+    // React Compiler through Oxc's Rust port (oxc-transform-react, an
+    // optional peer pinned in package.json): the Babel preset route needs
+    // @rolldown/plugin-babel and is far slower for the same transform.
+    // logDiagnostics surfaces recoverable compiler diagnostics in the Vite
+    // log; fatal ones always fail the build.
+    compiler: { logDiagnostics: true },
+  }), {
     name: "phoenix-document-branding",
     transformIndexHtml(html) { return documentBranding(html, branding); },
   }, VitePWA({

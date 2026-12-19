@@ -790,7 +790,7 @@ export default function ChatView({
    * again — and `popstate` reuses this exact resolver, which is what makes
    * Back/Forward restore the deep-linked target and not just the section.
    */
-  const applyUrlTargets = () => {
+  const applyUrlTargets = useCallback(() => {
     const params = new URLSearchParams(window.location.search);
     const projectId = params.get("project");
     const companyId = params.get("company");
@@ -809,12 +809,11 @@ export default function ChatView({
     if (projectId) openProjectDetails(projectId);
     else if (companyId) openCompany(companyId, isCompanyPanel(params.get("panel")) ? params.get("panel") as CompanyPanel : undefined);
     else if (room) openRoomDetail(room);
-  };
+  }, [openRoomDetail, openBoardAssignee, openProjectDetails, openCompany, openProjectBoard]);
   // It runs once, after hydration, for the same reason the view seed above
   // does: reading `window` during the first render is what caused the SSR
   // mismatch documented there.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(applyUrlTargets, [openRoomDetail, openBoardAssignee, openProjectDetails, openCompany, openProjectBoard]);
+  useEffect(() => applyUrlTargets(), [applyUrlTargets]);
   // Back/Forward now walk the section URLs `setView` writes. Re-derive both the
   // section and its deep-link target from the restored URL instead of leaving
   // the previous section on screen under the new address.
@@ -836,7 +835,6 @@ export default function ChatView({
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applyView, applyUrlTargets]);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     "general" | "models" | "connectivity" | "appearance" | "diagnostics"
@@ -2282,7 +2280,6 @@ export default function ChatView({
       threads.find((thread) => thread.thread_id === activeThreadId)?.botName ||
       null;
     setActiveBot(name ? bots.find((bot) => bot.name === name) || null : null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeThreadId, bots, threads]);
 
   // Auto-follow and the "Latest" pill are wired in their own module: following
