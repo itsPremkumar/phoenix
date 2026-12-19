@@ -63,10 +63,37 @@ export default defineConfig(({ command, mode }) => {
       ],
     },
     workbox: {
-      // Precache built assets only. API responses are never precached: this
-      // glob matches files the build wrote, and no runtime caching rule
-      // covers /api.
-      globPatterns: ["**/*.{js,css,html,ico,png,svg,avif,woff2}"],
+      // Precache only the offline shell: the HTML entry, every stylesheet,
+      // the entry/react/icons chunks, the manifest icons and the brand
+      // images. The lazy section chunks, markdown, jsQR and the other
+      // on-demand helpers are runtime-cached on first visit below, so the
+      // first load does not download views the operator may never open.
+      globPatterns: [
+        "index.html",
+        "assets/*.css",
+        "assets/index-*.js",
+        "assets/react-*.js",
+        "assets/icons-*.js",
+        "*.{ico,png,svg}",
+        "assets/*.{avif,png}",
+      ],
+      // Same-origin scripts and styles that missed the precache are cached
+      // when a view first loads them, so visited views keep working offline.
+      // CacheFirst serves them from the cache afterwards; the expiration
+      // bounds the cache so it cannot grow with every section ever opened.
+      // /api responses never match: they are not script or style requests.
+      runtimeCaching: [
+        {
+          urlPattern: ({ request, url }) =>
+            url.origin === self.location.origin &&
+            (request.destination === "script" || request.destination === "style"),
+          handler: "CacheFirst",
+          options: {
+            cacheName: "phoenix-runtime-assets",
+            expiration: { maxEntries: 120, maxAgeSeconds: 60 * 60 * 24 * 30 },
+          },
+        },
+      ],
       // The generated navigation route serves the cached shell for deep
       // links; keep /api navigations on the network so the API contract is
       // never shadowed by index.html.

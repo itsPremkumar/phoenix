@@ -256,7 +256,12 @@ const forms = {
 };
 
 test("the settings shell is mounted on the bot detail page, not orphaned", () => {
-  assert.match(detail, /import\s*\{[^}]*BotSettingsPanel[^}]*\}\s*from\s*"\.\/settings\/BotSettingsPanel"/);
+  // The shell is deferred into its own chunk; the pin is the dynamic wiring,
+  // not a static import.
+  assert.match(
+    detail,
+    /const BotSettingsPanel = dynamic\(\s*\(\) => import\("\.\/settings\/BotSettingsPanel"\)/,
+  );
   assert.match(detail, /<BotSettingsPanel\s+name=\{name\}/);
 });
 
@@ -271,7 +276,11 @@ test("the detail page registers every settings slot and mounts the logs section"
   assert.match(detail, /<ProvidersKeysPanel name=\{name\} \/>/);
   assert.match(detail, /<SafetyApprovalsPanel name=\{name\} \/>/);
   // Logs is not a shell slot: it renders as its own section below the shell.
-  assert.match(detail, /import\s*\{[^}]*BotLogsPanel[^}]*\}\s*from\s*"\.\/settings\/BotLogsPanel"/);
+  // It is deferred into its own chunk, so the pin is the dynamic wiring.
+  assert.match(
+    detail,
+    /const BotLogsPanel = dynamic\(\s*\(\) => import\("\.\/settings\/BotLogsPanel"\)/,
+  );
   assert.match(detail, /<BotSettingsPanel[\s\S]*?\/>[\s\S]*?<BotLogsPanel\s+name=\{name\} \/>/);
 });
 

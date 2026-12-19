@@ -31,6 +31,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router-dom";
 import { Building2 } from "lucide-react";
 
+import dynamic from "@/lib/dynamic";
+
 import { botDisplayName, type BotProfile } from "@/types/bots";
 import { archiveBot, deleteBot, runBotSmoke, botSmokeBadge } from "@/lib/bots";
 import {
@@ -56,23 +58,14 @@ import {
   workspaceViewUrl,
   type WorkspaceView,
 } from "@/lib/workspace-view";
-import { BotModelConfigPanel } from "./BotModelConfigPanel";
-import { BotSettingsPanel } from "./settings/BotSettingsPanel";
-import { BotLogsPanel } from "./settings/BotLogsPanel";
 import { PluginsPanel } from "./settings/PluginsPanel";
-import { ProvidersKeysPanel } from "./settings/ProvidersKeysPanel";
-import { SafetyApprovalsPanel } from "./settings/SafetyApprovalsPanel";
-import { ToolsSkillsPanel } from "./settings/ToolsSkillsPanel";
-import { BotRoutinesPanel } from "./BotRoutinesPanel";
 import { BotEvolutionPanel } from "./BotEvolutionPanel";
 import { BotScreenPanel } from "./BotScreenPanel";
 import { BotAccessTab } from "./BotAccessTab";
 import { BotMemoryTab } from "./BotMemoryTab";
 import { BotSkillsTab } from "./BotSkillsTab";
-import { CapabilityScopePanel } from "./CapabilityScopePanel";
 import { loadBotDetail } from "./bot-detail-loader";
 import { Btn, Modal } from "@/components/ui";
-import { BotDetailPanel } from "@/components/chat-shell/BotDetailPanel";
 import { BotSubagentPresetControl } from "@/components/chat-shell/BotSubagentPresetControl";
 import {
   CountRow,
@@ -100,6 +93,49 @@ import {
   tabPanelId,
   type HubTabId,
 } from "./hub";
+
+// Heavy tab panels load on demand: each is its own chunk instead of riding in
+// this page's chunk. The tabs themselves still stay mounted (inactive ones are
+// `hidden`, not unmounted), so every panel's read keeps running exactly as
+// before - only the code that renders it arrives later.
+const BotRoutinesPanel = dynamic(
+  () => import("./BotRoutinesPanel").then((m) => ({ default: m.BotRoutinesPanel })),
+  { loading: () => null },
+);
+const BotModelConfigPanel = dynamic(
+  () => import("./BotModelConfigPanel").then((m) => ({ default: m.BotModelConfigPanel })),
+  { loading: () => null },
+);
+const CapabilityScopePanel = dynamic(
+  () => import("./CapabilityScopePanel").then((m) => ({ default: m.CapabilityScopePanel })),
+  { loading: () => null },
+);
+const BotSettingsPanel = dynamic(
+  () => import("./settings/BotSettingsPanel").then((m) => ({ default: m.BotSettingsPanel })),
+  { loading: () => null },
+);
+const BotLogsPanel = dynamic(
+  () => import("./settings/BotLogsPanel").then((m) => ({ default: m.BotLogsPanel })),
+  { loading: () => null },
+);
+const ProvidersKeysPanel = dynamic(
+  () => import("./settings/ProvidersKeysPanel").then((m) => ({ default: m.ProvidersKeysPanel })),
+  { loading: () => null },
+);
+const SafetyApprovalsPanel = dynamic(
+  () =>
+    import("./settings/SafetyApprovalsPanel").then((m) => ({ default: m.SafetyApprovalsPanel })),
+  { loading: () => null },
+);
+const ToolsSkillsPanel = dynamic(
+  () => import("./settings/ToolsSkillsPanel").then((m) => ({ default: m.ToolsSkillsPanel })),
+  { loading: () => null },
+);
+const BotDetailPanel = dynamic(
+  () =>
+    import("@/components/chat-shell/BotDetailPanel").then((m) => ({ default: m.BotDetailPanel })),
+  { loading: () => null },
+);
 
 /**
  * Where each block's *full* record lives.

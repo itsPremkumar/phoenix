@@ -1275,6 +1275,54 @@ export function OpsConsole(props: OpsConsoleProps) {
  * their own reads and actions below the console.
  * ═══════════════════════════════════════════════════════════════════════ */
 
+/** The slice of `document` the visibility-aware refresh depends on. */
+export interface VisibilityHost {
+  readonly hidden: boolean;
+  addEventListener(type: "visibilitychange", listener: () => void): void;
+  removeEventListener(type: "visibilitychange", listener: () => void): void;
+}
+
+/** The slice of `window` timers the visibility-aware refresh depends on. */
+export interface IntervalHost {
+  setInterval(handler: () => void, delay: number): number;
+  clearInterval(id: number): void;
+}
+
+/**
+ * Keep one interval running only while the document is visible.
+ *
+ * `start` creates the interval and returns its id; `onShow` runs once when a
+ * hidden tab becomes visible again, before the interval resumes. A hidden tab
+ * cannot show the result, so its interval is cleared instead of fetching (and
+ * re-rendering) unseen.
+ *
+ * Returns the teardown. It clears the interval it currently owns and removes
+ * the listener with the same references it added, so a StrictMode replay
+ * (setup -> cleanup -> setup) leaves exactly one of each.
+ */
+export function followVisibility(
+  start: () => number,
+  onShow: () => void,
+  host: VisibilityHost = document,
+  timers: IntervalHost = window,
+): () => void {
+  let timer: number | null = host.hidden ? null : start();
+  const onVisibilityChange = () => {
+    if (timer !== null) {
+      timers.clearInterval(timer);
+      timer = null;
+    }
+    if (host.hidden) return;
+    onShow();
+    timer = start();
+  };
+  host.addEventListener("visibilitychange", onVisibilityChange);
+  return () => {
+    if (timer !== null) timers.clearInterval(timer);
+    host.removeEventListener("visibilitychange", onVisibilityChange);
+  };
+}
+
 export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailable: boolean | null }) {
   const [tab, setTab] = useState<SubTab>("groups");
   const [loading, setLoading] = useState(true);
@@ -1426,12 +1474,15 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
   // A lifecycle action returns when dispatch is accepted, not when the swarm
   // finishes. Refresh only this list while any swarm is non-terminal so the
   // operator sees worker progress and final state without refreshing all Team
-  // Ops panels or relying on a manual page refresh.
+  // Ops panels or relying on a manual page refresh. The helper pauses the
+  // cadence in a hidden tab and catches up as soon as the tab is shown again.
   const shouldRefreshSwarms = hasRefreshableSwarms(swarms);
   useEffect(() => {
     if (!shouldRefreshSwarms) return;
-    const timer = window.setInterval(() => { void refreshSwarms(); }, 3_000);
-    return () => window.clearInterval(timer);
+    return followVisibility(
+      () => window.setInterval(() => { void refreshSwarms(); }, 3_000),
+      () => { void refreshSwarms(); },
+    );
   }, [shouldRefreshSwarms, refreshSwarms]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);

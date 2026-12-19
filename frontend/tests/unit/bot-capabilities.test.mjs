@@ -344,7 +344,11 @@ test("capabilityChangeLine answers the epoch question honestly", () => {
 
 test("the detail view mounts the scoping panel inside the Capabilities section", () => {
   const view = readFileSync(new URL("../../src/components/bots/BotDetailView.tsx", import.meta.url), "utf8");
-  assert.match(view, /import \{ CapabilityScopePanel \} from "\.\/CapabilityScopePanel"/);
+  // The panel is deferred into its own chunk; the pin is the dynamic wiring.
+  assert.match(
+    view,
+    /const CapabilityScopePanel = dynamic\(\s*\(\) => import\("\.\/CapabilityScopePanel"\)/,
+  );
   assert.match(view, /<CapabilityScopePanel[\s\S]*?state=\{bundle\?\.capabilities \?\? \{ state: "loading" \}\}/);
 });
 

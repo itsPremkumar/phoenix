@@ -27,7 +27,12 @@ const client = read("../../src/lib/bot-model-config.ts");
 // ------------------------------------------------------------- reachability
 
 test("the panel is mounted on the bot detail page, not orphaned", () => {
-  assert.match(detail, /import\s*\{[^}]*BotModelConfigPanel[^}]*\}\s*from\s*"\.\/BotModelConfigPanel"/);
+  // The panel is deferred into its own chunk; the pin is the dynamic wiring,
+  // not a static import.
+  assert.match(
+    detail,
+    /const BotModelConfigPanel = dynamic\(\s*\(\) => import\("\.\/BotModelConfigPanel"\)\.then\(\(m\) => \(\{ default: m\.BotModelConfigPanel \}\)\)/,
+  );
   assert.match(detail, /<BotModelConfigPanel\s+name=\{name\}/);
   // It must receive the plain profile model so the hint can name what applies
   // when the override is empty — otherwise the panel would hide the fallback.
