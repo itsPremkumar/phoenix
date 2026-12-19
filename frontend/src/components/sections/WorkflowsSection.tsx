@@ -2,7 +2,7 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 import { stampOr } from "@/lib/time";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   listWorkflows,
   createWorkflow,
@@ -360,6 +360,12 @@ function WorkflowsPanel(props: {
   // failed list is not "no runs", and it must not blank the runs already known.
   const [runsListError, setRunsListError] = useState<string | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  // The mount-time read uses `load`, which must not re-run on every run
+  // selection; the read still needs the live selection, so it reads this ref.
+  const activeRunIdRef = useRef(activeRunId);
+  useEffect(() => {
+    activeRunIdRef.current = activeRunId;
+  }, [activeRunId]);
   const [detailError, setDetailError] = useState<string | null>(null);
   // The action that produced `detailError`, so "Try again" re-runs it. It is
   // set and cleared together with the message: a retry that does not match the
@@ -383,10 +389,10 @@ function WorkflowsPanel(props: {
   const [dynamicResult, setDynamicResult] =
     useState<DynamicExecuteResult | null>(null);
 
-  const clearDetailError = () => {
+  const clearDetailError = useCallback(() => {
     setDetailError(null);
     setDetailRetry(null);
-  };
+  }, []);
 
   /**
    * Record a failure and the action that can retry it.
@@ -399,7 +405,27 @@ function WorkflowsPanel(props: {
     setDetailRetry(retry ? () => retry : null);
   };
 
-  const load = async () => {
+  const loadRun = useCallback(async (runId: string) => {
+    setActiveRunId(runId);
+    clearDetailError();
+    setEvents(null);
+    setDurableEvents(null);
+    setReplay(null);
+    setProject(null);
+    try {
+      const run = await getWorkflowRun(runId);
+      setRuns((prev) => ({ ...prev, [runId]: run }));
+      setRunErrors((prev) => {
+        const next = { ...prev };
+        delete next[runId];
+        return next;
+      });
+    } catch (e) {
+      setRunErrors((prev) => ({ ...prev, [runId]: errMsg(e) }));
+    }
+  }, [clearDetailError]);
+
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -439,7 +465,8 @@ function WorkflowsPanel(props: {
         }
         return next;
       });
-      if (activeRunId) await loadRun(activeRunId);
+      const currentRunId = activeRunIdRef.current;
+      if (currentRunId) await loadRun(currentRunId);
     } catch (e) {
       // This was swallowed as "optional hydration", which rendered a failed
       // read as an empty run list. Keep the runs already known and show why
@@ -453,32 +480,11 @@ function WorkflowsPanel(props: {
       setDurability(null);
       setDurabilityError(errMsg(e));
     }
-  };
+  }, [loadRun]);
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void load();
   }, [load]);
-
-  const loadRun = async (runId: string) => {
-    setActiveRunId(runId);
-    clearDetailError();
-    setEvents(null);
-    setDurableEvents(null);
-    setReplay(null);
-    setProject(null);
-    try {
-      const run = await getWorkflowRun(runId);
-      setRuns((prev) => ({ ...prev, [runId]: run }));
-      setRunErrors((prev) => {
-        const next = { ...prev };
-        delete next[runId];
-        return next;
-      });
-    } catch (e) {
-      setRunErrors((prev) => ({ ...prev, [runId]: errMsg(e) }));
-    }
-  };
 
   const onHydrate = async () => {
     const workflowId = hydrateWorkflowId.trim();
@@ -1569,7 +1575,7 @@ function GoalsPanel(props: {
   const [report, setReport] = useState<IntegrityReport | null>(null);
   const [auditing, setAuditing] = useState(false);
 
-  const loadContracts = async () => {
+  const loadContracts = useCallback(async () => {
     setContractsLoading(true);
     setContractsError(null);
     try {
@@ -1579,9 +1585,9 @@ function GoalsPanel(props: {
     } finally {
       setContractsLoading(false);
     }
-  };
+  }, []);
 
-  const loadMissions = async () => {
+  const loadMissions = useCallback(async () => {
     setMissionsLoading(true);
     setMissionsError(null);
     try {
@@ -1591,12 +1597,11 @@ function GoalsPanel(props: {
     } finally {
       setMissionsLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadContracts();
-    loadMissions();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void loadContracts();
+    void loadMissions();
   }, [loadMissions, loadContracts]);
 
   const act = async (fn: () => Promise<void>) => {
@@ -2136,7 +2141,7 @@ function OpsPanel(props: {
   /** The checkpoint staged for rollback; the ConfirmDialog owns the decision. */
   const [rollbackTarget, setRollbackTarget] = useState<string | null>(null);
 
-  const loadCheckpoints = async () => {
+  const loadCheckpoints = useCallback(async () => {
     setCpLoading(true);
     setCpError(null);
     try {
@@ -2146,24 +2151,31 @@ function OpsPanel(props: {
     } finally {
       setCpLoading(false);
     }
-  };
+  }, []);
 
-  const loadJobs = async () => {
+  // The mount-time read must not re-run on every filter change; the read still
+  // needs the live filter, so it reads this ref.
+  const jobStatusRef = useRef(jobStatus);
+  useEffect(() => {
+    jobStatusRef.current = jobStatus;
+  }, [jobStatus]);
+
+  const loadJobs = useCallback(async () => {
     setJobsLoading(true);
     setJobsError(null);
     try {
-      setJobs(await listJobs(jobStatus ? { status: jobStatus } : {}));
+      const status = jobStatusRef.current;
+      setJobs(await listJobs(status ? { status } : {}));
     } catch (e) {
       setJobsError(errMsg(e));
     } finally {
       setJobsLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadCheckpoints();
-    loadJobs();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void loadCheckpoints();
+    void loadJobs();
   }, [loadJobs, loadCheckpoints]);
 
   const act = async (fn: () => Promise<void>) => {

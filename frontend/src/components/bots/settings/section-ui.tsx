@@ -9,7 +9,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { AlertTriangle, Check, RefreshCw } from "lucide-react";
 
@@ -145,15 +145,17 @@ export function NumberField(props: {
 }) {
   const [text, setText] = useState(props.value === undefined ? "" : String(props.value));
 
-  useEffect(() => {
-    // Functional update so the effect can depend on `props.value` alone: the
-    // current text is the updater's argument, not a captured dependency.
-    setText((current) => {
-      const parsed = current.trim() === "" ? undefined : Number(current);
-      if (parsed === props.value) return current;
-      return props.value === undefined ? "" : String(props.value);
-    });
-  }, [props.value]);
+  // The field mirrors the prop but lets the operator hold an intermediate
+  // draft ("1."), so the reconcile runs during render when the prop changes -
+  // the documented adjust-state pattern - instead of in an effect.
+  const [lastValue, setLastValue] = useState(props.value);
+  if (lastValue !== props.value) {
+    setLastValue(props.value);
+    const parsed = text.trim() === "" ? undefined : Number(text);
+    if (parsed !== props.value) {
+      setText(props.value === undefined ? "" : String(props.value));
+    }
+  }
 
   return (
     <Field label={props.label} hint={props.hint}>

@@ -494,19 +494,6 @@ function CatalogPanel(props: {
     [catalog, selected],
   );
 
-  useEffect(() => {
-    const first = catalog[0];
-    if (!first) {
-      setSelected("");
-      return;
-    }
-    setSelected((cur) =>
-      catalog.some((c) => catalogRowKey(c) === cur)
-        ? cur
-        : catalogRowKey(first),
-    );
-  }, [catalog]);
-
   const [query, setQuery] = useState("");
   const visibleGroups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -989,6 +976,7 @@ function BatchesBlock(props: {
   const [cancelTarget, setCancelTarget] = useState<Batch | null>(null);
 
   const threadId = props.threadId;
+  const onError = props.onError;
 
   const load = useCallback(async () => {
     if (!threadId) return;
@@ -999,11 +987,11 @@ function BatchesBlock(props: {
     } catch (e) {
       setBatches([]);
       setListError(errMsg(e));
-      props.onError(errMsg(e));
+      onError(errMsg(e));
     } finally {
       setLoading(false);
     }
-  }, [threadId, props.onError]);
+  }, [threadId, onError]);
 
   useEffect(() => {
     setOpen(null);

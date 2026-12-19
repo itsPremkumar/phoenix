@@ -118,18 +118,22 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   // "the card went to another board" looked identical without this.
   const [cardNotice, setCardNotice] = React.useState<string | null>(null);
   /** A jump whose row is not mounted yet; cleared once revealed or the room changes. */
-  const pendingJumpRef = React.useRef<string | null>(null);
+  const pendingJumpRef = React.useRef<{ messageId: string; openKey: string } | null>(null);
   const openKey = sel
     ? `${sel.kind}:${sel.kind === "group" ? sel.name : sel.peer}`
     : "";
 
   // Navigating away ends any highlight or miss notice from the last room.
-  React.useEffect(() => {
+  // This is a prop-change reset, so it is derived during render (the
+  // documented adjust-state pattern); the pending-jump ref is cleared in the
+  // effect below because refs may not be written during render.
+  const [lastOpenKey, setLastOpenKey] = React.useState(openKey);
+  if (openKey !== lastOpenKey) {
+    setLastOpenKey(openKey);
     setFlash(null);
     setJumpMiss(null);
     setCardNotice(null);
-    pendingJumpRef.current = null;
-  }, [openKey]);
+  }
 
   // ── The transcript rows ──
   // Built before the `!sel` guard (empty when nothing is open) so the
@@ -140,21 +144,29 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   // their own timestamp, and hidden while a transcript search narrows it.
   const pollRoom = sel?.kind === "group" ? sel.name : null;
   const showPolls = pollRoom !== null && !roomSearch.trim();
-  const pollCards = showPolls ? polls : [];
+  const pollCards = React.useMemo(() => (showPolls ? polls : []), [showPolls, polls]);
   // The no-poll path is the original grouping untouched; with polls, each
   // message segment between them is grouped by the same run rule, so a poll
   // visibly breaks the run it lands in.
-  const timeline: TranscriptItem[] = !sel
-    ? []
-    : pollCards.length === 0
-      ? groupMessageRuns(activeMsgs, (m) => dayLabel(m.at)).map((run, index) => ({
-          kind: "run",
-          key: `run-${index}`,
-          run,
-        }))
-      : interleavePollRuns(activeMsgs, pollCards, (rows) =>
-          groupMessageRuns(rows, (m) => dayLabel(m.at)),
-        );
+  //
+  // Memoized because the jump effect below keys on the timeline: a fresh array
+  // every render would re-run that effect (and its scroll work) on every
+  // keystroke of unrelated state.
+  const timeline: TranscriptItem[] = React.useMemo(
+    () =>
+      !sel
+        ? []
+        : pollCards.length === 0
+          ? groupMessageRuns(activeMsgs, (m) => dayLabel(m.at)).map((run, index) => ({
+              kind: "run",
+              key: `run-${index}`,
+              run,
+            }))
+          : interleavePollRuns(activeMsgs, pollCards, (rows) =>
+              groupMessageRuns(rows, (m) => dayLabel(m.at)),
+            ),
+    [sel, pollCards, activeMsgs, dayLabel],
+  );
 
   /**
    * Which rows open a new day, computed across the WHOLE timeline.
@@ -252,7 +264,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
           item.run.items.some((m) => m.id === jumpTarget.messageId),
       );
       if (index >= 0) {
-        pendingJumpRef.current = jumpTarget.messageId;
+        pendingJumpRef.current = { messageId: jumpTarget.messageId, openKey };
         atBottomRef.current = false;
         rowVirtualizer.scrollToIndex(index, { align: "center" });
       } else {
@@ -268,21 +280,35 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
     timeline,
     rowVirtualizer,
     atBottomRef,
-    transcriptRef.current,
+    transcriptRef,
+    openKey,
   ]);
+
+  React.useEffect(() => {
+    // Drop a pending jump from another room as soon as the room changes.
+    const pending = pendingJumpRef.current;
+    if (pending !== null && pending.openKey !== openKey) pendingJumpRef.current = null;
+  }, [openKey]);
 
   // Finishes a pending jump the moment its row mounts. The virtualizer renders
   // in windows, so the row a jump names appears only after the range moved.
+  // The pending record carries the room it was made in: navigating away
+  // invalidates it, so a jump never lands in a different conversation.
   React.useEffect(() => {
-    const messageId = pendingJumpRef.current;
-    if (!messageId || renderedRange === "") return;
-    const row = findMessageRow(transcriptRef.current, messageId);
+    const pending = pendingJumpRef.current;
+    if (!pending) return;
+    if (pending.openKey !== openKey) {
+      pendingJumpRef.current = null;
+      return;
+    }
+    if (renderedRange === "") return;
+    const row = findMessageRow(transcriptRef.current, pending.messageId);
     if (!row) return;
     pendingJumpRef.current = null;
     row.scrollIntoView({ behavior: "smooth", block: "center" });
-    setFlash(messageId);
+    setFlash(pending.messageId);
     setJumpMiss(null);
-  }, [renderedRange, transcriptRef.current]);
+  }, [renderedRange, transcriptRef, openKey]);
 
   // Keeps the newest row in view while the operator is parked at the bottom.
   // `atBottomRef` is their own decision (the scroll handler writes it), so this
@@ -358,7 +384,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                  one. */
               const showSender = i === 0;
               return (
-                <React.Fragment key={`${m.id}-${i}`}>
+                <React.Fragment key={m.id}>
                   {(() => {
                     const dmMatch = m.content?.match(
                       /^\[DM from ([^\]]+)\]\s*([\s\S]*)$/,
@@ -874,9 +900,8 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
 
   return (
     <>
-      <p
+      <output
         className="sr-only"
-        role="status"
         aria-live="polite"
         aria-atomic="true"
         data-message-live
@@ -884,10 +909,9 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
         {latestMessage
           ? `New message from ${latestMessage.sender}: ${latestMessage.content}`
           : ""}
-      </p>
+      </output>
       {jumpMiss && (
-        <div
-          role="status"
+        <output
           data-message-jump-miss
           className="shrink-0 mx-4 sm:mx-8 mt-3 px-3 py-2 rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5 text-xs text-agent-status-attention flex items-start gap-2"
         >
@@ -902,16 +926,15 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
           >
             Dismiss
           </button>
-        </div>
+        </output>
       )}
       {cardNotice && (
-        <div
-          role="status"
+        <output
           data-kanban-card-notice
-          className="shrink-0 mx-4 sm:mx-8 mt-3"
+          className="block shrink-0 mx-4 sm:mx-8 mt-3"
         >
           <Notice message={cardNotice} />
-        </div>
+        </output>
       )}
       <div
         ref={transcriptRef}

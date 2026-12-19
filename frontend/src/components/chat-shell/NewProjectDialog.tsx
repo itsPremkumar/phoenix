@@ -89,7 +89,12 @@ export function NewProjectDialog(props: {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-24" role="dialog" aria-modal="true" aria-label="New project">
+    <dialog
+      open
+      aria-modal="true"
+      aria-label="New project"
+      className="fixed inset-0 z-50 m-0 flex h-full w-full max-h-none max-w-none items-start justify-center border-0 bg-transparent p-0 pt-24"
+    >
       <button
         type="button"
         className="absolute inset-0 bg-black/40"
@@ -212,6 +217,6 @@ export function NewProjectDialog(props: {
           </Btn>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useLayoutEffect, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -239,6 +239,17 @@ export function ThreadSidebar({
     if (importMsgTimerRef.current !== null) window.clearTimeout(importMsgTimerRef.current);
   }, []);
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
+
+  // Every search write goes through here: a query shorter than two characters
+  // has no server search, so the previous hits are dropped in the event that
+  // caused the change instead of an effect resetting them after a render.
+  const updateSearch = (value: string) => {
+    setSearch(value);
+    if (value.trim().length < 2) {
+      setServerHits(null);
+      setMessageHits([]);
+    }
+  };
   // Search responses are matched against this generation before they are
   // applied, so a slow earlier query cannot paint over a newer one.
   const searchGenerationRef = React.useRef(0);
@@ -278,7 +289,7 @@ export function ThreadSidebar({
   const toggleGroup = (key: string) =>
     setCollapsed((previous) => ({ ...previous, [key]: !previous[key] }));
 
-  const refreshStorage = async () => {
+  const refreshStorage = useCallback(async () => {
     try {
       setStorage(await historyArchiveStats());
       setStorageError(null);
@@ -286,8 +297,11 @@ export function ThreadSidebar({
       setStorage(null);
       setStorageError(errMsg(err));
     }
-  };
+  }, []);
 
+  // One mount read for both the project list and the archive stats. This used
+  // to be two effects, each keyed on a callback that was re-created every
+  // render - so both re-ran on every render and the stats read fired twice.
   useEffect(() => {
     listProjects()
       .then(setProjects)
@@ -296,15 +310,7 @@ export function ThreadSidebar({
   }, [refreshStorage]);
 
   useEffect(() => {
-    void refreshStorage();
-  }, [refreshStorage]);
-
-  useEffect(() => {
-    if (search.trim().length < 2) {
-      setServerHits(null);
-      setMessageHits([]);
-      return;
-    }
+    if (search.trim().length < 2) return;
     // Each keystroke starts a new generation. A slower earlier request must
     // never overwrite the results of the query the user is actually looking at.
     const generation = searchGenerationRef.current + 1;
@@ -677,7 +683,7 @@ export function ThreadSidebar({
             <ChatRoster
               threads={threads}
               search={search}
-              onSearchChange={setSearch}
+              onSearchChange={updateSearch}
               activeThreadId={activeThreadId}
               onSelectThread={selectThread}
               serverHits={serverHits}
@@ -771,7 +777,7 @@ export function ThreadSidebar({
                   <input
                     type="text"
                     value={search}
-                    onChange={(e) => setSearch(e.target.value)}
+                    onChange={(e) => updateSearch(e.target.value)}
                     placeholder="Search conversations…"
                     aria-label="Search conversations"
                     className="w-full bg-muted/50 border border-border/60 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"

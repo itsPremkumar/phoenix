@@ -36,7 +36,7 @@
  *   alone and shows the server's own reason.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Check, ChevronDown, Filter, Key, RefreshCw, Settings } from "lucide-react";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
@@ -105,7 +105,6 @@ export function ModelMenu(props: ModelMenuProps) {
   const [open, setOpen] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
-  const [portalReady, setPortalReady] = useState(false);
   const [showKeyForm, setShowKeyForm] = useState(false);
   const [quickProvider, setQuickProvider] = useState(keyProviders[0]?.id ?? "");
   const [quickApiKey, setQuickApiKey] = useState("");
@@ -113,10 +112,6 @@ export function ModelMenu(props: ModelMenuProps) {
   const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    setPortalReady(true);
-  }, []);
 
   // Placement, re-placement, outside-click and Escape are the shared
   // floating-menu behaviour. This menu focuses the trigger on open and
@@ -216,8 +211,7 @@ export function ModelMenu(props: ModelMenuProps) {
         <ChevronDown className={`size-3 shrink-0 transition-transform dur-fast ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
 
-      {open && portalReady
-        ? createPortal(
+      {open ? createPortal(
             <dialog
               open
               ref={panelRef}

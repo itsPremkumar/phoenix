@@ -2,7 +2,7 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { orgChart, fleetHealth, killSwitchState, setKillSwitch, pauseBot, resumeBot, handoffTask, matchBots, orgEvents, type KillSwitchState } from "@/lib/teamops";
 import type { BotProfile } from "@/types/bots";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, inputCls } from "@/components/ui";
@@ -102,6 +102,7 @@ function OpsTabPanel(props: { id: OpsTab; active: boolean; children: React.React
 }
 
 export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => void }) {
+  const onRefreshBots = props.onRefreshBots;
   const [tab, setTab] = useState<OpsTab>("roster");
   const [chart, setChart] = useState<Record<string, unknown> | null>(null);
   const [health, setHealth] = useState<Record<string, unknown> | null>(null);
@@ -134,9 +135,9 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
     run: () => Promise<void>;
   }>(null);
 
-  const setRead = (id: ReadId, next: ReadStatus) => {
+  const setRead = useCallback((id: ReadId, next: ReadStatus) => {
     setReads((prev) => ({ ...prev, [id]: next }));
-  };
+  }, []);
 
   /**
    * Four reads, four outcomes: a failed audit-trail read must not blank the
@@ -146,7 +147,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
    * instead of swapping cards for skeletons, which would unmount the handoff
    * and match forms and drop keyboard focus mid-typing.
    */
-  const loadChart = async (opts?: { refresh?: boolean }) => {
+  const loadChart = useCallback(async (opts?: { refresh?: boolean }) => {
     if (!opts?.refresh) setRead("chart", { loading: true, error: null });
     try {
       setChart(await orgChart());
@@ -154,8 +155,8 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
     } catch (e) {
       setRead("chart", { loading: false, error: errMsg(e) });
     }
-  };
-  const loadHealth = async (opts?: { refresh?: boolean }) => {
+  }, [setRead]);
+  const loadHealth = useCallback(async (opts?: { refresh?: boolean }) => {
     if (!opts?.refresh) setRead("health", { loading: true, error: null });
     try {
       setHealth(await fleetHealth());
@@ -163,8 +164,8 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
     } catch (e) {
       setRead("health", { loading: false, error: errMsg(e) });
     }
-  };
-  const loadKill = async (opts?: { refresh?: boolean }) => {
+  }, [setRead]);
+  const loadKill = useCallback(async (opts?: { refresh?: boolean }) => {
     if (!opts?.refresh) setRead("kill", { loading: true, error: null });
     try {
       setKill(await killSwitchState());
@@ -172,8 +173,8 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
     } catch (e) {
       setRead("kill", { loading: false, error: errMsg(e) });
     }
-  };
-  const loadEvents = async (opts?: { refresh?: boolean }) => {
+  }, [setRead]);
+  const loadEvents = useCallback(async (opts?: { refresh?: boolean }) => {
     if (!opts?.refresh) setRead("events", { loading: true, error: null });
     try {
       setEvents(await orgEvents(20));
@@ -181,16 +182,16 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
     } catch (e) {
       setRead("events", { loading: false, error: errMsg(e) });
     }
-  };
-  const loadAll = async (opts?: { refresh?: boolean }) => {
+  }, [setRead]);
+  const loadAll = useCallback(async (opts?: { refresh?: boolean }) => {
     await Promise.all([loadChart(opts), loadHealth(opts), loadKill(opts), loadEvents(opts)]);
-  };
+  }, [loadChart, loadHealth, loadKill, loadEvents]);
 
   useEffect(() => {
     void loadAll();
     const onRefresh = () => {
       void loadAll({ refresh: true });
-      props.onRefreshBots();
+      onRefreshBots();
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
     const timer = window.setInterval(() => {
@@ -202,7 +203,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
       window.clearInterval(timer);
     };
-  }, [props.onRefreshBots, loadAll]);
+  }, [onRefreshBots, loadAll]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
@@ -211,7 +212,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
       await fn();
       flash(ok);
       setActionError(null);
-      props.onRefreshBots();
+      onRefreshBots();
       await loadAll();
     } catch (e) {
       setActionError(errMsg(e));

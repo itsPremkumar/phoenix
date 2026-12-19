@@ -69,15 +69,8 @@ export function NavTabs(props: {
   badge?: Partial<Record<WorkspaceView, number>>;
 }) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  // The panel is portalled to `document.body`, which does not exist during
-  // server rendering.
-  const [portalReady, setPortalReady] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    setPortalReady(true);
-  }, []);
 
   // The finder's own query, and the element that holds it. `useState`/`useRef`
   // are declared here, before `closeDropdown`, because closing the panel also
@@ -121,10 +114,15 @@ export function NavTabs(props: {
 
   // A view change from outside this component (the thread sidebar's
   // `onOpenView`, or a restored view) must not leave the menu open over a header
-  // that now names a different view.
-  useEffect(() => {
-    closeDropdown();
-  }, [closeDropdown]);
+  // that now names a different view. Derived during render (React's
+  // adjust-state pattern) instead of an effect that would paint the menu once
+  // over the new header.
+  const [lastView, setLastView] = useState(props.view);
+  if (lastView !== props.view) {
+    setLastView(props.view);
+    setDropdownOpen(false);
+    setQuery("");
+  }
 
   // Opening the panel focuses the finder, so the operator can type immediately
   // rather than reaching for the mouse and hunting through 25 rows.
@@ -267,7 +265,6 @@ export function NavTabs(props: {
         real viewport; see `src/lib/workspace-menu-geometry.ts`.
       */}
       {dropdownOpen &&
-        portalReady &&
         createPortal(
           <dialog
             open

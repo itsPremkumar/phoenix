@@ -2161,7 +2161,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   // read one clock vocabulary. `""` renders no time, never a fabricated one.
   const fmtTime = (at: string | null) => clockTime(at) ?? "";
 
-  const dayLabel = (at: string | null) => sharedDayLabel(at) ?? "";
+  const dayLabel = useCallback((at: string | null) => sharedDayLabel(at) ?? "", []);
 
 
   /** The quoted row a reply points at, or null when it was deleted/unknown. */
@@ -2181,7 +2181,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * scroller itself was focused) the first row is taken, so the key is useful
    * instead of dead.
    */
-  const onConvKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+  const onConvKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     // Alt+Arrow is the workspace's previous/next chord and Ctrl/Cmd+Arrow
     // belongs to the platform: only a bare arrow moves roving focus, or the
     // same keypress would both move focus and open a conversation.

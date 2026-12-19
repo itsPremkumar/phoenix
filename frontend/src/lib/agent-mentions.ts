@@ -185,7 +185,9 @@ export function departmentRoleIndex(agents: MentionAgent[]): Record<string, stri
   for (const agent of agents) {
     const key = normaliseHandle(agent.department);
     if (!key) continue;
-    (index[key] ||= []).push(normaliseHandle(agent.handle));
+    const bucket = index[key] ?? [];
+    bucket.push(normaliseHandle(agent.handle));
+    index[key] = bucket;
   }
   for (const key of Object.keys(index)) {
     index[key] = Array.from(new Set(index[key]));
@@ -456,8 +458,7 @@ export function parseMentions(
   const unresolved: Array<{ raw: string; reason: string }> = [];
   const emitted = new Set<string>();
 
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(body)) !== null) {
+  for (let match = pattern.exec(body); match !== null; match = pattern.exec(body)) {
     const raw = match[0];
     const explicit = match[1];
     const token = normaliseHandle(explicit ? match[2] ?? "" : match[3] ?? "");

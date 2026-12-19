@@ -1850,18 +1850,20 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                 <div className="mt-2">
                   <div
                     className="h-1.5 overflow-hidden rounded-full bg-muted"
-                    role="progressbar"
-                    aria-label={swarmProgressLabel(p)}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={progress.fraction === null ? undefined : Math.round(progress.fraction)}
-                    aria-valuetext={progress.label}
+                    aria-hidden="true"
                     data-swarm-progress={progress.fraction === null ? "not-reported" : "measured"}
                   >
                     {progress.fraction !== null && (
                       <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress.fraction}%` }} />
                     )}
                   </div>
+                  <progress
+                    className="sr-only"
+                    value={progress.fraction === null ? undefined : Math.round(progress.fraction)}
+                    max={100}
+                    aria-label={swarmProgressLabel(p)}
+                    aria-valuetext={progress.label}
+                  />
                   <p className="text-xs text-muted-foreground mt-1">
                     {p.measured
                       ? `${p.completed.note} of ${p.total.note} tasks complete`
@@ -2608,6 +2610,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
   const [busyCard, setBusyCard] = useState<string | null>(null);
   /** Columns the operator asked to see in full; each otherwise renders 12 cards. */
   const [expandedColumns, setExpandedColumns] = useState<Record<string, boolean>>({});
+  const onError = props.onError;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -2622,11 +2625,11 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
       const missing = isNoCompanyConfigured(e);
       setNotConfigured(missing);
       setLoadError(reason);
-      props.onError(missing ? NO_COMPANY_CONFIGURED_VIEW.title : `Work board unavailable — ${reason}`);
+      onError(missing ? NO_COMPANY_CONFIGURED_VIEW.title : `Work board unavailable — ${reason}`);
     } finally {
       setLoading(false);
     }
-  }, [props.onError]);
+  }, [onError]);
 
   useEffect(() => {
     load();
@@ -2798,6 +2801,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
 }
 
 function InboxPanel(props: { threadId: string | null; onError: (m: string) => void }) {
+  const { threadId, onError } = props;
   // Both lists are reads, not facts: an array seeded to [] rendered "(0)" and
   // "Nobody registered yet" / "No messages" while loading and after a failure
   // - a measured-empty claim the server never made.
@@ -2810,10 +2814,10 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
   const [sendText, setSendText] = useState("");
 
   const loadRoster = useCallback(async () => {
-    if (!props.threadId) return;
+    if (!threadId) return;
     setRoster({ status: "loading" });
     try {
-      const r = await fetchRoster(props.threadId);
+      const r = await fetchRoster(threadId);
       setRoster({ status: "ready", value: r });
       const first = r[0];
       // Functional update: reading `who` here would put it in the callback's
@@ -2821,9 +2825,9 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
       if (first) setWho((current) => current || first.name);
     } catch (e) {
       setRoster({ status: "error", reason: errMsg(e) });
-      props.onError(errMsg(e));
+      onError(errMsg(e));
     }
-  }, [props.threadId, props.onError]);
+  }, [threadId, onError]);
 
   const loadInbox = async (agent: string) => {
     if (!props.threadId || !agent) return;
@@ -2844,7 +2848,6 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
   }, [loadRoster]);
 
   useEffect(() => {
-    const threadId = props.threadId;
     if (!who || !threadId) return;
     let live = true;
     void (async () => {
@@ -2855,12 +2858,12 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
       } catch (e) {
         if (live) {
           setMsgs({ status: "error", reason: errMsg(e) });
-          props.onError(errMsg(e));
+          onError(errMsg(e));
         }
       }
     })();
     return () => { live = false; };
-  }, [who, props.threadId, props.onError]);
+  }, [who, threadId, onError]);
 
   if (!props.threadId) {
     return <EmptyState title="Pick a chat first" hint="The agent inbox lives inside a conversation." />;

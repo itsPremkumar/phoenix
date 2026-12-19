@@ -3,10 +3,12 @@ import { cn } from "@/lib/utils";
 
 export type StatusDotStatus = "online" | "busy" | "attention" | "error" | "offline" | "paused";
 
-export interface StatusDotProps extends React.HTMLAttributes<HTMLSpanElement> {
+export interface StatusDotProps extends React.SVGProps<SVGSVGElement> {
   status: StatusDotStatus;
   /** Overrides the human name. Keep it a name, not a colour. */
   label?: string;
+  /** Hover tooltip; defaults to the human name. */
+  title?: string;
 }
 
 const STATUS_LABEL: Record<StatusDotStatus, string> = {
@@ -32,17 +34,18 @@ const STATUS_COLOR: Record<StatusDotStatus, string> = {
  * separate the hues, so it is exposed as an image with a text name rather than
  * as decoration.
  */
-export function StatusDot({ status, label, className, ...rest }: StatusDotProps) {
+export function StatusDot({ status, label, title, className, ...rest }: StatusDotProps) {
   const name = label ?? STATUS_LABEL[status];
   return (
-    <span
+    <svg
       data-slot="status-dot"
       data-status={status}
       role="img"
       aria-label={name}
-      title={name}
       className={cn("inline-block size-2 shrink-0 rounded-full", STATUS_COLOR[status], className)}
       {...rest}
-    />
+    >
+      <title>{title ?? name}</title>
+    </svg>
   );
 }

@@ -85,9 +85,8 @@ export function useTranscriptSearch(messages: ChatMessage[]): TranscriptSearch {
   };
 
   // Keep the index inside the list as the query or transcript changes.
-  useEffect(() => {
-    setIndex(0);
-  }, []);
+  // (No mount effect: `index` already starts at 0, and the open/close paths
+  // below reset it when the list actually changes.)
 
   const openSearch = () => setOpen(true);
 

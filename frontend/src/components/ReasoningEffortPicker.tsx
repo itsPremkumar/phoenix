@@ -73,12 +73,15 @@ export function ReasoningEffortPicker({
     setActiveIndex(0);
   }, []);
 
-  // A model switch can invalidate the open menu's active row, so re-anchor the
-  // highlight on the current selection whenever the option set changes.
-  useEffect(() => {
-    const index = options.findIndex((option) => option.value === effort);
-    setActiveIndex(Math.max(index , 0));
-  }, [effort, options]);
+  // A model switch can invalidate the open menu's active row, so the
+  // highlight re-anchors on the current selection whenever the option set
+  // changes. Derived during render (React's adjust-state pattern) rather than
+  // in an effect that would paint one frame on the stale row.
+  const [anchor, setAnchor] = useState({ effort, options });
+  if (anchor.effort !== effort || anchor.options !== options) {
+    setAnchor({ effort, options });
+    setActiveIndex(Math.max(options.findIndex((option) => option.value === effort), 0));
+  }
 
   useEffect(() => {
     if (!open) return;

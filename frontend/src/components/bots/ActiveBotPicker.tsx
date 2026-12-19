@@ -30,12 +30,14 @@ export function ActiveBotPicker({ bots, activeBot, onPick }: ActiveBotPickerProp
     return () => document.removeEventListener("mousedown", onDoc);
   }, []);
 
-  useEffect(() => {
-    if (open) {
-      setSearch("");
-      window.setTimeout(() => searchRef.current?.focus(), 30);
-    }
-  }, [open ]);
+  // Opening is an event, so the reset and the focus move happen in the handler
+  // that opens the menu rather than in an effect watching `open`.
+  const openMenu = () => {
+    setOpen(true);
+    setSearch("");
+    window.setTimeout(() => searchRef.current?.focus(), 30);
+  };
+  const closeMenu = () => setOpen(false);
 
   const q = search.trim().toLowerCase();
   const filtered = bots.filter((b) => {
@@ -51,7 +53,7 @@ export function ActiveBotPicker({ bots, activeBot, onPick }: ActiveBotPickerProp
     <div ref={rootRef} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => (open ? closeMenu() : openMenu())}
         aria-haspopup="listbox"
         aria-expanded={open}
         title="Choose who answers — each bot keeps its own history and projects"

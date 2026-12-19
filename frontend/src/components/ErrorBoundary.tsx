@@ -10,6 +10,8 @@ interface Props {
 interface State {
   hasError: boolean;
   error: Error | null;
+  /** The `resetKey` the current error state belongs to. */
+  resetKey: unknown;
 }
 
 /**
@@ -17,26 +19,29 @@ interface State {
  * whole operator UI. Shows a minimal recovery screen instead of a white page.
  *
  * `resetKey` resets the error state when it changes (e.g. when the active
- * workspace view changes), so a transient failure does not stick.
+ * workspace view changes), so a transient failure does not stick. The reset is
+ * derived in `getDerivedStateFromProps` - the documented place for state that
+ * depends on props - rather than a `componentDidUpdate` that renders the stale
+ * error once more and then calls `setState`.
  */
 export class ErrorBoundary extends React.Component<Props, State> {
   constructor(props: Props) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false, error: null, resetKey: props.resetKey };
   }
 
-  static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(error: Error): Partial<State> {
     return { hasError: true, error };
   }
 
-  override componentDidUpdate(prevProps: Props) {
-    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, error: null });
+  static getDerivedStateFromProps(props: Props, state: State): Partial<State> | null {
+    if (state.resetKey !== props.resetKey) {
+      return { hasError: false, error: null, resetKey: props.resetKey };
     }
+    return null;
   }
 
   override componentDidCatch(error: Error, info: React.ErrorInfo) {
-    // eslint-disable-next-line no-console
     console.error(`Phoenix UI error${this.props.label ? ` (${this.props.label})` : ""}:`, error, info.componentStack);
   }
 

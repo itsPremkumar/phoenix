@@ -1022,7 +1022,7 @@ function blackboardErrorMessage(data: unknown): string {
  */
 export function streamBlackboardSection(
   section: string,
-  onEntry: (entry: any) => void,
+  onEntry: (entry: unknown) => void,
   onError?: (err: Event | Error) => void,
 ): () => void {
   if (typeof EventSource === "undefined") {

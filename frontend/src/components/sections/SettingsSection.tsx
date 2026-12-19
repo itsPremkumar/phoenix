@@ -3,7 +3,7 @@
 import { endpoints, lmStudioBaseUrl, ollamaBaseUrl, vllmBaseUrl } from "@/lib/phoenix/endpoints";
 
 import type React from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   CheckCircle2,
   Cpu,
@@ -210,11 +210,13 @@ export function SettingsSection({
   const customBaseUrlField = useId();
   const customApiKeyField = useId();
 
-  useEffect(() => {
-    if (initialTab) {
-      setActiveTab(initialTab);
-    }
-  }, [initialTab]);
+  // A prop-driven switch lands on its tab during render (React's documented
+  // replacement for a sync effect) instead of after a commit.
+  const [syncedInitialTab, setSyncedInitialTab] = useState(initialTab);
+  if (syncedInitialTab !== initialTab) {
+    setSyncedInitialTab(initialTab);
+    if (initialTab) setActiveTab(initialTab);
+  }
 
   // Models & Providers state
   const [models, setModels] = useState<AIModel[]>(BUILTIN_FREE_MODELS);
@@ -245,11 +247,12 @@ export function SettingsSection({
   const [customApiKey, setCustomApiKey] = useState("");
   const [savingCustom, setSavingCustom] = useState(false);
 
-  useEffect(() => {
-    if (currentModel) {
-      setSelectedModel(currentModel);
-    }
-  }, [currentModel]);
+  // Same render-time sync for the model the composer reports.
+  const [syncedCurrentModel, setSyncedCurrentModel] = useState(currentModel);
+  if (syncedCurrentModel !== currentModel) {
+    setSyncedCurrentModel(currentModel);
+    if (currentModel) setSelectedModel(currentModel);
+  }
 
   // Voice & Speakers: observed multimodal capabilities.
 
@@ -455,7 +458,7 @@ export function SettingsSection({
     }
   };
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setProbing(true);
     setError(null);
     setProbesUnavailable(false);
@@ -507,7 +510,7 @@ export function SettingsSection({
     setUpdateDetails(updateState.status === "fulfilled" ? updateState.value : null);
     setProbing(false);
     setModelsLoading(false);
-  };
+  }, []);
 
   const handleUpdateCheck = async () => {
     setUpdateBusy(true);
@@ -548,7 +551,7 @@ export function SettingsSection({
   };
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, [loadData]);
 
   const gatewayProbe = probes.find((p) => p.key === "gateway");

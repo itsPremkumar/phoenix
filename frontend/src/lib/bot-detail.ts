@@ -339,7 +339,8 @@ export async function fetchBotDetail(name: string): Promise<BotDetailBundle> {
     await Promise.allSettled([
       // The profile route carries more than the `BotProfile` projection
       // (`normalizeBot` drops the record id, the concurrency cap and the
-      // budget). Both are kept from the same answer rather than re-read.
+      // budget). Those extras are kept from the same answer rather than
+      // re-read.
       json(`/bots/${key}`).then((raw) => ({ profile: normalizeBot(raw), extras: normalizeRouteExtras(raw) })),
       json(`/bots/${key}/performance`).then(normalizePerformance),
       // The inbox route defaults `unread_only` to true, so a bare read lists
@@ -405,7 +406,7 @@ export async function fetchBotDetail(name: string): Promise<BotDetailBundle> {
  * One read of the org-event log for one bot (`GET /api/bots/events?actor=`).
  *
  * The detail page polls this on its own so a running bot's log stays live
- * without re-running the whole 14-read fan-out every tick.
+ * without re-running the whole fan-out every tick.
  */
 export async function fetchBotEvents(name: string): Promise<BotOrgEvents> {
   const key = encodeURIComponent(name);

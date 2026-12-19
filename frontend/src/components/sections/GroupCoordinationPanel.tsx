@@ -185,13 +185,13 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
   // default: with no rooms to offer it changes nothing, whether the server
   // reported none or the read never answered. A list is only ever picked
   // from a read that succeeded.
+  const { room: watchedRoom, onRoomChange } = props;
   useEffect(() => {
-    if (props.room || rooms.length === 0 || !props.onRoomChange) return;
+    if (watchedRoom || rooms.length === 0 || !onRoomChange) return;
     const firstRoom = rooms[0];
     if (!firstRoom) return;
-    props.onRoomChange(firstRoom);
-  }, [rooms, props.room, props.onRoomChange]);
-
+    onRoomChange(firstRoom);
+  }, [rooms, watchedRoom, onRoomChange]);
   // The room the panel is *currently* watching, and whether a read is in
   // flight. Both are refs rather than state on purpose: the poll fires on an
   // interval, so it has to see a lock the moment it is taken, not after React
@@ -217,7 +217,7 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
    * blanking a room that was fine one interval ago is worse than disclosing
    * that the newest read is the oldest one.
    */
-  const load = useCallback(async (opts: { quiet?: boolean } = {}) => {
+  const load = useCallback(async function load(opts: { quiet?: boolean } = {}) {
     const room = roomRef.current;
     if (!room || loadingRef.current) return;
     loadingRef.current = true;

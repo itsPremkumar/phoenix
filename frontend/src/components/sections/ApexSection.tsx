@@ -308,8 +308,11 @@ function ApexToggle({
   const [profile, setProfile] = useState<ApexProfile>("assist");
   /** Bumped by the error state's Retry; the read effect depends on it. */
   const [modeReadAttempt, setModeReadAttempt] = useState(0);
+  /** The newest attempt, so a slow read from an older one cannot apply. */
+  const modeReadAttemptRef = useRef(0);
 
   useEffect(() => {
+    modeReadAttemptRef.current = modeReadAttempt;
     let cancelled = false;
     // A retry clears the previous failure before its own read starts, so the
     // panel shows the skeleton rather than the stale error while it runs.
@@ -317,23 +320,22 @@ function ApexToggle({
     (async () => {
       try {
         const next = await fetchApexMode();
-        if (!cancelled) {
-          setMode(next);
-          // The picker follows the server's profile when it is one this build
-          // can be *enabled* at, so the next enable does not silently reset an
-          // operator who had deliberately chosen a different rung — and never
-          // adopts `off`, which the picker's own option list excludes and which
-          // the server refuses to enable at.
-          const adoptable = profileToAdopt(next.profile);
-          if (adoptable) {
-            setProfile(adoptable);
-          }
+        if (cancelled || modeReadAttemptRef.current !== modeReadAttempt) return;
+        setMode(next);
+        // The picker follows the server's profile when it is one this build
+        // can be *enabled* at, so the next enable does not silently reset an
+        // operator who had deliberately chosen a different rung — and never
+        // adopts `off`, which the picker's own option list excludes and which
+        // the server refuses to enable at.
+        const adoptable = profileToAdopt(next.profile);
+        if (adoptable) {
+          setProfile(adoptable);
         }
       } catch (exc) {
         // A failed read is NOT "off". It is an unknown, and the switch says so
         // instead of rendering a state nobody measured.
-        if (!cancelled)
-          setLoadError(exc instanceof Error ? exc.message : String(exc));
+        if (cancelled || modeReadAttemptRef.current !== modeReadAttempt) return;
+        setLoadError(exc instanceof Error ? exc.message : String(exc));
       }
     })();
     return () => {
@@ -607,6 +609,12 @@ function SessionControlCard({
       mountedRef.current = false;
       window.clearInterval(timer);
     };
+  }, [reload]);
+
+  // A completed cycle bumps `reloadKey`; re-read immediately instead of
+  // showing the pre-cycle state until the next interval tick.
+  useEffect(() => {
+    if (reloadKey > 0) void reload();
   }, [reload, reloadKey]);
 
   const control = async (verb: ApexControlAction) => {
@@ -1260,6 +1268,11 @@ function RecentApexSessions({ reloadKey }: { reloadKey: number }) {
 
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+
+  // A completed cycle bumps `reloadKey`; re-read the history with it.
+  useEffect(() => {
+    if (reloadKey > 0) void refresh();
   }, [refresh, reloadKey]);
 
   return (

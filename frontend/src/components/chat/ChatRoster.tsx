@@ -147,10 +147,9 @@ export function ChatRoster({
         {/* One filter row for the conversation body. Counts are measured from
             the same list the body renders; a mode with nothing in it still
             shows its honest zero. */}
-        <div
-          role="group"
+        <fieldset
           aria-label="Conversation filters"
-          className="mt-1.5 flex items-center gap-1"
+          className="m-0 mt-1.5 flex min-w-0 items-center gap-1 border-0 p-0"
         >
           {(["all", "pinned", "projects"] as const).map((mode) => (
             <button
@@ -168,7 +167,7 @@ export function ChatRoster({
               <span className="tabular-nums opacity-70">{counts[mode]}</span>
             </button>
           ))}
-        </div>
+        </fieldset>
         {searchError && (
           <p role="alert" className="text-xs text-destructive mt-1">
             {searchError}
@@ -198,9 +197,8 @@ export function ChatRoster({
         {/* Loading is a skeleton, not the word "loading" over an empty list:
             the shape of a row says what is coming without claiming it arrived. */}
         {threadsLoading && threads.length === 0 && (
-          <div
-            className="mt-1.5 space-y-1"
-            role="status"
+          <output
+            className="mt-1.5 block space-y-1"
             aria-label="Loading conversations"
           >
             {[0, 1, 2].map((row) => (
@@ -209,7 +207,7 @@ export function ChatRoster({
                 className="h-6 rounded-md bg-muted/60 motion-safe:animate-pulse motion-reduce:animate-none"
               />
             ))}
-          </div>
+          </output>
         )}
       </div>
 

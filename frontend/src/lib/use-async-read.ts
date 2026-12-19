@@ -210,13 +210,31 @@ export function useAsyncRead<T>(options: UseAsyncReadOptions<T>): AsyncReadHandl
     void settleRead(load, cancelled, setRead, toReason, keepPrevious ? { previousRead: read } : undefined);
   }, []);
 
+  // The dependency list is chosen by the caller at runtime, so it cannot be an
+  // effect literal. This effect runs after every render and re-runs the read
+  // only when an entry (or `enabled`) actually changed, comparing element-wise
+  // exactly like React compares a literal dependency list.
+  const previousInputs = useRef<readonly unknown[] | null>(null);
   useEffect(() => {
+    const inputs = [enabled, ...deps];
+    const previous = previousInputs.current;
+    previousInputs.current = inputs;
+    const unchanged =
+      previous !== null &&
+      previous.length === inputs.length &&
+      inputs.every((input, index) => Object.is(input, previous[index]));
+    if (unchanged) return;
+    // A dependency change supersedes the in-flight run, as the old cleanup did.
+    generation.current += 1;
     if (!enabled) return;
     run();
-    return () => {
-      generation.current += 1;
-    };
-  }, [...deps, enabled, run]);
+  });
+
+  // Unmount is the one cleanup that cannot be folded into the comparison
+  // above, so it stays with a mount-scoped effect.
+  useEffect(() => () => {
+    generation.current += 1;
+  }, []);
 
   return { read, reload: run };
 }

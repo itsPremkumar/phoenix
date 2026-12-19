@@ -30,12 +30,13 @@ export function LoadIndicator({
 
   if (variant === "dot") {
     return (
-      <span
+      <svg
         role="img"
         aria-label={spoken}
-        title={spoken}
         className={`inline-block size-1.5 shrink-0 rounded-full ${loadToneClass(tone)}`}
-      />
+      >
+        <title>{spoken}</title>
+      </svg>
     );
   }
 

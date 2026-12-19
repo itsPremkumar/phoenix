@@ -43,6 +43,34 @@
   animation: lion-breathe 4.8s ease-in-out infinite;
 }
 
+/* Base part styles come before the per-action rules: the state selectors are
+   more specific, so keeping these first avoids descending specificity without
+   changing which declarations win. */
+.lion-shadow {
+  fill: rgb(15 23 42 / 0.22);
+  animation: lion-shadow-breathe 4.8s ease-in-out infinite;
+}
+
+.lion-tail {
+  fill: none;
+  stroke: #d97706;
+  stroke-linecap: round;
+  stroke-width: 10;
+}
+
+.lion-body {
+  transform-origin: 50% 100%;
+}
+
+.lion-leg {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+}
+
+.lion-head {
+  transform-origin: 50% 75%;
+}
+
 .lion-pet-shell[data-lion-state="thinking"] .lion-pet-illustration {
   animation: lion-think 1.25s ease-in-out infinite;
 }
@@ -275,24 +303,8 @@
   line-height: 1;
 }
 
-.lion-shadow {
-  fill: rgb(15 23 42 / 0.22);
-  animation: lion-shadow-breathe 4.8s ease-in-out infinite;
-}
-
-.lion-tail {
-  fill: none;
-  stroke: #d97706;
-  stroke-linecap: round;
-  stroke-width: 10;
-}
-
 .lion-tail-tuft {
   fill: #92400e;
-}
-
-.lion-body {
-  transform-origin: 50% 100%;
 }
 
 .lion-torso {
@@ -310,11 +322,6 @@
   stroke-linecap: round;
   stroke-width: 1.4;
   opacity: 0.28;
-}
-
-.lion-leg {
-  transform-box: fill-box;
-  transform-origin: 50% 0%;
 }
 
 .lion-upper-leg,
@@ -352,10 +359,6 @@
 .lion-mane-fur,
 .lion-whiskers {
   pointer-events: none;
-}
-
-.lion-head {
-  transform-origin: 50% 75%;
 }
 
 .lion-pet-bubble {
@@ -474,8 +477,13 @@
   transition: opacity 160ms ease, transform 160ms ease;
 }
 
-.lion-pet-shell:hover .lion-pet-close-button,
 .lion-pet-close-button:focus-visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.lion-pet-shell:hover .lion-pet-close-button {
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;

@@ -182,7 +182,7 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
       // failure here means the encoder and the codec disagree.
       return null;
     }
-  }, [showQr, invite?.invite]);
+  }, [showQr, invite]);
 
   if (!enabled) {
     return (

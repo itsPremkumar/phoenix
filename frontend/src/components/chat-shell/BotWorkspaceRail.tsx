@@ -264,12 +264,6 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     };
   }, [botName]);
 
-  // A bot's space opens on that bot's projects. An "All Projects" choice made
-  // for the previous bot must not carry over to the next selection.
-  useEffect(() => {
-    setProjectScope("bot");
-  }, []);
-
   const membershipForBot =
     botName && membership && membership.bot === botName
       ? membership.projectIds
@@ -318,12 +312,15 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     void loadRows();
   }, [projects, loadRows]);
 
-  // Keep active project expanded
-  useEffect(() => {
+  // Keep active project expanded. This is a prop-change adjustment, derived
+  // during render (React's documented pattern) instead of an effect.
+  const [lastActiveProjectId, setLastActiveProjectId] = useState(activeProjectId);
+  if (lastActiveProjectId !== activeProjectId) {
+    setLastActiveProjectId(activeProjectId);
     if (activeProjectId) {
       setExpandedProjects((prev) => ({ ...prev, [activeProjectId]: true }));
     }
-  }, [activeProjectId]);
+  }
 
   const groups = groupConversations(threads, projects);
 
@@ -398,20 +395,19 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
    *
    * The rows keep their existing single `.map` (the roster retention contract
    * pins it); this only answers "which row starts a new age group", so a
-   * heading is inserted before the first row of each bucket.
+   * heading is inserted before the first row of each bucket. Plain
+   * derivations, not manual memos: the row groups have no stable identity to
+   * memoize on, and the compiler preserves nothing it cannot prove.
    */
-  const standaloneAgeGroups = useMemo(
-    () => groupThreadsByAge(visibleStandalone),
-    [visibleStandalone],
-  );
-  const ageHeadingByThread = useMemo(() => {
+  const standaloneAgeGroups = groupThreadsByAge(visibleStandalone);
+  const ageHeadingByThread = (() => {
     const headings = new Map<string, string>();
     for (const group of standaloneAgeGroups) {
       const first = group.items[0];
       if (first) headings.set(first.thread_id, group.label);
     }
     return headings;
-  }, [standaloneAgeGroups]);
+  })();
 
   /**
    * Grow the list when its end scrolls into view.
@@ -1221,12 +1217,6 @@ function ThreadRow(props: {
   const renameInputId = useId();
 
   const displayTitle = localTitle ?? title;
-
-  useEffect(() => {
-    // A fresh list read is authoritative: drop the local echo so the row
-    // cannot keep showing a title the list no longer has.
-    setLocalTitle(null);
-  }, []);
 
   const closeMenu = useCallback(() => {
     setMenuOpen(false);

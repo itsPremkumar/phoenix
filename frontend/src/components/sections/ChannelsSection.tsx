@@ -2,7 +2,7 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { channelStatus, restartChannel, listProviders, listConnections, connectProvider, disconnectConnection, activateChannel, saveChannelRuntimeConfig, larkStatus, type ChannelProviderCatalog, type ChannelProvider } from "@/lib/channels";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
@@ -58,7 +58,7 @@ export function ChannelsSection() {
   // it is the one read that says what this install already has.
   const [tab, setTab] = useState<ChannelsTab>("roster");
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setActionError(null);
     // Four independent domains, so each settles on its own: one rejected
@@ -76,7 +76,7 @@ export function ChannelsSection() {
     else failed.lark = errMsg(l.reason);
     setReadErrors(failed);
     setLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
     load();

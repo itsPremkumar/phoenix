@@ -172,6 +172,7 @@ export function CompanySection(props: {
   /** Open this company's projects, board, or messages in the top workspace navigation. */
   onOpenCompanyWorkspace?: (request: CompanyWorkspaceNavigationRequest) => void;
 }) {
+  const { openCompanyRequest, onOpenCompanyRequestHandled } = props;
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(true);
@@ -245,7 +246,7 @@ export function CompanySection(props: {
    * must not be presented as it.
    */
   useEffect(() => {
-    const request = props.openCompanyRequest;
+    const request = openCompanyRequest;
     const requestKey = request ? `${request.nonce}:${request.companyId}` : null;
     if (!request || !requestKey || handledRequest.current === requestKey) return;
     // Wait for the list to finish loading before deciding "not found"; a
@@ -268,10 +269,10 @@ export function CompanySection(props: {
       );
     }
     handledRequest.current = requestKey;
-    props.onOpenCompanyRequestHandled?.();
+    onOpenCompanyRequestHandled?.();
   }, [
-    props.openCompanyRequest,
-    props.onOpenCompanyRequestHandled,
+    openCompanyRequest,
+    onOpenCompanyRequestHandled,
     companies,
     directory,
     loadingList,

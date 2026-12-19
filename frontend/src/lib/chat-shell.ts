@@ -725,7 +725,7 @@ export function projectQuickActions(projectId: string | null, phase: string | nu
     {
       id: "conversations",
       label: "Read this project's conversations",
-      route: hasProject ? `GET /api/projects/${encodeURIComponent(projectId!)}/threads` : "GET /api/projects/{id}/threads",
+      route: projectId ? `GET /api/projects/${encodeURIComponent(projectId)}/threads` : "GET /api/projects/{id}/threads",
       method: "GET",
       enabled: hasProject,
       reason: hasProject ? null : noProject,
@@ -733,7 +733,7 @@ export function projectQuickActions(projectId: string | null, phase: string | nu
     {
       id: "crew",
       label: "Read the project crew",
-      route: hasProject ? `GET /api/projects/${encodeURIComponent(projectId!)}/crew` : "GET /api/projects/{id}/crew",
+      route: projectId ? `GET /api/projects/${encodeURIComponent(projectId)}/crew` : "GET /api/projects/{id}/crew",
       method: "GET",
       enabled: hasProject,
       reason: hasProject ? null : noProject,
@@ -741,7 +741,7 @@ export function projectQuickActions(projectId: string | null, phase: string | nu
     {
       id: "approvals",
       label: "Read open approvals",
-      route: hasProject ? `GET /api/projects/${encodeURIComponent(projectId!)}/approvals` : "GET /api/projects/{id}/approvals",
+      route: projectId ? `GET /api/projects/${encodeURIComponent(projectId)}/approvals` : "GET /api/projects/{id}/approvals",
       method: "GET",
       enabled: hasProject,
       reason: hasProject ? null : noProject,
@@ -749,7 +749,7 @@ export function projectQuickActions(projectId: string | null, phase: string | nu
     {
       id: "set-phase",
       label: "Record the current phase",
-      route: hasProject ? `POST /api/projects/${encodeURIComponent(projectId!)}/phase` : "POST /api/projects/{id}/phase",
+      route: projectId ? `POST /api/projects/${encodeURIComponent(projectId)}/phase` : "POST /api/projects/{id}/phase",
       method: "POST",
       enabled: hasProject && hasPhase,
       reason: !hasProject ? noProject : !hasPhase ? "The project has no phase recorded, and the route rejects an empty one." : null,

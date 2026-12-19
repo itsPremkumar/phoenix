@@ -70,15 +70,20 @@ export function CommandPalette({
   const activeOption = options[safeIndex];
   const activeId = activeOption === undefined ? undefined : optionId(activeOption);
 
-  // A fresh query starts at the top; the open palette starts empty.
-  useEffect(() => {
-    setActiveIndex(0);
-  }, []);
+  // A fresh query starts at the top; the open palette starts empty. The reset
+  // is derived during render (the documented adjust-state pattern); only the
+  // focus move is DOM work and stays in an effect.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setQuery("");
+      setActiveIndex(0);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
-    setQuery("");
-    setActiveIndex(0);
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [open]);
@@ -136,22 +141,30 @@ export function CommandPalette({
   return createPortal(
     <div
       data-slot="command-palette"
-      onPointerDown={(event) => {
-        pressedOnBackdrop.current = event.target === event.currentTarget;
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget && pressedOnBackdrop.current) {
-          onOpenChange(false);
-        }
-      }}
       className="fixed inset-0 z-50 flex items-start justify-center bg-agent-surface-canvas/80 p-4 pt-[12vh] backdrop-blur-sm motion-safe:animate-in motion-safe:fade-in motion-safe:[animation-duration:240ms] motion-reduce:animate-none"
     >
+      {/* The backdrop is a real button, not a click handler on a static div.
+          It is not a tab stop; Escape and the options are the keyboard paths. */}
+      <button
+        type="button"
+        aria-label="Close command palette"
+        tabIndex={-1}
+        onPointerDown={(event) => {
+          pressedOnBackdrop.current = event.target === event.currentTarget;
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget && pressedOnBackdrop.current) {
+            onOpenChange(false);
+          }
+        }}
+        className="absolute inset-0 cursor-default"
+      />
       <dialog
         open
         ref={panelRef}
         aria-modal="true"
         aria-label="Search views"
-        className="static m-0 flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-agent-line-subtle bg-agent-surface-panel p-0 text-inherit elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:ease-emphasised motion-safe:[animation-duration:240ms] motion-reduce:animate-none max-sm:fixed max-sm:inset-0 max-sm:h-full max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none"
+        className="relative m-0 flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-agent-line-subtle bg-agent-surface-panel p-0 text-inherit elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:ease-emphasised motion-safe:[animation-duration:240ms] motion-reduce:animate-none max-sm:fixed max-sm:inset-0 max-sm:h-full max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none"
       >
         <div className="flex items-center gap-2 border-b border-agent-line-subtle px-4 py-3">
           <Search aria-hidden="true" className="size-4 shrink-0 text-agent-ink-tertiary" />

@@ -2,7 +2,7 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   fetchMemory,
   addFact,
@@ -872,13 +872,19 @@ export function MemorySection() {
     }
   };
     // 5-second refresh while the tab is open, stopped as soon as it closes.
+  // The loaders are read through a ref so the poll starts on a tab change, not
+  // on every render caused by the state it writes.
+  const loadersRef = useRef({ loadSubstrate, loadSubstrateAuxiliary });
+  useEffect(() => {
+    loadersRef.current = { loadSubstrate, loadSubstrateAuxiliary };
+  });
   useEffect(() => {
     if (tab !== "substrate") return;
-    void loadSubstrate();
-    void loadSubstrateAuxiliary();
-    const timer = window.setInterval(() => void loadSubstrate(), 5000);
+    void loadersRef.current.loadSubstrate();
+    void loadersRef.current.loadSubstrateAuxiliary();
+    const timer = window.setInterval(() => void loadersRef.current.loadSubstrate(), 5000);
     return () => window.clearInterval(timer);
-  }, [tab, loadSubstrate, loadSubstrateAuxiliary]);
+  }, [tab]);
 
   const loadProspective = async () => {
     try {
@@ -938,9 +944,13 @@ export function MemorySection() {
     }
   };
 
+  const loadAllRef = useRef(loadAll);
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    loadAllRef.current = loadAll;
+  });
+  useEffect(() => {
+    void loadAllRef.current();
+  }, []);
 
   const onRunRecall = async () => {
     if (!recallQuery.trim()) return;

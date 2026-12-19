@@ -45,11 +45,11 @@ export function Sheet({
 
   if (!open) return null;
 
-  const trackPress = (e: React.PointerEvent<HTMLDivElement>) => {
+  const trackPress = (e: React.PointerEvent<HTMLButtonElement>) => {
     pressedOnBackdrop.current = e.target === e.currentTarget;
   };
 
-  const closeFromBackdrop = (e: React.MouseEvent<HTMLDivElement>) => {
+  const closeFromBackdrop = (e: React.MouseEvent<HTMLButtonElement>) => {
     if (e.target === e.currentTarget && pressedOnBackdrop.current) onClose();
   };
 
@@ -57,10 +57,19 @@ export function Sheet({
     <div
       data-slot="sheet"
       data-side={side}
-      onPointerDown={trackPress}
-      onClick={closeFromBackdrop}
       className="fixed inset-0 z-50 flex bg-agent-surface-canvas/80 backdrop-blur-sm animate-in fade-in"
     >
+      {/* The backdrop is a real button: a click target with a name instead of
+          handlers on a static div. It is not a tab stop; Escape and the close
+          button are the keyboard paths. */}
+      <button
+        type="button"
+        aria-label="Close sheet"
+        tabIndex={-1}
+        onPointerDown={trackPress}
+        onClick={closeFromBackdrop}
+        className="absolute inset-0 cursor-default"
+      />
       <dialog
         open
         ref={panelRef}

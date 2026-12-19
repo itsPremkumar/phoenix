@@ -96,19 +96,22 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
    *
    * The @ button is a click, so inserting at the caret is not enough: the
    * input has lost focus and its selection is stale. This is set with the
-   * insertion and applied once the draft is on screen - not with a timer.
+   * insertion and applied once the draft is on screen - not with a timer. A
+   * ref, not state: applying it never needs a render of its own, and the draft
+   * update that accompanies it already schedules one.
    */
-  const [focusCaret, setFocusCaret] = useState<number | null>(null);
+  const caretAfterRender = useRef<number | null>(null);
   /** The composer card: the menus' trigger and bodies all live inside it. */
   const composerCardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (focusCaret === null) return;
+    const pending = caretAfterRender.current;
+    if (pending === null) return;
+    caretAfterRender.current = null;
     const input = composerRef.current;
     input?.focus();
-    input?.setSelectionRange(focusCaret, focusCaret);
-    setFocusCaret(null);
-  }, [focusCaret, composerRef]);
+    input?.setSelectionRange(pending, pending);
+  });
 
   // An open composer menu owns Escape and a click outside closes it. Escape is
   // stopped here so the workspace dispatcher cannot also clear the draft.
@@ -153,7 +156,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     setDraft(applied.text);
     setCaret(applied.caret);
     setMentionDismissed(false);
-    setFocusCaret(applied.caret);
+    caretAfterRender.current = applied.caret;
   };
 
   /** Rooms a forward can target: every group but the open one. */

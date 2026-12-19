@@ -59,15 +59,26 @@ export function OmnisearchModal({
   // keyboard user is dropped on <body> every time they dismiss it.
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
+  // A fresh open starts from an empty query, derived during render (the
+  // documented adjust-state pattern); focus is DOM work and stays in the
+  // effect below.
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) setQuery("");
+  }
+
   useEffect(() => {
     if (isOpen) {
-      setQuery("");
       returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setTimeout(() => inputRef.current?.focus(), 50);
-    } else if (returnFocusRef.current) {
+      const timer = setTimeout(() => inputRef.current?.focus(), 50);
+      return () => clearTimeout(timer);
+    }
+    if (returnFocusRef.current) {
       returnFocusRef.current.focus();
       returnFocusRef.current = null;
     }
+    return undefined;
   }, [isOpen]);
 
   useEffect(() => {

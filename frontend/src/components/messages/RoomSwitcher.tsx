@@ -50,15 +50,21 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
     options.length === 0 ? 0 : Math.min(activeIndex, options.length - 1);
   const active = options[safeIndex];
 
-  // A fresh query starts at the top; the open palette starts empty.
-  useEffect(() => {
-    setActiveIndex(0);
-  }, []);
+  // A fresh query starts at the top; the open palette starts empty. Resetting
+  // when `switcherOpen` flips is derived during render (the documented
+  // adjust-state-on-prop-change pattern) instead of an effect that renders
+  // once with the previous room's query.
+  const [wasOpen, setWasOpen] = useState(switcherOpen);
+  if (switcherOpen !== wasOpen) {
+    setWasOpen(switcherOpen);
+    if (switcherOpen) {
+      setQuery("");
+      setActiveIndex(0);
+    }
+  }
 
   useEffect(() => {
     if (!switcherOpen) return;
-    setQuery("");
-    setActiveIndex(0);
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [switcherOpen]);
@@ -137,22 +143,30 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
   return createPortal(
     <div
       data-slot="room-switcher"
-      onPointerDown={(event) => {
-        pressedOnBackdrop.current = event.target === event.currentTarget;
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget && pressedOnBackdrop.current) {
-          setSwitcherOpen(false);
-        }
-      }}
       className="fixed inset-0 z-50 flex items-start justify-center bg-agent-surface-canvas/80 p-4 pt-[12vh] backdrop-blur-sm motion-safe:animate-in motion-safe:fade-in motion-reduce:animate-none"
     >
+      {/* The backdrop is a real button, not a click handler on a static div.
+          It is not a tab stop; Escape and the room rows are the keyboard paths. */}
+      <button
+        type="button"
+        aria-label="Close room switcher"
+        tabIndex={-1}
+        onPointerDown={(event) => {
+          pressedOnBackdrop.current = event.target === event.currentTarget;
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget && pressedOnBackdrop.current) {
+            setSwitcherOpen(false);
+          }
+        }}
+        className="absolute inset-0 cursor-default"
+      />
       <dialog
         open
         ref={panelRef}
         aria-modal="true"
         aria-label="Room switcher"
-        className="static m-0 flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-border/70 bg-popover p-0 text-inherit elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-reduce:animate-none max-sm:fixed max-sm:inset-0 max-sm:h-full max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none"
+        className="relative m-0 flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-border/70 bg-popover p-0 text-inherit elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-reduce:animate-none max-sm:fixed max-sm:inset-0 max-sm:h-full max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none"
       >
         <div className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
           <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />

@@ -77,8 +77,6 @@ export interface FreeCatalogMenuProps {
 export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   const { providers, note, refreshing, onRefresh, error } = props;
   const [open, setOpen] = useState(false);
-  // `document.body` does not exist during server rendering.
-  const [portalReady, setPortalReady] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   // The user asked for the *healthy* models, so that is the default view — but
   // hiding the failing and unmeasured providers would hide the reason the count
@@ -115,10 +113,6 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
       setSyncing(false);
     }
   }, [readRouter]);
-
-  useEffect(() => {
-    setPortalReady(true);
-  }, []);
 
   // Read the router state when the panel opens, so the candidates line is a
   // measurement taken at open time rather than a cached claim.
@@ -165,7 +159,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
         <ChevronDown className={`size-3 transition-transform dur-fast ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
 
-      {open && portalReady
+      {open
         ? createPortal(
             <dialog
               open

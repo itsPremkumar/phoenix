@@ -112,6 +112,11 @@ const PRIORITY_TONE: Record<Priority, "gray" | "blue" | "amber" | undefined> = {
   urgent: undefined,
 };
 
+/** Stored company wins; older board-derived mirrors are the fallback. */
+function cardCompany(c: Card): string | null {
+  return c.companyId ?? c.serverCompanyId ?? null;
+}
+
 export function KanbanSection(props: {
   bots: BoardBot[];
   /**
@@ -351,23 +356,30 @@ export function KanbanSection(props: {
     }
   };
 
+  // The refresh and live-stream effects are installed once per board scope;
+  // they read the newest `load` through a ref so a re-render does not tear the
+  // poll or the stream down.
+  const loadRef = useRef(load);
   useEffect(() => {
-    load(boardScope);
+    loadRef.current = load;
+  });
+
+  useEffect(() => {
+    void loadRef.current(boardScope);
     const onRefresh = () => {
-      if (!editingRef.current && !interactionRef.current) void load(boardScope, { refresh: true });
+      if (!editingRef.current && !interactionRef.current) void loadRef.current(boardScope, { refresh: true });
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible" && !editingRef.current && !interactionRef.current) {
-        void load(boardScope, { refresh: true });
+        void loadRef.current(boardScope, { refresh: true });
       }
     }, 12000);
     return () => {
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
       window.clearInterval(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardScope, load]);
+  }, [boardScope]);
 
   // Live board events: a move, edit, or time entry anywhere on this board
   // re-reads immediately (throttled), so two viewers never disagree for more
@@ -383,7 +395,7 @@ export function KanbanSection(props: {
         pending = false;
         lastReload = Date.now();
         if (document.visibilityState === "visible" && !editingRef.current && !interactionRef.current) {
-          void load(boardScope, { refresh: true });
+          void loadRef.current(boardScope, { refresh: true });
         }
       }, wait);
     };
@@ -407,8 +419,7 @@ export function KanbanSection(props: {
       streamStatusRef.current = "offline";
       setStreamStatus("offline");
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardScope, load]);
+  }, [boardScope]);
 
   // Keep the handshake measurement moving while the stream is not open. The
   // board itself never waits on this: it renders and polls regardless.
@@ -450,8 +461,6 @@ export function KanbanSection(props: {
     c.projectName ||
     projects.find((p) => p.id === c.projectId)?.name ||
     (c.projectId ? "Project" : "No project");
-  /** Stored company wins; older board-derived mirrors are the fallback. */
-  const cardCompany = (c: Card) => c.companyId ?? c.serverCompanyId ?? null;
   const companyName = (id: string | null | undefined) =>
     id
       ? companies.find((company) => company.company_id === id)?.name || `company ${id}`
@@ -474,7 +483,7 @@ export function KanbanSection(props: {
         return false;
       return true;
     });
-  }, [cards, search, botFilter, projectFilter, companyFilter, priorityFilter, cardCompany]);
+  }, [cards, search, botFilter, projectFilter, companyFilter, priorityFilter]);
 
   const stats = useMemo(() => boardStats(filtered), [filtered]);
 
@@ -1571,6 +1580,28 @@ export function KanbanSection(props: {
             return (
               <div
                 key={col.id}
+                /*
+                  The column is a composite drag-and-drop surface: it carries the
+                  drop target and delegates the drag start/end of every card
+                  inside it. `tree` is the ARIA widget for a collection of items
+                  that can be navigated and moved as a unit, and it is focusable
+                  so assistive tech can reach the surface; the per-card keyboard
+                  path (Move back / Move forward) stays on the cards themselves.
+                */
+                role="tree"
+                aria-label={`${col.label} cards`}
+                tabIndex={-1}
+                onDragStart={(event) => {
+                  const target = event.target;
+                  const key = target instanceof Element ? target.closest("[data-card-key]")?.getAttribute("data-card-key") : null;
+                  if (!key) return;
+                  interactionRef.current = true;
+                  setDragId(key);
+                }}
+                onDragEnd={() => {
+                  setDragId(null);
+                  interactionRef.current = false;
+                }}
                 onDragOver={(e) => e.preventDefault()}
                 data-column-id={col.id}
                 onDrop={() => {
@@ -1617,8 +1648,6 @@ export function KanbanSection(props: {
                     data-card-id={c.id}
                     data-card-key={identity}
                     draggable
-                    onDragStart={() => { interactionRef.current = true; setDragId(identity); }}
-                    onDragEnd={() => { setDragId(null); interactionRef.current = false; }}
                     className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all ${dragId === identity ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-agent-status-attention" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(identity) ? "ring-2 ring-primary/60" : ""}`}
                   >
                     {(

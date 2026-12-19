@@ -40,13 +40,30 @@ function withReason(base: string, failure: ChatRequestFailure): string {
   return reason ? `${base} Server reason: ${reason}.` : base;
 }
 
+/**
+ * Replace C0 controls and DEL with spaces, one for one.
+ *
+ * Written as a scan rather than a regex character class on purpose: the class
+ * `[\u0000-\u001f\u007f]` trips `no-control-regex` in every escape spelling,
+ * and a suppression would hide the next genuinely accidental control char.
+ */
+function replaceControlChars(value: string): string {
+  let out = "";
+  for (const char of value) {
+    const code = char.charCodeAt(0);
+    out += code <= 0x1f || code === 0x7f ? " " : char;
+  }
+  return out;
+}
+
 /** Keep useful Gateway diagnostics while removing markup, control chars, and credential-shaped values. */
 function safeGatewayDetail(value: string | null | undefined): string | null {
   if (typeof value !== "string") return null;
-  const detail = value
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
+  const detail = replaceControlChars(
+    value
+      .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+      .replace(/<[^>]*>/g, " "),
+  )
     .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [redacted]")
     .replace(/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password|authorization)(\s*[:=]\s*)[^\s,;]+/gi, "$1$2[redacted]")
     .replace(/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password)=([^&\s]+)/gi, "$1=[redacted]")

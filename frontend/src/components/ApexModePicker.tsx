@@ -68,13 +68,8 @@ export function ApexModePicker() {
   const [writeError, setWriteError] = useState<string | null>(null);
   const [pending, setPending] = useState<ApexProfile | null>(null);
   const [open, setOpen] = useState(false);
-  const [portalReady, setPortalReady] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    setPortalReady(true);
-  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -156,7 +151,6 @@ export function ApexModePicker() {
       </button>
 
       {open &&
-        portalReady &&
         createPortal(
           <div
             ref={panelRef}

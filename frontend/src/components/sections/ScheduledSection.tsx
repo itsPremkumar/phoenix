@@ -2,7 +2,7 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, triggerTask, deleteTask, taskRuns, previewCron, describeSchedule, type ScheduledTask } from "@/lib/scheduled";
 import { browserTimezone } from "@/lib/time";
@@ -105,7 +105,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
   /** The schedule staged for deletion; the ConfirmDialog owns the decision. */
   const [deleteTarget, setDeleteTarget] = useState<ScheduledTask | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setListError(null);
     try {
@@ -115,10 +115,10 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);

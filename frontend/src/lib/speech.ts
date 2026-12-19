@@ -132,8 +132,7 @@ export class SpeechSegmenter {
     this.sourceSnapshot += delta;
     this.rawLine += delta;
     const released: string[] = [];
-    let newline: number;
-    while ((newline = this.rawLine.indexOf("\n")) >= 0) {
+    for (let newline = this.rawLine.indexOf("\n"); newline >= 0; newline = this.rawLine.indexOf("\n")) {
       const line = this.rawLine.slice(0, newline).replace(/\r$/, "");
       this.rawLine = this.rawLine.slice(newline + 1);
       this.consumeLine(line, released);
@@ -432,7 +431,8 @@ export class SpeechQueue {
     try {
       while (this.queue.length > 0) {
         if (runGeneration !== this.generation) break;
-        const task = this.queue.shift()!;
+        const task = this.queue.shift();
+        if (!task) break;
         this.current = task;
         try {
           await task.player(task.text, task.controller.signal);

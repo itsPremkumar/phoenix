@@ -500,7 +500,14 @@ export function lionPetActionMessage(action: LionPetAction): string {
 
 export function sanitizeLionPetMessage(value: unknown, fallback: string): string {
   if (typeof value !== "string") return fallback;
-  const normalized = value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  // Control characters are stripped by code point rather than by a regex
+  // character class, so the sanitizer's intent is visible and no regex has to
+  // carry a literal control range.
+  const stripped = Array.from(value, (char) => {
+    const code = char.codePointAt(0) ?? 0;
+    return code <= 0x1f || code === 0x7f ? " " : char;
+  }).join("");
+  const normalized = stripped.replace(/\s+/g, " ").trim();
   return normalized ? normalized.slice(0, 160) : fallback;
 }
 

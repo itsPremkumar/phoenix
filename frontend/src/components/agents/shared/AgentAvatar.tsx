@@ -61,8 +61,6 @@ export function AgentAvatar(props: {
   const label = props.label ?? props.name;
   return (
     <span
-      role="img"
-      aria-label={label}
       title={label}
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-full border-2",
@@ -72,7 +70,8 @@ export function AgentAvatar(props: {
         props.className,
       )}
     >
-      {initialsFor(props.name)}
+      <span aria-hidden="true">{initialsFor(props.name)}</span>
+      <span className="sr-only">{label}</span>
     </span>
   );
 }

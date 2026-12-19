@@ -183,16 +183,28 @@ export function ConversationGoalPanel({
         ) : null}
 
         {open ? (
-          <div
-            className="fixed inset-0 z-[90] flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-6"
-            onMouseDown={(event) => { if (event.target === event.currentTarget) { onEditingChange(false); onDetailsOpenChange(false); } }}
-          >
+          <div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-6">
+            {/* The backdrop is a real button, not a handler on a static div. It
+                is not a tab stop; Escape and the dialog's own controls are the
+                keyboard paths. */}
+            <button
+              type="button"
+              aria-label="Close goal dialog"
+              tabIndex={-1}
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) {
+                  onEditingChange(false);
+                  onDetailsOpenChange(false);
+                }
+              }}
+              className="absolute inset-0 cursor-default"
+            />
             <dialog
               open
               ref={dialogRef}
               aria-modal="true"
               aria-labelledby="conversation-goal-title"
-              className="static m-0 max-h-[min(86vh,48rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border/70 bg-background p-0 text-inherit shadow-2xl"
+              className="relative m-0 max-h-[min(86vh,48rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border/70 bg-background p-0 text-inherit shadow-2xl"
             >
               <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-border/60 bg-background/95 px-5 py-4 backdrop-blur">
                 <span className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary"><Target className="size-4" aria-hidden="true" /></span>

@@ -2,7 +2,7 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { listSkills, setSkillEnabled, reloadSkills, installSkill, listProposals, approveProposal, rejectProposal, type Skill, type SkillProposal } from "@/lib/skills";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, Field, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
@@ -75,7 +75,7 @@ export function SkillsSection() {
   // it really renders and every panel is named by its tab.
   const tabsBaseId = useId();
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -87,10 +87,10 @@ export function SkillsSection() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);

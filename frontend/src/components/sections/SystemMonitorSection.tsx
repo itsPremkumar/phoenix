@@ -322,17 +322,19 @@ export function SystemMonitorSection() {
                 </span>
                 <div
                   className="h-1.5 flex-1 rounded-full bg-muted overflow-hidden"
-                  role="progressbar"
-                  aria-valuenow={Math.round(core.percent)}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label={`Core ${core.core} usage ${core.percent.toFixed(1)} percent`}
+                  aria-hidden="true"
                 >
                   <div
                     className={`h-full rounded-full ${loadToneClass(loadTone(core.percent))}`}
                     style={{ width: `${Math.min(100, Math.max(0, core.percent))}%` }}
                   />
                 </div>
+                <progress
+                  className="sr-only"
+                  value={Math.round(core.percent)}
+                  max={100}
+                  aria-label={`Core ${core.core} usage ${core.percent.toFixed(1)} percent`}
+                />
                 <span className="tabular-nums w-11 text-right">{core.percent.toFixed(1)}%</span>
               </div>
             ))}

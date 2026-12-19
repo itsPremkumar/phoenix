@@ -147,7 +147,7 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
   const [sort, setSort] = useState<AgentRosterSort>("name");
   const [hiddenOpen, setHiddenOpen] = useState(false);
 
-  const agents = snapshot?.agents ?? [];
+  const agents = useMemo(() => snapshot?.agents ?? [], [snapshot]);
   const hidden = useMemo(() => agents.filter((agent) => agent.hidden), [agents]);
   const pinned = useMemo(() => agents.filter((agent) => agent.pinned && !agent.hidden), [agents]);
   const attention = useMemo(
@@ -306,11 +306,13 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
             </button>
           ))}
           {loading && snapshot ? (
-            <RefreshCw
-              aria-label="Refreshing roster"
-              role="img"
-              className="ml-auto size-3.5 animate-spin text-agent-ink-tertiary"
-            />
+            <>
+              <RefreshCw
+                aria-hidden="true"
+                className="ml-auto size-3.5 animate-spin text-agent-ink-tertiary"
+              />
+              <span className="sr-only">Refreshing roster</span>
+            </>
           ) : null}
         </fieldset>
       </div>

@@ -264,6 +264,17 @@ function stableEqual(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * Read a JSON value as a plain object view, or `{}` when it is not an object.
+ *
+ * The OpenAPI document is untrusted JSON: every level is narrowed before it is
+ * indexed, so a malformed document degrades to "unavailable" instead of
+ * throwing on a property read.
+ */
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
+}
+
+/**
  * Compare the transcribed constraints against the gateway's live schema.
  *
  * Returns the list of divergences rather than throwing, so a caller can report
@@ -277,13 +288,14 @@ export function assertAgainstServerSchema(
   if (!schema || typeof schema !== "object") {
     return { checked: 0, divergences: [], status: "unavailable" };
   }
-  const openapi = schema as Record<string, any>;
-  const body = openapi?.components?.schemas?.BotUpdateRequest;
-  if (!body?.properties) {
+  const openapi = schema as Record<string, unknown>;
+  const body = asRecord(asRecord(asRecord(openapi.components).schemas).BotUpdateRequest);
+  if (!body.properties) {
     return { checked: 0, divergences: [], status: "unavailable" };
   }
 
-  const serverKeys = Object.keys(body.properties as Record<string, unknown>);
+  const properties = body.properties as Record<string, unknown>;
+  const serverKeys = Object.keys(properties);
   const ours = BOT_FIELDS.map((f) => f.key).sort();
   const theirs = [...serverKeys].sort();
   const divergences: string[] = [];
@@ -301,22 +313,23 @@ export function assertAgainstServerSchema(
 
   let checked = 0;
   for (const field of BOT_FIELDS) {
-    const prop = (body.properties as Record<string, any>)[field.key];
+    const prop = properties[field.key];
     if (!prop) continue;
     checked += 1;
-    const serverMax = prop.maxLength ?? prop.maxItems ?? undefined;
+    const spec = prop as Record<string, unknown>;
+    const serverMax = spec.maxLength ?? spec.maxItems ?? undefined;
     const declared = field.maxLength ?? field.maxItems;
     if (serverMax !== undefined && declared !== undefined && serverMax !== declared) {
       divergences.push(
-        `${field.key}: this form allows ${declared}, the server allows ${serverMax}`,
+        `${field.key}: this form allows ${declared}, the server allows ${String(serverMax)}`,
       );
     }
     if (field.kind === "number") {
-      if (prop.minimum !== undefined && prop.minimum !== field.min) {
-        divergences.push(`${field.key}: minimum ${String(prop.minimum)} here vs ${String(field.min)}`);
+      if (spec.minimum !== undefined && spec.minimum !== field.min) {
+        divergences.push(`${field.key}: minimum ${String(spec.minimum)} here vs ${String(field.min)}`);
       }
-      if (prop.maximum !== undefined && prop.maximum !== field.max) {
-        divergences.push(`${field.key}: maximum ${String(prop.maximum)} here vs ${String(field.max)}`);
+      if (spec.maximum !== undefined && spec.maximum !== field.max) {
+        divergences.push(`${field.key}: maximum ${String(spec.maximum)} here vs ${String(field.max)}`);
       }
     }
   }

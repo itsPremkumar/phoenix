@@ -13,7 +13,7 @@
  * as such rather than dumped.
  */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Braces,
   ChevronDown,
@@ -46,9 +46,18 @@ function artifactIcon(type: string): LucideIcon {
   return FileCode2;
 }
 
+/**
+ * Renders the artifact's icon. A plain function, not a component chosen during
+ * render: the icon is a lookup result, and wrapping the element keeps its
+ * identity stable for the compiler.
+ */
+function renderArtifactIcon(type: string, className: string): ReactNode {
+  const Icon = artifactIcon(type);
+  return <Icon className={className} aria-hidden="true" />;
+}
+
 function ArtifactChip({ artifact }: { artifact: ArtifactItem }) {
   const [open, setOpen] = useState(false);
-  const Icon = artifactIcon(artifact.type || artifact.name);
   const isText = typeof artifact.content === "string";
   const oversize = isText && artifact.content.length > PREVIEW_CAP_CHARS;
   const preview = isText
@@ -69,7 +78,7 @@ function ArtifactChip({ artifact }: { artifact: ArtifactItem }) {
           aria-expanded={open}
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-0.5 text-left hover:bg-muted/60 transition-colors"
         >
-        <Icon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+        {renderArtifactIcon(artifact.type || artifact.name, "size-3.5 shrink-0 text-primary")}
         <span className="shrink-0 rounded bg-primary/10 px-1.5 py-px text-[9px] font-semibold uppercase tracking-wider text-primary">
           {artifact.type || "file"}
         </span>

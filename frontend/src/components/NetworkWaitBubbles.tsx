@@ -61,14 +61,6 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
     currentThreadRef.current = threadId;
   }, [threadId]);
 
-  // A thread change invalidates the previous thread's timeline; keeping it would
-  // show one conversation's outage inside another's, which is the same class of
-  // bug as a stale thread's messages surviving navigation.
-  React.useEffect(() => {
-    setData(null);
-    setError(null);
-  }, []);
-
   const load = React.useCallback(async () => {
     if (!threadId || currentThreadRef.current !== threadId) return;
     try {

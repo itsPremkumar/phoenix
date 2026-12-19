@@ -547,8 +547,9 @@ export function SelectableGroup(props: {
     );
     if (radios.length === 0) return;
     event.preventDefault();
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    const current = target ? radios.indexOf(target) : -1;
+    // Identity search over a widened view: no DOM global is required, and
+    // event.target is not statically an HTMLElement.
+    const current = (radios as readonly unknown[]).indexOf(event.target);
     const next = nextRadioIndex(event.key, current, radios.length);
     const node = next === null ? undefined : radios[next];
     if (!node) return;

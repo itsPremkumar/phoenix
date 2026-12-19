@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listThreadRuns, cancelRun, formatTokenCount, type RunInfo } from "@/lib/runs";
 import {
   fetchRunMessageCount,
@@ -342,7 +342,7 @@ export function RunsSection(props: { threadId: string | null }) {
   // confident-looking answer about the wrong run.
   const inspectGeneration = useRef(0);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     if (!props.threadId) return;
     setLoading(true);
     setError(null);
@@ -353,7 +353,7 @@ export function RunsSection(props: { threadId: string | null }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [props.threadId]);
 
   useEffect(() => {
     // Everything below is per-conversation, so it is dropped on a switch rather
@@ -367,8 +367,7 @@ export function RunsSection(props: { threadId: string | null }) {
     setDetailError(null);
     setCancelNotice(null);
     setCancelling(null);
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void load();
   }, [load]);
 
   const inspect = async (run: RunInfo) => {

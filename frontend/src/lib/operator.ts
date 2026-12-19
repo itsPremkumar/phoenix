@@ -73,8 +73,8 @@ export function operatorInitials(name: string | null): string {
   const trimmed = name.trim();
   if (!trimmed) return ANONYMOUS_INITIALS;
   const words = trimmed.split(/\s+/).filter(Boolean);
-  if (words.length === 0) return ANONYMOUS_INITIALS;
-  const first = words[0]!;
+  const first = words[0];
+  if (first === undefined) return ANONYMOUS_INITIALS;
   if (words.length === 1) return first.slice(0, 2).toUpperCase();
   return `${first.slice(0, 1)}${(words.at(-1) ?? first).slice(0, 1)}`.toUpperCase();
 }

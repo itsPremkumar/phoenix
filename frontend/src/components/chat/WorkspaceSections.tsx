@@ -54,7 +54,7 @@ const AgentsWorkspace = dynamic(
 // view renders through the same helper with no props (see the generic
 // branch at the end of the render chain). The dead CompanyWorkspaceRoute
 // dynamic const that used to sit here was defined but never rendered.
-export const SECTION_COMPONENTS: Partial<Record<WorkspaceView, React.ComponentType<any>>> = {};
+export const SECTION_COMPONENTS: Partial<Record<WorkspaceView, React.ComponentType>> = {};
 for (const entry of VIEW_REGISTRY) {
   const load = SECTION_LOADERS[entry.id];
   if (load) {
@@ -352,7 +352,7 @@ export function WorkspaceSections({
               </Suspense>
             ) : view === "execution-modes" ? (
               <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="execution-modes" onOpenView={(target: any) => setView(target as WorkspaceView)} />
+                <RegistrySection id="execution-modes" onOpenView={(target: WorkspaceView) => setView(target)} />
               </Suspense>
             ) : view === "projects" ? (
               <Suspense fallback={<SectionFallback />}>
@@ -363,7 +363,7 @@ export function WorkspaceSections({
                     name: b.name,
                     display_name: b.display_name || b.name,
                   }))}
-                  onOpenLiveProject={(projectId: any) => {
+                  onOpenLiveProject={(projectId: string | null) => {
                     // The Workforce view owns its own project selection and otherwise
                     // defaults to the FIRST project, so switching views alone would land
                     // on a different project than the one the user just opened. Select
@@ -421,7 +421,7 @@ export function WorkspaceSections({
                 <RegistrySection id="settings"
                   initialTab={settingsInitialTab}
                   currentModel={selectedModel}
-                  onModelChange={(m: any) => {
+                  onModelChange={(m: string) => {
                     const previous = { model: selectedModel, effort: reasoningEffort };
                     setSelectedModel((current) => {
                       const next = m;
@@ -444,7 +444,7 @@ export function WorkspaceSections({
                     const mList = await fetchAvailableModels();
                     setModels(mList);
                   }}
-                  onOpenView={(v: any) => setView(v)}
+                  onOpenView={(v: WorkspaceView) => setView(v)}
                 />
               </Suspense>
               /* Generic registry views: no bespoke branch above (their section

@@ -14,7 +14,7 @@
  * must not statically import UI components still holds: these are code
  * splitting boundaries, not static couplings.
  */
-import type { ComponentType } from "react";
+import type { LooseComponent } from "./dynamic";
 import type { WorkspaceView } from "./workspace-view";
 
 /**
@@ -22,9 +22,9 @@ import type { WorkspaceView } from "./workspace-view";
  *
  * Sections take heterogeneous props (the registry stores them untyped and the
  * shell passes each view's own), so the loaded default is the same
- * `ComponentType<any>` boundary `dynamic.ts` accepts.
+ * {@link LooseComponent} boundary `dynamic.ts` accepts.
  */
-type SectionLoader = () => Promise<{ default: ComponentType<any> }>;
+type SectionLoader = () => Promise<{ default: LooseComponent }>;
 
 /**
  * Every non-chat view's section loader, keyed by view id.

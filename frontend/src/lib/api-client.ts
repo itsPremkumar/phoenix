@@ -160,8 +160,11 @@ async function errorDetail(response: Response, mode?: ClientOptions["parseBody"]
 }
 
 export function createApiClient(options: ClientOptions = {}) {
-  const timeoutMs = options.timeoutMs;
-  const hasTimeout = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0;
+  const configuredTimeout = options.timeoutMs;
+  const timeout =
+    typeof configuredTimeout === "number" && Number.isFinite(configuredTimeout) && configuredTimeout > 0
+      ? configuredTimeout
+      : null;
   const retryCount = options.retry && Number.isFinite(options.retry.count)
     ? Math.max(0, Math.floor(options.retry.count)) : 0;
   const retryDelay = options.retry?.delayMs ?? 0;
@@ -189,10 +192,10 @@ export function createApiClient(options: ClientOptions = {}) {
     let signal = init.signal;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onCallerAbort: (() => void) | undefined;
-    if (hasTimeout) {
+    if (timeout !== null) {
       controller = new AbortController();
       signal = controller.signal;
-      timer = setTimeout(() => controller?.abort(timeoutReason()), timeoutMs!);
+      timer = setTimeout(() => controller?.abort(timeoutReason()), timeout);
       if (init.signal) {
         onCallerAbort = () => controller?.abort();
         if (init.signal.aborted) onCallerAbort();

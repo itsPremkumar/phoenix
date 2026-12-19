@@ -770,7 +770,7 @@ export function Composer({
    * just picked. Recording what was completed lets the effect tell "the
    * operator typed more" (reopen) from "we filled it in" (stay closed).
    */
-  const completedTokenRef = useRef<string | null>(null);
+  const [completedToken, setCompletedToken] = useState<string | null>(null);
   const [availableCommands, setAvailableCommands] = useState<
     CommandCatalogEntry[]
   >(() => DEFAULT_CORE_COMMANDS.map((command) => ({ ...command, executable: null })));
@@ -1112,15 +1112,20 @@ export function Composer({
   // (`components/chat/composer/ComposerModelChip.tsx`) and `lib/model-menu.ts`,
   // so this component only wires the data through.
 
-  useEffect(() => {
+  // Both resets below are derived from a draft/caret change, so they happen
+  // during render (React's "state from props" pattern) instead of in effects
+  // that would paint once with the previous selection.
+  const [lastPaletteInput, setLastPaletteInput] = useState(input);
+  if (lastPaletteInput !== input) {
+    setLastPaletteInput(input);
     // Reopen on a token we did not just fill in ourselves. A bare `/` clears
     // the record, because from an empty token every command is reachable again
     // and a stale completion must not silence the whole palette.
-    if (input.startsWith("/") && palette.prefix !== completedTokenRef.current) {
+    if (input.startsWith("/") && palette.prefix !== completedToken) {
       setIsDismissed(false);
     }
     setSelectedIndex(0);
-  }, [input, palette.prefix]);
+  }
 
   /**
    * Re-open the `@` picker whenever the caret re-enters a token.
@@ -1129,12 +1134,14 @@ export function Composer({
    * draft — and an `Escape` pressed at the end of a sentence, with no palette
    * open, would disarm a token the operator had not finished typing.
    */
-  useEffect(() => {
+  const [lastMentionEdit, setLastMentionEdit] = useState({ input, caret });
+  if (lastMentionEdit.input !== input || lastMentionEdit.caret !== caret) {
+    setLastMentionEdit({ input, caret });
     if (findMentionAtCaret(input, caret)) {
       setMentionDismissed(false);
     }
     setMentionIndex(0);
-  }, [input, caret]);
+  }
 
   useEffect(() => {
     if (textareaRef.current) {
@@ -1150,7 +1157,7 @@ export function Composer({
     // operator typed it; only a single-token draft is completed.
     const next = hasSlashArguments(input) ? input : `${cmd.command} `;
     setInput(next);
-    completedTokenRef.current = next.trim();
+    setCompletedToken(next.trim());
     setIsDismissed(true);
     textareaRef.current?.focus();
   };

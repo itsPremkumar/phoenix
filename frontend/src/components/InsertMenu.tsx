@@ -33,7 +33,7 @@
  */
 
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Code2, FileText, ImageIcon, Paperclip } from "lucide-react";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
@@ -68,16 +68,11 @@ export function InsertMenu(props: InsertMenuProps) {
   const { canUpload, uploading, onAttach, onInsertCode } = props;
 
   const [open, setOpen] = useState(false);
-  const [portalReady, setPortalReady] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDialogElement>(null);
   /** One input per file class — sharing one is what made the old pair identical. */
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    setPortalReady(true);
-  }, []);
 
   // Placement, re-placement, outside-click and Escape are the shared
   // floating-menu behaviour. This menu focuses the trigger on open and
@@ -163,7 +158,7 @@ export function InsertMenu(props: InsertMenuProps) {
         </>
       ) : null}
 
-      {open && portalReady
+      {open
         ? createPortal(
             <dialog
               open

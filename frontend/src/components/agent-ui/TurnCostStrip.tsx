@@ -82,11 +82,15 @@ export function TurnCostStrip(props: {
     !String(props.threadId).startsWith("local-");
 
   const load = useCallback(async () => {
-    if (!runnable) return;
+    const threadId = props.threadId;
+    const runId = props.runId;
+    // The same guard as `runnable`, narrowed here so the ids are non-null at
+    // the call site instead of asserted.
+    if (!threadId || !runId || String(threadId).startsWith("local-")) return;
     setLoading(true);
     setError(null);
     try {
-      setUsage(await fetchRunUsage(props.threadId!, props.runId!));
+      setUsage(await fetchRunUsage(threadId, runId));
     } catch (e) {
       setUsage(null);
       // The raw error is kept, not its paraphrase: the number of rows it
@@ -96,7 +100,7 @@ export function TurnCostStrip(props: {
     } finally {
       setLoading(false);
     }
-  }, [runnable, props.threadId, props.runId]);
+  }, [props.threadId, props.runId]);
 
   // Read once, on first open. Cached afterwards: re-reading on every render
   // would be a request per keystroke of the transcript scroll.

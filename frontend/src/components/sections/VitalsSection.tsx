@@ -116,17 +116,20 @@ function LoadBar({ percent, label }: { percent: number | null; label: string }) 
     <div className="flex items-center gap-2">
       <div
         className="h-2 w-full min-w-16 rounded-full bg-muted overflow-hidden"
-        role="progressbar"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuetext={percent === null ? `${label}: not reported` : `${label}: ${percent.toFixed(1)}%`}
+        aria-hidden="true"
       >
         <div
           className={`h-full rounded-full ${loadToneClass(loadTone(percent))}`}
           style={{ width: percent === null ? "0%" : `${Math.min(100, Math.max(0, percent))}%` }}
         />
       </div>
+      <progress
+        className="sr-only"
+        value={percent === null ? undefined : Math.round(percent)}
+        max={100}
+        aria-label={label}
+        aria-valuetext={percent === null ? `${label}: not reported` : `${label}: ${percent.toFixed(1)}%`}
+      />
       <span className="w-14 shrink-0 text-right text-xs font-medium tabular-nums">
         {percent === null ? "not reported" : `${percent.toFixed(1)}%`}
       </span>

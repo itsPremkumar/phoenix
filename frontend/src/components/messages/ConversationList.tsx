@@ -536,7 +536,15 @@ export function ConversationList({
    * the tree read is unavailable; never beside the tree, so a room is still
    * listed only once at a time.
    */
-  const renderConvRow = (c: Conv) => {
+  // The second argument is the virtual window's keydown continuation.
+  // `Array.map` calls this renderer with its index in that position, so the
+  // parameter admits it and ignores anything that is not a function; the same
+  // row renderer then serves plain lists and the virtualized one.
+  const renderConvRow = (
+    c: Conv,
+    rowKeyDown?: number | ((event: KeyboardEvent<HTMLButtonElement>) => void),
+  ) => {
+    const onRowKeyDown = typeof rowKeyDown === "function" ? rowKeyDown : undefined;
     const isActive = activeConvId !== null && c.id === activeConvId;
     // The one attention model, read - never re-derived for the row.
     const attention = attentionByConv[c.id] ?? null;
@@ -552,6 +560,13 @@ export function ConversationList({
         type="button"
         data-conv-row
         onClick={() => openConversation(c)}
+        onKeyDown={(event) => {
+          // The virtual window's edge handling runs first (it was the inner
+          // handler while both lived on wrappers); when it acted it consumed
+          // the event, exactly as its stopPropagation did before.
+          onRowKeyDown?.(event);
+          if (!event.defaultPrevented) onConvKeyDown(event);
+        }}
         aria-current={isActive ? "true" : undefined}
         className={`${ROW_CLASS} ${isActive ? "bg-primary/[0.07]" : "hover:bg-muted/40"}`}
       >
@@ -575,11 +590,15 @@ export function ConversationList({
               once the roster was read — an unread roster shows no
               dot rather than a green one. */}
           {c.kind === "group" && groupBusyCount(c.id) > 0 && (
-            <span
+            <svg
+              role="img"
               className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-agent-status-online ring-2 ring-background"
-              title={`${groupBusyCount(c.id)} member${groupBusyCount(c.id) === 1 ? "" : "s"} working now`}
               aria-label={`${groupBusyCount(c.id)} members working now`}
-            />
+            >
+              <title>
+                {groupBusyCount(c.id)} member{groupBusyCount(c.id) === 1 ? "" : "s"} working now
+              </title>
+            </svg>
           )}
         </Avatar>
         <span className="flex-1 min-w-0">
@@ -619,16 +638,14 @@ export function ConversationList({
               <span
                 className="text-xs font-semibold text-muted-foreground rounded-full border border-border/70 min-w-5 h-5 inline-flex items-center justify-center px-1 shrink-0"
                 title={unread.label}
-                aria-label={`${unread.label} in ${c.title}`}
               >
-                {unread.pillLabel}
+                <span aria-hidden="true">{unread.pillLabel}</span>
+                <span className="sr-only">{`${unread.label} in ${c.title}`}</span>
               </span>
             ) : unread.hasUnread ? (
-              <span
-                className="text-xs font-bold bg-primary text-primary-foreground rounded-full min-w-5 h-5 inline-flex items-center justify-center px-1 shrink-0 tabular-nums"
-                aria-label={`${unread.label} in ${c.title}`}
-              >
-                {unreadLabel(c.unread)}
+              <span className="text-xs font-bold bg-primary text-primary-foreground rounded-full min-w-5 h-5 inline-flex items-center justify-center px-1 shrink-0 tabular-nums">
+                <span aria-hidden="true">{unreadLabel(c.unread)}</span>
+                <span className="sr-only">{`${unread.label} in ${c.title}`}</span>
               </span>
             ) : null}
           </span>
@@ -857,7 +874,9 @@ export function ConversationList({
 
           <div
             ref={convListRef}
-            onKeyDown={onConvKeyDown}
+            // Keyboard roving is delegated from the focused row buttons; the
+            // wrapper itself is layout only, so it carries no semantics.
+            role="presentation"
             className="flex-1 overflow-y-auto"
           >
             {loading ? (
@@ -968,7 +987,7 @@ export function ConversationList({
                         {scopedGroupRows.map(renderConvRow)}
                       </>
                     ) : tree.length > 0 ? (
-                      <div className="px-1 py-1.5" aria-label="Group structure">
+                      <section className="px-1 py-1.5" aria-label="Group structure">
                         <GroupTreeSidebar
                           embedded
                           nodes={groupVisibleTree}
@@ -996,7 +1015,7 @@ export function ConversationList({
                           onMerge={setMergingRoom}
                           unreadByRoom={unreadByRoom}
                         />
-                      </div>
+                      </section>
                     ) : (
                       scopedGroupRows.map(renderConvRow)
                     )
@@ -1050,17 +1069,17 @@ export function ConversationList({
                         )}
                       </div>
                       {sectionIsOpen(section, folded) && (
-                        <div
+                        <fieldset
                           id={sectionBodyId(section.key)}
-                          role="group"
                           aria-labelledby={sectionHeadingId(section.key)}
+                          className="m-0 min-w-0 border-0 p-0"
                         >
                           <VirtualConvRows
                             rows={section.rows.map((row) => row.conv)}
                             renderRow={renderConvRow}
                             scrollRef={convListRef}
                           />
-                        </div>
+                        </fieldset>
                       )}
                     </section>
                   ))}
@@ -1116,7 +1135,10 @@ function VirtualConvRows({
   scrollRef,
 }: {
   rows: Conv[];
-  renderRow: (conv: Conv) => ReactNode;
+  renderRow: (
+    conv: Conv,
+    onRowKeyDown?: (event: KeyboardEvent<HTMLButtonElement>) => void,
+  ) => ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -1175,7 +1197,7 @@ function VirtualConvRows({
     pendingFocusRef.current = index;
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onRowKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     // Alt+Arrow is the workspace's previous/next chord and Ctrl/Cmd+Arrow
     // belongs to the platform: only a bare arrow is continued here.
     if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -1202,7 +1224,7 @@ function VirtualConvRows({
   };
 
   return (
-    <div ref={listRef} onKeyDown={onKeyDown}>
+    <div ref={listRef}>
       <div
         data-conv-rows=""
         style={{
@@ -1228,7 +1250,7 @@ function VirtualConvRows({
                 transform: `translateY(${virtualRow.start - scrollMargin}px)`,
               }}
             >
-              {renderRow(conv)}
+              {renderRow(conv, onRowKeyDown)}
             </div>
           );
         })}

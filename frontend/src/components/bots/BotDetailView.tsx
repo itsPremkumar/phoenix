@@ -6,12 +6,12 @@
  * It is still a read-only survey of everything the Gateway reports about one
  * bot, and still deliberately separate from `chat-shell/BotDetailPanel`, which
  * is the *editor* that PATCHes profile fields. What changed is the shape:
- * a header, a summary strip, five tabs and cards, so an operator can find a
+ * a header, a summary strip, nine tabs and cards, so an operator can find a
  * section instead of scanning a wall of rows.
  *
  * The information architecture lives in `./hub/agent-hub-sections.ts`:
  * every section has exactly one title and one tab, and no section was dropped
- * in the move. All five tab panels stay mounted (inactive ones are `hidden`),
+ * in the move. All nine tab panels stay mounted (inactive ones are `hidden`),
  * so every read, generation guard, independent failure state, smoke/delete
  * behavior, profile editor and the 10s event poll behave exactly as before -
  * switching tabs is presentation, not a re-read.
@@ -19,7 +19,7 @@
  * Two rules the whole page is built around, both enforced in
  * `lib/bot-detail.ts` rather than here:
  *
- *   1. **Every section fails alone.** Twelve reads settle independently, so a
+ *   1. **Every section fails alone.** Every read settles independently, so a
  *      corrupt group store cannot blank a healthy project list.
  *   2. **Absence is never a value.** A count the Gateway did not send renders
  *      "not reported", never `0`; a list it did not send renders as absent,
@@ -40,8 +40,12 @@ import {
   workRunsForBot,
   type BotDetailBundle,
   type BotGroupRoom,
+  type BotMemory,
   type BotProjectRow,
+  type BotRouteExtras,
+  type BotSkillsWorkspace,
 } from "@/lib/bot-detail";
+import type { CapabilityScope } from "@/lib/bot-capabilities";
 import { elapsedWords, type FleetHealthSummary } from "@/lib/bot-working-status";
 import { kanbanStatusLabel, type KanbanTask } from "@/lib/kanban";
 import {
@@ -62,10 +66,14 @@ import { ToolsSkillsPanel } from "./settings/ToolsSkillsPanel";
 import { BotRoutinesPanel } from "./BotRoutinesPanel";
 import { BotEvolutionPanel } from "./BotEvolutionPanel";
 import { BotScreenPanel } from "./BotScreenPanel";
+import { BotAccessTab } from "./BotAccessTab";
+import { BotMemoryTab } from "./BotMemoryTab";
+import { BotSkillsTab } from "./BotSkillsTab";
 import { CapabilityScopePanel } from "./CapabilityScopePanel";
 import { loadBotDetail } from "./bot-detail-loader";
-import { Modal } from "@/components/ui";
+import { Btn, Modal } from "@/components/ui";
 import { BotDetailPanel } from "@/components/chat-shell/BotDetailPanel";
+import { BotSubagentPresetControl } from "@/components/chat-shell/BotSubagentPresetControl";
 import {
   CountRow,
   GroupHeading,
@@ -85,6 +93,7 @@ import {
   AgentHubSummary,
   AgentHubTabs,
   SECTION_TITLES,
+  TAB_SOURCES,
   buildAgentSummary,
   readableTimestamp,
   tabId,
@@ -170,12 +179,90 @@ function TimestampText({ value }: { value: string | number | null | undefined })
   );
 }
 
-/** A quiet inline action that switches to the Settings tab. */
-function SettingsLink({ onClick, label = "Open settings" }: { onClick: () => void; label?: string }) {
+/**
+ * One row of the ownership card: the resource, its measured value (or
+ * "not reported") and the read that answers it.
+ */
+function OwnedResource({
+  resource,
+  value,
+  source,
+}: {
+  resource: string;
+  value: string | null;
+  source: string;
+}) {
+  return (
+    <div className="min-w-0 border-b border-border/40 pb-1.5">
+      <dt className="text-xs text-muted-foreground">{resource}</dt>
+      <dd className="break-words text-sm">
+        {value ?? <span className="italic text-muted-foreground">not reported</span>}
+      </dd>
+      <dd className="text-xs text-muted-foreground/80">{source}</dd>
+    </div>
+  );
+}
+
+/** A locked field: the value the server reports and why it is not editable here. */
+function LockedField({ field, value, reason }: { field: string; value: string | null; reason: string }) {
+  return <OwnedResource resource={field} value={value} source={reason} />;
+}
+
+/** Join reported parts; `null` when none were reported (never an empty string). */
+function joinedParts(parts: Array<string | null | undefined>): string | null {
+  const kept = parts.filter((part): part is string => Boolean(part));
+  return kept.length ? kept.join(" · ") : null;
+}
+
+/** Memory ownership: variant and key together, or nothing (never half a claim). */function memoryOwnership(memory: BotMemory | null): string | null {
+  if (!memory || !memory.declared || !memory.key) return null;
+  return `${memory.declared} → ${memory.key}${memory.source ? ` (${memory.source})` : ""}`;
+}
+
+/** Skills ownership: the selection mode, or the measured row counts. */
+function skillsOwnership(skills: BotSkillsWorkspace | null): string | null {
+  if (!skills) return null;
+  if (skills.unrestricted === true) return "unrestricted - no stored selection, every catalog skill is loadable";
+  if (skills.selected === null) return null;
+  const authored = skills.authored === null ? "authored not reported" : `${skills.authored.length} authored`;
+  return `${skills.selected.length} selected · ${authored}`;
+}
+
+/** MCP ownership from the capability scope's declared surface. */
+function mcpOwnership(scope: CapabilityScope | null): string | null {
+  const servers = scope?.declared?.mcp_servers;
+  if (servers === null || servers === undefined) return null;
+  return servers.length ? servers.join(", ") : "none declared";
+}
+
+/** Concurrency/budget caps from the profile route, disclosed as caps. */
+function budgetOwnership(limits: BotRouteExtras | null): string | null {
+  if (!limits) return null;
+  const parts: string[] = [];
+  if (limits.max_concurrency !== null) parts.push(`max concurrency ${limits.max_concurrency}`);
+  if (limits.budget !== null) {
+    const budget = Object.entries(limits.budget)
+      .map(([key, value]) => `${key}: ${String(value)}`)
+      .join(", ");
+    parts.push(`budget ${budget || "(empty object)"}`);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
+
+/** A quiet inline action that switches the hub tab. */
+function TabLink({
+  tab,
+  onOpen,
+  label = "Open settings",
+}: {
+  tab: HubTabId;
+  onOpen: (tab: HubTabId) => void;
+  label?: string;
+}) {
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => onOpen(tab)}
       className="text-xs font-medium text-primary hover:underline"
     >
       {label}
@@ -183,16 +270,36 @@ function SettingsLink({ onClick, label = "Open settings" }: { onClick: () => voi
   );
 }
 
-/** One tab panel. Inactive panels stay mounted, only hidden. */
-function TabPanel({ tab, active, children }: { tab: HubTabId; active: HubTabId; children: ReactNode }) {
+/**
+ * One tab panel. Inactive panels stay mounted, only hidden.
+ *
+ * The source line comes from `TAB_SOURCES`, the one table that names the
+ * Gateway routes each tab renders - every panel says where its data is from,
+ * so a "not reported" row is attributable to a read rather than to the page
+ * forgetting one.
+ */
+function TabPanel({
+  tab,
+  active,
+  children,
+}: {
+  tab: HubTabId;
+  active: HubTabId;
+  children: ReactNode;
+}) {
   return (
     <div
       role="tabpanel"
       id={tabPanelId(tab)}
       aria-labelledby={tabId(tab)}
+      tabIndex={0}
       hidden={active !== tab}
       className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas"
     >
+      <p className="mb-3 text-xs text-muted-foreground">
+        <span className="font-semibold uppercase tracking-wide">Source</span>{" "}
+        <span className="break-words font-mono">{TAB_SOURCES[tab]}</span>
+      </p>
       {children}
     </div>
   );
@@ -421,6 +528,17 @@ export function BotDetailView({ name }: { name: string }) {
   const chatMessages = chatRead?.state === "ok" ? chatRead.value.recent : null;
   if (chatMessages && chatMessages.length > 0) tabCounts.chats = chatMessages.length;
   if (assignedTasks && assignedTasks.length > 0) tabCounts.work = assignedTasks.length;
+  const memoryRead = bundle?.memory;
+  const memoryCount = memoryRead?.state === "ok" ? memoryRead.value.item_count : null;
+  if (memoryCount !== null && memoryCount > 0) tabCounts.memory = memoryCount;
+  const skillsRead = bundle?.skills;
+  const skillRows =
+    skillsRead?.state === "ok"
+      ? (skillsRead.value.selected?.length ?? 0) +
+        (skillsRead.value.authored?.length ?? 0) +
+        (skillsRead.value.pending?.length ?? 0)
+      : null;
+  if (skillRows !== null && skillRows > 0) tabCounts.skills = skillRows;
 
   const header = (
     <AgentHubHeader
@@ -747,54 +865,14 @@ export function BotDetailView({ name }: { name: string }) {
             </Section>
           </div>
 
-          {/* Capabilities */}
-          <div className="lg:col-span-2">
-            <Section title={SECTION_TITLES.capabilities} state={profile ?? { state: "loading" }}>
-              {(b) => (
-                <div className="space-y-3">
-                  <div>
-                    <p className="mb-1.5 text-xs text-muted-foreground">Declared capabilities</p>
-                    <TagList items={b.capabilities} empty="None declared." />
-                  </div>
-                  <div>
-                    <p className="mb-1.5 text-xs text-muted-foreground">Responsibilities</p>
-                    <TagList items={b.responsibilities} empty="None recorded." />
-                  </div>
-                  {/* The scoping read is its own route with its own failure, so it
-                      renders from the bundle's `capabilities` slot — never from the
-                      profile above (a failed profile read must not silently scope
-                      this panel out of existence, and vice versa). */}
-                  <CapabilityScopePanel
-                    name={name}
-                    state={bundle?.capabilities ?? { state: "loading" }}
-                    onSaved={load}
-                  />
-                </div>
-              )}
-            </Section>
-          </div>
+          {/* Capabilities, MCP grants, sandbox policy and channels live in the
+              Access tab; skills and the authored workspace live in Skills. */}
 
           <GroupHeading>Configuration</GroupHeading>
-          {/* Skills & toolsets */}
-          <Section title={SECTION_TITLES.skillsToolsets} state={profile ?? { state: "loading" }}>
-            {(b) => (
-              <div className="space-y-3">
-                <div>
-                  <p className="mb-1.5 text-xs text-muted-foreground">Skills</p>
-                  <TagList items={b.skills} empty="No skills assigned." />
-                </div>
-                <div>
-                  <p className="mb-1.5 text-xs text-muted-foreground">Toolsets</p>
-                  <TagList items={b.toolsets} empty="No toolsets assigned." />
-                </div>
-              </div>
-            )}
-          </Section>
-
           {/* Model config summary - the editable panel is in Settings */}
           <AgentHubCard
             title={SECTION_TITLES.modelConfigSummary}
-            action={<SettingsLink onClick={() => setActiveTab("settings")} />}
+            action={<TabLink tab="settings" onOpen={setActiveTab} />}
           >
             <dl className="space-y-2">
               <div className="flex items-start justify-between gap-4 border-b border-border/40 pb-2">
@@ -815,73 +893,60 @@ export function BotDetailView({ name }: { name: string }) {
           {/* Screen summary - the live panel is in Settings */}
           <AgentHubCard
             title={SECTION_TITLES.screenSummary}
-            action={<SettingsLink onClick={() => setActiveTab("settings")} />}
+            action={<TabLink tab="settings" onOpen={setActiveTab} />}
           >
             <p className="text-sm text-muted-foreground">
               The live screen read and the human-takeover controls open in Settings.
             </p>
           </AgentHubCard>
 
-          {/* Evolution summary - the ledger is in Settings */}
+          {/* Evolution summary - the ledger is in Learning */}
           <AgentHubCard
             title={SECTION_TITLES.evolutionSummary}
-            action={<SettingsLink onClick={() => setActiveTab("settings")} />}
+            action={<TabLink tab="learning" onOpen={setActiveTab} label="Open learning" />}
           >
             <p className="text-sm text-muted-foreground">
-              Soul proposals and the revision timeline open in Settings.
+              Soul proposals and the revision timeline open in Learning.
             </p>
           </AgentHubCard>
 
-          <GroupHeading>Audit trail</GroupHeading>
-          {/* Organization events */}
-          <div className="lg:col-span-2">
-            <Section title={SECTION_TITLES.organizationEvents} state={bundle?.events ?? { state: "loading" }}>
-              {(e) => (
-                <div className="space-y-3">
-                  <p className="text-xs text-muted-foreground">
-                    {e.count !== null
-                      ? `${e.count} event${e.count === 1 ? "" : "s"} recorded with this bot as actor.`
-                      : "The Gateway sent no event count."}
-                    {e.complete === false ? " The list below is shorter than the reported count." : ""}
-                  </p>
-                  <ListState
-                    list={e.events}
-                    noListText="The Gateway sent no event list, so the audit trail is unknown rather than empty."
-                    emptyText="No organization event names this bot as its actor."
-                  >
-                    {(rows) => (
-                      <ul className="space-y-1.5">
-                        {rows.slice(0, 20).map((ev) => (
-                          <li
-                            key={`${String(ev.created_at ?? "")}-${ev.event_type ?? ""}-${String(ev.target ?? "")}`}
-                            className="rounded-lg border border-border/60 p-2 text-xs"
-                          >
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <VerbatimBadge
-                                value={typeof ev.event_type === "string" ? ev.event_type : null}
-                                empty="event type not reported"
-                              />
-                              <span className="text-xs">
-                                <TimestampText value={ev.created_at} />
-                              </span>
-                            </div>
-                            <p className="mt-1 text-muted-foreground">
-                              {ev.target ? `target: ${String(ev.target)}` : "target not reported"}
-                            </p>
-                          </li>
-                        ))}
-                        {rows.length > 20 && (
-                          <li className="text-xs text-muted-foreground">
-                            Showing the first 20 of {rows.length} events.
-                          </li>
-                        )}
-                      </ul>
-                    )}
-                  </ListState>
-                </div>
-              )}
-            </Section>
-          </div>
+          <GroupHeading>What this bot owns</GroupHeading>
+          <AgentHubCard title={SECTION_TITLES.ownership} span>
+            <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+              <OwnedResource
+                resource="Profile record"
+                value={bundle?.bot_limits?.id ?? null}
+                source="GET /api/bots/{name}"
+              />
+              <OwnedResource
+                resource="Memory scope"
+                value={memoryOwnership(memoryRead?.state === "ok" ? memoryRead.value : null)}
+                source="GET /api/bots/{name}/memory"
+              />
+              <OwnedResource
+                resource="Skills selection"
+                value={skillsOwnership(skillsRead?.state === "ok" ? skillsRead.value : null)}
+                source="GET /api/bots/{name}/skills"
+              />
+              <OwnedResource
+                resource="MCP servers"
+                value={mcpOwnership(bundle?.capabilities?.state === "ok" ? bundle.capabilities.value : null)}
+                source="GET /api/bots/{name}/capabilities"
+              />
+              <OwnedResource
+                resource="Delegation caps"
+                value={budgetOwnership(bundle?.bot_limits ?? null)}
+                source="GET /api/bots/{name} (max_concurrency, budget)"
+              />
+              <OwnedResource resource="Sandbox policy" value={null} source="no per-bot route is exposed (see Access)" />
+              <OwnedResource resource="Channel bindings" value={null} source="read per channel in Access" />
+              <OwnedResource resource="Learning ledger" value={null} source="read in Learning" />
+            </dl>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Every row is this bot&apos;s own scope or a disclosed cap. &ldquo;not reported&rdquo; means the Gateway
+              sent no value for it - it is never an empty or zero default.
+            </p>
+          </AgentHubCard>
         </div>
       </TabPanel>
 
@@ -889,7 +954,19 @@ export function BotDetailView({ name }: { name: string }) {
       <TabPanel tab="chats" active={activeTab}>
         <div className="space-y-6">
           {/* Chat history */}
-          <Section title={SECTION_TITLES.chatHistory} state={bundle?.chat ?? { state: "loading" }}>
+          <Section
+            title={SECTION_TITLES.chatHistory}
+            state={bundle?.chat ?? { state: "loading" }}
+            action={
+              <button
+                type="button"
+                onClick={() => navigate(workspaceViewUrl("chat"))}
+                className="shrink-0 rounded-md border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+              >
+                Open chat
+              </button>
+            }
+          >
             {(c) => {
               const recent = c.recent;
               return (
@@ -928,8 +1005,20 @@ export function BotDetailView({ name }: { name: string }) {
               );
             }}
           </Section>
+        </div>
+      </TabPanel>
 
-          {/* Direct messages */}
+      {/* ---- Work ---- */}
+      <TabPanel tab="work" active={activeTab}>
+        <div className="grid gap-6 lg:grid-cols-2">
+          {/* Routines */}
+          <div className="lg:col-span-2">
+            <Section title={SECTION_TITLES.routines} state={bundle?.routines ?? { state: "loading" }}>
+              {(routines) => <BotRoutinesPanel name={name} routines={routines} onChanged={load} />}
+            </Section>
+          </div>
+
+          {/* Direct messages - the bot's inbox, read unread_only=false */}
           <Section title={SECTION_TITLES.directMessages} state={bundle?.inbox ?? { state: "loading" }}>
             {(box) => {
               const msgs = box.messages;
@@ -963,18 +1052,6 @@ export function BotDetailView({ name }: { name: string }) {
               );
             }}
           </Section>
-        </div>
-      </TabPanel>
-
-      {/* ---- Work ---- */}
-      <TabPanel tab="work" active={activeTab}>
-        <div className="grid gap-6 lg:grid-cols-2">
-          {/* Routines */}
-          <div className="lg:col-span-2">
-            <Section title={SECTION_TITLES.routines} state={bundle?.routines ?? { state: "loading" }}>
-              {(routines) => <BotRoutinesPanel name={name} routines={routines} onChanged={load} />}
-            </Section>
-          </div>
 
           {/* Board tasks */}
           <Section
@@ -1009,6 +1086,11 @@ export function BotDetailView({ name }: { name: string }) {
                     {tasks.length} task{tasks.length === 1 ? "" : "s"} on the board; {mine.length} assigned to this
                     bot by exact assignee match.
                   </p>
+                  <p className="text-xs text-muted-foreground">
+                    Delegation caps:{" "}
+                    {budgetOwnership(bundle?.bot_limits ?? null) ?? "not reported by the profile route"}
+                    {" · "}children a delegated run may start are enforced by the delegation policy, not this page.
+                  </p>
                   {mine.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
                       No board task is assigned to this bot. Unassigned tasks are not counted as this bot&apos;s.
@@ -1040,7 +1122,12 @@ export function BotDetailView({ name }: { name: string }) {
               );
             }}
           </Section>
+        </div>
+      </TabPanel>
 
+      {/* ---- Organization ---- */}
+      <TabPanel tab="organization" active={activeTab}>
+        <div className="grid gap-6 lg:grid-cols-2">
           {/* Projects */}
           <Section
             title={SECTION_TITLES.projects}
@@ -1099,12 +1186,7 @@ export function BotDetailView({ name }: { name: string }) {
               </div>
             )}
           </Section>
-        </div>
-      </TabPanel>
 
-      {/* ---- Organization ---- */}
-      <TabPanel tab="organization" active={activeTab}>
-        <div className="grid gap-6 lg:grid-cols-2">
           {/* Company employment */}
           <Section
             title={SECTION_TITLES.companyEmployment}
@@ -1172,6 +1254,10 @@ export function BotDetailView({ name }: { name: string }) {
               const reports = o.direct_reports;
               return (
                 <div className="space-y-3">
+                  {/* The profile's own placement, beside the chart's node below:
+                      the two reads can disagree, and both are shown verbatim. */}
+                  <Row label="Department (profile)" value={bot?.department ?? null} />
+                  <Row label="Reports to (profile)" value={bot?.reports_to ?? null} />
                   {/* The chart's node carries the bot's own department and status.
                       A bot the chart omits (archived rows are excluded) gets that
                       sentence rather than a row of blanks. */}
@@ -1333,16 +1419,146 @@ export function BotDetailView({ name }: { name: string }) {
               </div>
             )}
           </Section>
+
+          {/* Swarms */}
+          <div className="lg:col-span-2">
+            <AgentHubCard title={SECTION_TITLES.swarms}>
+              <Row label="Swarm membership" value={null} />
+              <p className="mt-1 text-xs text-muted-foreground">
+                The Gateway lists swarms (<span className="font-mono">GET /api/swarms</span>) without their members;
+                a swarm&apos;s membership is answered only by{" "}
+                <span className="font-mono">GET /api/swarms/&#123;id&#125;</span>. This page does not fan out over
+                every swarm, so it reports no membership instead of guessing one.
+              </p>
+            </AgentHubCard>
+          </div>
+
+          {/* Organization events */}
+          <div className="lg:col-span-2">
+            <Section title={SECTION_TITLES.organizationEvents} state={bundle?.events ?? { state: "loading" }}>
+              {(e) => (
+                <div className="space-y-3">
+                  <p className="text-xs text-muted-foreground">
+                    {e.count !== null
+                      ? `${e.count} event${e.count === 1 ? "" : "s"} recorded with this bot as actor.`
+                      : "The Gateway sent no event count."}
+                    {e.complete === false ? " The list below is shorter than the reported count." : ""}
+                  </p>
+                  <ListState
+                    list={e.events}
+                    noListText="The Gateway sent no event list, so the audit trail is unknown rather than empty."
+                    emptyText="No organization event names this bot as its actor."
+                  >
+                    {(rows) => (
+                      <ul className="space-y-1.5">
+                        {rows.slice(0, 20).map((ev) => (
+                          <li
+                            key={`${String(ev.created_at ?? "")}-${ev.event_type ?? ""}-${String(ev.target ?? "")}`}
+                            className="rounded-lg border border-border/60 p-2 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <VerbatimBadge
+                                value={typeof ev.event_type === "string" ? ev.event_type : null}
+                                empty="event type not reported"
+                              />
+                              <span className="text-xs">
+                                <TimestampText value={ev.created_at} />
+                              </span>
+                            </div>
+                            <p className="mt-1 text-muted-foreground">
+                              {ev.target ? `target: ${String(ev.target)}` : "target not reported"}
+                            </p>
+                          </li>
+                        ))}
+                        {rows.length > 20 && (
+                          <li className="text-xs text-muted-foreground">
+                            Showing the first 20 of {rows.length} events.
+                          </li>
+                        )}
+                      </ul>
+                    )}
+                  </ListState>
+                </div>
+              )}
+            </Section>
+          </div>
         </div>
+      </TabPanel>
+
+      {/* ---- Access ---- */}
+      <TabPanel tab="access" active={activeTab}>
+        <div className="grid gap-6 lg:grid-cols-2">
+          {/* Capabilities */}
+          <div className="lg:col-span-2">
+            <Section title={SECTION_TITLES.capabilities} state={profile ?? { state: "loading" }}>
+              {(b) => (
+                <div className="space-y-3">
+                  <div>
+                    <p className="mb-1.5 text-xs text-muted-foreground">Declared capabilities</p>
+                    <TagList items={b.capabilities} empty="None declared." />
+                  </div>
+                  <div>
+                    <p className="mb-1.5 text-xs text-muted-foreground">Responsibilities</p>
+                    <TagList items={b.responsibilities} empty="None recorded." />
+                  </div>
+                  {/* The scoping read is its own route with its own failure, so it
+                      renders from the bundle's `capabilities` slot — never from the
+                      profile above (a failed profile read must not silently scope
+                      this panel out of existence, and vice versa). */}
+                  <CapabilityScopePanel
+                    name={name}
+                    state={bundle?.capabilities ?? { state: "loading" }}
+                    onSaved={load}
+                  />
+                </div>
+              )}
+            </Section>
+          </div>
+
+          <div className="lg:col-span-2">
+            <BotAccessTab
+              name={name}
+              botId={bundle?.bot_limits?.id ?? null}
+              capabilities={bundle?.capabilities ?? { state: "loading" }}
+            />
+          </div>
+        </div>
+      </TabPanel>
+
+      {/* ---- Memory ---- */}
+      <TabPanel tab="memory" active={activeTab}>
+        <BotMemoryTab name={name} state={bundle?.memory ?? { state: "loading" }} onChanged={load} />
+      </TabPanel>
+
+      {/* ---- Skills ---- */}
+      <TabPanel tab="skills" active={activeTab}>
+        <BotSkillsTab profile={profile ?? { state: "loading" }} state={bundle?.skills ?? { state: "loading" }} onRetry={load} />
+      </TabPanel>
+
+      {/* ---- Learning ---- */}
+      <TabPanel tab="learning" active={activeTab}>
+        <AgentHubCard title={SECTION_TITLES.evolution}>
+          <BotEvolutionPanel name={name} onChanged={load} />
+        </AgentHubCard>
       </TabPanel>
 
       {/* ---- Settings ---- */}
       <TabPanel tab="settings" active={activeTab}>
         <div className="space-y-6">
-          <p className="text-xs text-muted-foreground">
-            Every per-bot settings surface lives here. Each panel reads and saves its own section, so one failed
-            read never blanks the others.
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <p className="text-xs text-muted-foreground">
+              Every per-bot settings surface lives here. Each panel reads and saves its own section, so one failed
+              read never blanks the others.
+            </p>
+            <Btn
+              variant="ghost"
+              onClick={() => setEditing(true)}
+              disabled={!bot}
+              title={bot ? "Open the profile editor" : "The profile could not be read, so there is nothing to edit"}
+            >
+              Edit profile…
+            </Btn>
+          </div>
 
           <BotSettingsPanel
             name={name}
@@ -1351,14 +1567,65 @@ export function BotDetailView({ name }: { name: string }) {
             profileKnown={profile?.state === "ok"}
           />
 
+          {/* Fields this page cannot edit, each with the reason and the place
+              that owns it - so a missing input never looks like a bug. */}
+          <AgentHubCard title={SECTION_TITLES.lockedFields}>
+            <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+              <LockedField
+                field="Internal name"
+                value={bot?.name ?? null}
+                reason="The route key and roster identity. Renaming is not a profile edit: links and the memory scope key are built from it."
+              />
+              <LockedField
+                field="Bot record id"
+                value={bundle?.bot_limits?.id ?? null}
+                reason="Assigned by the store; the memory scope and the channel bindings are keyed by it."
+              />
+              <LockedField
+                field="Lifecycle status"
+                value={bot?.status ?? null}
+                reason="Changed through Archive / pause / resume, which record who and why - not by typing a status."
+              />
+              <LockedField
+                field="Version / epoch"
+                value={joinedParts([
+                  bot?.version !== undefined ? `v${bot.version}` : null,
+                  bot?.epoch ? `epoch ${bot.epoch}` : null,
+                ])}
+                reason="The server-computed fingerprint of the run-shaping profile; it moves only when the server recomputes it."
+              />
+              <LockedField
+                field="Created / updated / last active"
+                value={joinedParts([
+                  bot?.created_at ? `created ${readableTimestamp(bot.created_at) ?? bot.created_at}` : null,
+                  bot?.updated_at ? `updated ${readableTimestamp(bot.updated_at) ?? bot.updated_at}` : null,
+                  bot?.last_active ? `active ${readableTimestamp(bot.last_active) ?? bot.last_active}` : null,
+                ])}
+                reason="Server clock values; nothing on this page may set them."
+              />
+              <LockedField
+                field="Smoke verdict"
+                value={bot?.smoke?.status ?? null}
+                reason="Only a smoke probe writes it; the header badge shows the last recorded outcome (More → Run smoke)."
+              />
+              <LockedField
+                field="Memory scope"
+                value={memoryOwnership(memoryRead?.state === "ok" ? memoryRead.value : null)}
+                reason="Declared in the bot's metadata and read in Memory; changing it would strand the rows already stored."
+              />
+            </dl>
+          </AgentHubCard>
+
           {/* Model configuration (its own read, its own failure state) */}
           <BotModelConfigPanel name={name} botModel={bot?.model ?? null} />
 
+          {/* Subagent preset assignment (server-owned catalog, per-bot selection) */}
+          <AgentHubCard title={SECTION_TITLES.subagentPreset}>
+            <BotSubagentPresetControl botId={bot?.name ?? name} />
+          </AgentHubCard>
+
           {/* Per-bot visual screen & human takeover */}
           <BotScreenPanel name={name} />
-
-          {/* Evolution ledger */}
-          <BotEvolutionPanel name={name} onChanged={load} />
 
           {/* Logs is not a shell slot: it is its own panel, under its own read. */}
           <BotLogsPanel name={name} />

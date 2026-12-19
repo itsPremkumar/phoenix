@@ -37,7 +37,8 @@ export function AgentCard(props: {
   const unreadLabel = unread === null
     ? ""
     : `, ${formatAttentionCount(unread)} ${ATTENTION_KIND_LABELS[attentionKind]}`;
-  const accessibleName = `Open ${agent.displayName}, ${statusLabel}${unreadLabel}`;
+  const pinnedLabel = agent.pinned ? ", pinned" : "";
+  const accessibleName = `Open ${agent.displayName}, ${statusLabel}${unreadLabel}${pinnedLabel}`;
 
   return (
     <div
@@ -72,7 +73,7 @@ export function AgentCard(props: {
               </span>
             ) : null}
             {agent.pinned ? (
-              <Pin className="size-3 text-agent-ink-tertiary" aria-label="Pinned" role="img" />
+              <Pin className="size-3 text-agent-ink-tertiary" aria-hidden="true" />
             ) : null}
             <StatusDot status={agent.status} label={statusLabel} className="ml-auto" />
           </div>

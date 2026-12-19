@@ -169,19 +169,25 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
           {APPROVAL_MODES.map((mode) => {
             const selected = draft.approval_mode === mode;
             return (
-              <button
+              <label
                 key={mode}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={saving}
-                onClick={() => update({ approval_mode: mode })}
-                className={`w-full rounded-lg border px-2.5 py-2 text-left transition-colors disabled:opacity-50 ${
+                className={`block w-full cursor-pointer rounded-lg border px-2.5 py-2 text-left transition-colors focus-within:ring-1 focus-within:ring-primary/40 ${
+                  saving ? "opacity-50" : ""
+                } ${
                   selected
                     ? "border-primary/60 bg-primary/10"
                     : "border-border/60 bg-muted/10 hover:bg-muted/40"
                 }`}
               >
+                <input
+                  type="radio"
+                  name="approval-mode"
+                  value={mode}
+                  checked={selected}
+                  disabled={saving}
+                  onChange={() => update({ approval_mode: mode })}
+                  className="sr-only"
+                />
                 <span className="flex items-center gap-1.5 text-xs font-medium">
                   <span
                     className={`inline-block size-2 rounded-full ${selected ? "bg-primary" : "border border-muted-foreground/60"}`}
@@ -192,7 +198,7 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
                 <span className="mt-0.5 block pl-3.5 text-xs leading-relaxed text-muted-foreground">
                   {APPROVAL_MODE_EXPLANATIONS[mode]}
                 </span>
-              </button>
+              </label>
             );
           })}
         </div>

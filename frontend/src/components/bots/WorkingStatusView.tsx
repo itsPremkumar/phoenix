@@ -9,6 +9,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { WorkingStatus, WorkingTone } from "@/lib/bot-working-status";
+import type { ReactNode } from "react";
 
 /**
  * The badge and the detail line that render a `WorkingStatus`.
@@ -47,6 +48,16 @@ function iconFor(status: WorkingStatus): LucideIcon {
 }
 
 /**
+ * Renders the status icon. A plain function, not a component chosen during
+ * render: the icon is a lookup result, and wrapping the element keeps its
+ * identity stable for the compiler.
+ */
+function renderStatusIcon(status: WorkingStatus, className: string): ReactNode {
+  const Icon = iconFor(status);
+  return <Icon className={className} aria-hidden="true" />;
+}
+
+/**
  * The short badge. The full sentence is on `title`, so a truncated narrow card
  * still carries the evidence.
  */
@@ -56,14 +67,13 @@ export function WorkingStatusBadge({
   status: WorkingStatus | null | undefined;
 }) {
   if (!status) return null;
-  const Icon = iconFor(status);
   return (
     <span
       className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${TONE[status.tone]}`}
       title={status.detail}
       data-working-key={status.key}
     >
-      <Icon className="size-3" aria-hidden="true" />
+      {renderStatusIcon(status, "size-3")}
       {status.label}
     </span>
   );
@@ -82,13 +92,12 @@ export function WorkingStatusDetail({
   status: WorkingStatus | null | undefined;
 }) {
   if (!status) return null;
-  const Icon = iconFor(status);
   return (
     <div
       className="flex items-start gap-1.5 text-xs text-muted-foreground min-w-0"
       title={status.detail}
     >
-      <Icon className="size-3 mt-0.5 shrink-0 opacity-60" aria-hidden="true" />
+      {renderStatusIcon(status, "size-3 mt-0.5 shrink-0 opacity-60")}
       <span className="truncate" data-working-detail={status.key}>
         {status.detail}
       </span>

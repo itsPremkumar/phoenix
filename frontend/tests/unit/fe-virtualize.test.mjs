@@ -121,7 +121,7 @@ test("the transcript measures variable-height rows and keeps every row hook", ()
   assert.match(TRANSCRIPT, /data-index=\{virtualRow\.index\}/);
   assert.match(TRANSCRIPT, /data-message-id=\{m\.id\}/);
   assert.match(TRANSCRIPT, /data-message-live/);
-  assert.match(TRANSCRIPT, /role="status"/);
+  assert.match(TRANSCRIPT, /<output/);
   assert.match(TRANSCRIPT, /title="No messages yet"/);
   assert.match(TRANSCRIPT, /data-message-jump-miss/);
   // The day separator is decided over the whole timeline, not by a running
@@ -151,7 +151,7 @@ test("the inbox keeps roving focus working past the mounted window", () => {
   // The row button and the section's group semantics are unchanged.
   assert.match(LIST, /data-conv-row/);
   assert.match(LIST, /aria-current=\{isActive \? "true" : undefined\}/);
-  assert.match(LIST, /role="group"/);
+  assert.match(LIST, /<fieldset/);
   assert.match(LIST, /aria-labelledby=\{sectionHeadingId\(section\.key\)\}/);
 });
 

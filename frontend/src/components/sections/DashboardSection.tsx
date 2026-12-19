@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { fetchConsoleStats, fetchConsoleRuns, fetchConsoleUsage, fetchConsoleUsageRecords, fetchOpsVersion, type ConsoleStats, type ConsoleRun, type UsageRecordRow, USAGE_RECORD_LIMIT } from "@/lib/workspace";
 import { fetchFleetWorkers, fetchAnomaliesStrict, type FleetWorker, recoverWorker } from "@/lib/supervision";
 import { formatCost, formatTokenCount } from "@/lib/runs";
@@ -33,7 +33,7 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -53,10 +53,10 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const maxTokens = Math.max(1, ...series.map((p) => p.tokens));
@@ -205,7 +205,7 @@ function UsageRecordsTable() {
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -220,11 +220,10 @@ function UsageRecordsTable() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
   const pageCount = rows ? Math.max(1, Math.ceil(rows.length / USAGE_PAGE_SIZE)) : 1;
@@ -305,7 +304,7 @@ function WatchdogBlock() {
   const [error, setError] = React.useState<string | null>(null);
   const [msg, setMsg] = React.useState<string | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setError(null);
     setLoaded(false);
     try {
@@ -320,11 +319,10 @@ function WatchdogBlock() {
     } finally {
       setLoaded(true);
     }
-  };
+  }, []);
 
   React.useEffect(() => {
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
   if (!loaded) {

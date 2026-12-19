@@ -674,7 +674,7 @@ function project(parts: Part[]): { text: string; thinking: string; calls: ToolPa
 }
 
 function displayTools(calls: ToolPart[], results: Map<string, ToolResult>): ToolCall[] {
-  return calls.filter((call) => call.id).map((call) => {
+  return calls.filter((call): call is ToolPart & { id: string } => Boolean(call.id)).map((call) => {
     let args = record(call.args);
     if (typeof call.args === "string") {
       try {
@@ -685,7 +685,7 @@ function displayTools(calls: ToolPart[], results: Map<string, ToolResult>): Tool
     // A call with no result yet carries no `status` key at all: the UI must be
     // able to tell "nothing reported" from "reported as completed".
     return {
-      id: call.id!,
+      id: call.id,
       name: call.name || "",
       args,
       ...(result ? { output: result.output, status: result.status } : {}),

@@ -572,13 +572,13 @@ export function ProjectsSection(props: {
    * same applies to a failed read: `teamErrors` says why, and the shape badge
    * says unknown rather than quietly reporting zero.
    */
-  const shapeOf = (projectId: string): ProjectShape => {
+  const shapeOf = useCallback((projectId: string): ProjectShape => {
     if (teamLoading[projectId] || teamErrors[projectId]) return "unknown";
     const members = membersByProject[projectId];
     if (!members) return "unknown";
     if (members.length === 0) return "empty";
     return members.length === 1 ? "solo" : "crew";
-  };
+  }, [teamLoading, teamErrors, membersByProject]);
 
   const visibleProjects = projects.filter((project) => {
     const needle = query.trim().toLowerCase();
@@ -781,15 +781,16 @@ export function ProjectsSection(props: {
    * inspector every time this view is mounted again, so closing the drill-down
    * and visiting another tab would land the operator back in it.
    */
+  const { openProjectRequest, onOpenProjectRequestHandled } = props;
   useEffect(() => {
-    const request = props.openProjectRequest;
+    const request = openProjectRequest;
     if (!request) return;
     // The tab travels with the request so a caller that named one (the
     // sidebar's Knowledge row) lands on it, and everything else — "View more",
     // a company row, the board's filter — still opens on the Overview.
     openInspector(request.projectId, request.tab);
-    props.onOpenProjectRequestHandled?.();
-  }, [props.openProjectRequest, props.onOpenProjectRequestHandled, openInspector]);
+    onOpenProjectRequestHandled?.();
+  }, [openProjectRequest, onOpenProjectRequestHandled, openInspector]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 

@@ -50,12 +50,13 @@ export function StatusDot(props: {
       ? STATUS_DOT_CLASSES[reading.reported]
       : UNKNOWN_DOT;
   return (
-    <span
+    <svg
       role="img"
       aria-label={label}
-      title={label}
       data-status={reading.reported ?? "not reported"}
       className={cn("inline-block size-2 shrink-0 rounded-full", dot, props.className)}
-    />
+    >
+      <title>{label}</title>
+    </svg>
   );
 }

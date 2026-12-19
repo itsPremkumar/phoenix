@@ -2097,10 +2097,14 @@ export function ProjectInspectorSection(props: {
   // Opening another project resets the destination tab, so a tab left behind
   // by the previous project cannot leak into the next one. The inspected role
   // is a parameter of the read, not a navigation: changing it re-reads without
-  // moving the operator off the tab they are editing on.
-  useEffect(() => {
+  // moving the operator off the tab they are editing on. Adjusting the state
+  // during render runs before the commit, so the previous project's tab is
+  // never painted under the next project's header.
+  const [syncedInitialTab, setSyncedInitialTab] = useState(props.initialTab);
+  if (syncedInitialTab !== props.initialTab) {
+    setSyncedInitialTab(props.initialTab);
     setTab(props.initialTab ?? "overview");
-  }, [props.initialTab]);
+  }
 
   useEffect(() => {
     setLoading(true);

@@ -58,11 +58,17 @@ function CoverageCard(props: { name: string; cov: ClassCoverage; runtimeNote?: R
           No entries of this class are declared by the manifest.
         </div>
       ) : (
-        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar"
-          aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
-          aria-label={`${cov.wired} of ${cov.total} ${name} declared by the manifest are wired`}>
-          <div className={`h-full rounded-full ${complete ? "bg-agent-status-online" : "bg-primary"}`} style={{ width: `${pct}%` }} />
-        </div>
+        <>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+            <div className={`h-full rounded-full ${complete ? "bg-agent-status-online" : "bg-primary"}`} style={{ width: `${pct}%` }} />
+          </div>
+          <progress
+            className="sr-only"
+            value={pct}
+            max={100}
+            aria-label={`${cov.wired} of ${cov.total} ${name} declared by the manifest are wired`}
+          />
+        </>
       )}
       {runtimeNote && <div className="mt-1.5 text-xs text-muted-foreground">{runtimeNote}</div>}
       {(cov.intentionally_unwired > 0 || cov.excluded > 0) && (

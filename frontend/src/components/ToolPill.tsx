@@ -153,7 +153,7 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
           )}
         </div>
         <div className="flex items-center gap-1.5">
-          <StatusIcon className={`size-3 ${status.className}`} aria-label={status.label} role="img" />
+          <StatusIcon className={`size-3 ${status.className}`} aria-hidden="true" />
           {isOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
         </div>
       </button>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   type EnterpriseHierarchyChart,
   type EnterpriseRFC,
@@ -134,7 +134,7 @@ export function WarRoomSection() {
    * loaded. Each section now carries its own reason, and its own wording for
    * "the server said there is nothing here".
    */
-  const loadAll = async () => {
+  const loadAll = useCallback(async () => {
     setLoading(true);
     setActionError(null);
     setSectionErrors({});
@@ -169,17 +169,17 @@ export function WarRoomSection() {
     if (rfcList.status === "fulfilled") {
       setRfcs(rfcList.value);
       const firstRfc = rfcList.value[0];
-      if (firstRfc && !selectedRfcId) setSelectedRfcId(firstRfc.rfc_id);
+      if (firstRfc) setSelectedRfcId((current) => current ?? firstRfc.rfc_id);
     }
     if (treas.status === "fulfilled") setTreasury(treas.value);
     if (pipeline.status === "fulfilled") setSprints(pipeline.value?.sprints || []);
     if (rels.status === "fulfilled") setReleases(rels.value);
 
     setLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
   }, [loadAll]);
 
   const handleHeartbeat = async () => {

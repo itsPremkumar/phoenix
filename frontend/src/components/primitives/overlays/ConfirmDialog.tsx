@@ -75,12 +75,20 @@ export function ConfirmDialog({
     onCancel();
   }, [onCancel]);
 
+  // Clearing on the closed -> open transition is derived during render (the
+  // documented adjust-state-on-prop-change pattern), so a rejection from a
+  // dismissed attempt can never paint on the next open.
+  const [wasOpen, setWasOpen] = React.useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setError(null);
+  }
+
+  // Never reset an in-flight action from the open transition: the promise
+  // still owns `pending`, and clearing it here is exactly what allowed a
+  // second confirm of the same action after a dismiss.
   React.useEffect(() => {
     if (open) return undefined;
-    setError(null);
-    // Never reset an in-flight action from the open transition: the promise
-    // still owns `pending`, and clearing it here is exactly what allowed a
-    // second confirm of the same action after a dismiss.
     if (!pendingRef.current) setPending(false);
     return undefined;
   }, [open]);

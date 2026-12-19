@@ -11,7 +11,7 @@
  * the content the run reported, in a bounded scroll region.
  */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   BookOpen,
   ChevronDown,
@@ -57,6 +57,16 @@ function fileIconFor(path: string): LucideIcon {
   return FileText;
 }
 
+/**
+ * Renders the file icon. A plain function, not a component chosen during
+ * render: the icon is a lookup result, and wrapping the element keeps its
+ * identity stable for the compiler.
+ */
+function renderFileIcon(path: string, className: string): ReactNode {
+  const Icon = fileIconFor(path);
+  return <Icon className={className} aria-hidden="true" />;
+}
+
 function languageOf(path: string): string | null {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
   return ext && path.includes(".") ? ext : null;
@@ -72,7 +82,6 @@ export function ReadBlock({
   const output = typeof toolCall.output === "string" ? toolCall.output : "";
   const counts = textCounts(output);
   const running = toolCall.status === undefined && inFlight;
-  const FileIcon = fileIconFor(path);
   const language = languageOf(path);
 
   return (
@@ -94,10 +103,7 @@ export function ReadBlock({
         <span className="text-[11px] font-semibold text-foreground/90">
           Read file
         </span>
-        <FileIcon
-          className="size-3.5 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
+        {renderFileIcon(path, "size-3.5 shrink-0 text-muted-foreground")}
         <code
           className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/80"
           title={path || "No path reported"}

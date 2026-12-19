@@ -25,6 +25,16 @@ function failed(err: unknown): { ok: false; error: string } {
   return { ok: false, error: err instanceof Error ? err.message : "Request failed" };
 }
 
+/** Read a JSON value as an object view, or `{}` when it is not an object. */
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
+}
+
+/** Read a JSON value as a string, or `""` when it is not one. */
+function asString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
 const PAGE_REQUEST_TIMEOUT_MS = 30_000;
 const THREAD_LIST_TIMEOUT_RETRY_MS = 2_000;
 
@@ -111,37 +121,33 @@ async function fetchThreadPage(path: string, init: RequestInit): Promise<Respons
  */
 const THREAD_PAGE_SIZE = 200;
 
-function threadFromResponse(thread: any): Thread {
+function threadFromResponse(thread: unknown): Thread {
+  const row = asRecord(thread);
   // The Gateway names a thread's identifier `id`; `thread_id` is the older
   // spelling. Both are accepted so a mixed-runtime list still reads.
-  const threadId =
-    typeof thread?.thread_id === "string" && thread.thread_id
-      ? thread.thread_id
-      : typeof thread?.id === "string" && thread.id
-        ? thread.id
-        : "";
+  const threadId = asString(row.thread_id) || asString(row.id);
   if (!threadId) {
     throw new Error("The server returned an invalid thread record.");
   }
-  const metadata = thread.metadata && typeof thread.metadata === "object" ? thread.metadata : {};
-  const values = thread.values && typeof thread.values === "object" ? thread.values : {};
+  const metadata = asRecord(row.metadata);
+  const values = asRecord(row.values);
   const mapped: Thread = {
     thread_id: threadId,
     // Empty optional strings let mergeThreads preserve a known local value
     // when an older Gateway omits the field entirely.
-    title: metadata.title || values.title || thread.title || "",
-    created_at: typeof thread.created_at === "string" ? thread.created_at : "",
-    updated_at: typeof thread.updated_at === "string" ? thread.updated_at : "",
+    title: asString(metadata.title) || asString(values.title) || asString(row.title),
+    created_at: asString(row.created_at),
+    updated_at: asString(row.updated_at),
   };
-  if (Object.hasOwn(metadata, "bot_name") || Object.hasOwn(thread, "bot_name")) {
-    const botName = metadata.bot_name ?? thread.bot_name;
+  if (Object.hasOwn(metadata, "bot_name") || Object.hasOwn(row, "bot_name")) {
+    const botName = metadata.bot_name ?? row.bot_name;
     mapped.botName = typeof botName === "string" && botName ? botName : null;
   }
-  if (Object.hasOwn(thread, "assistant_id")) {
-    mapped.assistantId = typeof thread.assistant_id === "string" && thread.assistant_id ? thread.assistant_id : null;
+  if (Object.hasOwn(row, "assistant_id")) {
+    mapped.assistantId = asString(row.assistant_id) || null;
   }
-  if (Object.hasOwn(metadata, "alpha_project_id") || Object.hasOwn(thread, "project_id")) {
-    const projectId = metadata.alpha_project_id ?? thread.project_id;
+  if (Object.hasOwn(metadata, "alpha_project_id") || Object.hasOwn(row, "project_id")) {
+    const projectId = metadata.alpha_project_id ?? row.project_id;
     mapped.projectId = typeof projectId === "string" && projectId ? projectId : null;
   }
   return mapped;
@@ -167,7 +173,7 @@ export async function fetchThreadsResult(limit?: number): Promise<FetchResult<Th
       });
       if (!res.ok) throw new Error(`Thread list failed (HTTP ${res.status}).`);
       const data = await res.json();
-      let list: any[];
+      let list: unknown[];
       if (Array.isArray(data)) list = data;
       else if (data && typeof data === "object" && Array.isArray(data.data)) list = data.data;
       else if (data && typeof data === "object" && Array.isArray(data.threads)) list = data.threads;
@@ -300,7 +306,7 @@ const MAX_HISTORY_TOOL_OUTPUT_CHARS = 4000;
 type ToolHistoryResult = { callId: string; runId: string; name: string; status: ToolCallStatus; output: string; ambiguous?: boolean };
 const TOOL_RESULT_TYPES = new Set(["tool", "ToolMessage", "tool_message"]);
 
-function historyRunId(row: any, inner: any = row): string {
+function historyRunId(row: Record<string, unknown>, inner: Record<string, unknown> = row): string {
   return typeof row.run_id === "string" ? row.run_id : typeof inner.run_id === "string" ? inner.run_id : "";
 }
 
@@ -324,7 +330,7 @@ function toolHistoryKey(runId: string, callId: string): string {
  * success). An unreported or unknown verdict settles as `unknown`, never as a
  * successful operation. Use the live reducer's precedence for persisted rows too.
  */
-export function indexToolResultStatuses(rows: any[]): Map<string, ToolCallStatus> {
+export function indexToolResultStatuses(rows: unknown[]): Map<string, ToolCallStatus> {
   // Legacy callers index by call ID alone. If multiple runs reuse it, that
   // unscoped lookup cannot honestly choose one of their outcomes.
   const statuses = new Map<string, ToolCallStatus>();
@@ -338,17 +344,21 @@ export function indexToolResultStatuses(rows: any[]): Map<string, ToolCallStatus
 }
 
 /** Matching result text and verdict travel together, never as an assistant bubble. */
-function indexToolResults(rows: any[]): Map<string, ToolHistoryResult> {
+function indexToolResults(rows: unknown[]): Map<string, ToolHistoryResult> {
   const results = new Map<string, ToolHistoryResult>();
   const owners = new Map<string, Set<string>>();
-  for (const [index, row] of rows.entries()) {
-    if (!row || typeof row !== "object") continue;
-    const inner = row.content && typeof row.content === "object" ? row.content : row;
+  for (const [index, value] of rows.entries()) {
+    if (value === null || typeof value !== "object") continue;
+    const row = value as Record<string, unknown>;
+    const content = row.content;
+    const inner = content !== null && typeof content === "object" ? content as Record<string, unknown> : row;
     const runId = historyRunId(row, inner);
-    for (const call of Array.isArray(inner.tool_calls) ? inner.tool_calls : []) {
-      if (!call || typeof call.id !== "string" || !call.id) continue;
+    const toolCalls = inner.tool_calls;
+    for (const callValue of Array.isArray(toolCalls) ? toolCalls : []) {
+      const call = asRecord(callValue);
+      if (typeof call.id !== "string" || !call.id) continue;
       const key = toolHistoryKey(runId, call.id);
-      const owner = String(inner.id || row.id || (row.seq !== undefined ? `seq-${row.seq}` : `row-${index}`));
+      const owner = String(inner.id || row.id || (row.seq !== undefined ? `seq-${String(row.seq)}` : `row-${index}`));
       const seen = owners.get(key) ?? new Set<string>();
       seen.add(owner);
       owners.set(key, seen);
@@ -373,84 +383,102 @@ function indexToolResults(rows: any[]): Map<string, ToolHistoryResult> {
   return results;
 }
 
-function resultForHistoryCall(results: Map<string, ToolHistoryResult> | undefined, runId: string, call: any) {
+function resultForHistoryCall(
+  results: Map<string, ToolHistoryResult> | undefined,
+  runId: string,
+  call: Record<string, unknown>,
+) {
   if (typeof call.id !== "string" || !call.id) return {};
   const result = results?.get(toolHistoryKey(runId, call.id));
   if (!result || result.ambiguous || result.name && result.name !== call.name) return {};
   return { status: result.status, output: result.output };
 }
 
-function messageFromRow(message: any, index: number, toolResults?: Map<string, ToolHistoryResult>): ChatMessage[] {
-  if (!message || typeof message !== "object") return [];
+function messageFromRow(message: unknown, index: number, toolResults?: Map<string, ToolHistoryResult>): ChatMessage[] {
+  if (message === null || typeof message !== "object") return [];
+  const row = message as Record<string, unknown>;
   // Event-store row shape (current backend).
-  if (message && typeof message === "object" && ("event_type" in message || "seq" in message)) {
-    const inner = message.content && typeof message.content === "object" ? message.content : {};
+  if ("event_type" in row || "seq" in row) {
+    const content = row.content;
+    const inner = content !== null && typeof content === "object" ? content as Record<string, unknown> : {};
     const messageType = String(inner.type || "");
-    const eventType = String(message.event_type || "");
+    const eventType = String(row.event_type || "");
     let role: ChatMessage["role"] = "assistant";
     if (messageType === "human" || eventType === "human_message") role = "user";
     else if (messageType === "system") role = "system";
     else if (TOOL_RESULT_TYPES.has(messageType)) return [];
-    const text = textOf(inner.content ?? message.content ?? "");
-    const feedback = message.feedback as { rating?: unknown } | null | undefined;
+    const text = textOf(inner.content ?? row.content ?? "");
+    const feedback = row.feedback as { rating?: unknown } | null | undefined;
     const rating = feedback?.rating === 1 || feedback?.rating === -1 ? feedback.rating : undefined;
     // The plan is read back off the stored message so a reloaded thread still
     // shows the steps that produced its answer. Absent simply means the run
     // never published one -- never an empty list, which would render as an
     // agent that planned nothing rather than one that never said.
-    const storedTodos = todosFromStored(inner.additional_kwargs?.todos ?? message.todos);
+    const storedTodos = todosFromStored(asRecord(inner.additional_kwargs).todos ?? row.todos);
+    const toolCalls = Array.isArray(inner.tool_calls) ? inner.tool_calls : [];
+    const invalidToolCalls = Array.isArray(inner.invalid_tool_calls) ? inner.invalid_tool_calls : [];
     return [
       {
-        id: String(inner.id || (message.seq !== undefined ? `seq-${message.seq}` : `msg-${index}`)),
+        id: String(inner.id || (row.seq !== undefined ? `seq-${String(row.seq)}` : `msg-${index}`)),
         role,
         content: text,
-        thinking: inner.additional_kwargs?.thinking || "",
+        thinking: asString(asRecord(inner.additional_kwargs).thinking),
         ...(storedTodos?.length ? { todos: storedTodos } : {}),
         toolCalls: [
-          ...((inner.tool_calls || []) as any[]).map((toolCall: any) => ({
-            id: toolCall.id,
-            name: toolCall.name,
-            args: toolCall.args || {},
-            // Resolved from the matching result row; absent only when the run
-            // genuinely produced no result for this call.
-            ...resultForHistoryCall(toolResults, historyRunId(message, inner), toolCall),
-          })),
-          ...((inner.invalid_tool_calls || []) as any[]).map((toolCall: any, toolIndex: number) => ({
-            id: toolCall.id || `invalid-${index}-${toolIndex}`,
-            name: toolCall.name || "invalid_tool",
-            args: toolCall.args || {},
-            status: "failed" as const,
-          })),
+          ...toolCalls.map((toolCallValue) => {
+            const toolCall = asRecord(toolCallValue);
+            return {
+              id: asString(toolCall.id),
+              name: asString(toolCall.name),
+              args: asRecord(toolCall.args),
+              // Resolved from the matching result row; absent only when the run
+              // genuinely produced no result for this call.
+              ...resultForHistoryCall(toolResults, historyRunId(row, inner), toolCall),
+            };
+          }),
+          ...invalidToolCalls.map((toolCallValue, toolIndex) => {
+            const toolCall = asRecord(toolCallValue);
+            return {
+              id: asString(toolCall.id) || `invalid-${index}-${toolIndex}`,
+              name: asString(toolCall.name) || "invalid_tool",
+              args: asRecord(toolCall.args),
+              status: "failed" as const,
+            };
+          }),
         ],
         // `null` when the Gateway stamped no time — never "now". Painting the
         // page-load instant onto an unstamped history row makes a fabricated
         // time indistinguishable from a measured one (see lib/time.ts).
-        createdAt: message.created_at || inner.created_at || null,
-        sequence: typeof message.seq === "number" ? message.seq : undefined,
+        createdAt: asString(row.created_at) || asString(inner.created_at) || null,
+        sequence: typeof row.seq === "number" ? row.seq : undefined,
         raw: message,
-        runId: message.run_id || undefined,
+        runId: asString(row.run_id) || undefined,
         rating,
       } as ChatMessage,
     ];
   }
 
   // Legacy LangChain message shape (kept for cached/offline data).
-  if (TOOL_RESULT_TYPES.has(message.type || message.role)) return [];
-  const legacyTodos = todosFromStored(message.additional_kwargs?.todos);
+  if (TOOL_RESULT_TYPES.has(String(row.type || row.role))) return [];
+  const legacyTodos = todosFromStored(asRecord(row.additional_kwargs).todos);
+  const legacyToolCalls = Array.isArray(row.tool_calls) ? row.tool_calls : [];
   return [
     {
-      id: message.id || `msg-${index}`,
-      role: message.type === "human" || message.role === "user" ? "user" : "assistant",
-      content: typeof message.content === "string" ? message.content : JSON.stringify(message.content),
-      thinking: message.additional_kwargs?.thinking || "",
+      id: asString(row.id) || `msg-${index}`,
+      role: row.type === "human" || row.role === "user" ? "user" : "assistant",
+      content: typeof row.content === "string" ? row.content : JSON.stringify(row.content),
+      thinking: asString(asRecord(row.additional_kwargs).thinking),
       ...(legacyTodos?.length ? { todos: legacyTodos } : {}),
-      toolCalls: (message.tool_calls || []).map((toolCall: any) => ({
-        id: toolCall.id,
-        name: toolCall.name,
-        args: toolCall.args || {},
-        ...resultForHistoryCall(toolResults, historyRunId(message), toolCall),
-      })),
-      createdAt: message.created_at || null,
+      toolCalls: legacyToolCalls.map((toolCallValue) => {
+        const toolCall = asRecord(toolCallValue);
+        return {
+          id: asString(toolCall.id),
+          name: asString(toolCall.name),
+          args: asRecord(toolCall.args),
+          ...resultForHistoryCall(toolResults, historyRunId(row), toolCall),
+        };
+      }),
+      createdAt: asString(row.created_at) || null,
       raw: message,
     } as ChatMessage,
   ];
@@ -508,7 +536,7 @@ export async function fetchThreadHistoryResult(threadId: string): Promise<FetchR
   // pages so reopening a long chat never silently drops its oldest turns.
   // `pages` is newest-first; `beforeSeq` always holds the cursor of the most
   // recent ACCEPTED page, which is exactly where a truncated walk resumes.
-  const pages: any[][] = [];
+  const pages: unknown[][] = [];
   let beforeSeq: number | undefined;
   const seenCursors = new Set<number>();
 
@@ -522,7 +550,7 @@ export async function fetchThreadHistoryResult(threadId: string): Promise<FetchR
       if (!res.ok) throw new Error(`Thread history failed (HTTP ${res.status}).`);
       const data = await res.json();
       const isPage = Boolean(data && typeof data === "object" && !Array.isArray(data) && Array.isArray(data.data));
-      let page: any[];
+      let page: unknown[];
       if (isPage) page = data.data;
       else if (Array.isArray(data)) page = data;
       else if (data && typeof data === "object" && Array.isArray(data.messages)) page = data.messages;
@@ -684,40 +712,46 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
     // per-row flag. Keep both facts mapped so a view can mark or preselect.
     const defaultModelId =
       typeof data.default_model === "string" && data.default_model ? data.default_model : null;
-    const serverModels: CatalogModel[] = (data.models || []).map((m: any) => {
-      const id = m.id || m.name;
-      const isFree = Boolean(m.is_free || id.startsWith("free:") || id === "alpha-free");
+    const serverModels: CatalogModel[] = (data.models || []).map((m: unknown) => {
+      const row = asRecord(m);
+      const id = asString(row.id) || asString(row.name);
+      const isFree = Boolean(row.is_free || id.startsWith("free:") || id === "alpha-free");
       // A reported row flag wins; an absent one is resolved from the id.
-      const rowDefault = typeof m.default === "boolean" ? m.default : null;
+      const rowDefault = typeof row.default === "boolean" ? row.default : null;
+      const freeStatus = asString(row.free_status) || (isFree ? "no_key_free" : null);
       return {
         id,
-        name: m.display_name || m.name || id,
-        provider: m.provider || (id.startsWith("free:") ? id.split(":")[1] : "Standard"),
-        description: m.description || "",
+        name: asString(row.display_name) || asString(row.name) || id,
+        provider: asString(row.provider) || (id.startsWith("free:") ? id.split(":")[1] ?? "Standard" : "Standard"),
+        description: asString(row.description),
         is_free: isFree,
-        free_status: m.free_status || (isFree ? "no_key_free" : undefined),
-        quota_type: m.quota_type || (isFree ? "keyless_free" : "paid"),
+        ...(freeStatus !== null ? { free_status: freeStatus } : {}),
+        quota_type: asString(row.quota_type) || (isFree ? "keyless_free" : "paid"),
         // Read the capability fields the server actually sends. The previous
         // mapping read `supports_tools`/`supports_reasoning`, which
         // `ModelResponse` has never contained, so both stayed permanently
         // `undefined` and every capability badge read as unknown.
-        supports_vision: m.supports_vision ?? null,
-        supports_tools: m.supports_tools ?? null,
-        supports_reasoning: m.supports_reasoning ?? m.supports_thinking ?? null,
-        supports_reasoning_effort: m.supports_reasoning_effort ?? null,
+        supports_vision: typeof row.supports_vision === "boolean" ? row.supports_vision : null,
+        supports_tools: typeof row.supports_tools === "boolean" ? row.supports_tools : null,
+        supports_reasoning: typeof row.supports_reasoning === "boolean"
+          ? row.supports_reasoning
+          : typeof row.supports_thinking === "boolean" ? row.supports_thinking : null,
+        supports_reasoning_effort: typeof row.supports_reasoning_effort === "boolean" ? row.supports_reasoning_effort : null,
         // Absent stays absent: an entry that declared no ladder must keep
         // reading as "no effort control" rather than "declares zero levels".
-        ...(Array.isArray(m.reasoning_efforts) ? { reasoning_efforts: m.reasoning_efforts } : {}),
-        ...(m.default_reasoning_effort ? { default_reasoning_effort: m.default_reasoning_effort } : {}),
+        ...(Array.isArray(row.reasoning_efforts) ? { reasoning_efforts: row.reasoning_efforts as string[] } : {}),
+        ...(typeof row.default_reasoning_effort === "string" && row.default_reasoning_effort
+          ? { default_reasoning_effort: row.default_reasoning_effort }
+          : {}),
         // `null` (not 0, not "") because these are "not reported" facts.
-        context_window: typeof m.context_window === "number" ? m.context_window : null,
+        context_window: typeof row.context_window === "number" ? row.context_window : null,
         default: rowDefault ?? (defaultModelId !== null && id === defaultModelId),
-        ...(typeof m.input_price_per_million === "number" || typeof m.output_price_per_million === "number"
+        ...(typeof row.input_price_per_million === "number" || typeof row.output_price_per_million === "number"
           ? {
               pricing: {
                 currency: "USD",
-                input_per_million: typeof m.input_price_per_million === "number" ? m.input_price_per_million : null,
-                output_per_million: typeof m.output_price_per_million === "number" ? m.output_price_per_million : null,
+                input_per_million: typeof row.input_price_per_million === "number" ? row.input_price_per_million : null,
+                output_per_million: typeof row.output_price_per_million === "number" ? row.output_price_per_million : null,
               },
             }
           : {}),
@@ -797,9 +831,9 @@ export async function configureProviderCredentials(payload: {
 }
 
 export async function probeFreeModels(): Promise<{
-  probes: Record<string, any>;
+  probes: Record<string, unknown>;
   synced_models_count: number;
-  available_models: any[];
+  available_models: unknown[];
 }> {
   const res = await apiFetch(`/models/free/probe`, {
     method: "POST",

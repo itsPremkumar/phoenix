@@ -12,5 +12,11 @@ export type LinkProps = Omit<React.ComponentProps<typeof RouterLink>, "to"> & {
 };
 
 export default function Link({ href, to, ...rest }: LinkProps) {
-  return <RouterLink to={(to ?? href) as any} {...rest} />;
+  const target = to ?? href;
+  return (
+    <RouterLink
+      to={typeof target === "number" ? String(target) : (target ?? "/")}
+      {...rest}
+    />
+  );
 }
