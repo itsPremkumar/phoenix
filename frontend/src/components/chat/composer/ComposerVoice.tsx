@@ -74,14 +74,13 @@ export function ComposerVoice(props: ComposerVoiceProps) {
   if (availability === "loading" || availability === "unavailable") return null;
   return (
     <Suspense fallback={null}>
-      <div
-        role="group"
-        aria-label="Voice input"
+      <fieldset
         data-composer-group="voice"
-        className="flex min-w-0 items-center rounded-lg border border-border/60 bg-muted/30 px-0.5"
+        className="m-0 flex min-w-0 items-center rounded-lg border border-border/60 bg-muted/30 px-0.5 py-0"
       >
+        <legend className="sr-only">Voice input</legend>
         <VoiceControls {...props} />
-      </div>
+      </fieldset>
     </Suspense>
   );
 }

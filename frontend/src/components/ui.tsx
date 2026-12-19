@@ -436,7 +436,9 @@ export function Badge(props: {
  * This renders a `<button type="button">` with `role="radio"` and
  * `aria-checked`, inside a `role="radiogroup"`, so a theme or a model is
  * announced as selected and arrow keys work. It keeps the original visual
- * classes; only the element and its semantics change.
+ * classes; only the element and its semantics change. A native
+ * `<input type="radio">` cannot host the card's rich children, so the ARIA
+ * radio stays the composite control.
  */
 export function SelectableCard(props: {
   selected: boolean;
@@ -593,7 +595,14 @@ export function CapabilityBadge(props: { state: boolean | null }) {
   );
 }
 
-/** Simple accessible modal drawer used by detail views. */
+/**
+ * Simple accessible modal drawer used by detail views.
+ *
+ * Kept as `div role="dialog"` rather than `<dialog>`: the drawer is a
+ * conditionally rendered slide-over whose focus trap, scroll lock and
+ * non-modal backdrop are owned by `useFocusTrap`/`useScrollLock` here, and
+ * `showModal()` would move it into the top layer and fight that ownership.
+ */
 export function Modal(props: {
   title: string;
   subtitle?: string | undefined;

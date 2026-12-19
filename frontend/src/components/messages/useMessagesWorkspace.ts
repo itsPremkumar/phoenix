@@ -948,6 +948,14 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     void loadPolls(name);
     return () => {
       close();
+      // The typing auto-clear is this subscription's timer: release it with
+      // the subscription, and clear the indicator it would have cleared, so
+      // neither the ref nor a stale "is typing" outlives the effect.
+      if (typingTimer.current) {
+        window.clearTimeout(typingTimer.current);
+        typingTimer.current = null;
+        setTypingWho(null);
+      }
       setRoomLive(false);
       setRoomStreamStatus("offline");
     };

@@ -402,6 +402,10 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     settingsRef.current = settings;
   }, [settings]);
 
+  // External sync, kept in an effect: browser storage seeds the first paint,
+  // then the async Gateway preference merges in and re-reads the same memory.
+  // A render derivation would touch storage on every render (impure) and
+  // still could not apply the server's later answer.
   useEffect(() => {
     setSettings(readLionPetSettings(browserStorage()));
     setHydrated(true);
@@ -426,6 +430,10 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     void desktopBridge()?.setLionPetVisible?.(true);
   }, [hydrated, settings.desktopOverlay]);
 
+  // The bubble mirrors a derived message but is also overwritten by events
+  // (petting, clicks, bridge failures), so it cannot become a pure render
+  // derivation without losing those overrides. The same effect reports the
+  // companion state to the desktop bridge - an external system.
   useEffect(() => {
     const fallbackMessage = action === "idle" ? lionPetMessage(state) : lionPetActionMessage(action);
     const nextMessage = message ? sanitizeLionPetMessage(message, fallbackMessage) : fallbackMessage;
@@ -704,6 +712,9 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     }
   }, [playChirp, state]);
 
+  // Reacting to a prop transition from outside (the parent's run state):
+  // `triggerAction` has real side effects - chimes and timers - that a render
+  // derivation would drop, and the transition is only observable after commit.
   useEffect(() => {
     if (state === "sleeping") triggerAction("sleep");
     else if (state === "success") triggerAction("roar");

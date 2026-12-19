@@ -1590,7 +1590,13 @@ export function Composer({
           toolbar's icon buttons, which sit at `p-1.5` around a 14px glyph —
           a 22x22 target, under the WCAG 2.5.8 minimum. `elev-2` replaces the
           ad-hoc `elev-1` so the composer sits on the documented elevation
-          ladder with the sticky header and the popovers. */}
+          ladder with the sticky header and the popovers.
+
+          The drag handlers below are a pointer-only convenience: the same
+          files are attached through the keyboard-reachable attach control in
+          the toolbar, so this container stays a plain div with no role -
+          ARIA has no drop-zone role, and inventing one would misdescribe it
+          to assistive technology. */}
       <div
         data-lion-pet-keepout=""
         data-dense-controls=""

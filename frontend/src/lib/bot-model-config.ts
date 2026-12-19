@@ -170,14 +170,38 @@ export function messageFromBody(body: unknown): string | null {
 
 // ── Draft model (what the panel edits) ─────────────────────────────────────
 
+/**
+ * A row in an editable draft list.
+ *
+ * `id` is React mount identity, minted once when the row is created and never
+ * derived from the text: rows are swapped and removed by position-free
+ * operations, so an index key would hand one row's DOM (and an input's focus)
+ * to its neighbour, while a value key would remount the input on every
+ * keystroke. It is not part of the payload - `draftToConfig` drops it.
+ */
+export interface DraftRow {
+  id: string;
+  value: string;
+}
+
+let nextRowId = 1;
+
+/** Mint a draft row id. Unique per session; never reused. */
+export function newRowId(): string {
+  return `row-${nextRowId++}`;
+}
+
+const toRows = (values: string[]): DraftRow[] => values.map((value) => ({ id: newRowId(), value }));
+
 interface SamplingRow {
+  id: string;
   key: string;
   value: string;
 }
 
 interface CounselDraft {
   enabled: boolean;
-  members: string[];
+  members: DraftRow[];
   rounds: number;
   quorum: number;
   effort: string;
@@ -185,7 +209,7 @@ interface CounselDraft {
 
 interface MixtureDraft {
   enabled: boolean;
-  references: string[];
+  references: DraftRow[];
   aggregator: string;
   strategy: string;
   max_workers: number;
@@ -193,7 +217,7 @@ interface MixtureDraft {
 
 export interface ModelConfigDraft {
   primary: string;
-  fallbacks: string[];
+  fallbacks: DraftRow[];
   sampling: SamplingRow[];
   counsel: CounselDraft;
   mixture: MixtureDraft;
@@ -285,10 +309,11 @@ export function configToDraft(config: unknown): ModelConfigDraft {
   const rec = config as Record<string, unknown>;
 
   draft.primary = asString(rec.primary).trim();
-  draft.fallbacks = asStringList(rec.fallbacks);
+  draft.fallbacks = toRows(asStringList(rec.fallbacks));
 
   if (rec.sampling && typeof rec.sampling === "object" && !Array.isArray(rec.sampling)) {
     draft.sampling = Object.entries(rec.sampling as Record<string, unknown>).map(([key, value]) => ({
+      id: newRowId(),
       key,
       value: formatSamplingValue(value),
     }));
@@ -299,7 +324,7 @@ export function configToDraft(config: unknown): ModelConfigDraft {
     const c = counsel as Record<string, unknown>;
     draft.counsel = {
       enabled: c.enabled === true,
-      members: asStringList(c.members),
+      members: toRows(asStringList(c.members)),
       rounds: asInt(c.rounds, 1),
       quorum: asInt(c.quorum, 0),
       effort: asString(c.effort).trim(),
@@ -311,7 +336,7 @@ export function configToDraft(config: unknown): ModelConfigDraft {
     const m = mixture as Record<string, unknown>;
     draft.mixture = {
       enabled: m.enabled === true,
-      references: asStringList(m.references),
+      references: toRows(asStringList(m.references)),
       aggregator: asString(m.aggregator).trim(),
       strategy: asString(m.strategy).trim() || "parallel",
       max_workers: asInt(m.max_workers, 4),
@@ -340,7 +365,7 @@ export function draftToConfig(draft: ModelConfigDraft): Record<string, unknown> 
   const config: Record<string, unknown> = { ...draft.extra };
   const primary = draft.primary.trim();
   if (primary) config.primary = primary;
-  const fallbacks = draft.fallbacks.map((f) => f.trim()).filter(Boolean);
+  const fallbacks = draft.fallbacks.map((row) => row.value.trim()).filter(Boolean);
   if (fallbacks.length) config.fallbacks = fallbacks;
 
   const sampling: Record<string, unknown> = {};
@@ -355,7 +380,7 @@ export function draftToConfig(draft: ModelConfigDraft): Record<string, unknown> 
   if (c.enabled || c.members.length || c.rounds !== 1 || c.quorum !== 0 || c.effort.trim()) {
     config.counsel = {
       enabled: c.enabled,
-      members: c.members.map((m) => m.trim()).filter(Boolean),
+      members: c.members.map((row) => row.value.trim()).filter(Boolean),
       rounds: c.rounds,
       quorum: c.quorum,
       effort: c.effort.trim() || null,
@@ -366,7 +391,7 @@ export function draftToConfig(draft: ModelConfigDraft): Record<string, unknown> 
   if (m.enabled || m.references.length || m.aggregator.trim() || m.strategy !== "parallel" || m.max_workers !== 4) {
     config.mixture = {
       enabled: m.enabled,
-      references: m.references.map((r) => r.trim()).filter(Boolean),
+      references: m.references.map((row) => row.value.trim()).filter(Boolean),
       aggregator: m.aggregator.trim() || null,
       strategy: m.strategy,
       max_workers: m.max_workers,
@@ -376,9 +401,25 @@ export function draftToConfig(draft: ModelConfigDraft): Record<string, unknown> 
   return config;
 }
 
+/**
+ * The draft as content: row ids are mount identity, not something the
+ * operator edited, so two drafts that differ only in ids are equal (a removed
+ * row re-added with the same text would save the identical payload).
+ */
+function draftContent(draft: ModelConfigDraft): string {
+  const values = (rows: DraftRow[]) => rows.map((row) => row.value);
+  return JSON.stringify({
+    ...draft,
+    fallbacks: values(draft.fallbacks),
+    sampling: draft.sampling.map(({ key, value }) => ({ key, value })),
+    counsel: { ...draft.counsel, members: values(draft.counsel.members) },
+    mixture: { ...draft.mixture, references: values(draft.mixture.references) },
+  });
+}
+
 /** Structural equality for two drafts — used to gate Save/Preview buttons. */
 export function draftsEqual(a: ModelConfigDraft, b: ModelConfigDraft): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return draftContent(a) === draftContent(b);
 }
 
 // ── Transport ──────────────────────────────────────────────────────────────

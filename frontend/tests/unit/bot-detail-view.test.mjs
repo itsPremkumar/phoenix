@@ -49,17 +49,17 @@ test("the client reads every route the page's sections render", () => {
   // Each of these is a distinct Gateway route; dropping one silently turns its
   // section into a permanent "loading" that nothing will ever resolve.
   for (const route of [
-    "/bots/${key}/performance",
-    "/bots/${key}/inbox",
-    "/bots/${key}/chat",
-    "/bots/${key}/projects",
-    "/bots/${key}/groups",
-    "/bots/${key}/companies",
+    `/bots/\${key}/performance`,
+    `/bots/\${key}/inbox`,
+    `/bots/\${key}/chat`,
+    `/bots/\${key}/projects`,
+    `/bots/\${key}/groups`,
+    `/bots/\${key}/companies`,
     "/bots/health/overview",
     "/bots/organization-chart",
     "/bots/working",
     "/bots/events",
-    "/bots/${key}/capabilities",
+    `/bots/\${key}/capabilities`,
   ]) {
     assert.ok(client.includes(route), `expected the client to read ${route}`);
   }

@@ -17,8 +17,10 @@ import {
   optStr,
   rows,
 } from "@/lib/api-envelope";
+import { asList } from "@/lib/http";
 
 const jsonValue = fc.jsonValue();
+const jsonOrAbsent = fc.oneof(jsonValue, fc.constant(undefined));
 const finiteDouble = fc.double({ noNaN: true, noDefaultInfinity: true });
 const jsonDictionary = fc.dictionary(fc.string(), jsonValue);
 const countsRecord = fc.dictionary(fc.string(), finiteDouble);
@@ -64,6 +66,43 @@ describe("api-envelope", () => {
 
         expect(isRecordValue(countMap(value))).toBe(true);
         expect(typeof firstBool(value, ["enabled"])).toBe("boolean");
+      }),
+    );
+  });
+
+  it("never throws on arbitrary JSON and never turns absent into a value", () => {
+    fc.assert(
+      fc.property(jsonOrAbsent, (value) => {
+        // Every coercer is total: a throw fails the property.
+        const record = asRecord(value);
+        const text = optStr(value);
+        const number = optNum(value);
+        const flag = optBool(value);
+        const list = asList(value, ["data", "items"]);
+        const measured = measuredCount(value);
+
+        // Each reader returns exactly the matching value, or null.
+        expect(record).toBe(isRecordValue(value) ? value : null);
+        expect(text).toBe(typeof value === "string" ? value : null);
+        expect(number).toBe(typeof value === "number" && Number.isFinite(value) ? value : null);
+        expect(flag).toBe(typeof value === "boolean" ? value : null);
+        expect(measured).toBe(
+          typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null,
+        );
+        expect(Array.isArray(list)).toBe(true);
+        if (Array.isArray(value)) expect(list).toBe(value);
+        if (isRecordValue(value) && Array.isArray(value.data)) expect(list).toBe(value.data);
+
+        // Absent is not a measurement: null/undefined stay null (the list stays
+        // the documented empty list), never 0, "" or false.
+        if (value === null || value === undefined) {
+          expect(record).toBeNull();
+          expect(text).toBeNull();
+          expect(number).toBeNull();
+          expect(flag).toBeNull();
+          expect(measured).toBeNull();
+          expect(list).toEqual([]);
+        }
       }),
     );
   });

@@ -60,6 +60,7 @@ import {
   workspaceViewUrlFor,
   type WorkspaceView,
 } from "@/lib/workspace-view";
+import { SECTION_LOADERS } from "@/lib/workspace-registry";
 import type { ChatMessage, Thread, AIModel } from "@/types/chat";
 import type { ToolCall } from "@/types/chat";
 import type { BotProfile } from "@/types/bots";
@@ -1600,7 +1601,12 @@ export default function ChatView({
   // Initial load: complete local archive first (instant), then merge every
   // server page. Read failures keep the local archive visible and are surfaced
   // instead of being converted into a convincing empty history.
-  useEffect(() => {
+  //
+  // An effect event, not a dependency list: the bootstrap reads component-scope
+  // values (flash, mergeThreads, persistComposerPreference, the model and
+  // effort state, ...) and must still run exactly once. The event always sees
+  // the latest values; the effect below has no dependencies of its own.
+  const initialiseWorkspace = useEffectEvent(() => {
     async function init() {
       const selectionGeneration = runGenerationRef.current;
       // The composer preference is a cheap, independent read. Start it before
@@ -1842,11 +1848,29 @@ export default function ChatView({
       setBotsLoading(false);
       setThreadsLoading(false);
     });
-    // Mount-only on purpose: every value read here is an import, a ref, an
-    // initializer constant or one of these stable callbacks. Live state is read
-    // through refs or applied through setters, so adding it would re-run the
-    // whole bootstrap rather than refresh it.
-  }, [flash, mergeThreads, persistComposerPreference]);
+  });
+
+  useEffect(() => {
+    initialiseWorkspace();
+  }, []);
+
+  // Idle prefetch (FE-B4): after first paint, warm the two section chunks an
+  // operator most often opens next. Chat - the default landing view - is the
+  // shell itself and has no section chunk, so the pair follows the documented
+  // most-opened order in FRONTEND_OPTIMIZATION_PLAN.md: Overview, Workflows.
+  // The loaders come from the registry, the one owner of section imports.
+  // `requestIdleCallback` is feature-detected (Safari lacks it), and a failed
+  // prefetch is non-fatal: opening the section re-runs the same loader with its
+  // real error handling, so the rejection stays unhandled-void instead of being
+  // swallowed into a fake success.
+  useEffect(() => {
+    if (!("requestIdleCallback" in window)) return;
+    const id = requestIdleCallback(() => {
+      void SECTION_LOADERS.overview?.();
+      void SECTION_LOADERS.workflows?.();
+    });
+    return () => cancelIdleCallback(id);
+  }, []);
 
   const refreshBots = async () => {
     setBotsLoading(true);

@@ -30,6 +30,7 @@ import {
   approvalModeLabel,
   fetchBotSafetySettings,
   isApprovalMode,
+  newGuardrailRowId,
   safetyPayload,
   safetySettingsDraft,
   safetySettingsEqual,
@@ -242,7 +243,7 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
         ) : null}
         <ul className="mt-2 space-y-1.5">
           {(guardrails ?? []).map((entry, index) => (
-            <li key={index} className="flex items-center gap-1.5">
+            <li key={entry.id} className="flex items-center gap-1.5">
               <input
                 className={`${inputCls} flex-1`}
                 value={entry.key}
@@ -291,7 +292,7 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
           disabled={saving}
           onClick={() =>
             update({
-              guardrails: [...(guardrails ?? []), { key: "", original: undefined, text: "" }],
+              guardrails: [...(guardrails ?? []), { id: newGuardrailRowId(), key: "", original: undefined, text: "" }],
             })
           }
         >

@@ -22,7 +22,21 @@ import {
 /** Option field placeholders, A through J (the maximum), then the number. */
 const OPTION_LETTERS = "ABCDEFGHIJ";
 
-const blankOptions = (): string[] => ["", ""];
+/**
+ * One option row: `id` is React mount identity, minted at creation and never
+ * derived from the text, so editing does not remount the input and removing a
+ * row does not hand its DOM to the next one.
+ */
+interface OptionRow {
+  id: string;
+  text: string;
+}
+
+let nextOptionId = 1;
+
+const optionRow = (text: string): OptionRow => ({ id: `option-${nextOptionId++}`, text });
+
+const blankOptions = (): OptionRow[] => [optionRow(""), optionRow("")];
 
 export function PollComposer(props: {
   open: boolean;
@@ -31,7 +45,7 @@ export function PollComposer(props: {
   onCreate: (question: string, options: string[]) => Promise<RoomPoll>;
 }) {
   const [question, setQuestion] = useState("");
-  const [options, setOptions] = useState<string[]>(blankOptions);
+  const [options, setOptions] = useState<OptionRow[]>(blankOptions);
   const [validation, setValidation] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -55,7 +69,7 @@ export function PollComposer(props: {
     setServerError(null);
     setSubmitting(true);
     try {
-      const result = await submitPollDraft(question, options, props.onCreate);
+      const result = await submitPollDraft(question, options.map((row) => row.text), props.onCreate);
       if (!result.ok) {
         setValidation(result.reason);
         return;
@@ -101,12 +115,12 @@ export function PollComposer(props: {
         <div className="space-y-2">
           <p className="text-xs font-semibold">Options</p>
           {options.map((option, index) => (
-            <div key={index} className="flex items-center gap-2">
+            <div key={option.id} className="flex items-center gap-2">
               <input
-                value={option}
+                value={option.text}
                 onChange={(e) =>
                   setOptions((prev) =>
-                    prev.map((row, i) => (i === index ? e.target.value : row)),
+                    prev.map((row, i) => (i === index ? { ...row, text: e.target.value } : row)),
                   )
                 }
                 placeholder={`Option ${OPTION_LETTERS[index] ?? index + 1}`}
@@ -128,7 +142,7 @@ export function PollComposer(props: {
           <Btn
             variant="ghost"
             disabled={submitting || options.length >= POLL_MAX_OPTIONS}
-            onClick={() => setOptions((prev) => [...prev, ""])}
+            onClick={() => setOptions((prev) => [...prev, optionRow("")])}
           >
             <Plus className="size-3.5" aria-hidden="true" /> Add option
           </Btn>

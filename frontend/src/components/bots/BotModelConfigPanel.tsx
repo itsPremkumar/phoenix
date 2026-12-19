@@ -37,11 +37,13 @@ import {
   configToDraft,
   draftsEqual,
   draftToConfig,
+  type DraftRow,
   emptyDraft,
   fetchBotModelConfig,
   type ModelConfigDraft,
   type ModelConfigIssue,
   ModelConfigValidationError,
+  newRowId,
   previewBotModelConfig,
   type ResolvedModelConfig,
   saveBotModelConfig,
@@ -126,8 +128,8 @@ function OrderedList({
   max,
   disabled,
 }: {
-  items: string[];
-  onChange: (next: string[]) => void;
+  items: DraftRow[];
+  onChange: (next: DraftRow[]) => void;
   options: string[] | null;
   placeholder: string;
   addLabel: string;
@@ -154,20 +156,20 @@ function OrderedList({
         <p className="text-xs text-muted-foreground">None declared.</p>
       )}
       {items.map((item, index) => (
-        <div key={index} className="flex items-center gap-1.5">
+        <div key={item.id} className="flex items-center gap-1.5">
           <span className="w-5 shrink-0 text-right text-xs text-muted-foreground">{index + 1}</span>
           {options ? (
             <select
               className={inputCls}
-              value={item}
+              value={item.value}
               disabled={disabled}
               onChange={(e) => {
                 const next = [...items];
-                next[index] = e.target.value;
+                next[index] = { ...item, value: e.target.value };
                 onChange(next);
               }}
             >
-              {!options.includes(item) && <option value={item}>{item}</option>}
+              {!options.includes(item.value) && <option value={item.value}>{item.value}</option>}
               {options.map((o) => (
                 <option key={o} value={o}>
                   {o}
@@ -177,12 +179,12 @@ function OrderedList({
           ) : (
             <input
               className={inputCls}
-              value={item}
+              value={item.value}
               placeholder={placeholder}
               disabled={disabled}
               onChange={(e) => {
                 const next = [...items];
-                next[index] = e.target.value;
+                next[index] = { ...item, value: e.target.value };
                 onChange(next);
               }}
             />
@@ -223,7 +225,7 @@ function OrderedList({
         variant="ghost"
         disabled={disabled || atCap}
         title={atCap ? `The server refuses more than ${max}.` : undefined}
-        onClick={() => onChange([...items, ""])}
+        onClick={() => onChange([...items, { id: newRowId(), value: "" }])}
       >
         <Plus className="size-3" /> {atCap ? `Limit reached (${max})` : addLabel}
       </Btn>
@@ -595,7 +597,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
           <Field label="Sampling overrides" hint="Scalars sent to the provider. Credential-shaped keys are refused.">
             <div className="space-y-1.5">
               {draft.sampling.map((row, i) => (
-                <div key={i} className="flex items-center gap-1.5">
+                <div key={row.id} className="flex items-center gap-1.5">
                   <input
                     className={inputCls}
                     value={row.key}
@@ -630,7 +632,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
               {!draft.sampling.length && <p className="text-xs text-muted-foreground">No overrides.</p>}
               <Btn
                 variant="ghost"
-                onClick={() => setDraft((d) => ({ ...d, sampling: [...d.sampling, { key: "", value: "" }] }))}
+                onClick={() => setDraft((d) => ({ ...d, sampling: [...d.sampling, { id: newRowId(), key: "", value: "" }] }))}
               >
                 <Plus className="size-3" /> Add override
               </Btn>

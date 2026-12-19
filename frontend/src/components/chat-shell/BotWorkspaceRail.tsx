@@ -240,18 +240,6 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
    * deleting a project changes the membership answer, and the refresh control
    * below can re-ask explicitly.
    */
-  /**
-   * Which projects this bot belongs to - read once per bot, from the Gateway's
-   * crew membership index (`GET /bots/{name}/projects`).
-   *
-   * Membership is NOT inferred from the conversation list: a bot can have
-   * chatted in a project it was never staffed to, and a project can staff a bot
-   * that has never spoken there. The aggregated read answers the whole
-   * workspace in one request, so selecting a bot does not fan out one presence
-   * request per project. `projects` is a dependency because creating or
-   * deleting a project changes the membership answer, and the refresh control
-   * below can re-ask explicitly.
-   */
   useEffect(() => {
     if (!botName) return undefined;
     let live = true;

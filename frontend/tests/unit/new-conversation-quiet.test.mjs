@@ -105,8 +105,8 @@ test("voice buttons are absent while the engine is unavailable", () => {
 
 test("voice stays reachable when the engine is available", () => {
   assert.match(voice, /<VoiceControls \{\.\.\.props\} \/>/, "the full control set renders when available");
-  assert.match(voice, /role="group"/);
-  assert.match(voice, /aria-label="Voice input"/);
+  assert.match(voice, /<fieldset/);
+  assert.match(voice, /<legend className="sr-only">Voice input<\/legend>/);
   // A failed read is not "unavailable": the controls stay and disclose the reason.
   assert.match(voice, /\.catch\(/);
   assert.match(voice, /setAvailability\("unknown"\)/);

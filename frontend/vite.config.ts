@@ -42,8 +42,12 @@ export default defineConfig(({ command, mode }) => {
     // A new service worker takes over immediately; stale precaches are purged
     // on activation, so an open tab is not stuck on old assets.
     registerType: "autoUpdate",
+    // Registration is explicit in src/main.tsx, guarded so the Tauri desktop
+    // webview never registers the worker; the plugin must not inject
+    // registerSW.js into index.html.
+    injectRegister: null,
     // Production-only worker: a dev-mode service worker caches the module
-    // graph and masks live edits (and the injected registration).
+    // graph and masks live edits (and the explicit registration).
     devOptions: { enabled: false },
     // Mirrors public/manifest.webmanifest, the file the dev server serves.
     manifest: {
@@ -69,6 +73,33 @@ export default defineConfig(({ command, mode }) => {
       navigateFallbackDenylist: [/^\/api\//],
     },
   })];
+  // Vite already preloads the entry's static imports, which today includes
+  // the react and icons vendor chunks. This plugin makes those two preloads an
+  // invariant of the config instead of a side effect of the entry graph: if
+  // the entry stops importing them eagerly, the browser still fetches them in
+  // parallel with the entry instead of discovering them one waterfall hop
+  // later. Links already present in the HTML are never duplicated.
+  let base = "/";
+  plugins.push({
+    name: "phoenix-vendor-preloads",
+    apply: "build",
+    configResolved(config) { base = config.base; },
+    transformIndexHtml: {
+      order: "post",
+      handler(html, ctx) {
+        if (!ctx.bundle) return html;
+        const links: string[] = [];
+        for (const output of Object.values(ctx.bundle)) {
+          if (output.type !== "chunk") continue;
+          if (output.name !== "react" && output.name !== "icons") continue;
+          const href = `${base}${output.fileName}`;
+          if (html.includes(href)) continue;
+          links.push(`    <link rel="modulepreload" crossorigin href="${href}">`);
+        }
+        return links.length === 0 ? html : html.replace("</head>", `${links.join("\n")}\n  </head>`);
+      },
+    },
+  });
   if (dist && fingerprint) plugins.push({
     name: "phoenix-verification-receipt",
     closeBundle() {
@@ -186,17 +217,21 @@ export default defineConfig(({ command, mode }) => {
     rollupOptions: {
       output: {
         // Rolldown (Vite 8) replaced Rollup's `manualChunks` with
-        // `advancedChunks` groups; a `manualChunks` object is silently broken
+        // `codeSplitting` groups; a `manualChunks` object is silently broken
         // here and would merge these vendors back into the entry chunk.
-        advancedChunks: {
+        // `advancedChunks` was the earlier spelling of this option and is
+        // deprecated, so it must not come back.
+        codeSplitting: {
           groups: [
             {
               // `react-dom` alone only matches the legacy entry; the client
               // renderer lives behind `react-dom/client` and would otherwise
               // stay in the app chunk, invalidating the vendor cache on every
-              // app change.
+              // app change. The react group outranks icons so a module that
+              // matches both (none today) lands in the framework chunk.
               name: "react",
               test: /node_modules[\\/](?:react|react-dom|react-router|react-router-dom|scheduler)[\\/]/,
+              priority: 20,
             },
             // No manual `markdown` chunk: react-markdown + remark-gfm are only
             // reached through the lazy boundary in
@@ -205,7 +240,7 @@ export default defineConfig(({ command, mode }) => {
             // chunk made every JSX-rendering chunk statically import it (the
             // JSX runtime was bundled there), which put markdown back in the
             // boot preload list.
-            { name: "icons", test: /node_modules[\\/]lucide-react[\\/]/ },
+            { name: "icons", test: /node_modules[\\/]lucide-react[\\/]/, priority: 10 },
           ],
         },
       },

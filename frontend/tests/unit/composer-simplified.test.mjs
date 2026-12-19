@@ -153,7 +153,7 @@ test("swarm is a send mode, not a permanent standalone button", () => {
 test("voice controls are grouped and hidden when the engine is unavailable", () => {
   assert.doesNotMatch(composer, /<VoiceControls\b/, "the composer renders the voice group, not the raw controls");
   assert.match(voice, /<VoiceControls\b/);
-  assert.match(voice, /role="group"/, "the controls stay one labelled group");
+  assert.match(voice, /<fieldset/, "the controls stay one labelled group");
   assert.match(voice, /getCapabilities\(\)/, "availability is a real read");
   assert.match(voice, /return null/, "an unavailable engine renders no voice controls");
   // A failed read is not "unavailable": the controls (which disclose the

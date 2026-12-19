@@ -5,6 +5,10 @@ module.exports = {
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/styles/**/*.{js,ts,jsx,tsx,mdx}",
+    // Class strings are assembled in src/lib too (ui-catalog.ts,
+    // status-vocabulary.ts, tone maps, ...). Tailwind v4 runs with
+    // source(none), so a directory missing here silently loses its styles.
+    "./src/lib/**/*.{js,ts,jsx,tsx,mdx}",
   ],
   theme: {
     extend: {

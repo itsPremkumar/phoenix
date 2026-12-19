@@ -88,10 +88,24 @@ test("a successful save shows the server's profile, not the draft", () => {
   assert.match(panel, /onSaved\?\.\(updated\)/, "the parent must be told to re-read");
   assert.match(
     panel,
-    /setDraft\(\{ \.\.\.\(updated as unknown as Record<string, unknown>\) \}\)/,
+    /setDraft\(\{ \.\.\.updated \}\)/,
     "and the draft must be reset from the server's answer",
   );
   assert.match(panel, /Showing the Gateway's answer\./);
+});
+
+test("a different bot resets the draft instead of showing the previous bot's values", () => {
+  // The draft is state initialised from props: without an identity check the
+  // second bot's panel shows the first bot's fields, and Save would PATCH them
+  // onto the wrong bot.
+  assert.match(panel, /draftBot !== bot\.name/);
+  assert.match(panel, /setDraft\(\{ \.\.\.bot \}\)/);
+  assert.match(panel, /setDraftBot\(bot\.name\)/);
+});
+
+test("the panel reads the profile without an any/unknown double cast", () => {
+  assert.doesNotMatch(panel, /as unknown as/);
+  assert.doesNotMatch(panel, /as any\b/);
 });
 
 test("a failed save surfaces the server's reason rather than a generic failure", () => {

@@ -248,12 +248,16 @@ test("draftToConfig omits empty sections so inherit-everything stays unset", () 
 
   const draft = module.emptyDraft();
   draft.primary = "  flagship  ";
-  draft.fallbacks = ["cheap", "", "  "];
+  draft.fallbacks = [
+    { id: "f1", value: "cheap" },
+    { id: "f2", value: "" },
+    { id: "f3", value: "  " },
+  ];
   draft.sampling = [
-    { key: "temperature", value: "0.2" },
-    { key: "  ", value: "1" },
-    { key: "stream", value: "false" },
-    { key: "note", value: "keep me" },
+    { id: "s1", key: "temperature", value: "0.2" },
+    { id: "s2", key: "  ", value: "1" },
+    { id: "s3", key: "stream", value: "false" },
+    { id: "s4", key: "note", value: "keep me" },
   ];
   assert.deepEqual(module.draftToConfig(draft), {
     primary: "flagship",

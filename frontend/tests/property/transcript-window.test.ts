@@ -106,6 +106,28 @@ describe("transcript-window", () => {
     );
   });
 
+  it("never drops a message that was visible, and never shows less than the scroller needs", async () => {
+    await fc.assert(
+      fc.property(stateArbitrary, inputArbitrary, (previous, input) => {
+        const next = nextWindowState(previous, input);
+        // The window is always clamped into the thread ...
+        expect(next.start).toBeGreaterThanOrEqual(0);
+        expect(next.start).toBeLessThanOrEqual(input.total);
+        // ... and never hides more than the default window: the tail is always shown.
+        expect(next.start).toBeLessThanOrEqual(initialStart(input.total));
+        if (previous.threadId !== input.threadId) return; // a thread switch resets everything
+        // Monotone: the start only moves back from what was shown, or forward to
+        // the default tail window - never past either.
+        expect(next.start).toBeLessThanOrEqual(Math.max(previous.start, initialStart(input.total)));
+        // While the operator reads history (scrolled up, pinned, or revealing),
+        // every still-existing message the previous window showed stays shown:
+        // the visible set [previous.start, total) is a subset of [next.start, total).
+        if (!input.scrolledUp && !previous.pinned && !input.reveal) return;
+        expect(next.start).toBeLessThanOrEqual(Math.min(previous.start, input.total));
+      }),
+    );
+  });
+
   it("is idempotent for a non-reveal input, so a re-run effect cannot move the window", async () => {
     await fc.assert(
       fc.property(stateArbitrary, inputArbitrary, (previous, input) => {

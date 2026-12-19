@@ -2,29 +2,5 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": ["src/main.tsx"],
   "project": ["src/**/*.{ts,tsx}"],
-  "ignore": [
-    "dist/**",
-    "node_modules/**",
-    ".verification/**",
-    ".pw-cache/**",
-    ".pw-tmp/**",
-    "playwright-report/**",
-    "test-results/**"
-  ],
-  "ignoreDependencies": [
-    "@playwright/test",
-    "@tauri-apps/cli",
-    "@types/node",
-    "@types/qrcode",
-    "@types/react",
-    "@types/react-dom",
-    "@vitejs/plugin-react",
-    "dependency-cruiser",
-    "lightningcss",
-    "playwright",
-    "tailwindcss",
-    "tailwindcss-animate",
-    "typescript",
-    "vite"
-  ]
+  "ignoreDependencies": ["dependency-cruiser", "lightningcss"]
 }

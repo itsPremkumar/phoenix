@@ -6,6 +6,7 @@ import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { BrowserSessionGate } from "./components/BrowserSessionGate";
 import { installDebugLog } from "./lib/debug-log";
+import { installPerfReporting } from "./lib/perf";
 import { phoenixFetch } from "./lib/phoenix/client";
 import { shouldRegisterServiceWorker } from "./lib/pwa";
 import "./styles/globals.css";
@@ -55,3 +56,11 @@ createRoot(container).render(
     </BrowserRouter>
   </React.StrictMode>,
 );
+
+// Field Web Vitals (INP with its input/processing/presentation breakdown) go
+// into the bounded, redacted debug log once the app is mounted. Browser only:
+// web-vitals binds to window/document observers, and main.tsx is the browser
+// entry, so the guard mirrors the existing window checks above.
+if (typeof window !== "undefined") {
+  installPerfReporting();
+}

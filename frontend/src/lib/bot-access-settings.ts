@@ -281,11 +281,24 @@ export function addUniqueString(items: readonly string[], value: string): string
 /* ── Safety & approvals ─────────────────────────────────────────────────── */
 
 export interface GuardrailEntry {
+  /**
+   * React mount identity for the editable row, minted when the row is created
+   * and never derived from the text (a value key would remount the input on
+   * every keystroke). Not part of the payload.
+   */
+  id: string;
   key: string;
   /** The server's original value, preserved while the text is untouched. */
   original: unknown;
   /** The editable text form. */
   text: string;
+}
+
+let nextGuardrailRowId = 1;
+
+/** Mint a guardrail row id. Unique per session; never reused. */
+export function newGuardrailRowId(): string {
+  return `guardrail-${nextGuardrailRowId++}`;
 }
 
 export interface SafetySettings {
@@ -339,7 +352,12 @@ function parseGuardrailValue(text: string): unknown {
 function normalizeGuardrails(value: unknown): GuardrailEntry[] | null {
   const rec = asRecord(value);
   if (rec === null) return null;
-  return Object.entries(rec).map(([key, entry]) => ({ key, original: entry, text: guardrailText(entry) }));
+  return Object.entries(rec).map(([key, entry]) => ({
+    id: newGuardrailRowId(),
+    key,
+    original: entry,
+    text: guardrailText(entry),
+  }));
 }
 
 export function normalizeSafetySettings(body: unknown): SafetySettings {
@@ -383,7 +401,15 @@ export function safetyPayload(draft: SafetySettingsDraft): SafetySettingsPayload
 }
 
 export function safetySettingsEqual(a: SafetySettingsDraft, b: SafetySettingsDraft): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  // Row ids are mount identity, not content: dropped so that re-adding a
+  // removed guardrail with the same key/value does not read as "unsaved".
+  const content = (draft: SafetySettingsDraft) =>
+    JSON.stringify({
+      approval_mode: draft.approval_mode,
+      guardrails:
+        draft.guardrails?.map(({ key, original, text }) => ({ key, original, text })) ?? null,
+    });
+  return content(a) === content(b);
 }
 
 /* ── Transport ──────────────────────────────────────────────────────────── */
