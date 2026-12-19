@@ -34,11 +34,14 @@ not add now (reason given).
 ## Per-item detail
 
 ### Already implemented - keep
-- **Bun** - package manager and test runner host (`packageManager: bun@1.5.0`),
-  pinned in `frontend/package.json`; tests themselves run on `node --test`.
-  Installed binary on this host was 1.4.4 when the pin moved; the build's
-  Node invocation (documented above) is re-tested only after the binary is
-  upgraded, never reverted on the assumption that a newer Bun fixes it.
+- **Bun** - package manager, script runner and test host (`packageManager:
+  bun@1.5.0`), pinned in `frontend/package.json` and `config/versions.json`.
+  The production build script invokes Vite through Node directly: on this
+  Windows host `%TEMP%` writes are denied to the process the `bun run` script
+  shim spawns (workbox then fails with EPERM), while `bunx vite build` and
+  `bun node_modules/vite/bin/vite.js build` succeed on Bun 1.5. Node is a
+  declared engine requirement and Vite's supported runtime, so the explicit
+  form is the deterministic one; Node also runs the `node:test` suites.
 - **Vite 8 + Rolldown + Oxc** - `vite@^8` in `frontend/package.json`;
   `manualChunks` was already converted to `advancedChunks` in `vite.config.ts`
   because Rolldown silently ignores the old key. Oxc is Vite 8's transformer and
