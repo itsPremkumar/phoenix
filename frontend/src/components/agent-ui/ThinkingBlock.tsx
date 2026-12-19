@@ -13,8 +13,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Brain, ChevronDown, Loader2 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { LazyMarkdownMessage } from "./LazyMarkdownMessage";
 import { estimateTokens } from "@/lib/agent-ui";
 
 interface ThinkingBlockProps {
@@ -84,9 +83,7 @@ export function ThinkingBlock({
       {open && (
         <div className="border-t border-amber-500/15 px-3 py-2.5">
           <div className="response-prose text-[12px] text-muted-foreground">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-              {thinking}
-            </ReactMarkdown>
+            <LazyMarkdownMessage>{thinking}</LazyMarkdownMessage>
           </div>
         </div>
       )}

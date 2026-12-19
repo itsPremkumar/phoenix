@@ -15,6 +15,9 @@ const { emptyTodoPlan } = await import(moduleUrl("sse-reducer"));
 const { newIdempotencyKey, sendIdempotent } = await import(
   moduleUrl("idempotency")
 );
+// The send path coalesces stream events through this helper; bind the real one
+// so the harness exercises the same batching semantics as the component.
+const { createFrameBatcher } = await import(moduleUrl("frame-batch"));
 // The swarm branch's decision builder. `sendMessage` evaluates it
 // unconditionally (only the branch that spends its result is gated by
 // `kind`), so the harness binds the REAL one rather than a shape-compatible
@@ -272,6 +275,11 @@ async function send(
           throw new Error("Unexpected reconnect in legacy fixture");
         },
       }),
+    // `sendMessage` owns one batcher per run and assigns it to this ref so an
+    // unmount can cancel queued UI work. A plain ref object is all the send
+    // path needs; the real cleanup effect is not part of the extracted code.
+    createFrameBatcher,
+    streamBatchRef: { current: null },
   });
   const run = new Function(
     ...Object.keys(dependencies),

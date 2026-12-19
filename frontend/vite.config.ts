@@ -134,7 +134,13 @@ export default defineConfig(({ command, mode }) => {
           // renderer lives behind `react-dom/client` and would otherwise stay
           // in the app chunk, invalidating the vendor cache on every app change.
           react: ["react", "react-dom", "react-dom/client", "react-router-dom"],
-          markdown: ["react-markdown", "remark-gfm"],
+          // No manual `markdown` chunk: react-markdown + remark-gfm are only
+          // reached through the lazy boundary in
+          // `components/agent-ui/LazyMarkdownMessage`, so Rollup splits them
+          // into their own on-demand chunk. Naming them as a manual chunk made
+          // every JSX-rendering chunk statically import it (the JSX runtime
+          // was bundled there), which put markdown back in the boot preload
+          // list.
           icons: ["lucide-react"],
         },
       },

@@ -1,8 +1,6 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   Bot,
   User,
@@ -25,6 +23,7 @@ import { ThinkingBlock } from "./agent-ui/ThinkingBlock";
 import { AgentToolBlocks } from "./agent-ui/AgentToolBlocks";
 import { ArtifactStrip } from "./agent-ui/ArtifactStrip";
 import { TurnCostStrip } from "./agent-ui/TurnCostStrip";
+import { LazyMarkdownMessage } from "./agent-ui/LazyMarkdownMessage";
 import { markdownComponents } from "./agent-ui/CodeBlock";
 import { Volume2, Loader2, AlertCircle } from "lucide-react";
 import { enqueueSpeech, isSpeechCancellation } from "@/lib/speech";
@@ -556,13 +555,12 @@ export const MessageItem = React.memo(function MessageItem({
                   className={`response-prose ${clampAnswer ? "max-h-96 overflow-hidden" : ""}`}
                   data-answer-clamped={clampAnswer || undefined}
                 >
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
+                  <LazyMarkdownMessage
                     components={markdownComponents}
                     urlTransform={(uri) => uri}
                   >
                     {displayContent}
-                  </ReactMarkdown>
+                  </LazyMarkdownMessage>
                 </div>
                 {isLongAnswer && (
                   <button

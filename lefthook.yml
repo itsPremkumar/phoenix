@@ -7,9 +7,12 @@ pre-commit:
     - name: biome
       # Run from frontend/ so frontend/biome.json is picked up. Lefthook rewrites
       # {staged_files} relative to root (globs are always matched from the git root).
+      # Lint-only on purpose: the formatter is adopted incrementally in its own
+      # pass, because reformatting legacy files breaks whitespace-sensitive
+      # source pins one by one on every unrelated commit.
       root: frontend
       glob: "frontend/**/*.{ts,tsx}"
-      run: bunx biome check --write {staged_files}
+      run: bunx biome lint --write {staged_files}
     - name: oxlint
       root: frontend
       glob: "frontend/**/*.{ts,tsx}"

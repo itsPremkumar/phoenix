@@ -79,6 +79,7 @@ import {
   type EffortChoice,
 } from "@/lib/reasoning-effort";
 import { consumeChatStream, StreamRunFailure } from "@/lib/chat-stream";
+import { createFrameBatcher, type FrameBatcher } from "@/lib/frame-batch";
 import { newIdempotencyKey, sendIdempotent } from "@/lib/idempotency";
 import type { StreamMessage } from "@/lib/sse-reducer";
 import {
@@ -417,6 +418,9 @@ export default function ChatView({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // The frame batcher of the stream in flight, so an unmount can drop work
+  // queued for a tree that no longer exists.
+  const streamBatchRef = useRef<FrameBatcher<() => void> | null>(null);
 
   // Live run status. The phase is derived from what the stream has actually
   // reported for THIS turn only, so a previous turn's tool calls are never
@@ -477,6 +481,14 @@ export default function ChatView({
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [isLoading]);
+
+  // A queued stream batch is UI work for this tree; once the tree is gone its
+  // frame must not run against unmounted setters.
+  useEffect(() => {
+    return () => {
+      streamBatchRef.current?.cancel();
+    };
+  }, []);
   const activeRunRef = useRef(false);
   const [voiceConversationEnabled, setVoiceConversationEnabled] =
     useState(false);
@@ -3232,21 +3244,35 @@ export default function ChatView({
           ...deliveredMessages,
         ]);
       };
+      // The wire emits as fast as the model produces, far faster than the
+      // ~16ms a display can show. Folding every event straight into React
+      // state re-renders the transcript for changes nobody can see; the
+      // batcher applies every event's fold unchanged, but lets React commit
+      // once per animation frame.
+      const streamBatch = createFrameBatcher<() => void>((items) => {
+        for (const apply of items) apply();
+      });
+      streamBatchRef.current = streamBatch;
       const result = await consumeChatStream(res, {
         threadId: tid,
         signal: controller.signal,
-        onUpdate: updateStream,
+        onUpdate: (partial, runId) =>
+          streamBatch.push(() => updateStream(partial, runId)),
         onTasks: (tasks) => {
           // A run that outlived its conversation must not repaint the thread
           // the user opened next.
-          if (!runIsCurrent()) return;
-          setSubagentTasks(tasks);
+          streamBatch.push(() => {
+            if (!runIsCurrent()) return;
+            setSubagentTasks(tasks);
+          });
         },
         onTodos: (plan) => {
           // Same guard, same reason: a stale run's plan must not overwrite the
           // plan the current run is publishing.
-          if (!runIsCurrent()) return;
-          setLivePlan(plan);
+          streamBatch.push(() => {
+            if (!runIsCurrent()) return;
+            setLivePlan(plan);
+          });
         },
         onActivity: () => {
           // Same guard: a stale run's bytes must not keep a newer run's
@@ -3265,6 +3291,12 @@ export default function ChatView({
               "Some streamed events could not be replayed. This response is incomplete.",
             );
         },
+      }).finally(() => {
+        // End, error and abort all leave one frame's worth of folded state in
+        // the queue. Apply it before the final snapshot below so nothing the
+        // stream delivered is lost or repainted out of order.
+        streamBatch.flushNow();
+        streamBatchRef.current = null;
       });
       updateStream(result.messages);
       if (controller.signal.aborted) {

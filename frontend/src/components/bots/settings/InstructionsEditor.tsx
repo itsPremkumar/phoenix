@@ -10,9 +10,9 @@
 
 import { useState } from "react";
 import { Eye, PencilLine } from "lucide-react";
-import ReactMarkdown from "react-markdown";
 
 import { Btn } from "@/components/ui";
+import { LazyMarkdownMessage } from "@/components/agent-ui/LazyMarkdownMessage";
 import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
@@ -65,7 +65,9 @@ export function InstructionsEditor({ name }: { name: string }) {
             </p>
           ) : (
             <div className="rounded-xl border border-border/70 bg-card px-3 py-2 text-xs leading-relaxed">
-              <ReactMarkdown>{markdown}</ReactMarkdown>
+              <LazyMarkdownMessage gfm={false}>
+                {markdown}
+              </LazyMarkdownMessage>
             </div>
           )
         ) : (

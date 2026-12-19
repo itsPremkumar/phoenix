@@ -541,14 +541,28 @@ html[data-density="compact"] .workspace-section {
   padding-bottom: 0.75rem;
 }
 
-html[data-density="compact"] .message-row {
-  padding-top: 0.55rem;
-  padding-bottom: 0.55rem;
-}
-
 html[data-density="compact"] .composer-shell {
   padding-top: 0.5rem;
   padding-bottom: 0.5rem;
+}
+
+/* ── Off-screen transcript rows ──────────────────────────────────────────
+ *
+ * A long conversation mounts every message row, and each one costs layout and
+ * paint even when it is far outside the viewport. `content-visibility: auto`
+ * lets the browser skip that work for off-screen rows while keeping them in
+ * the DOM (find-in-page, selection and React state stay intact), and
+ * `contain-intrinsic-size: auto 140px` reserves a placeholder height that is
+ * replaced by each row's remembered real height once measured - so the
+ * scrollbar and scroll position stay honest.
+ *
+ * This is the cheap half of virtualization: no library, no scroll math. If
+ * profiling still shows long commits on huge transcripts, TanStack Virtual is
+ * the next step.
+ */
+[data-message-id] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
 }
 
 @media (prefers-reduced-motion: reduce) {

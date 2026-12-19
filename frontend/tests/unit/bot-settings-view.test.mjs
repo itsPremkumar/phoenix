@@ -347,7 +347,10 @@ test("instructions editor exposes soul, markdown instructions, personality and a
     assert.match(forms.instructions, new RegExp(`"${key}"`), `instructions editor must edit ${key}`);
   }
   assert.match(forms.instructions, /Preview/);
-  assert.match(forms.instructions, /ReactMarkdown/);
+  // The preview renders markdown through the shared lazy boundary
+  // (agent-ui/LazyMarkdownMessage) so the renderer chunk is not in the boot
+  // bundle; the claim is still "the preview renders markdown".
+  assert.match(forms.instructions, /LazyMarkdownMessage/);
 });
 
 test("chat form exposes effort, streaming, tool-call display and temperature", () => {
