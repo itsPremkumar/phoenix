@@ -9,7 +9,7 @@ cd phoenix
 ```
 
 Prerequisites and versions: [`config/versions.json`](config/versions.json)
-(Rust 1.99.1 MSVC, Node 24 for Node test suites, Bun 1.4.4 for frontend tooling, SurrealDB 4.1.0).
+(Rust 1.99.1 MSVC, Node 24 for Node test suites, Bun 1.5.0 for frontend tooling, SurrealDB 4.1.0).
 `bash setup.sh` covers Git Bash/Linux.
 
 ## Ground rules

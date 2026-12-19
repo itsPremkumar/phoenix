@@ -153,7 +153,7 @@ Versions are pinned in [`config/versions.json`](config/versions.json):
 |---|---|---|
 | Rust (rustup) | 1.99.1 | MSVC toolchain on Windows |
 | Node.js | 24.21.0 | `>=24 <25` |
-| Bun | 1.4.4 | frontend runtime and package manager |
+| Bun | 1.5.0 | frontend runtime and package manager |
 | SurrealDB | 4.1.0 | installed automatically by `powershell/entrypoints/setup.ps1`; `setup.sh` uses the managed sidecar |
 
 On Windows, builds must run in a short, space-free target directory (Windows caps

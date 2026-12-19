@@ -11,7 +11,7 @@ not add now (reason given).
 
 | Item | In repo | Version installed | Latest (researched) | Verdict |
 |---|---|---|---|---|
-| Bun (package manager) | yes | 1.4.4 pinned | 1.4.x | KEEP |
+| Bun (package manager) | yes | 1.5.0 pinned | 1.5.x | KEEP |
 | Vite | yes | 8.4.4 | 8.4.x | KEEP |
 | Rolldown (bundler) | yes, via Vite 8 | bundled | bundled | KEEP |
 | Oxc (transform/minify) | yes, via Vite 8 + Oxlint | bundled | bundled | KEEP |
@@ -34,8 +34,11 @@ not add now (reason given).
 ## Per-item detail
 
 ### Already implemented - keep
-- **Bun** - package manager and test runner host (`packageManager: bun@1.4.4`),
+- **Bun** - package manager and test runner host (`packageManager: bun@1.5.0`),
   pinned in `frontend/package.json`; tests themselves run on `node --test`.
+  Installed binary on this host was 1.4.4 when the pin moved; the build's
+  Node invocation (documented above) is re-tested only after the binary is
+  upgraded, never reverted on the assumption that a newer Bun fixes it.
 - **Vite 8 + Rolldown + Oxc** - `vite@^8` in `frontend/package.json`;
   `manualChunks` was already converted to `advancedChunks` in `vite.config.ts`
   because Rolldown silently ignores the old key. Oxc is Vite 8's transformer and

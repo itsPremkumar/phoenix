@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "engines": {
     "node": ">=24 <25"
   },
@@ -38,7 +38,7 @@
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "coverage:phoenix": "bun scripts/phoenix-coverage.mjs",
-    "verify": "bun run typecheck && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra && bun run check:dist && bun run check:bundle",
+    "verify": "bun run typecheck && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra && bun run test:vitest && bun run check:dist && bun run check:bundle",
     "verify:release": "bun run verify && bun run test:e2e"
   },
   "overrides": {

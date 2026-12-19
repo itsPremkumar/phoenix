@@ -40,7 +40,7 @@
                        {
                            "path":  "frontend/package.json",
                            "kind":  "version",
-                           "value":  "1.4.4",
+                           "value":  "1.5.0",
                            "reason":  "bun packageManager pin consumed by hardcode-check"
                        },
                        {

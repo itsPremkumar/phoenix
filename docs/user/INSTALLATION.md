@@ -8,7 +8,7 @@ Pinned in [`config/versions.json`](../../config/versions.json):
 |---|---|---|
 | Rust (rustup) | 1.99.1 | MSVC toolchain on Windows |
 | Node.js | 24.21.0 | `>=24 <25` |
-| Bun | 1.4.4 | Frontend tooling |
+| Bun | 1.5.0 | Frontend tooling |
 | SurrealDB | 4.1.0 | External server; installed by setup |
 
 You also need a model provider API key (OpenRouter by default:

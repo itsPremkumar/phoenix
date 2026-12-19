@@ -14,7 +14,7 @@ this plan. Status legend: **DONE** (this wave) · **NEXT** (highest value) · **
 
 | Layer | Tool | Version | Runtime |
 |---|---|---|---|
-| Package manager | Bun | 1.4.4 | - |
+| Package manager | Bun | 1.5.0 | - |
 | Build | Vite | 8.4.4 | Node 24.21 (Bun fails workbox temp mkdir on Windows) |
 | Bundler | Rolldown (via Vite 8) | bundled | Rust |
 | Transform / minify | Oxc (via Vite 8) | bundled | Rust |
