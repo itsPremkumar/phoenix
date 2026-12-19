@@ -24,6 +24,19 @@ test('finds table names embedded in SQL strings and as plain literals', () => {
   assert.equal(tableReferences(source, new Map([['MEMORY_TABLE', 'memory_item']])).total, 2);
 });
 
+test('a line continuation does not turn following code into a literal', () => {
+  // Rust multi-line strings end lines with `\`. The string regex must treat
+  // that as part of the literal; otherwise it pairs a closing quote with a
+  // later opening quote and counts identifiers in between as table references.
+  const source = [
+    'let a = "first half \\',
+    '  second half";',
+    'let session = 1;',
+    'let b = "third";',
+  ].join('\n');
+  assert.equal(tableReferences(source, new Map([['SESSION_TABLE', 'session']])).total, 0);
+});
+
 test('reports per-file regressions against a baseline', () => {
   const current = { 'a.rs': 2, 'b.rs': 1 };
   const baseline = { 'a.rs': 2 };

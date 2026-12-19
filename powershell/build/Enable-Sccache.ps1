@@ -6,7 +6,7 @@
 #
 #   . .\powershell\build\Enable-Sccache.ps1
 #   . .\powershell\build\Enable-Sccache.ps1 -CacheSize 20G
-#   . .\powershell\build\Enable-Sccache.ps1 -CacheDir D:\sccache
+#   . .\powershell\build\Enable-Sccache.ps1 -CacheDir $env:SCCACHE_DIR
 #
 # Prove that the cache actually produces hits (isolated target and server):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\powershell\build\Verify-Sccache.ps1

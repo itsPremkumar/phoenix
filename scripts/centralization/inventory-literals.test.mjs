@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { scanText, testRanges } from './inventory-literals.mjs';
 
-const versions = { rust: '1.99.1', node: '24.21.0', bun: '1.4.4', surrealdb: '4.1.0' };
+// Read the authority so the fixture cannot drift from the real pins.
+const versions = JSON.parse(readFileSync(new URL('../../config/versions.json', import.meta.url), 'utf8'));
 const allowlist = [
   {
     path: 'crates/platform/security/phoenix-security/src/ssrf.rs',
@@ -85,7 +87,8 @@ test('a machine-specific absolute path in source is a violation', () => {
 });
 
 test('a credential-shaped literal in source is a violation', () => {
-  const entries = scanText('crates/demo/src/lib.rs', 'let key = "sk-or-v1-0123456789abcdef0123456789abcdef";', { versions, allowlist });
+  const fakeKey = 'sk-or-v1-' + '0123456789abcdef'.repeat(2);
+  const entries = scanText('crates/demo/src/lib.rs', `let key = "${fakeKey}";`, { versions, allowlist });
   assert.equal(entries.length, 1);
   assert.equal(entries[0].kind, 'secret');
   assert.equal(entries[0].classification, 'violation');
@@ -99,13 +102,13 @@ test('workflow and deploy files are scanned too', () => {
 });
 
 test('the version authority is classified as authority', () => {
-  const entries = scanText('config/versions.json', '{ "rust": "1.99.1" }', { versions, allowlist });
+  const entries = scanText('config/versions.json', `{ "rust": "${versions.rust}" }`, { versions, allowlist });
   assert.equal(entries.length, 1);
   assert.equal(entries[0].classification, 'authority');
 });
 
 test('generated files are classified as generated', () => {
-  const entries = scanText('config/generated/model-catalog.json', '"surrealdb": "4.1.0"', { versions, allowlist });
+  const entries = scanText('config/generated/model-catalog.json', `"surrealdb": "${versions.surrealdb}"`, { versions, allowlist });
   assert.equal(entries[0].classification, 'generated');
 });
 
@@ -119,10 +122,10 @@ test('allowlisted entries are intentional', () => {
 });
 
 test('a version literal outside an authority is a violation', () => {
-  const entries = scanText('Cargo.toml', 'surrealdb = { version = "=4.1.0" }', { versions, allowlist });
+  const entries = scanText('Cargo.toml', `surrealdb = { version = "=${versions.surrealdb}" }`, { versions, allowlist });
   assert.equal(entries.length, 1);
   assert.equal(entries[0].kind, 'version');
-  assert.equal(entries[0].value, '4.1.0');
+  assert.equal(entries[0].value, versions.surrealdb);
   assert.equal(entries[0].classification, 'violation');
 });
 

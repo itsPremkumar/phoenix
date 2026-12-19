@@ -8,7 +8,7 @@
     capability gaps separately:
 
       toolchain      git, rustc/cargo (pin), node (pin), bun (pin), PowerShell
-      database       pinned SurrealDB component, external server on ws://127.0.0.1:8000
+      database       pinned SurrealDB component, external server on the configured endpoint (config/endpoints.json)
       frontend       node_modules, built dist freshness
       backend        debug binary freshness
       advanced       sccache, Playwright browsers, Tauri CLI, Chrome

@@ -38,7 +38,7 @@ export function tableConstants(source) {
 export function tableReferences(source, tables) {
   const byTable = {};
   let total = 0;
-  for (const match of source.matchAll(/"(?:[^"\\]|\\.)*"/g)) {
+  for (const match of source.matchAll(/"(?:[^"\\]|\\.)*"/gs)) {
     for (const [constant, table] of tables) {
       const count = [...match[0].matchAll(new RegExp(`\\b${table}\\b`, 'g'))].length;
       if (count) {

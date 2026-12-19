@@ -2,7 +2,7 @@
 #   powershell -File powershell/qa/gates/check-endpoint-drift.ps1
 # Use -ReportOnly only for local triage; CI never uses it.
 # -Root points the gate at another checkout (used by the negative-control test).
-param([switch]$ReportOnly, [string]$Root = '')
+param([switch]$ReportOnly, [string]$Root = '', [string]$ExceptionsPath = '')
 
 $ErrorActionPreference = 'Stop'
 $root = if (-not [string]::IsNullOrWhiteSpace($Root)) {
@@ -182,6 +182,42 @@ $rules = @($patterns | ForEach-Object {
 # A plain string remains a file-scoped allowance for the documented exceptions
 # (sources of truth, generated data, this checker, named test fixtures). This
 # only ever adds a requirement, so converting an entry cannot weaken the gate.
+#
+# One reviewed exception authority is shared with
+# scripts/centralization/inventory-literals.mjs. The inline Allow lists above
+# stay during the transition; an entry in the JSON approves only an exact path
+# (glob allowed) with an exact literal (or '*').
+$exceptionsPath = if ($ExceptionsPath) { $ExceptionsPath } else { Join-Path $root 'config/centralization-exceptions.json' }
+$exceptionEntries = @()
+if (Test-Path -LiteralPath $exceptionsPath) {
+  $exceptionEntries = @((Get-Content -LiteralPath $exceptionsPath -Raw | ConvertFrom-Json).exceptions)
+}
+$exceptionKinds = @{
+  'host'          = @('phoenix-port', 'dev-ui-port', 'probe-port', 'surreal-port', 'ollama-port', 'lm-studio-port')
+  'version'       = @('tool-version')
+  'machine-path'  = @('machine-path')
+  'secret'        = @('secret')
+  'repo-slug'     = @('repo-slug')
+  'model-id'      = @('model-id')
+  'owner-scope'   = @('owner-scope')
+  'wildcard-bind' = @('wildcard-bind')
+  'pii'           = @('pii')
+  'reviewer'      = @('reviewer')
+}
+function ConvertTo-GlobRegex([string]$glob) {
+  return '^' + ([regex]::Escape($glob) -replace '\\\*', '.*') + '$'
+}
+function Test-ReviewedException([string]$file, [string]$literal, $rule) {
+  foreach ($entry in $exceptionEntries) {
+    $kinds = $exceptionKinds[[string]$entry.kind]
+    if (-not $kinds -or $kinds -notcontains $rule.Name) { continue }
+    if ($file -notmatch (ConvertTo-GlobRegex ([string]$entry.path))) { continue }
+    $value = [string]$entry.value
+    if ($value -ne '*' -and $literal -ne $value) { continue }
+    return $true
+  }
+  return $false
+}
 function Test-AllowedLiteral([string]$file, [string]$text, $rule) {
   $matched = @([regex]::Matches($text, $rule.Regex.ToString()) |
     ForEach-Object { $_.Value } | Sort-Object -Unique)
@@ -198,6 +234,9 @@ function Test-AllowedLiteral([string]$file, [string]$text, $rule) {
         $approved = $true
       }
       if ($approved) { break }
+    }
+    if (-not $approved) {
+      $approved = Test-ReviewedException -file $file -literal $literal -rule $rule
     }
     if (-not $approved) { return $false }
   }

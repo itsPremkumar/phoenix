@@ -2,7 +2,7 @@
 # development machines. Run `bacon` and select a job, or use `bacon clippy`.
 #
 # The shared target directory comes from the shell, never from this file:
-#   $env:CARGO_TARGET_DIR = '<short, space-free path>'   # e.g. C:\phx-t
+#   $env:CARGO_TARGET_DIR = '<short, space-free path>'
 # bacon and every cargo it starts inherit it, so the loop reuses the same warm
 # build as the gates. Without it Cargo uses the checkout's target/, which a
 # spaced checkout path can fail to build (Windows command-line limit).

@@ -1,4 +1,4 @@
-﻿{
+{
     "$comment":  "Intentional endpoint/version literals. Every entry needs a path (glob allowed), kind (host|version), value (exact or *), and a reason. Anything not listed here fails scripts/centralization/inventory-literals.mjs --check. Entries whose reason starts with KNOWN DEBT are tracked debt, not intended design.",
     "exceptions":  [
                        {
@@ -150,6 +150,126 @@
                            "kind":  "machine-path",
                            "value":  "*",
                            "reason":  "KNOWN DEBT: hardcoded default bucket directory (env-overridable); move it under PHOENIX_HOME or config"
+                       },
+                       {
+                           "path":  ".github/ISSUE_TEMPLATE/config.yml",
+                           "reason":  "static GitHub issue-template YAML; GitHub reads it directly and cannot consume config/repo.json",
+                           "value":  "*",
+                           "kind":  "repo-slug"
+                       },
+                       {
+                           "path":  "assets/visualiser/assets/mermaid.min.js",
+                           "reason":  "vendored third-party bundle; version strings are upstream content",
+                           "value":  "*",
+                           "kind":  "version"
+                       },
+                       {
+                           "path":  "config/centralization-exceptions.json",
+                           "reason":  "the exception authority itself; its values name other files literals",
+                           "value":  "*",
+                           "kind":  "version"
+                       },
+                       {
+                           "path":  "config/centralization-exceptions.json",
+                           "reason":  "the exception authority itself; its values name other files literals",
+                           "value":  "*",
+                           "kind":  "host"
+                       },
+                       {
+                           "path":  "crates/hosts/phoenix-api/tests/bot_roster_reachability_integration.rs",
+                           "reason":  "test fixture",
+                           "value":  "*",
+                           "kind":  "owner-scope"
+                       },
+                       {
+                           "path":  "crates/hosts/phoenix-cli/src/config/mod.rs",
+                           "reason":  "the validation rule that rejects wildcard binds",
+                           "value":  "*",
+                           "kind":  "wildcard-bind"
+                       },
+                       {
+                           "path":  "docs/PROJECT_FACTS.json",
+                           "reason":  "generated document (scripts/inventory/generate-facts.mjs); values mirror the authorities",
+                           "value":  "*",
+                           "kind":  "version"
+                       },
+                       {
+                           "path":  "docs/PROJECT_FACTS.json",
+                           "reason":  "generated document; default endpoint mirrors config/endpoints.json",
+                           "value":  "*",
+                           "kind":  "host"
+                       },
+                       {
+                           "path":  "docs/PROJECT_FACTS.json",
+                           "reason":  "generated document; repository URL is the project identity",
+                           "value":  "*",
+                           "kind":  "repo-slug"
+                       },
+                       {
+                           "path":  "docs/project-facts.schema.json",
+                           "reason":  "reference schema for the generated document",
+                           "value":  "*",
+                           "kind":  "repo-slug"
+                       },
+                       {
+                           "path":  "frontend/tests/unit/chat-restore.test.mjs",
+                           "reason":  "test fixture",
+                           "value":  "*",
+                           "kind":  "model-id"
+                       },
+                       {
+                           "path":  "frontend/tests/unit/endpoint-authority.test.mjs",
+                           "reason":  "test fixture: negative control for the API-origin scanner",
+                           "value":  "*",
+                           "kind":  "host"
+                       },
+                       {
+                           "path":  "powershell/tests/Measure-TrayReadiness.ps1",
+                           "reason":  "test fixture",
+                           "value":  "*",
+                           "kind":  "host"
+                       },
+                       {
+                           "path":  "powershell/tests/Phoenix.Surreal.Tests.ps1",
+                           "reason":  "test fixture",
+                           "value":  "*",
+                           "kind":  "host"
+                       },
+                       {
+                           "path":  "scripts/centralization/inventory-literals.test.mjs",
+                           "reason":  "scanner self-test fixtures",
+                           "value":  "*",
+                           "kind":  "host"
+                       },
+                       {
+                           "path":  "scripts/centralization/inventory-literals.test.mjs",
+                           "reason":  "scanner self-test fixtures read config/versions.json",
+                           "value":  "*",
+                           "kind":  "version"
+                       },
+                       {
+                           "path":  "seed/scripts/seed-messages-demo.mjs",
+                           "reason":  "demo seed fallback URL, overridden by PHOENIX_API_URL",
+                           "value":  "*",
+                           "kind":  "host"
+                       },
+                       {
+                           "path":  "tests/crates/phoenix-storage-surrealdb/schema_invariants.rs",
+                           "reason":  "test fixture",
+                           "value":  "*",
+                           "kind":  "owner-scope"
+                       },
+                       {
+                           "path":  "tests/qa-gates/gate_self_test.ps1",
+                           "reason":  "planted literals are the test",
+                           "value":  "*",
+                           "kind":  "host"
+                       },
+                       {
+                           "path":  "tests/qa-gates/gate_self_test.ps1",
+                           "reason":  "planted literals are the test",
+                           "value":  "*",
+                           "kind":  "version"
                        }
                    ]
 }

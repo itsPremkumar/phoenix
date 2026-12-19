@@ -14,10 +14,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File rust-frontend/scripts/verify
 param(
     [string]$Config = "rust-frontend/config/ui.toml",
     [string]$Baseline = ".superpowers/sdd/2026-12-18-rust-frontend-egui-rewrite/frontend-baseline.txt",
-    [string]$TargetDir = "C:\phx-t"
+    [string]$TargetDir = ""
 )
 
 $ErrorActionPreference = "Stop"
+if (-not $TargetDir) {
+    $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR }
+        elseif ($env:PHOENIX_TARGET_DIR) { $env:PHOENIX_TARGET_DIR }
+        else { Join-Path $env:TEMP 'phoenix-target' }
+}
 $env:CARGO_TARGET_DIR = $TargetDir
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path

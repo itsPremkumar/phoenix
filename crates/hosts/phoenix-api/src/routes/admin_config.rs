@@ -604,6 +604,11 @@ async fn set_provider_key_reference(
     body: &ProviderKeyReferenceBody,
     actor: &str,
 ) -> Response {
+    let bot = match bots.get_bot(bot_id).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return bot_not_found_response(bot_id),
+        Err(error) => return crate::phoenix_error(error),
+    };
     let provider = body.provider.trim();
     let key_ref = body.key_ref.trim();
     if provider.is_empty() {
@@ -615,11 +620,6 @@ async fn set_provider_key_reference(
     if let Err(detail) = validate_key_ref(key_ref) {
         return crate::api_error(StatusCode::BAD_REQUEST, detail);
     }
-    let bot = match bots.get_bot(bot_id).await {
-        Ok(Some(bot)) => bot,
-        Ok(None) => return bot_not_found_response(bot_id),
-        Err(error) => return crate::phoenix_error(error),
-    };
     let mut metadata = match metadata_object(bot.metadata.as_deref()) {
         Ok(metadata) => metadata,
         Err(response) => return response,
@@ -637,10 +637,11 @@ async fn set_provider_key_reference(
             match metadata_object(updated.metadata.as_deref())
                 .and_then(|metadata| stored_reference(&metadata))
             {
-                Ok(reference) => {
-                    Json(provider_key_reference_payload(&updated.id, reference.as_ref()))
-                        .into_response()
-                }
+                Ok(reference) => Json(provider_key_reference_payload(
+                    &updated.id,
+                    reference.as_ref(),
+                ))
+                .into_response(),
                 Err(response) => response,
             }
         }
@@ -1083,8 +1084,13 @@ mod tests {
         // A placeholder with nothing stored behind it is dropped, not stored.
         assert!(body["value"].get("note").is_none(), "{body}");
 
-        let stored = repository.stored(&scope, "model_catalog").expect("row was stored");
-        assert_eq!(stored.value["api_key"], "sk-legacy", "the placeholder kept the stored credential");
+        let stored = repository
+            .stored(&scope, "model_catalog")
+            .expect("row was stored");
+        assert_eq!(
+            stored.value["api_key"], "sk-legacy",
+            "the placeholder kept the stored credential"
+        );
         assert_eq!(stored.value["max_tokens"], 20);
         assert!(stored.value.get("note").is_none(), "{}", stored.value);
     }
@@ -1276,18 +1282,17 @@ mod tests {
             )
             .await
             .expect("open the isolated external database");
-            let store =
-                repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+            let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
             let mut config = phoenix_config::Config::default();
             config.providers = vec![phoenix_config::ProviderConfig {
                 id: "openai".into(),
                 enabled: true,
                 ..Default::default()
             }];
-            let models = phoenix_models::build_router(&config, None, None)
-                .expect("build the model router");
-            let tools = phoenix_tools::ToolRegistry::new(&[], true, &[])
-                .expect("empty tool registry");
+            let models =
+                phoenix_models::build_router(&config, None, None).expect("build the model router");
+            let tools =
+                phoenix_tools::ToolRegistry::new(&[], true, &[]).expect("empty tool registry");
             let app = crate::router_with_extras(
                 store,
                 config,
@@ -1319,7 +1324,11 @@ mod tests {
                 Some(json!({"name": name, "role": "general"})),
             )
             .await;
-            assert_eq!(status, StatusCode::CREATED, "bot {name} must be created: {body}");
+            assert_eq!(
+                status,
+                StatusCode::CREATED,
+                "bot {name} must be created: {body}"
+            );
             body["data"]["id"]
                 .as_str()
                 .expect("created bot id")
@@ -1361,7 +1370,10 @@ mod tests {
         let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
             .await
             .expect("response body");
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
     }
 
     fn reference_path(bot_id: &str) -> String {
@@ -1391,7 +1403,10 @@ mod tests {
 
         let (status, body) = send(&fixture.app, "GET", &reference_path(&b), None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["configured"], false, "B must not see A's reference: {body}");
+        assert_eq!(
+            body["configured"], false,
+            "B must not see A's reference: {body}"
+        );
         assert_eq!(body["state"], "not_configured");
         assert_eq!(body["reference"], Value::Null);
         assert!(
@@ -1401,7 +1416,10 @@ mod tests {
 
         let (status, body) = send(&fixture.app, "GET", &reference_path(&a), None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["configured"], true, "A's own reference must resolve on a fresh read: {body}");
+        assert_eq!(
+            body["configured"], true,
+            "A's own reference must resolve on a fresh read: {body}"
+        );
         assert_eq!(body["reference"]["key_ref"], "prod-key-1");
 
         fixture.cleanup().await;
@@ -1424,16 +1442,16 @@ mod tests {
         assert_eq!(body["code"], "unknown_provider");
         assert_eq!(body["provider"], "not-a-provider");
         assert!(
-            body["detail"]
-                .as_str()
-                .unwrap()
-                .contains("not-a-provider"),
+            body["detail"].as_str().unwrap().contains("not-a-provider"),
             "the refusal must name the provider: {body}"
         );
 
         let (status, body) = send(&fixture.app, "GET", &reference_path(&a), None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["configured"], false, "a refused provider must not be persisted: {body}");
+        assert_eq!(
+            body["configured"], false,
+            "a refused provider must not be persisted: {body}"
+        );
 
         fixture.cleanup().await;
     }
@@ -1460,7 +1478,10 @@ mod tests {
 
         let (status, body) = send(&fixture.app, "GET", &path, None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["configured"], false, "the clear must be persisted: {body}");
+        assert_eq!(
+            body["configured"], false,
+            "the clear must be persisted: {body}"
+        );
         assert!(
             !fixture.bot_metadata(&a).await.contains("provider_key_ref"),
             "the bot row must no longer carry a reference"

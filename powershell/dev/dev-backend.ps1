@@ -10,7 +10,7 @@
     instance: it binds its own port (default 8281) while the supervised service
     keeps 8181.
 
-    Pair it with `./powershell/dev/dev-web.ps1 -PhoenixUrl http://127.0.0.1:8281`
+    Pair it with `./powershell/dev/dev-web.ps1 -PhoenixUrl http://127.0.0.1:<Port>`
     for hot UI plus auto-rebuilt backend.
 
 .PARAMETER Port
