@@ -22,7 +22,7 @@ FACTS
   store; no database engine is embedded in-process.
 - Tools: browser, code, web, documents, voice, MCP, computer, shell;
   88 plugin crates in a Rust workspace of 167 Phoenix crates
-  (168 effective members), Rust 1.99.1.
+  (168 effective members), Rust 1.100.1.
 - Models: 9,049 model entries (9,023 enabled; 9,047 unique after case
   folding) from 260 providers in the shipped catalog
   (config/models.toml + config/providers.toml). OpenRouter is the default

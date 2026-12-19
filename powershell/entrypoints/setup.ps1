@@ -156,7 +156,7 @@ function Require-Tool($name, $hint) {
 Write-Step "Checking prerequisites"
 Require-Tool "cargo" "Install Rust via: winget install Rustlang.Rustup"
 if (-not $SkipFrontend -and -not $NoBuild) {
-    Require-Tool "node" "Install Node.js 24+ via: winget install OpenJS.NodeJS.LTS"
+    Require-Tool "node" "Install Node.js 26+ via: winget install OpenJS.NodeJS.LTS"
     Require-Tool "bun" "Install the pinned Bun version from https://bun.sh/docs/installation"
     $actualBun = (& bun --version | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $actualBun -ne $script:BunVersion) {

@@ -113,6 +113,8 @@ const jsxRuntime = { react: resolveUrl("react"), "react/jsx-runtime": resolveUrl
 // dependency in this graph; its own lucide import is pointed at the same bundle.
 const uiCatalogRef = emit("ui-catalog", compile("../../src/lib/ui-catalog.ts", { specifiers: { "lucide-react": lucide } }));
 const timeRef = emit("time", compile("../../src/lib/time.ts"));
+// ToolPill renders wire values through the canonical display-string reader.
+const apiEnvelopeRef = emit("api-envelope", compile("../../src/lib/api-envelope.ts"));
 // UI primitives import browser focus/scroll helpers. Server-rendered markup
 // tests do not exercise those effects, so emit explicit no-op hooks rather
 // than leaving the `@/lib/a11y` alias unresolved — Node cannot resolve a path
@@ -160,7 +162,7 @@ export function StateBoundary(props) {
 const uiRef = emit("ui", compile("../../src/components/ui.tsx", { jsx: true, specifiers: { ...jsxRuntime, "@/lib/a11y": a11yRef, "./primitives/Tabs": tabsRef } }));
 const toolPillRef = emit(
   "ToolPill",
-  compile("../../src/components/ToolPill.tsx", { jsx: true, specifiers: { ...jsxRuntime, "lucide-react": lucide, "@/lib/ui-catalog": uiCatalogRef } })
+  compile("../../src/components/ToolPill.tsx", { jsx: true, specifiers: { ...jsxRuntime, "lucide-react": lucide, "@/lib/ui-catalog": uiCatalogRef, "@/lib/api-envelope": apiEnvelopeRef } })
 );
 // The picker filter and the timeline filter each own a pure client module, and
 // the timeline also moved into its own component so it can own its controls.

@@ -37,9 +37,12 @@ $ComposePath = Join-Path $Root $ComposeFile
 $DockerfilePath = Join-Path $Root $Dockerfile
 
 # Docker contexts present on this machine. Both are created by their installers.
+# The names live here once; no action below repeats the literals.
+$script:DockerContextName = 'desktop-linux'
+$script:KiriContextName = 'kiri'
 $Contexts = @{
-    docker = 'desktop-linux'
-    kiri   = 'kiri'
+    docker = $script:DockerContextName
+    kiri   = $script:KiriContextName
 }
 
 function Get-EngineContext {
@@ -83,8 +86,10 @@ switch ($Action) {
         Invoke-Check -Context $Contexts.kiri
         Write-Host ''
         Write-Host 'WSL distributions:'
-        wsl -l -v
+        if (Get-Command wsl -ErrorAction SilentlyContinue) { wsl -l -v } else { Write-Host '  WSL not available on this OS' }
         Write-Host ''
+        $routing = (kiri build-with 2>$null)
+        if ($LASTEXITCODE -eq 0) { Write-Host "Builds: $routing" }
         Write-Host "Current default: $(docker context show)"
     }
 
@@ -109,6 +114,15 @@ switch ($Action) {
     'build' {
         $context = Get-EngineContext -Name $Engine
         Assert-Context -Context $context
+        if ($Engine -eq 'kiri') {
+            # Kiri's build routing is global: with `build-with docker` a
+            # `docker --context kiri build` still runs on Docker Desktop's
+            # builder. Warn instead of changing global state.
+            $routing = (kiri build-with 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $routing -notmatch 'run on Kiri') {
+                Write-Warning "kiri build-with is not set to kiri; docker build will use Docker Desktop's builder. Run: kiri build-with kiri"
+            }
+        }
         if (-not (Test-Path -LiteralPath $DockerfilePath)) { throw "Missing $DockerfilePath" }
         Push-Location $Root
         try {

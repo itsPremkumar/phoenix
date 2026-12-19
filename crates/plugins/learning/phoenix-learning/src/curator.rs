@@ -228,14 +228,13 @@ impl Curator {
         };
         let encoded = serde_json::to_string_pretty(&state)
             .map_err(|error| CuratorError::State(error.to_string()))?;
-        static MEMORY_CURATOR_STATE: std::sync::OnceLock<
-            std::sync::Mutex<std::collections::HashMap<PathBuf, String>>,
-        > = std::sync::OnceLock::new();
-        let store = MEMORY_CURATOR_STATE
-            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-        if let Ok(mut guard) = store.lock() {
-            guard.insert(self.state_path(), encoded);
+        let path = self.state_path();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
         }
+        std::fs::write(path, encoded)?;
         Ok(())
     }
 }
@@ -412,6 +411,25 @@ mod tests {
         curator.run(Utc::now()).unwrap();
         assert!(!curator.is_due(Utc::now()));
         assert!(curator.is_due(Utc::now() + Duration::hours(25)));
+    }
+
+    #[test]
+    fn a_recorded_run_is_seen_by_a_new_curator_instance() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("skills");
+        fs::create_dir_all(&root).unwrap();
+        let config = CuratorConfig {
+            interval_hours: 24,
+            ..Default::default()
+        };
+        let now = Utc::now();
+        Curator::new(library(&root), config.clone())
+            .run(now)
+            .unwrap();
+        let restarted = Curator::new(library(&root), config);
+        assert!(restarted.last_run().is_some());
+        assert!(!restarted.is_due(now));
+        assert!(restarted.is_due(now + Duration::hours(25)));
     }
 
     #[test]

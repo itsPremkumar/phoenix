@@ -8,7 +8,7 @@ ARG RUST_VERSION
 FROM oven/bun:${BUN_VERSION}-alpine AS frontend
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/bun.lock ./
-RUN bun install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked bun install --frozen-lockfile
 COPY frontend/ ./
 # Vite config imports the artifact helpers; they are not executed for ordinary dist builds.
 COPY scripts/ /src/scripts/
@@ -20,11 +20,18 @@ FROM rust:${RUST_VERSION}-bookworm AS builder
 ARG RUST_VERSION
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    pkg-config libssl-dev ca-certificates && rm -rf /var/lib/apt/lists/*
+    pkg-config libssl-dev libcap-dev ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY . .
 ENV CARGO_BUILD_JOBS=1
+# Cache mounts survive between builds; their contents are not image layers, so
+# the binary is copied out into the layer below. CARGO_TARGET_DIR points at the
+# cache to keep incremental artifacts across builds.
 # An explicit toolchain keeps rust-toolchain.toml's moving stable alias out of this build.
-RUN cargo +${RUST_VERSION} build --release --locked -p phoenix-cli --bin phoenix -j 1
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,target=/cache/target,sharing=locked \
+    CARGO_TARGET_DIR=/cache/target cargo +${RUST_VERSION} build --release --locked -p phoenix-cli --bin phoenix -j 1 \
+    && cp /cache/target/release/phoenix /src/phoenix
 
 FROM debian:bookworm-slim AS runtime
 ARG PHOENIX_PORT
@@ -33,7 +40,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin phoenix \
     && mkdir -p /var/lib/phoenix/state /var/lib/phoenix/workspace \
     && chown -R phoenix:phoenix /var/lib/phoenix
-COPY --from=builder /src/target/release/phoenix /usr/local/bin/phoenix
+COPY --from=builder /src/phoenix /usr/local/bin/phoenix
+# The reader contract, identical to what scripts/packaging/package-production.mjs
+# stages: phoenix-config finds config/{models,providers}.toml and the operator
+# template beside the binary; phoenix-voice reads config/catalogs/voice_models.json.
+COPY --from=builder /src/config/models.toml /usr/local/bin/config/models.toml
+COPY --from=builder /src/config/providers.toml /usr/local/bin/config/providers.toml
+COPY --from=builder /src/config/generated/model-catalog.json /usr/local/bin/config/generated/model-catalog.json
+COPY --from=builder /src/config/generated/model-pricing.json /usr/local/bin/config/generated/model-pricing.json
+COPY --from=builder /src/config/operator/models.example.toml /usr/local/bin/config/operator/models.example.toml
+COPY --from=builder /src/config/catalogs/voice_models.json /usr/local/bin/config/catalogs/voice_models.json
 COPY --from=frontend /src/frontend/dist /opt/phoenix/frontend/dist
 ENV PHOENIX_HOME=/var/lib/phoenix/state \
     PHOENIX_CONFIG=/etc/phoenix/phoenix.toml \

@@ -332,7 +332,7 @@ suppression, unsafe shortcuts, skipped tests, or changing Phoenix's gates.
 The supplemental [`leonardomso/rust-skills`](https://github.com/leonardomso/rust-skills)
 index is installed at `.agents/skills/rust-skills/SKILL.md`. Read only the rules
 relevant to the task. That index currently describes Rust 1.100, while Phoenix
-pins Rust 1.99.1; check API stabilization and MSRV against Phoenix before using
+pins Rust 1.100.1; check API stabilization and MSRV against Phoenix before using
 version-sensitive advice. Its recommendations never override this file.
 
 - Rust language and APIs: `.agents/skills/rust-stable/SKILL.md`, `.agents/skills/rust-api-design/SKILL.md`

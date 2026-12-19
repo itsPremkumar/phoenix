@@ -85,10 +85,10 @@ function packagingFingerprint(root) {
   // every package are packaging inputs: a silent change to any of them must
   // invalidate the packaging fingerprint (T7).
   const paths = [...PRODUCTION_PROFILE_CANDIDATES, "docs/implementation/PRODUCTION_PACKAGING.md",
-    "deploy/Dockerfile.production", "deploy/.dockerignore", "deploy/docker-compose.yml",
+    "deploy/Dockerfile.production", "deploy/Dockerfile.frontend", "deploy/docker-compose.yml",
     "powershell/build/build-production.ps1", "powershell/shared/Phoenix.Build.ps1",
     "powershell/shared/Phoenix.Config.ps1", "powershell/shared/Phoenix.Frontend.ps1",
-    "frontend/Dockerfile", ".github/workflows/production-verification.yml",
+    ".github/workflows/production-verification.yml",
     "config/models.toml", "config/providers.toml",
     "config/generated/model-catalog.json", "config/generated/model-pricing.json", "config/generated/catalog-manifest.json",
     "config/operator/models.example.toml", "config/catalogs/voice_models.json"];

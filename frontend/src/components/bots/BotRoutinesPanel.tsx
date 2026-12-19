@@ -16,6 +16,7 @@ import {
 } from "@/lib/bot-routines";
 import { browserTimezone } from "@/lib/time";
 import { errMsg } from "@/lib/http";
+import { text } from "@/lib/api-envelope";
 import { apiFetch } from "@/lib/api-client";
 import { pauseTask, resumeTask } from "@/lib/scheduled";
 import { Notice, VerbatimBadge } from "./detail-primitives";
@@ -89,7 +90,7 @@ export function BotRoutinesPanel({
         let detail = `HTTP ${res.status}`;
         try {
           const parsed = (await res.json()) as Record<string, unknown>;
-          detail = String(parsed["error"] ?? parsed["detail"] ?? detail);
+          detail = text(parsed["error"] ?? parsed["detail"], detail);
         } catch {
           // keep the status-only reason
         }

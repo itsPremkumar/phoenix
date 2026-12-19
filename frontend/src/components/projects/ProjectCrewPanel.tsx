@@ -16,6 +16,7 @@ import {
   LOCK_POLICIES,
 } from "@/lib/projects";
 import { errMsg } from "@/lib/http";
+import { text } from "@/lib/api-envelope";
 import { Badge, Btn, ErrorBox, Notice, inputCls } from "@/components/ui";
 import { PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { Radio, Users, MessagesSquare, Settings2, ShieldAlert, RefreshCw, Lock, UserPlus } from "lucide-react";
@@ -41,6 +42,23 @@ const CREW_TABS: Array<{ id: CrewTab; label: string }> = [
 
 function crewTabLabel(id: CrewTab): string {
   return CREW_TABS.find((tab) => tab.id === id)?.label ?? id;
+}
+
+/**
+ * A readable label for a loose memory row: the first field with text, else a
+ * bounded JSON preview. The full JSON stays the key, so two long rows that share
+ * their first 160 characters cannot collide.
+ */
+function memoryRowLabel(
+  row: Record<string, unknown>,
+  keys: readonly string[],
+): { key: string; label: string } {
+  for (const key of keys) {
+    const value = text(row[key]);
+    if (value) return { key: value, label: value };
+  }
+  const json = JSON.stringify(row);
+  return { key: json, label: json.slice(0, 160) };
 }
 
 export function ProjectCrewPanel(props: {
@@ -325,12 +343,17 @@ export function ProjectCrewPanel(props: {
                       Recent crew events ({crew.recent_events.length})
                     </summary>
                     <div className="mt-2 space-y-1">
-                      {crew.recent_events.slice(0, 12).map((event) => (
-                        <p key={`${String(event["type"] ?? "event")}-${String(event["actor"] ?? "system")}-${event["detail"] ? JSON.stringify(event["detail"]) : ""}`} className="text-xs text-muted-foreground font-mono">
-                          {String(event["type"] ?? "event")} · {String(event["actor"] ?? "system")}
-                          {event["detail"] ? ` · ${JSON.stringify(event["detail"]).slice(0, 120)}` : ""}
-                        </p>
-                      ))}
+                      {crew.recent_events.slice(0, 12).map((event) => {
+                        const type = text(event["type"], "event");
+                        const actor = text(event["actor"], "system");
+                        const detail = event["detail"] ? JSON.stringify(event["detail"]) : "";
+                        return (
+                          <p key={`${type}-${actor}-${detail}`} className="text-xs text-muted-foreground font-mono">
+                            {type} · {actor}
+                            {detail ? ` · ${detail.slice(0, 120)}` : ""}
+                          </p>
+                        );
+                      })}
                     </div>
                   </details>
                 )}
@@ -484,11 +507,14 @@ function MemoryPanel(props: {
               className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5"
             >
               <h3 className="text-xs font-semibold">Open questions ({memory.open_questions.length})</h3>
-              {memory.open_questions.map((question) => (
-                <p key={String(question["text"] ?? question["question"] ?? JSON.stringify(question))} className="text-xs text-muted-foreground">
-                  {String(question["text"] ?? question["question"] ?? JSON.stringify(question).slice(0, 160))}
-                </p>
-              ))}
+              {memory.open_questions.map((question) => {
+                const { key, label } = memoryRowLabel(question, ["text", "question"]);
+                return (
+                  <p key={key} className="text-xs text-muted-foreground">
+                    {label}
+                  </p>
+                );
+              })}
             </section>
           )}
 
@@ -498,11 +524,14 @@ function MemoryPanel(props: {
               className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5"
             >
               <h3 className="text-xs font-semibold">Recent decisions ({memory.recent_decisions.length})</h3>
-              {memory.recent_decisions.map((decision) => (
-                <p key={String(decision["title"] ?? decision["summary"] ?? JSON.stringify(decision))} className="text-xs text-muted-foreground">
-                  {String(decision["title"] ?? decision["summary"] ?? JSON.stringify(decision).slice(0, 160))}
-                </p>
-              ))}
+              {memory.recent_decisions.map((decision) => {
+                const { key, label } = memoryRowLabel(decision, ["title", "summary"]);
+                return (
+                  <p key={key} className="text-xs text-muted-foreground">
+                    {label}
+                  </p>
+                );
+              })}
             </section>
           )}
         </div>

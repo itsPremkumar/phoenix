@@ -187,14 +187,40 @@ listener), a read-only root filesystem, dropped capabilities and
 `no-new-privileges`.
 
 ```sh
+cp deploy/.env.example deploy/.env   # fill it in; never commit it
 PHOENIX_API_KEY=... docker compose -f deploy/docker-compose.yml up -d
 ```
 
+`powershell/runtime/container-engine.ps1` drives either Docker Desktop or
+Kiri (`-Engine docker|kiri`, see `docs/development/KIRI.md`).
+
+The image stages the reader contract beside the binary, the same six files
+`scripts/packaging/package-production.mjs` stages:
+`config/models.toml`, `config/providers.toml`, the operator template
+`config/operator/models.example.toml`, `config/generated/model-catalog.json`,
+`config/generated/model-pricing.json` and `config/catalogs/voice_models.json`.
+
 The compose profile mounts a reviewed `phoenix.toml` at
 `/etc/phoenix/phoenix.toml`, a state volume at `/var/lib/phoenix` and the
-workspace at `/var/lib/phoenix/workspace`. Docker Desktop networking on
-Windows/macOS is not certified by this profile. Internet exposure, TLS
-termination and trusted-proxy handling remain separate threat-reviewed
+workspace at `/var/lib/phoenix/workspace`. The workspace bind mount must be
+writable by the container's uid 10001 on a Linux host.
+
+The external SurrealDB service is never embedded:
+
+- `PHOENIX_SURREAL_ENDPOINT` (or `[database.surreal].endpoint`). `ws://` is
+  accepted only for a loopback endpoint; a non-loopback host requires `wss://`
+  plus a username.
+- `PHOENIX_SURREAL_USERNAME` / `PHOENIX_SURREAL_PASSWORD` (both or neither).
+  Root-level credentials are needed: Phoenix applies its embedded schema
+  migrations at startup and relies on server-side implicit namespace/database
+  creation.
+- The service retries the connection (20 attempts) and then aborts
+  `phoenix serve`.
+
+Docker Desktop networking on Windows/macOS is not certified by this profile.
+On Windows/WSL2 the practical path is running SurrealDB inside the same
+WSL/Kiri network namespace so the endpoint stays loopback. Internet exposure,
+TLS termination and trusted-proxy handling remain separate threat-reviewed
 deployment gates.
 
 ## Continuous checks

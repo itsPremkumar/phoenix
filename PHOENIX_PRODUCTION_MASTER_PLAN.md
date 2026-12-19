@@ -198,7 +198,7 @@ Tracked inventory contains 2699 Rust files and 471 frontend source TypeScript/TS
 
 ### Installation and reproducibility
 
-1. Record git rev-parse HEAD, git status --short, rustup show active-toolchain, rustc -vV, cargo -V, node -v, bun --version and surreal version. Compare with rust-toolchain.toml and config/versions.json. Snapshot pins are Rust 1.99.1, Node 24.21.0, Bun 1.4.4 and SurrealDB 4.1.0.
+1. Record git rev-parse HEAD, git status --short, rustup show active-toolchain, rustc -vV, cargo -V, node -v, bun --version and surreal version. Compare with rust-toolchain.toml and config/versions.json. Snapshot pins are Rust 1.100.1, Node 26.15.1, Bun 1.4.4 and SurrealDB 4.1.0.
 2. Verify target directory permissions, free disk, build tools, compiler resolution and approved wrapper settings. Reproduce the libc failure with verbose Cargo diagnostics on an isolated builder. Inspect child stderr locally. Do not patch the dependency or change the pinned compiler to obtain a pass.
 3. In a clean frontend checkout run bun install --frozen-lockfile. Verify Bun script resolution, TypeScript and the browser executable selected by frontend/playwright.config.mjs. Repeat the configured entry points after any diagnostic substitution.
 4. Resolve settings through existing typed loaders. Compare effective redacted settings with the intended test profile. Test missing model, disabled plugin, invalid endpoint and missing credentials independently. Keep live operator files untouched.

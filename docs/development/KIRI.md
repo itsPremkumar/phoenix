@@ -53,12 +53,21 @@ Both Dockerfiles copy `config/` because `frontend/vite.config.ts` reads
 
 ```powershell
 # frontend assets only (fast gate)
-docker --context kiri build -f frontend/Dockerfile `
+docker --context kiri build -f deploy/Dockerfile.frontend `
   --build-arg BUN_VERSION=<config/versions.json bun> -t phoenix-frontend-assets:local .
 
 # full Phoenix image (frontend + Rust backend, phoenix:local)
 ./powershell/runtime/container-engine.ps1 build -Engine kiri
 ```
+
+## Runtime contract
+
+The runtime image stages the same six `config/` authority files the production
+package does (`scripts/packaging/package-production.mjs`): `models.toml`,
+`providers.toml`, the operator template, the generated model catalog and
+pricing, and `catalogs/voice_models.json`. The service binds loopback only;
+`docs/implementation/PRODUCTION_PACKAGING.md` covers the external SurrealDB
+endpoint rules (`ws://` for loopback, `wss://` plus a username otherwise).
 
 ## Known limits
 

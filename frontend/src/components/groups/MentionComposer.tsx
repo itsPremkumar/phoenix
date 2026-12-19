@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Send } from "lucide-react";
 
 import { Btn, inputCls } from "@/components/ui";
@@ -106,7 +106,7 @@ export function MentionComposer({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [paletteDismissed, setPaletteDismissed] = useState(false);
   /** Where the caret belongs after the next draft render, or null. */
-  const [pendingCaret, setPendingCaret] = useState<number | null>(null);
+  const pendingCaret = useRef<number | null>(null);
   const idBase = useId();
   const listboxId = `${idBase}-mention-composer`;
 
@@ -128,14 +128,17 @@ export function MentionComposer({
 
   // A controlled input parks the caret at the end after an insertion; put it
   // back where the tag actually ended (UX-21: the caret is the insertion point).
-  useEffect(() => {
-    if (pendingCaret === null) return;
-    setPendingCaret(null);
+  // The pending position is a ref written by the choose handler, so this is
+  // pure DOM work after the draft render - never a state write in an effect.
+  useLayoutEffect(() => {
+    const caret = pendingCaret.current;
+    if (caret === null) return;
+    pendingCaret.current = null;
     const node = inputRef.current;
     if (!node) return;
     node.focus();
-    node.setSelectionRange(pendingCaret, pendingCaret);
-  }, [pendingCaret]);
+    node.setSelectionRange(caret, caret);
+  });
 
   // The roster is the grammar's input; without it the palette has nothing
   // honest to offer, and the preview still works (it is server-side).
@@ -236,7 +239,7 @@ export function MentionComposer({
     const next = applyMention(draft, trigger, row);
     setDraft(next.text);
     setCaret(next.caret);
-    setPendingCaret(next.caret);
+    pendingCaret.current = next.caret;
     setPaletteDismissed(true);
     setActiveId(null);
     inputRef.current?.focus();

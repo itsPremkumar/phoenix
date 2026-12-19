@@ -30,17 +30,9 @@ pub trait LedgerBackend: Send + Sync {
 
 static LEDGER_BACKEND: std::sync::OnceLock<std::sync::Arc<dyn LedgerBackend>> =
     std::sync::OnceLock::new();
-static MEMORY_LEDGER: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<LedgerEntry>>>,
-> = std::sync::OnceLock::new();
 
 pub fn set_ledger_backend(backend: std::sync::Arc<dyn LedgerBackend>) {
     let _ = LEDGER_BACKEND.set(backend);
-}
-
-fn memory_ledger(
-) -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<LedgerEntry>>> {
-    MEMORY_LEDGER.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 #[derive(Debug, Clone)]
@@ -72,23 +64,44 @@ impl SkillLedger {
         if let Some(backend) = LEDGER_BACKEND.get() {
             return backend.append(entry);
         }
-        let mut guard = memory_ledger()
-            .lock()
-            .map_err(|e| LedgerError::Format(e.to_string()))?;
-        guard.entry(self.path.clone()).or_default().push(entry.clone());
-        drop(guard);
-        self.trim()?;
-        Ok(())
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let line = serde_json::to_string(entry)
+            .map_err(|error| LedgerError::Format(error.to_string()))?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        use std::io::Write;
+        writeln!(file, "{line}")?;
+        drop(file);
+        self.trim()
     }
 
     pub fn entries(&self) -> Result<Vec<LedgerEntry>, LedgerError> {
         if let Some(backend) = LEDGER_BACKEND.get() {
             return backend.entries();
         }
-        let guard = memory_ledger()
-            .lock()
-            .map_err(|e| LedgerError::Format(e.to_string()))?;
-        Ok(guard.get(&self.path).cloned().unwrap_or_default())
+        let contents = match std::fs::read_to_string(&self.path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let lines: Vec<&str> = contents
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let mut entries = Vec::new();
+        for (index, line) in lines.iter().enumerate() {
+            match serde_json::from_str::<LedgerEntry>(line) {
+                Ok(entry) => entries.push(entry),
+                // A truncated last line is expected after a crash mid-append.
+                Err(_) if index + 1 == lines.len() => continue,
+                Err(error) => return Err(LedgerError::Format(error.to_string())),
+            }
+        }
+        Ok(entries)
     }
 
     pub fn entries_for(&self, name: &str) -> Result<Vec<LedgerEntry>, LedgerError> {
@@ -110,28 +123,26 @@ impl SkillLedger {
         if metadata.len() <= self.max_bytes {
             return Ok(());
         }
-        let entries = self.entries()?;
-        let mut kept: Vec<LedgerEntry> = entries;
-        if kept.len() > 1 {
+        let mut kept = self.entries()?;
+        let mut encoded = encode_entries(&kept)?;
+        while encoded.len() as u64 > self.max_bytes && kept.len() > 1 {
             kept.remove(0);
+            encoded = encode_entries(&kept)?;
         }
-        let mut encoded = String::new();
-        for entry in &kept {
-            let line = serde_json::to_string(entry)
-                .map_err(|error| LedgerError::Format(error.to_string()))?;
-            encoded.push_str(&line);
-            encoded.push('\n');
-        }
-        static MEMORY_LEDGER_TRIM: std::sync::OnceLock<
-            std::sync::Mutex<std::collections::HashMap<PathBuf, String>>,
-        > = std::sync::OnceLock::new();
-        let store = MEMORY_LEDGER_TRIM
-            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-        if let Ok(mut guard) = store.lock() {
-            guard.insert(self.path.clone(), encoded);
-        }
+        std::fs::write(&self.path, encoded)?;
         Ok(())
     }
+}
+
+fn encode_entries(entries: &[LedgerEntry]) -> Result<String, LedgerError> {
+    let mut encoded = String::new();
+    for entry in entries {
+        let line = serde_json::to_string(entry)
+            .map_err(|error| LedgerError::Format(error.to_string()))?;
+        encoded.push_str(&line);
+        encoded.push('\n');
+    }
+    Ok(encoded)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -209,6 +220,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ledger = SkillLedger::new(dir.path());
         assert!(ledger.entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_size_bound_drops_the_oldest_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = SkillLedger::with_max_bytes(dir.path(), 400);
+        for index in 0..5 {
+            ledger
+                .append(&entry("demo", "update", "", &format!("after-{index}")))
+                .unwrap();
+        }
+        let entries = ledger.entries().unwrap();
+        assert!(entries.len() < 5, "the bound must drop old entries");
+        assert_eq!(
+            entries.last().map(|entry| entry.after_sha256.as_str()),
+            Some("after-4")
+        );
+        let bytes = std::fs::metadata(ledger.path()).unwrap().len();
+        assert!(bytes <= 400 || entries.len() == 1);
     }
 
     #[test]

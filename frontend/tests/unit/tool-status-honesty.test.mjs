@@ -47,7 +47,9 @@ const pillCode = transpile(read("../../src/components/ToolPill.tsx"), { jsx: ts.
   // The status → icon/colour tables moved into lib/ui-catalog. Point the
   // component at the transpiled catalog instead of the bare path alias, which a
   // data-URL module cannot resolve.
-  .replace(/from\s+"@\/lib\/ui-catalog"/, `from "${uiCatalogUrl()}"`);
+  .replace(/from\s+"@\/lib\/ui-catalog"/, `from "${uiCatalogUrl()}"`)
+  // Display strings from unvalidated wire values go through the canonical reader.
+  .replace(/from\s+"@\/lib\/api-envelope"/, `from "${moduleUrl("api-envelope")}"`);
 
 const { ToolPill, toolStatusView } = await load(pillCode);
 const { createElement } = await import(resolveUrl("react"));

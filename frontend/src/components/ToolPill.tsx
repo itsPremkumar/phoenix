@@ -15,6 +15,7 @@ import {
   TOOL_STATUS_ICONS as STATUS_ICONS,
   TOOL_STATUS_VIEWS as VIEWS,
 } from "@/lib/ui-catalog";
+import { text } from "@/lib/api-envelope";
 import type { ToolCall, ToolCallStatus } from "@/types/chat";
 
 /**
@@ -89,8 +90,10 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
   const isGatekeeper = toolCall.name === "verify_and_complete";
   const isAudit = toolCall.name === "audit_code";
 
-  const targetBot = isA2A ? String(toolCall.args?.["target"] || "teammate") : null;
-  const msgContent = isA2A ? String(toolCall.args?.["message"] || "") : null;
+  // `args` is unvalidated wire JSON: an object would stringify as
+  // "[object Object]", so only scalars are shown and anything else falls back.
+  const targetBot = isA2A ? text(toolCall.args?.["target"], "teammate") || "teammate" : null;
+  const msgContent = isA2A ? text(toolCall.args?.["message"]) : null;
 
   // `running` is reachable only from the live path: the stream sets no status
   // until a result arrives, so without `inFlight` this resolves to the

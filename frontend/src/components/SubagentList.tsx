@@ -90,25 +90,14 @@ export function SubagentList({ tasks }: SubagentListProps) {
     getItemKey: (index) => tasks[index]?.id ?? String(index),
   });
 
-  // The rows sit partway down a long transcript: their offset from the
-  // scroller's top changes as messages above are added, so it is re-read after
-  // every render. `scrollMargin` is what maps the virtualizer's scroller-space
-  // offsets back onto this container.
-  useLayoutEffect(() => {
-    const rows = rowsRef.current;
-    if (!rows || !scrollElement) return;
-    const margin =
-      rows.getBoundingClientRect().top -
-      scrollElement.getBoundingClientRect().top +
-      scrollElement.scrollTop;
-    setScrollMargin((previous) =>
-      Math.abs(previous - margin) < 0.5 ? previous : margin,
-    );
-  });
-
   // Record first sighting and settlement. The `changed` guard keeps frames with
   // no subagent news from producing a new object (and therefore a re-render).
-  useEffect(() => {
+  // Folded during render (React's adjust-state pattern) rather than in an
+  // effect: it only reads the `tasks` prop, and a replay of an unchanged frame
+  // must not move a timestamp.
+  const [timingTasks, setTimingTasks] = useState(tasks);
+  if (timingTasks !== tasks) {
+    setTimingTasks(tasks);
     setTimings((previous) => {
       const stamp = Date.now();
       let changed = false;
@@ -125,7 +114,7 @@ export function SubagentList({ tasks }: SubagentListProps) {
       }
       return changed ? next : previous;
     });
-  }, [tasks]);
+  }
 
   const openWork = tasks.some((task) => task.status === "running" && timings[task.id]?.end === undefined && timings[task.id]?.observedRunning);
 
@@ -136,8 +125,6 @@ export function SubagentList({ tasks }: SubagentListProps) {
     return () => clearInterval(timer);
   }, [openWork]);
 
-  if (tasks.length === 0) return null;
-  const running = tasks.filter((task) => task.status === "running").length;
   const renderRow = (task: SubagentTask) => {
     const timing = timings[task.id];
     return (
@@ -149,6 +136,29 @@ export function SubagentList({ tasks }: SubagentListProps) {
       />
     );
   };
+
+  // The rows sit partway down a long transcript: their offset from the
+  // scroller's top changes as messages above are added, so it is re-read after
+  // every render. `scrollMargin` is what maps the virtualizer's scroller-space
+  // offsets back onto this container. Deliberately no dependency list: the
+  // measurement must run after every commit (the virtualizer contract), and a
+  // dep list would freeze the margin at the first layout. Recorded as an
+  // accepted finding in the frontend optimization plan, like ThreadSidebar's
+  // identical measurement.
+  useLayoutEffect(() => {
+    const rows = rowsRef.current;
+    if (!rows || !scrollElement) return;
+    const margin =
+      rows.getBoundingClientRect().top -
+      scrollElement.getBoundingClientRect().top +
+      scrollElement.scrollTop;
+    setScrollMargin((previous) =>
+      Math.abs(previous - margin) < 0.5 ? previous : margin,
+    );
+  });
+
+  if (tasks.length === 0) return null;
+  const running = tasks.filter((task) => task.status === "running").length;
 
   return (
     <div className="my-2 space-y-1" data-subagent-count={tasks.length}>

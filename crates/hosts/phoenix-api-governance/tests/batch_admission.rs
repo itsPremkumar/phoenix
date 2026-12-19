@@ -131,10 +131,7 @@ async fn seed_active_child(store: &phoenix_storage_surrealdb::Store, bot_id: &st
 async fn batch_rows(app: &Router) -> Vec<Value> {
     let (status, listed) = request(app, "GET", "/api/subagents/batches", None).await;
     assert_eq!(status, StatusCode::OK, "listing batches: {listed}");
-    listed["data"]
-        .as_array()
-        .expect("a batch list")
-        .clone()
+    listed["data"].as_array().expect("a batch list").clone()
 }
 
 #[tokio::test]

@@ -12,6 +12,7 @@
 //! the API auth middleware. Every handler still authorizes the caller as
 //! owner, admin or operator before touching configuration.
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -24,8 +25,8 @@ use phoenix_config::runtime_config::Section;
 use phoenix_core::PhoenixError;
 use phoenix_security::identity::{Principal, Role};
 use phoenix_storage_surrealdb::{
-    redact_secrets_in_value, redact_secrets_keeping_redacted, RuntimeConfigRepository,
-    RuntimeConfigRow,
+    redact_secrets_in_value, redact_secrets_keeping_redacted, BotPatch, BotRepository,
+    RuntimeConfigRepository, RuntimeConfigRow,
 };
 
 use crate::AppState;
@@ -53,6 +54,12 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/admin/providers/{id}/keys/{key_ref}",
             delete(remove_provider_key),
+        )
+        .route(
+            "/api/admin/bots/{bot_id}/provider-key",
+            get(read_bot_provider_key)
+                .put(set_bot_provider_key)
+                .delete(clear_bot_provider_key),
         )
 }
 
@@ -390,6 +397,352 @@ async fn remove_provider_key(
         return response;
     }
     remove_key_response(&provider, &key_ref)
+}
+
+// ---------------------------------------------------------------------------
+// /api/admin/bots/{bot_id}/provider-key
+// ---------------------------------------------------------------------------
+
+/// The bot metadata key that holds a provider key REFERENCE.
+///
+/// The value is `{"provider": "<configured provider id>", "key_ref": "<name>"}`
+/// - a pointer to a configured secret, never the secret. Key material belongs
+/// in the secret store (`phoenix_security::secret_source`), so this surface
+/// only ever stores and returns the reference.
+const PROVIDER_KEY_REF_METADATA: &str = "provider_key_ref";
+
+/// Longest accepted reference name, in bytes.
+const MAX_KEY_REF_BYTES: usize = 128;
+
+/// Request body for a reference write.
+///
+/// There is deliberately no `key`/`secret` field: `deny_unknown_fields` makes
+/// inline key material a rejection, and the handler replaces the rejection
+/// text so nothing from the submitted body is echoed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProviderKeyReferenceBody {
+    provider: String,
+    key_ref: String,
+}
+
+/// One stored reference: a provider id plus the configured secret's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProviderKeyReference {
+    provider: String,
+    key_ref: String,
+}
+
+/// The secret store's state, reported on every reference response.
+///
+/// `ProviderKeyRepository` does not exist in `phoenix-storage-contracts`, so a
+/// reference can be stored but neither resolved nor verified. The response says
+/// exactly that instead of implying a resolvable key.
+fn secret_store_status() -> Value {
+    json!({
+        "available": false,
+        "missing": PROVIDER_KEY_STORE,
+        "reason": format!(
+            "`{PROVIDER_KEY_STORE}` is not defined in phoenix-storage-contracts, so a provider key reference can be stored but neither resolved nor verified"
+        ),
+    })
+}
+
+fn provider_key_reference_payload(bot_id: &str, reference: Option<&ProviderKeyReference>) -> Value {
+    match reference {
+        Some(reference) => json!({
+            "bot_id": bot_id,
+            "state": "configured",
+            "configured": true,
+            "reference": {"provider": reference.provider, "key_ref": reference.key_ref},
+            "resolvable": false,
+            "secret_store": secret_store_status(),
+        }),
+        None => json!({
+            "bot_id": bot_id,
+            "state": "not_configured",
+            "configured": false,
+            "reason": "no provider key reference is configured for this bot",
+            "reference": Value::Null,
+            "resolvable": false,
+            "secret_store": secret_store_status(),
+        }),
+    }
+}
+
+fn bot_not_found_response(bot_id: &str) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({
+            "code": "bot_not_found",
+            "bot_id": bot_id,
+            "detail": format!("bot `{bot_id}` was not found"),
+        })),
+    )
+        .into_response()
+}
+
+fn bot_metadata_conflict(detail: &str) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({"code": "bot_metadata_invalid", "detail": detail})),
+    )
+        .into_response()
+}
+
+fn unknown_provider_response(provider: &str, configured: &[String]) -> Response {
+    let known = if configured.is_empty() {
+        "none are configured".to_string()
+    } else {
+        configured.join(", ")
+    };
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({
+            "code": "unknown_provider",
+            "provider": provider,
+            "configured_providers": configured,
+            "detail": format!("provider `{provider}` is not configured; configured providers: {known}"),
+        })),
+    )
+        .into_response()
+}
+
+/// The bot's metadata as a JSON object; a non-object or invalid blob is a 409.
+fn metadata_object(raw: Option<&str>) -> Result<serde_json::Map<String, Value>, Response> {
+    match raw {
+        None => Ok(serde_json::Map::new()),
+        Some(raw) => match serde_json::from_str::<Value>(raw) {
+            Ok(Value::Object(object)) => Ok(object),
+            Ok(_) => Err(bot_metadata_conflict("bot metadata is not a JSON object")),
+            Err(error) => Err(bot_metadata_conflict(&format!(
+                "bot metadata is invalid JSON: {error}"
+            ))),
+        },
+    }
+}
+
+/// The stored reference, typed "not configured" when absent.
+///
+/// A present-but-malformed value is a 409, never silently treated as unset.
+fn stored_reference(
+    metadata: &serde_json::Map<String, Value>,
+) -> Result<Option<ProviderKeyReference>, Response> {
+    let Some(value) = metadata.get(PROVIDER_KEY_REF_METADATA) else {
+        return Ok(None);
+    };
+    let provider = value
+        .get("provider")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|provider| !provider.is_empty());
+    let key_ref = value
+        .get("key_ref")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|key_ref| !key_ref.is_empty());
+    match (provider, key_ref) {
+        (Some(provider), Some(key_ref)) => Ok(Some(ProviderKeyReference {
+            provider: provider.to_string(),
+            key_ref: key_ref.to_string(),
+        })),
+        _ => Err(bot_metadata_conflict(&format!(
+            "bot metadata `{PROVIDER_KEY_REF_METADATA}` must hold non-empty `provider` and `key_ref` strings"
+        ))),
+    }
+}
+
+fn validate_key_ref(key_ref: &str) -> Result<(), String> {
+    if key_ref.is_empty() {
+        return Err("key_ref must name the configured secret and must not be empty".into());
+    }
+    if key_ref.len() > MAX_KEY_REF_BYTES {
+        return Err(format!("key_ref must be at most {MAX_KEY_REF_BYTES} bytes"));
+    }
+    if key_ref.chars().any(char::is_control) {
+        return Err("key_ref must not contain control characters".into());
+    }
+    Ok(())
+}
+
+/// Provider ids the runtime configuration serves, snapshot first (which
+/// includes the boot providers until the model catalog is fully migrated).
+fn configured_provider_ids(state: &AppState) -> Vec<String> {
+    state
+        .runtime_config
+        .view()
+        .providers()
+        .map(|providers| {
+            providers
+                .providers
+                .iter()
+                .map(|provider| provider.id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn read_provider_key_reference(bots: &dyn BotRepository, bot_id: &str) -> Response {
+    let bot = match bots.get_bot(bot_id).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return bot_not_found_response(bot_id),
+        Err(error) => return crate::phoenix_error(error),
+    };
+    let reference = match metadata_object(bot.metadata.as_deref())
+        .and_then(|metadata| stored_reference(&metadata))
+    {
+        Ok(reference) => reference,
+        Err(response) => return response,
+    };
+    Json(provider_key_reference_payload(&bot.id, reference.as_ref())).into_response()
+}
+
+async fn set_provider_key_reference(
+    bots: &dyn BotRepository,
+    providers: &[String],
+    bot_id: &str,
+    body: &ProviderKeyReferenceBody,
+    actor: &str,
+) -> Response {
+    let provider = body.provider.trim();
+    let key_ref = body.key_ref.trim();
+    if provider.is_empty() {
+        return crate::api_error(StatusCode::BAD_REQUEST, "provider must be non-empty");
+    }
+    if !providers.iter().any(|known| known == provider) {
+        return unknown_provider_response(provider, providers);
+    }
+    if let Err(detail) = validate_key_ref(key_ref) {
+        return crate::api_error(StatusCode::BAD_REQUEST, detail);
+    }
+    let bot = match bots.get_bot(bot_id).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return bot_not_found_response(bot_id),
+        Err(error) => return crate::phoenix_error(error),
+    };
+    let mut metadata = match metadata_object(bot.metadata.as_deref()) {
+        Ok(metadata) => metadata,
+        Err(response) => return response,
+    };
+    metadata.insert(
+        PROVIDER_KEY_REF_METADATA.to_string(),
+        json!({"provider": provider, "key_ref": key_ref}),
+    );
+    let patch = BotPatch {
+        metadata: Some(Value::Object(metadata)),
+        ..BotPatch::default()
+    };
+    match bots.patch_bot(bot_id, patch, actor).await {
+        Ok(updated) => {
+            match metadata_object(updated.metadata.as_deref())
+                .and_then(|metadata| stored_reference(&metadata))
+            {
+                Ok(reference) => {
+                    Json(provider_key_reference_payload(&updated.id, reference.as_ref()))
+                        .into_response()
+                }
+                Err(response) => response,
+            }
+        }
+        Err(error) => crate::phoenix_error(error),
+    }
+}
+
+async fn clear_provider_key_reference(
+    bots: &dyn BotRepository,
+    bot_id: &str,
+    actor: &str,
+) -> Response {
+    let bot = match bots.get_bot(bot_id).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return bot_not_found_response(bot_id),
+        Err(error) => return crate::phoenix_error(error),
+    };
+    let mut metadata = match metadata_object(bot.metadata.as_deref()) {
+        Ok(metadata) => metadata,
+        Err(response) => return response,
+    };
+    let removed = metadata.remove(PROVIDER_KEY_REF_METADATA).is_some();
+    let stored = if removed {
+        let patch = BotPatch {
+            metadata: Some(Value::Object(metadata)),
+            ..BotPatch::default()
+        };
+        match bots.patch_bot(bot_id, patch, actor).await {
+            Ok(updated) => updated,
+            Err(error) => return crate::phoenix_error(error),
+        }
+    } else {
+        bot
+    };
+    let reference = match metadata_object(stored.metadata.as_deref())
+        .and_then(|metadata| stored_reference(&metadata))
+    {
+        Ok(reference) => reference,
+        Err(response) => return response,
+    };
+    let mut payload = provider_key_reference_payload(&stored.id, reference.as_ref());
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("cleared".to_string(), Value::Bool(removed));
+    }
+    Json(payload).into_response()
+}
+
+async fn read_bot_provider_key(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(bot_id): Path<String>,
+) -> Response {
+    if let Err(response) = require_config_admin(&principal) {
+        return response;
+    }
+    let owner = crate::memory_owner_for_principal(&principal);
+    let bots = state.bots().scoped_to(&owner);
+    read_provider_key_reference(bots.as_ref(), &bot_id).await
+}
+
+async fn set_bot_provider_key(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(bot_id): Path<String>,
+    payload: Result<Json<ProviderKeyReferenceBody>, JsonRejection>,
+) -> Response {
+    if let Err(response) = require_config_admin(&principal) {
+        return response;
+    }
+    let Json(body) = match payload {
+        Ok(payload) => payload,
+        Err(_) => {
+            return crate::api_error(
+                StatusCode::BAD_REQUEST,
+                "the body must be a JSON object with `provider` (a configured provider id) and `key_ref` (the name of the configured secret); key material is never accepted here",
+            )
+        }
+    };
+    let owner = crate::memory_owner_for_principal(&principal);
+    let bots = state.bots().scoped_to(&owner);
+    let providers = configured_provider_ids(&state);
+    set_provider_key_reference(
+        bots.as_ref(),
+        &providers,
+        &bot_id,
+        &body,
+        &principal.id.to_string(),
+    )
+    .await
+}
+
+async fn clear_bot_provider_key(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(bot_id): Path<String>,
+) -> Response {
+    if let Err(response) = require_config_admin(&principal) {
+        return response;
+    }
+    let owner = crate::memory_owner_for_principal(&principal);
+    let bots = state.bots().scoped_to(&owner);
+    clear_provider_key_reference(bots.as_ref(), &bot_id, &principal.id.to_string()).await
 }
 
 #[cfg(test)]

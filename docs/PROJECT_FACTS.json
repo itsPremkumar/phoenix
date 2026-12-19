@@ -13,9 +13,9 @@
     "namespace": "phoenix",
     "database": "phoenix",
     "schema": {
-      "migration_files": 47,
-      "latest_migration_version": 117,
-      "unique_table_names": 291,
+      "migration_files": 48,
+      "latest_migration_version": 118,
+      "unique_table_names": 292,
       "hnsw_indexes": 9,
       "diskann_indexes": 5,
       "fulltext_indexes": 26,
@@ -23,9 +23,9 @@
     }
   },
   "toolchain": {
-    "rust": "1.99.1",
-    "node": "24.21.0",
-    "bun": "1.4.4",
+    "rust": "1.100.1",
+    "node": "26.15.1",
+    "bun": "1.5.0",
     "surrealdb": "4.1.0",
     "authority": "config/versions.json"
   },
@@ -60,8 +60,8 @@
     "source": "config/models.toml, config/providers.toml"
   },
   "endpoints": {
-    "manifest_endpoint_count": 1594,
-    "api_unique_host_paths": 1346,
+    "manifest_endpoint_count": 1611,
+    "api_unique_host_paths": 1361,
     "source": "qa/endpoint-manifest.json, crates/hosts route registrations"
   },
   "frontend": {
@@ -97,7 +97,7 @@
   "release_gates_open": 7,
   "status_source": "docs/STATUS.md",
   "last_verified_commit": "daa237501f6c94e1d8637856b45e6bf735ee7dfc",
-  "generated_at": "2026-12-18",
+  "generated_at": "2026-12-19",
   "count_semantics": {
     "crate_manifests_under_crates": "Every Cargo.toml found under crates/, including vendored Swiftide crates and the excluded phoenix-workflow crate.",
     "phoenix_crates": "crate_manifests_under_crates minus the 2 vendored Swiftide crates.",

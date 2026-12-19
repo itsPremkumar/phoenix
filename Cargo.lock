@@ -12075,11 +12075,15 @@ version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02ce5a46d499a2841b922de2d0f11f190efe0013dbd3b9d0fd0fc2bf5a0c24d8"
 dependencies = [
+ "aes 0.9.4",
+ "cbc 0.2.1",
  "futures-util",
  "getrandom 0.4.4",
+ "hkdf",
  "hybrid-array",
  "num",
  "serde",
+ "sha2 0.11.3",
  "zbus 6.7.0",
  "zruntime",
 ]

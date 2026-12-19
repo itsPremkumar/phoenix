@@ -54,7 +54,9 @@ test("the production image entrypoint builds the current workspace and actual CL
   const production = read("deploy/Dockerfile.production");
   assert.match(read("crates/hosts/phoenix-cli/Cargo.toml"), /\[\[bin\]\]\s+name = "phoenix"/);
   assert.match(production, /--release --locked -p phoenix-cli --bin phoenix -j 1/);
-  assert.match(production, /target\/release\/phoenix \/usr\/local\/bin\/phoenix/);
+  assert.match(production, /CARGO_TARGET_DIR=\/cache\/target cargo \+/);
+  assert.match(production, /cp \/cache\/target\/release\/phoenix \/src\/phoenix/);
+  assert.match(production, /COPY --from=builder \/src\/phoenix \/usr\/local\/bin\/phoenix/);
   assert.doesNotMatch(production, /phoenix-storage\/|target\/release\/phoenix-cli|fn main\(\)/);
   assert.match(production, /COPY scripts\/ \/src\/scripts\//);
   assert.match(production, /frontend\/bun\.lock/);
@@ -62,6 +64,26 @@ test("the production image entrypoint builds the current workspace and actual CL
   assert.match(production, /ca-certificates libssl3/);
   assert.match(production, /RUN phoenix --version/);
   assert.match(production, /ENTRYPOINT \["\/usr\/local\/bin\/phoenix", "serve"\]/);
+  // phoenix-security's build script compiles the vendored bubblewrap sources.
+  const vendor = join(ROOT, "crates/platform/security/vendor/bubblewrap");
+  for (const source of ["bubblewrap.c", "bind-mount.c", "network.c", "utils.c"]) {
+    assert.ok(existsSync(join(vendor, source)), `vendored bubblewrap source missing: ${source}`);
+  }
+  // The reader contract: phoenix-config and phoenix-voice read these from config/
+  // beside the binary - the same six files package-production.mjs stages.
+  for (const authority of [
+    "config/models.toml",
+    "config/providers.toml",
+    "config/generated/model-catalog.json",
+    "config/generated/model-pricing.json",
+    "config/operator/models.example.toml",
+    "config/catalogs/voice_models.json",
+  ]) {
+    assert.ok(
+      production.includes(`COPY --from=builder /src/${authority} /usr/local/bin/${authority}`),
+      `runtime image must stage ${authority} beside the binary`,
+    );
+  }
 });
 
 test("package manager and container frontend build use the same frozen dependency policy", () => {
@@ -69,7 +91,7 @@ test("package manager and container frontend build use the same frozen dependenc
   const versions = JSON.parse(read("config/versions.json"));
   assert.equal(pkg.packageManager, `bun@${versions.bun}`);
   assert.ok(pkg.scripts.verify.includes("bun run test:phoenix"), "the nested relay suite must not be omitted");
-  assert.match(read("frontend/Dockerfile"), /FROM oven\/bun:\$\{BUN_VERSION\}-alpine/);
+  assert.match(read("deploy/Dockerfile.frontend"), /FROM oven\/bun:\$\{BUN_VERSION\}-alpine/);
   assert.match(read("deploy/Dockerfile.production"), /oven\/bun:\$\{BUN_VERSION\}-alpine/);
   assert.match(read("deploy/Dockerfile.production"), /COPY frontend\/package\.json frontend\/bun\.lock/);
   assert.match(read("deploy/Dockerfile.production"), /WORKDIR \/src\/frontend/);
@@ -92,7 +114,7 @@ test("package manager and container frontend build use the same frozen dependenc
   assert.match(script, /scripts\/packaging\/production-build\.test\.mjs/);
   assert.match(script, /--verify/);
   assert.doesNotMatch(script, /build:vite|target\/\$profile\/phoenix-cli|pnpm install/);
-  const assets = read("frontend/Dockerfile");
+  const assets = read("deploy/Dockerfile.frontend");
   assert.match(assets, /FROM scratch AS assets/);
   assert.match(assets, /COPY --from=build \/src\/frontend\/dist \//);
   // Context is the repository root, so COPY frontend/ is the build INPUT; the
@@ -101,8 +123,36 @@ test("package manager and container frontend build use the same frozen dependenc
   assert.doesNotMatch(assets, /\.next\/|server\.js|NEXT_CONFIG/);
 });
 
+test("the two frontend stages stay in lockstep", () => {
+  // The asset-export Dockerfile and the production image's frontend stage are
+  // copies; this guard fails when either drifts (they shared a real bug once:
+  // neither copied config/ even though vite.config.ts reads it).
+  const shared = [
+    "WORKDIR /src/frontend",
+    "COPY frontend/package.json frontend/bun.lock ./",
+    "bun install --frozen-lockfile",
+    "COPY frontend/ ./",
+    "COPY scripts/ /src/scripts/",
+    "COPY config/ /src/config/",
+    "RUN bun run build",
+  ];
+  for (const file of ["deploy/Dockerfile.frontend", "deploy/Dockerfile.production"]) {
+    const stage = read(file);
+    let cursor = 0;
+    for (const line of shared) {
+      const at = stage.indexOf(line, cursor);
+      assert.ok(at >= 0, `${file}: frontend stage is missing or reordered: ${line}`);
+      cursor = at + line.length;
+    }
+  }
+});
+
 test("container context excludes nested build output, credentials and retained datastores", () => {
-  const ignore = read("deploy/.dockerignore");
+  // Docker reads only the context-root .dockerignore. deploy/.dockerignore was
+  // inert (the old premise of this test) and is removed; the root file below is
+  // the one exclusion authority.
+  assert.ok(!existsSync(join(ROOT, "deploy/.dockerignore")), "deploy/.dockerignore is inert: keep only the root .dockerignore");
+  const ignore = read(".dockerignore");
   for (const pattern of ["**/node_modules/", "**/target/", "**/.verification/", ".env", ".env.*", "**/.env", "**/.env.*", "**/*.surrealdb*/", "llm.yaml", "state/", "*.bak*"]) {
     assert.ok(ignore.split(/\r?\n/).includes(pattern), `missing context exclusion: ${pattern}`);
   }
@@ -128,6 +178,7 @@ test("the repository-root Docker context keeps secrets out and build inputs in",
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml",
     "crates/hosts/phoenix-cli/Cargo.toml", "crates/platform/storage/phoenix-storage-schema/src/migrations.rs",
     "crates/platform/security/phoenix-security/build.rs",
+    "crates/platform/security/vendor/bubblewrap/bubblewrap.c",
     "config/endpoints.json", "crates/platform/storage/phoenix-storage-schema/migrations/0001_base.surql",
     "qa/registration-waivers.json",
     "config/catalogs/themes/phoenix.json",
@@ -157,4 +208,18 @@ test("local compose preserves loopback without pretending bridge publishing can 
   }
   assert.match(profile, /read_only = true/);
   assert.match(profile, /api_key = "env:PHOENIX_API_KEY"/);
+});
+
+test("engines.node agrees with the Node pin in config/versions.json", () => {
+  // The Rust toolchain_pins_agree test already guards the built-in fallbacks,
+  // rust-toolchain.toml, the MSRV floor and the SurrealDB pin. engines.node is
+  // a hand-written range with no guard of its own, so it is checked here.
+  const versions = JSON.parse(read("config/versions.json"));
+  const pkg = JSON.parse(read("frontend/package.json"));
+  const nodeMajor = Number(versions.node.split(".")[0]);
+  const range = pkg.engines?.node ?? "";
+  const match = range.match(/^>=(\d+) <(\d+)$/);
+  assert.ok(match, `engines.node must be a simple >=N <M range, got "${range}"`);
+  assert.equal(Number(match[1]), nodeMajor, "engines.node lower bound must match the pinned Node major");
+  assert.equal(Number(match[2]), nodeMajor + 1, "engines.node upper bound must be the next major");
 });

@@ -475,7 +475,7 @@ mod tests {
 
     fn expected() -> ExpectedIdentity {
         ExpectedIdentity {
-            version: "0.1.0".to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
             endpoint: "127.0.0.1:8181".to_string(),
         }
     }
@@ -490,9 +490,9 @@ mod tests {
     #[test]
     fn a_matching_instance_is_adopted() {
         assert_eq!(
-            decide_adoption(identified("0.1.0"), &expected()),
+            decide_adoption(identified(env!("CARGO_PKG_VERSION")), &expected()),
             super::Adoption::Adopt(GatewayIdentity {
-                version: "0.1.0".to_string(),
+                version: env!("CARGO_PKG_VERSION").to_string(),
                 endpoint: "127.0.0.1:8181".to_string(),
             })
         );
@@ -503,7 +503,7 @@ mod tests {
         assert_eq!(
             decide_adoption(identified("0.0.9"), &expected()),
             super::Adoption::Reject(IdentityMismatch::Version {
-                expected: "0.1.0".to_string(),
+                expected: env!("CARGO_PKG_VERSION").to_string(),
                 found: "0.0.9".to_string(),
             })
         );
@@ -512,7 +512,7 @@ mod tests {
     #[test]
     fn a_mismatched_endpoint_is_rejected() {
         let probe = ProbeOutcome::Identified(GatewayIdentity {
-            version: "0.1.0".to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
             endpoint: "127.0.0.1:9999".to_string(),
         });
         assert_eq!(
@@ -705,7 +705,7 @@ mod tests {
         assert_eq!(
             super::probe_gateway(&endpoint),
             ProbeOutcome::Identified(GatewayIdentity {
-                version: "0.1.0".to_string(),
+                version: env!("CARGO_PKG_VERSION").to_string(),
                 endpoint,
             })
         );

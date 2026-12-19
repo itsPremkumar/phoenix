@@ -9,7 +9,7 @@
 
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { objectOr } from "@/lib/api-envelope";
+import { objectOr, text } from "@/lib/api-envelope";
 import {
   listRooms,
   getRoom,
@@ -703,6 +703,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     setRoomRead(null);
     setRoomReadError(null);
   }
+  // External sync: the initial and thread-change read comes from the Gateway.
   useEffect(() => {
     void load();
   }, [load]);
@@ -875,6 +876,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * on every later mount of this view — which would silently yank the operator
    * out of whatever room they had since opened.
    */
+  // External sync: the parent's request triggers a Gateway room read
+  // (openRoom). It is an event carrying a nonce, not renderable state.
   const openRoomRequest = props.openRoomRequest;
   const onOpenRoomRequestHandled = props.onOpenRoomRequestHandled;
   useEffect(() => {
@@ -894,6 +897,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     const current = sel;
     if (current?.kind !== "group") {
       pollsRoom.current = null;
+      // External sync (SSE): leaving the room drops its Gateway poll
+      // snapshot; the subscription below owns the poll list while open.
       setPolls([]);
       setPollsError(null);
       setPollsLoading(false);
@@ -917,13 +922,13 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     // needs the refetch.
     const reloadAfterReconnect = skipFirstOpen(reloadRoom);
     const close = subscribeRoomEvents(name, (event) => {
-      const kind = String(event["type"] ?? "");
+      const kind = text(event["type"]);
       if (kind === "resync") {
         reloadRoom();
         return;
       }
       if (kind === "typing") {
-        const actor = String(event["actor"] ?? "");
+        const actor = text(event["actor"]);
         if (actor && actor !== OPERATOR) {
           // The frame is {type:"typing", actor, data:{is_typing}}. A
           // retraction is the actor saying they stopped; showing them for

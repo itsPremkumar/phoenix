@@ -12,10 +12,9 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 mod fallback {
-    pub const NODE: &str = "24.21.0";
-    pub const RUST: &str = "1.99.1";
-    pub const BUN: &str = "1.4.4";
-    pub const SURREALDB: &str = "4.1.0";
+    // Generated at compile time from `config/versions.json` (the single pin
+    // authority) by `build.rs`; never edit by hand.
+    include!(concat!(env!("OUT_DIR"), "/versions_generated.rs"));
 }
 
 #[derive(Debug, Clone, Deserialize)]

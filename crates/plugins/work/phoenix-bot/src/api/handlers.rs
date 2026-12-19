@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
-use crate::domain::{BotPatch, BotProfile, BotState, NewBot};
+use crate::domain::{transition_plan, validate_bot_patch, BotPatch, BotProfile, BotState, NewBot};
 use crate::services::{
     BotLogLine, BotService, BotSettingView, BotSettingsError, RosterAgent, RosterPatch,
     SectionView, DEFAULT_BOT_LOG_LINES,
@@ -64,6 +64,27 @@ fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "detail": message, "error": message }))).into_response()
 }
 
+/// The typed failure of one bot route: the status is chosen by the outcome,
+/// never by the prose of a store error.
+enum BotRouteError {
+    /// The lookup answered `None`: the bot does not exist.
+    NotFound(String),
+    /// The request was refused before it could reach the store.
+    BadRequest(String),
+    /// The store failed after the request was accepted.
+    Internal(String),
+}
+
+impl BotRouteError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::NotFound(message) => error_response(StatusCode::NOT_FOUND, &message),
+            Self::BadRequest(message) => error_response(StatusCode::BAD_REQUEST, &message),
+            Self::Internal(message) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &message),
+        }
+    }
+}
+
 /// Turn a bot lookup into the bot, or the status its typed outcome earns.
 ///
 /// `Ok(None)` is the only miss - it alone answers 404. A store `Err` keeps its
@@ -72,15 +93,22 @@ fn error_response(status: StatusCode, message: &str) -> Response {
 fn resolved_bot(
     result: Result<Option<BotProfile>, String>,
     id_or_name: &str,
-) -> Result<BotProfile, (StatusCode, String)> {
+) -> Result<BotProfile, BotRouteError> {
     match result {
         Ok(Some(bot)) => Ok(bot),
-        Ok(None) => Err((
-            StatusCode::NOT_FOUND,
-            format!("bot not found: {id_or_name}"),
-        )),
-        Err(error) => Err((StatusCode::INTERNAL_SERVER_ERROR, error)),
+        Ok(None) => Err(BotRouteError::NotFound(format!(
+            "bot not found: {id_or_name}"
+        ))),
+        Err(error) => Err(BotRouteError::Internal(error)),
     }
+}
+
+/// Resolve a route's id-or-name to the canonical bot.
+async fn require_bot(
+    service: &BotService,
+    id_or_name: &str,
+) -> Result<BotProfile, BotRouteError> {
+    resolved_bot(service.get_bot(id_or_name).await, id_or_name)
 }
 
 pub(crate) async fn list_bots(
@@ -107,9 +135,25 @@ pub(crate) async fn list_bots(
 }
 
 pub(crate) async fn create_bot(State(state): State<ApiState>, Json(request): Json<NewBot>) -> Response {
+    if let Err(error) = request.validate() {
+        return BotRouteError::BadRequest(error).into_response();
+    }
+    // A duplicate name is the caller's mistake, not a store outage.
+    match state.service.get_bot(&request.name).await {
+        Ok(Some(existing)) => {
+            return BotRouteError::BadRequest(format!(
+                "a bot named `{}` already exists",
+                existing.name
+            ))
+            .into_response()
+        }
+        Ok(None) => {}
+        Err(error) => return BotRouteError::Internal(error).into_response(),
+    }
     match state.service.create_bot(request).await {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
+        Err(err) => BotRouteError::Internal(format!("failed to create the bot: {err}"))
+            .into_response(),
     }
 }
 
@@ -155,9 +199,17 @@ pub(crate) async fn patch_bot(
     Path(id): Path<String>,
     Json(patch): Json<BotPatch>,
 ) -> Response {
-    match state.service.patch_bot(&id, patch, "operator").await {
+    let bot = match require_bot(&state.service, &id).await {
+        Ok(bot) => bot,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = validate_bot_patch(&patch) {
+        return BotRouteError::BadRequest(error).into_response();
+    }
+    match state.service.patch_bot(&bot.id, patch, "operator").await {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
+        Err(err) => BotRouteError::Internal(format!("failed to update bot '{}': {err}", bot.name))
+            .into_response(),
     }
 }
 
@@ -167,22 +219,30 @@ pub(crate) async fn transition_bot(
     Json(request): Json<TransitionRequest>,
 ) -> Response {
     let Some(target) = BotState::parse(request.target_state.trim()) else {
-        return error_response(
-            StatusCode::BAD_REQUEST,
-            "the target state must be active, sleeping, suspended or archived",
-        );
+        return BotRouteError::BadRequest(
+            "the target state must be active, sleeping, suspended or archived".to_string(),
+        )
+        .into_response();
     };
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
+    // Refuse an unreachable target before the store is asked, so the answer
+    // names the reason instead of a 200 that keeps the old state.
+    if let Err(reason) = transition_plan(bot.state, bot.paused, target) {
+        return BotRouteError::BadRequest(reason).into_response();
+    }
     match state
         .service
         .transition_bot(&bot.id, target, request.reason.as_deref(), "operator")
         .await
     {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
+        Err(err) => {
+            BotRouteError::Internal(format!("failed to transition bot '{}': {err}", bot.name))
+                .into_response()
+        }
     }
 }
 
@@ -194,24 +254,30 @@ pub(crate) async fn pause_bot(
     let reason = request
         .reason
         .unwrap_or_else(|| "paused by the operator".to_string());
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    if reason.trim().is_empty() {
+        return BotRouteError::BadRequest("pausing a bot requires a reason".to_string())
+            .into_response();
+    }
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
     match state.service.pause_bot(&bot.id, &reason, "operator").await {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
+        Err(err) => BotRouteError::Internal(format!("failed to pause bot '{}': {err}", bot.name))
+            .into_response(),
     }
 }
 
 pub(crate) async fn resume_bot(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
     match state.service.resume_bot(&bot.id, "operator").await {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
+        Err(err) => BotRouteError::Internal(format!("failed to resume bot '{}': {err}", bot.name))
+            .into_response(),
     }
 }
 
@@ -223,9 +289,13 @@ pub(crate) async fn archive_bot(
     let reason = request
         .reason
         .unwrap_or_else(|| "archived by the operator".to_string());
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    if reason.trim().is_empty() {
+        return BotRouteError::BadRequest("archiving a bot requires a reason".to_string())
+            .into_response();
+    }
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
     match state
         .service
@@ -233,15 +303,21 @@ pub(crate) async fn archive_bot(
         .await
     {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
+        Err(err) => BotRouteError::Internal(format!("failed to archive bot '{}': {err}", bot.name))
+            .into_response(),
     }
 }
 
 pub(crate) async fn delete_bot(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
-    match state.service.delete_bot(&id, "operator").await {
-        Ok(true) => Json(json!({ "deleted": true, "id": id })).into_response(),
-        Ok(false) => error_response(StatusCode::NOT_FOUND, "there is no such bot"),
-        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
+    let bot = match require_bot(&state.service, &id).await {
+        Ok(bot) => bot,
+        Err(error) => return error.into_response(),
+    };
+    match state.service.delete_bot(&bot.id, "operator").await {
+        Ok(true) => Json(json!({ "deleted": true, "id": bot.id })).into_response(),
+        Ok(false) => BotRouteError::NotFound(format!("there is no such bot: {id}")).into_response(),
+        Err(err) => BotRouteError::Internal(format!("failed to delete bot '{}': {err}", bot.name))
+            .into_response(),
     }
 }
 
@@ -250,9 +326,9 @@ pub(crate) async fn heartbeat_bot(
     Path(id): Path<String>,
     Json(request): Json<BotHeartbeatRequest>,
 ) -> Response {
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
     match state
         .service
@@ -264,7 +340,11 @@ pub(crate) async fn heartbeat_bot(
         .await
     {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
+        Err(err) => BotRouteError::Internal(format!(
+            "failed to record heartbeat for bot '{}': {err}",
+            bot.name
+        ))
+        .into_response(),
     }
 }
 
@@ -273,9 +353,9 @@ pub(crate) async fn get_events(
     Path(id): Path<String>,
     Query(query): Query<BotLimitQuery>,
 ) -> Response {
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
     match state
         .service
@@ -297,9 +377,9 @@ pub(crate) async fn get_soul_revisions(
     Path(id): Path<String>,
     Query(query): Query<BotLimitQuery>,
 ) -> Response {
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
     match state
         .service
@@ -320,9 +400,9 @@ pub(crate) async fn get_routines(
     State(state): State<ApiState>,
     Path(id): Path<String>,
 ) -> Response {
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
     match state.service.list_routines(&bot.id).await {
         Ok(routines) => Json(json!({
@@ -339,9 +419,13 @@ pub(crate) async fn get_model_config(
     State(state): State<ApiState>,
     Path(id): Path<String>,
 ) -> Response {
-    match state.service.get_model_config(&id).await {
+    let bot = match require_bot(&state.service, &id).await {
+        Ok(bot) => bot,
+        Err(error) => return error.into_response(),
+    };
+    match state.service.get_model_config(&bot.id).await {
         Ok(config) => Json(json!({
-            "bot_name": id,
+            "bot_name": bot.name,
             "config": config,
         }))
         .into_response(),
@@ -350,9 +434,9 @@ pub(crate) async fn get_model_config(
 }
 
 pub(crate) async fn get_state(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
     Json(json!({
         "bot_id": bot.id,
@@ -375,9 +459,9 @@ pub(crate) async fn get_capabilities(
     State(state): State<ApiState>,
     Path(id): Path<String>,
 ) -> Response {
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
     match state.service.get_capabilities(&bot.id).await {
         Ok(caps) => Json(json!(caps)).into_response(),
@@ -389,9 +473,9 @@ pub(crate) async fn get_performance(
     State(state): State<ApiState>,
     Path(id): Path<String>,
 ) -> Response {
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
     match state.service.get_performance(&bot.id).await {
         Ok(perf) => Json(json!(perf)).into_response(),
@@ -432,9 +516,9 @@ pub(crate) async fn get_inbox(
     Path(id): Path<String>,
     Query(query): Query<BotInboxQuery>,
 ) -> Response {
-    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+    let bot = match require_bot(&state.service, &id).await {
         Ok(bot) => bot,
-        Err((status, message)) => return error_response(status, &message),
+        Err(error) => return error.into_response(),
     };
     match state
         .service
@@ -697,29 +781,516 @@ pub(crate) async fn delete_bot_section(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{
+        BotEvent, BotInbox, BotModelConfig, BotPerformance, BotRoutine, FleetHealthOverview,
+        KillSwitchState, ProfileRevision,
+    };
+    use crate::storage::BotProfileRepository;
+    use async_trait::async_trait;
+    use phoenix_storage_surrealdb::{BotRosterRow, BotRoutineRow, BotSectionRow, BotSettingsRow};
+    use std::sync::Arc;
+
+    /// One bot, with switches for the two failure modes a route must tell
+    /// apart: a store that cannot read and a store that cannot write.
+    #[derive(Clone)]
+    struct RouteRepository {
+        bot: BotProfile,
+        fail_reads: bool,
+        fail_mutations: bool,
+    }
+
+    impl Default for RouteRepository {
+        fn default() -> Self {
+            Self {
+                bot: BotProfile {
+                    id: "bot_ops".to_string(),
+                    name: "ops".to_string(),
+                    ..BotProfile::default()
+                },
+                fail_reads: false,
+                fail_mutations: false,
+            }
+        }
+    }
+
+    impl RouteRepository {
+        fn state(&self) -> ApiState {
+            ApiState {
+                service: Arc::new(BotService::new(Arc::new(self.clone()))),
+            }
+        }
+
+        fn mutation(&self) -> Result<BotProfile, String> {
+            if self.fail_mutations {
+                Err("the bot store is unavailable".to_string())
+            } else {
+                Ok(self.bot.clone())
+            }
+        }
+    }
+
+    fn unused() -> String {
+        "not used by these tests".to_string()
+    }
+
+    #[async_trait]
+    impl BotProfileRepository for RouteRepository {
+        async fn get_bot(&self, id_or_name: &str) -> Result<Option<BotProfile>, String> {
+            if self.fail_reads {
+                return Err("the bot store is unavailable".to_string());
+            }
+            Ok((id_or_name == self.bot.id || id_or_name == self.bot.name).then(|| self.bot.clone()))
+        }
+
+        async fn list_bots(
+            &self,
+            _state: Option<&str>,
+            _department: Option<&str>,
+            _limit: usize,
+        ) -> Result<Vec<BotProfile>, String> {
+            Ok(vec![self.bot.clone()])
+        }
+
+        async fn get_health_overview(&self) -> Result<FleetHealthOverview, String> {
+            Err(unused())
+        }
+
+        async fn get_inbox(
+            &self,
+            _bot_id: &str,
+            _unread_only: bool,
+            _limit: usize,
+        ) -> Result<BotInbox, String> {
+            Err(unused())
+        }
+
+        async fn get_performance(&self, _id_or_name: &str) -> Result<BotPerformance, String> {
+            Err(unused())
+        }
+
+        async fn create_bot(&self, _request: NewBot) -> Result<BotProfile, String> {
+            self.mutation()
+        }
+
+        async fn patch_bot(
+            &self,
+            _id: &str,
+            _patch: BotPatch,
+            _actor: &str,
+        ) -> Result<BotProfile, String> {
+            self.mutation()
+        }
+
+        async fn pause_bot(
+            &self,
+            _id: &str,
+            _reason: &str,
+            _actor: &str,
+        ) -> Result<BotProfile, String> {
+            self.mutation()
+        }
+
+        async fn resume_bot(&self, _id: &str, _actor: &str) -> Result<BotProfile, String> {
+            self.mutation()
+        }
+
+        async fn wake_bot(&self, _id: &str, _actor: &str) -> Result<BotProfile, String> {
+            self.mutation()
+        }
+
+        async fn archive_bot(
+            &self,
+            _id: &str,
+            _reason: &str,
+            _actor: &str,
+        ) -> Result<BotProfile, String> {
+            self.mutation()
+        }
+
+        async fn delete_bot(&self, _id: &str, _actor: &str) -> Result<bool, String> {
+            if self.fail_mutations {
+                Err("the bot store is unavailable".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+
+        async fn transition_bot(
+            &self,
+            _id: &str,
+            _target: BotState,
+            _reason: Option<&str>,
+            _actor: &str,
+        ) -> Result<BotProfile, String> {
+            self.mutation()
+        }
+
+        async fn heartbeat_bot(
+            &self,
+            _id: &str,
+            _task_id: Option<&str>,
+            _details: Option<&str>,
+        ) -> Result<BotProfile, String> {
+            self.mutation()
+        }
+
+        async fn list_events(&self, _bot_id: &str, _limit: usize) -> Result<Vec<BotEvent>, String> {
+            Err(unused())
+        }
+
+        async fn list_soul_revisions(
+            &self,
+            _bot_id: &str,
+            _limit: usize,
+        ) -> Result<Vec<ProfileRevision>, String> {
+            Err(unused())
+        }
+
+        async fn get_kill_switch(&self) -> Result<KillSwitchState, String> {
+            Err(unused())
+        }
+
+        async fn set_kill_switch(
+            &self,
+            _active: bool,
+            _reason: Option<&str>,
+            _actor: &str,
+        ) -> Result<KillSwitchState, String> {
+            Err(unused())
+        }
+
+        async fn get_model_config(
+            &self,
+            _bot_name: &str,
+        ) -> Result<Option<BotModelConfig>, String> {
+            Err(unused())
+        }
+
+        async fn set_model_config(
+            &self,
+            _config: BotModelConfig,
+        ) -> Result<BotModelConfig, String> {
+            Err(unused())
+        }
+
+        async fn clear_model_config(&self, _bot_name: &str) -> Result<bool, String> {
+            Err(unused())
+        }
+
+        async fn list_routines(&self, _bot_name: &str) -> Result<Vec<BotRoutine>, String> {
+            Err(unused())
+        }
+
+        async fn insert_routine(&self, _row: BotRoutineRow) -> Result<BotRoutine, String> {
+            Err(unused())
+        }
+
+        async fn list_bot_settings(&self, _bot_name: &str) -> Result<Vec<BotSettingsRow>, String> {
+            Err(unused())
+        }
+
+        async fn get_bot_setting(
+            &self,
+            _bot_name: &str,
+            _section: &str,
+        ) -> Result<Option<BotSettingsRow>, String> {
+            Err(unused())
+        }
+
+        async fn put_bot_setting(
+            &self,
+            _bot_name: &str,
+            _bot_id: &str,
+            _section: &str,
+            _value: &serde_json::Value,
+            _expected_version: Option<i64>,
+        ) -> Result<BotSettingsRow, String> {
+            Err(unused())
+        }
+
+        async fn list_roster(&self) -> Result<Vec<BotRosterRow>, String> {
+            Err(unused())
+        }
+
+        async fn get_roster(&self, _bot_name: &str) -> Result<Option<BotRosterRow>, String> {
+            Err(unused())
+        }
+
+        async fn upsert_roster(&self, _row: &BotRosterRow) -> Result<(), String> {
+            Err(unused())
+        }
+
+        async fn set_default_roster(&self, _bot_name: &str) -> Result<(), String> {
+            Err(unused())
+        }
+
+        async fn list_sections(&self) -> Result<Vec<BotSectionRow>, String> {
+            Err(unused())
+        }
+
+        async fn upsert_section(&self, _row: &BotSectionRow) -> Result<(), String> {
+            Err(unused())
+        }
+
+        async fn delete_section(&self, _id: &str) -> Result<bool, String> {
+            Err(unused())
+        }
+    }
 
     /// A miss is a 404 only because the lookup answered `None`; a store
     /// failure keeps its 500 and its context even when the text says
     /// "not found" - the outcome classifies, never the message.
     #[test]
     fn a_typed_miss_is_404_and_a_store_failure_naming_not_found_stays_500() {
-        let unknown = resolved_bot(Ok(None), "ghost");
-        let (status, message) = unknown.unwrap_err();
-        assert_eq!(status, StatusCode::NOT_FOUND);
+        let unknown = resolved_bot(Ok(None), "ghost").unwrap_err();
         assert!(
-            message.contains("ghost"),
-            "the miss names the bot: {message}"
+            matches!(&unknown, BotRouteError::NotFound(message) if message.contains("ghost")),
+            "the miss names the bot"
         );
 
         let failure = resolved_bot(
             Err("the message store is unavailable: table not found".to_string()),
             "ghost",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(failure, BotRouteError::Internal(_)),
+            "a store failure must never be masked as a miss"
         );
-        let (status, message) = failure.unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn an_unknown_bot_is_404_on_every_id_route() {
+        let state = RouteRepository::default().state();
+        let id = "ghost".to_string();
+
+        let patch = patch_bot(
+            State(state.clone()),
+            Path(id.clone()),
+            Json(BotPatch::default()),
+        )
+        .await;
+        assert_eq!(patch.status(), StatusCode::NOT_FOUND, "patch");
+
+        let transition = transition_bot(
+            State(state.clone()),
+            Path(id.clone()),
+            Json(TransitionRequest {
+                target_state: "archived".to_string(),
+                reason: None,
+            }),
+        )
+        .await;
+        assert_eq!(transition.status(), StatusCode::NOT_FOUND, "transition");
+
+        let pause = pause_bot(
+            State(state.clone()),
+            Path(id.clone()),
+            Json(PauseRequest {
+                reason: Some("maintenance".to_string()),
+            }),
+        )
+        .await;
+        assert_eq!(pause.status(), StatusCode::NOT_FOUND, "pause");
+
+        let resume = resume_bot(State(state.clone()), Path(id.clone())).await;
+        assert_eq!(resume.status(), StatusCode::NOT_FOUND, "resume");
+
+        let archive = archive_bot(
+            State(state.clone()),
+            Path(id.clone()),
+            Json(PauseRequest { reason: None }),
+        )
+        .await;
+        assert_eq!(archive.status(), StatusCode::NOT_FOUND, "archive");
+
+        let heartbeat = heartbeat_bot(
+            State(state.clone()),
+            Path(id.clone()),
+            Json(BotHeartbeatRequest {
+                task_id: None,
+                details: None,
+            }),
+        )
+        .await;
+        assert_eq!(heartbeat.status(), StatusCode::NOT_FOUND, "heartbeat");
+
+        let delete = delete_bot(State(state), Path(id)).await;
+        assert_eq!(delete.status(), StatusCode::NOT_FOUND, "delete");
+    }
+
+    #[tokio::test]
+    async fn a_store_failure_is_500_not_400() {
+        let repository = RouteRepository {
+            fail_mutations: true,
+            ..Default::default()
+        };
+        let state = repository.state();
+        let id = "ops".to_string();
+
+        let patch = patch_bot(
+            State(state.clone()),
+            Path(id.clone()),
+            Json(BotPatch::default()),
+        )
+        .await;
+        assert_eq!(patch.status(), StatusCode::INTERNAL_SERVER_ERROR, "patch");
+
+        let transition = transition_bot(
+            State(state.clone()),
+            Path(id.clone()),
+            Json(TransitionRequest {
+                target_state: "archived".to_string(),
+                reason: None,
+            }),
+        )
+        .await;
         assert_eq!(
-            status,
+            transition.status(),
             StatusCode::INTERNAL_SERVER_ERROR,
-            "a store failure must never be masked as a miss: {message}"
+            "transition"
         );
+
+        let pause = pause_bot(
+            State(state.clone()),
+            Path(id.clone()),
+            Json(PauseRequest { reason: None }),
+        )
+        .await;
+        assert_eq!(pause.status(), StatusCode::INTERNAL_SERVER_ERROR, "pause");
+
+        let resume = resume_bot(State(state.clone()), Path(id.clone())).await;
+        assert_eq!(resume.status(), StatusCode::INTERNAL_SERVER_ERROR, "resume");
+
+        let archive = archive_bot(
+            State(state.clone()),
+            Path(id.clone()),
+            Json(PauseRequest { reason: None }),
+        )
+        .await;
+        assert_eq!(
+            archive.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "archive"
+        );
+
+        let heartbeat = heartbeat_bot(
+            State(state.clone()),
+            Path(id.clone()),
+            Json(BotHeartbeatRequest {
+                task_id: None,
+                details: None,
+            }),
+        )
+        .await;
+        assert_eq!(
+            heartbeat.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "heartbeat"
+        );
+
+        let delete = delete_bot(State(state.clone()), Path(id)).await;
+        assert_eq!(delete.status(), StatusCode::INTERNAL_SERVER_ERROR, "delete");
+
+        let create = create_bot(
+            State(state),
+            Json(NewBot {
+                name: "newbot".to_string(),
+                role: "general".to_string(),
+                actor: "operator".to_string(),
+                ..NewBot::default()
+            }),
+        )
+        .await;
+        assert_eq!(create.status(), StatusCode::INTERNAL_SERVER_ERROR, "create");
+    }
+
+    #[tokio::test]
+    async fn bad_input_is_400_before_the_store() {
+        let state = RouteRepository::default().state();
+
+        let blank = create_bot(
+            State(state.clone()),
+            Json(NewBot {
+                name: "   ".to_string(),
+                role: "general".to_string(),
+                actor: "operator".to_string(),
+                ..NewBot::default()
+            }),
+        )
+        .await;
+        assert_eq!(blank.status(), StatusCode::BAD_REQUEST, "blank name");
+
+        let duplicate = create_bot(
+            State(state.clone()),
+            Json(NewBot {
+                name: "ops".to_string(),
+                role: "general".to_string(),
+                actor: "operator".to_string(),
+                ..NewBot::default()
+            }),
+        )
+        .await;
+        assert_eq!(
+            duplicate.status(),
+            StatusCode::BAD_REQUEST,
+            "a duplicate name is the caller's mistake"
+        );
+
+        let unlimited = patch_bot(
+            State(state.clone()),
+            Path("ops".to_string()),
+            Json(BotPatch {
+                budget: Some(phoenix_core::Budget::default()),
+                ..BotPatch::default()
+            }),
+        )
+        .await;
+        assert_eq!(
+            unlimited.status(),
+            StatusCode::BAD_REQUEST,
+            "an unlimited budget is refused"
+        );
+
+        let unreachable = transition_bot(
+            State(state.clone()),
+            Path("ops".to_string()),
+            Json(TransitionRequest {
+                target_state: "sleeping".to_string(),
+                reason: None,
+            }),
+        )
+        .await;
+        assert_eq!(
+            unreachable.status(),
+            StatusCode::BAD_REQUEST,
+            "an active bot cannot be put to sleep"
+        );
+
+        let blank_reason = pause_bot(
+            State(state.clone()),
+            Path("ops".to_string()),
+            Json(PauseRequest {
+                reason: Some("   ".to_string()),
+            }),
+        )
+        .await;
+        assert_eq!(
+            blank_reason.status(),
+            StatusCode::BAD_REQUEST,
+            "a blank reason is refused"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_accepted_mutation_is_200() {
+        let state = RouteRepository::default().state();
+
+        let resumed = resume_bot(State(state.clone()), Path("ops".to_string())).await;
+        assert_eq!(resumed.status(), StatusCode::OK);
+
+        // An id resolves to the same bot as its name.
+        let deleted = delete_bot(State(state), Path("bot_ops".to_string())).await;
+        assert_eq!(deleted.status(), StatusCode::OK);
     }
 }

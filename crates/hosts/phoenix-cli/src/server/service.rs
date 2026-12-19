@@ -616,8 +616,9 @@ fn install(
                 "warning: another Phoenix supervisor is running from {} (pid {pid}); \
                  one supervisor per machine is supported. Stop it first with \
                  `phoenix service stop` from that installation, or the two will compete \
-                 for port 8181.",
-                home.display()
+                 for port {}.",
+                home.display(),
+                config.server.port
             );
         }
     }

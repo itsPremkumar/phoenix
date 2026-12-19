@@ -181,7 +181,7 @@ Earlier consolidation stages map onto these: Stage 0 baseline/guardrails; Stage 
 
 **Never delete:** `config/versions.json`, plugin manifests, plugin-format ledger, historical docs (now canonical ARCHITECTURE.md + appendices), intentional fixtures listed in §12.
 
-**Cost corrections (G3 corpus, approved before enabling):** `gpt-4o-mini` −94% (old substring matcher billed 16.7× too high: 2.5/10.0/1.25 vs canonical 0.15/0.60/0.075); `o3`/`o4` −87% (15/60 vs 2/8 and 1.1/4.4); `gemini-flash` −76% (1.25/5 vs 0.3/2.5); `claude-opus` −67% (15/75 vs 5/25); `gpt-5-pro` +1100% (correction of a 12× undercharge: 1.25/10 vs 15/120). One math owner: `phoenix-provider-contracts::cost` + `canonical::Pricing`, with adapters in `phoenix-core` and `phoenix-ai-types`; "unknown stays unknown" is preserved. `phoenix-ai-types::cache_pricing.rs` duplicate is **not yet deleted** (canonical owner is `phoenix-provider-contracts::cost`; the ai-types module remains). Tool-version pins (`config/versions.json`: node 24.21.0, rust 1.99.1, bun 1.4.4, surrealdb 4.1.0) are already clean and untouched.
+**Cost corrections (G3 corpus, approved before enabling):** `gpt-4o-mini` −94% (old substring matcher billed 16.7× too high: 2.5/10.0/1.25 vs canonical 0.15/0.60/0.075); `o3`/`o4` −87% (15/60 vs 2/8 and 1.1/4.4); `gemini-flash` −76% (1.25/5 vs 0.3/2.5); `claude-opus` −67% (15/75 vs 5/25); `gpt-5-pro` +1100% (correction of a 12× undercharge: 1.25/10 vs 15/120). One math owner: `phoenix-provider-contracts::cost` + `canonical::Pricing`, with adapters in `phoenix-core` and `phoenix-ai-types`; "unknown stays unknown" is preserved. `phoenix-ai-types::cache_pricing.rs` duplicate is **not yet deleted** (canonical owner is `phoenix-provider-contracts::cost`; the ai-types module remains). Tool-version pins (`config/versions.json`: node 26.15.1, rust 1.100.1, bun 1.4.4, surrealdb 4.1.0) are already clean and untouched.
 
 ## 10. Operator UX — where to change a value
 
@@ -647,7 +647,7 @@ Model configuration has **no single source of truth**. Duplication is proven in 
 
 ### 4. CLEAN AREA (no action)
 
-Tool-version pins are single-sourced: `config/versions.json` (node 24.21.0, rust 1.99.1, bun 1.4.4, surrealdb 4.1.0) agrees with `rust-toolchain.toml`, the `surrealdb` pin in `Cargo.toml`, and `frontend/package.json`, with enforcement in `check-endpoint-drift.ps1` and the Rust `versions.rs` tests.
+Tool-version pins are single-sourced: `config/versions.json` (node 26.15.1, rust 1.100.1, bun 1.4.4, surrealdb 4.1.0) agrees with `rust-toolchain.toml`, the `surrealdb` pin in `Cargo.toml`, and `frontend/package.json`, with enforcement in `check-endpoint-drift.ps1` and the Rust `versions.rs` tests.
 
 ---
 

@@ -1,6 +1,6 @@
 # Docker build context for deploy/Dockerfile.production (context: repository root).
 # Docker only reads .dockerignore at the context root; deploy/.dockerignore is inert.
-# Keep this file in sync with scripts/production-build.test.mjs.
+# Keep this file in sync with scripts/packaging/production-build.test.mjs.
 #
 # Everything the image build actually reads must stay: Cargo.toml/Cargo.lock,
 # crates/ (including the storage-schema migrations), config/ (endpoints.json, catalogs, schemas),
@@ -52,6 +52,7 @@ surreal-data/
 *.sqlite
 *.sqlite3
 *.surrealdb*
+**/*.surrealdb*/
 *.bak
 *.bak*
 

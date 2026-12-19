@@ -64,14 +64,13 @@ export function AgentToolBlocks({
 }: AgentToolBlocksProps) {
   const [timings, setTimings] = useState<Record<string, ToolTiming>>({});
   const [now, setNow] = useState(() => Date.now());
-  // The receipt folds open while generic work is running and collapses once
-  // every call reports; an explicit click pins the operator's choice. The
-  // default is derived during render, so only the choice needs state.
-  const [othersOpenChoice, setOthersOpenChoice] = useState<boolean | null>(null);
-
-  // Record first sighting and settlement here, not in the
-  // reducer, so replaying a frame cannot move a timestamp.
-  useEffect(() => {
+  // The inputs the timing table was last folded from. The fold runs during
+  // render when they change (React's adjust-state pattern) instead of in an
+  // effect, because it only reads props: first sighting opens a timing,
+  // a reported status settles it.
+  const [timingInputs, setTimingInputs] = useState({ toolCalls, live });
+  if (timingInputs.toolCalls !== toolCalls || timingInputs.live !== live) {
+    setTimingInputs({ toolCalls, live });
     setTimings((previous) => {
       const stamp = Date.now();
       let changed = false;
@@ -90,7 +89,11 @@ export function AgentToolBlocks({
       }
       return changed ? next : previous;
     });
-  }, [toolCalls, live]);
+  }
+  // The receipt folds open while generic work is running and collapses once
+  // every call reports; an explicit click pins the operator's choice. The
+  // default is derived during render, so only the choice needs state.
+  const [othersOpenChoice, setOthersOpenChoice] = useState<boolean | null>(null);
 
   const running = live ? toolCalls.filter((call) => !call.status).length : 0;
   const openWork = live && toolCalls.some(

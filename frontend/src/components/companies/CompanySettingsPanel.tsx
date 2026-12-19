@@ -3,6 +3,7 @@ import { CheckCircle2, Loader2, Play, Trash2, XCircle } from "lucide-react";
 
 import { Field, inputCls } from "@/components/ui";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { text } from "@/lib/api-envelope";
 import type { Overview, TickRecord } from "@/lib/company";
 import * as api from "@/lib/company";
 import { type AsyncRead, settleRead } from "@/lib/use-async-read";
@@ -150,6 +151,16 @@ function tickChipTone(outcome: string): "online" | "error" | "attention" | "neut
   }
 }
 
+/**
+ * A failure row's reason as text: the first reported field, read through the
+ * shared scalar reader so a nested object never renders as "[object Object]".
+ */
+function failureReason(entry: Record<string, unknown>): string {
+  const value = entry["error"] ?? entry["reason"];
+  if (value === undefined || value === null) return "";
+  return text(value, JSON.stringify(value));
+}
+
 /** The perpetual loop: policy, one manual tick, and the tick ledger. */
 function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<void> }): ReactElement {
   const [ticks, setTicks] = useState<TickRecord[] | null>(null);
@@ -220,7 +231,7 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
           </div>
           <p className="text-xs text-agent-ink-secondary">
             {data.loop.enabled
-              ? `Runs every ${String(data.company.loop_policy["interval_seconds"] ?? "?")}s, at most ${String(data.company.loop_policy["max_actions_per_tick"] ?? "?")} action(s) per tick.`
+              ? `Runs every ${text(data.company.loop_policy["interval_seconds"], "?")}s, at most ${text(data.company.loop_policy["max_actions_per_tick"], "?")} action(s) per tick.`
               : "Disabled - the loop will not run until you enable it here or in config."}
           </p>
           {data.loop.consecutive_no_progress_ticks > 0 ? (
@@ -302,11 +313,15 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
               ) : null}
               {tick.failures.length > 0 ? (
                 <ul className="mt-1 text-xs text-agent-status-error">
-                  {tick.failures.map((entry) => (
-                    <li key={`${String(entry["kind"])}:${String(entry["error"] ?? entry["reason"] ?? "")}`}>
-                      ✗ {String(entry["kind"])}: {String(entry["error"] ?? entry["reason"] ?? "")}
-                    </li>
-                  ))}
+                  {tick.failures.map((entry) => {
+                    const kind = text(entry["kind"], "failure");
+                    const reason = failureReason(entry);
+                    return (
+                      <li key={`${kind}:${reason}`}>
+                        ✗ {kind}: {reason}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : null}
               {tick.deferred.length > 0 ? (

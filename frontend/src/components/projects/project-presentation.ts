@@ -66,8 +66,29 @@ function readable(value: unknown): string {
     const keys = Object.keys(value as Record<string, unknown>);
     return keys.length === 0 ? "empty object" : `${keys.length} fields`;
   }
-  const text = String(value);
-  return text.trim() ? text : "empty";
+  return scalarText(value);
+}
+
+/**
+ * A primitive as text. `String(value)` is not called directly on the leftover
+ * `unknown`: an object would stringify to "[object Object]", so every branch is
+ * narrowed and the default reports the value it cannot render.
+ */
+function scalarText(value: unknown): string {
+  switch (typeof value) {
+    case "string":
+      return value.trim() ? value : "empty";
+    case "number":
+    case "boolean":
+    case "bigint":
+      return String(value);
+    case "symbol":
+      return value.toString();
+    case "function":
+      return `function ${value.name || "anonymous"}`;
+    default:
+      return "not reported";
+  }
 }
 
 /** Flatten arbitrary presentation values into labelled rows (two levels deep). */

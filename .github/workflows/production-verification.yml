@@ -378,7 +378,28 @@ jobs:
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "phoenix_port=$($e.phoenix)`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "surreal_endpoint=ws://$($e.host):$($e.surreal)`n")
+      - uses: docker/setup-buildx-action@v3
       - name: Build the non-root runtime image; do not publish or deploy
         # The image entrypoints live under deploy/ (audit 04); the build
-        # context stays the repository root.
-        run: docker build --pull --build-arg BUN_VERSION=${{ steps.versions.outputs.bun }} --build-arg RUST_VERSION=${{ steps.versions.outputs.rust }} --build-arg PHOENIX_PORT=${{ steps.versions.outputs.phoenix_port }} -f deploy/Dockerfile.production -t phoenix:verification .
+        # context stays the repository root. --load keeps the image local:
+        # nothing is pushed, so provenance/SBOM attestations are not emitted.
+        run: |
+          docker buildx build --pull --load \
+            --cache-from type=gha --cache-to type=gha,mode=max \
+            --build-arg BUN_VERSION=${{ steps.versions.outputs.bun }} \
+            --build-arg RUST_VERSION=${{ steps.versions.outputs.rust }} \
+            --build-arg PHOENIX_PORT=${{ steps.versions.outputs.phoenix_port }} \
+            -f deploy/Dockerfile.production -t phoenix:verification .
+      - name: Smoke the runtime entrypoint
+        run: docker run --rm --entrypoint phoenix phoenix:verification --version
+      - name: Validate the compose profile
+        env:
+          PHOENIX_API_KEY: validation-only
+          PHOENIX_SURREAL_ENDPOINT: ${{ steps.versions.outputs.surreal_endpoint }}
+          PHOENIX_SURREAL_USERNAME: root
+          PHOENIX_SURREAL_PASSWORD: root
+          BUN_VERSION: ${{ steps.versions.outputs.bun }}
+          RUST_VERSION: ${{ steps.versions.outputs.rust }}
+          PHOENIX_PORT: ${{ steps.versions.outputs.phoenix_port }}
+        run: docker compose -f deploy/docker-compose.yml config --quiet

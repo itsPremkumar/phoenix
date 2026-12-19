@@ -76,7 +76,9 @@ async fn create_batch(
     let goal_id = match body.goal_id.as_deref() {
         Some(raw) => match GoalId::from_str(raw) {
             Ok(id) => Some(id),
-            Err(_) => return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
+            Err(_) => {
+                return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid goal id")
+            }
         },
         None => None,
     };
@@ -90,8 +92,7 @@ async fn create_batch(
         return refusal_response(DelegationRefusal::TerminalBatch { state: lifecycle });
     }
     if let Some(bot_id) = body.bot_id.as_deref() {
-        if let Err(response) =
-            admit_delegation(&state, bot_id, existing, body.prompts.len()).await
+        if let Err(response) = admit_delegation(&state, bot_id, existing, body.prompts.len()).await
         {
             return response;
         }
@@ -107,7 +108,9 @@ async fn create_batch(
             Json(json!({"data": batch_json(&batch)})),
         )
             .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 
@@ -120,12 +123,14 @@ async fn existing_batch_lifecycle(
         return Ok(None);
     };
     match state.store.get_subagent_batch(batch_id).await {
-        Ok(Some(batch)) => BatchLifecycle::parse(&batch.state).map(Some).ok_or_else(|| {
-            phoenix_api_kernel::api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("batch `{batch_id}` has unknown state `{}`", batch.state),
-            )
-        }),
+        Ok(Some(batch)) => BatchLifecycle::parse(&batch.state)
+            .map(Some)
+            .ok_or_else(|| {
+                phoenix_api_kernel::api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("batch `{batch_id}` has unknown state `{}`", batch.state),
+                )
+            }),
         Ok(None) => Err(phoenix_api_kernel::api_error(
             StatusCode::NOT_FOUND,
             format!("batch `{batch_id}` not found"),
@@ -168,8 +173,9 @@ async fn admit_delegation(
             ))
         }
     };
-    let policy = delegation_policy_from_metadata(bot.metadata.as_deref())
-        .map_err(|message| phoenix_api_kernel::api_error(StatusCode::UNPROCESSABLE_ENTITY, message))?;
+    let policy = delegation_policy_from_metadata(bot.metadata.as_deref()).map_err(|message| {
+        phoenix_api_kernel::api_error(StatusCode::UNPROCESSABLE_ENTITY, message)
+    })?;
     let active_children = match active_child_runs(state, &bot.id).await {
         Ok(active) => active,
         Err(error) => {
@@ -204,9 +210,7 @@ async fn admit_delegation(
         .map_err(refusal_response)
 }
 
-fn delegation_policy_from_metadata(
-    metadata: Option<&str>,
-) -> Result<DelegationPolicy, String> {
+fn delegation_policy_from_metadata(metadata: Option<&str>) -> Result<DelegationPolicy, String> {
     let Some(raw) = metadata else {
         return Ok(DelegationPolicy::disabled());
     };
@@ -224,17 +228,13 @@ fn delegation_policy_from_metadata(
     let can_delegate = match declared.get("can_delegate") {
         None => false,
         Some(Value::Bool(value)) => *value,
-        Some(_) => {
-            return Err("bot metadata.delegation.can_delegate must be a boolean".into())
-        }
+        Some(_) => return Err("bot metadata.delegation.can_delegate must be a boolean".into()),
     };
     let max_children = match declared.get("max_children") {
         None => 0,
         Some(value) => match value.as_u64().and_then(|value| u32::try_from(value).ok()) {
             Some(value) => value,
-            None => {
-                return Err("bot metadata.delegation.max_children must be a u32".into())
-            }
+            None => return Err("bot metadata.delegation.max_children must be a u32".into()),
         },
     };
     let budget = match declared.get("budget") {
@@ -253,10 +253,7 @@ fn delegation_policy_from_metadata(
 ///
 /// A child run is an active run with a parent run whose agent is this bot (the
 /// orchestrator records the bot id as the agent of every delegated child).
-async fn active_child_runs(
-    state: &AppState,
-    bot_id: &str,
-) -> phoenix_core::Result<u32> {
+async fn active_child_runs(state: &AppState, bot_id: &str) -> phoenix_core::Result<u32> {
     let runs = state.store.list_active_runs().await?;
     let active = runs
         .iter()
@@ -314,7 +311,10 @@ async fn list_batches(State(state): State<AppState>, Query(query): Query<BatchQu
             "data": batches.iter().map(batch_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -342,7 +342,10 @@ async fn batch_tasks(
             "data": tasks.iter().map(task_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -392,8 +395,13 @@ async fn update_batch_task(
     };
     match changed {
         Ok(true) => Json(json!({"updated": true})).into_response(),
-        Ok(false) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "task not found or not pending"),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Ok(false) => {
+            phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "task not found or not pending")
+        }
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -409,7 +417,9 @@ async fn update_batch_state(
     {
         Ok(true) => Json(json!({"updated": true})).into_response(),
         Ok(false) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "batch not found"),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 

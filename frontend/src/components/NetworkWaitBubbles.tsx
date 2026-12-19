@@ -61,23 +61,27 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
     currentThreadRef.current = threadId;
   }, [threadId]);
 
-  const load = React.useCallback(async () => {
-    if (!threadId || currentThreadRef.current !== threadId) return;
-    try {
-      const result = await fetchThreadNetworkWaits(threadId);
-      // The reset effect already cleared the previous thread's timeline. A
-      // response that lands after navigation must not resurrect it inside the
-      // new conversation, so the guard is re-checked after the await as well.
-      if (currentThreadRef.current !== threadId) return;
-      setData(result);
-      setError(null);
-    } catch (err) {
-      if (currentThreadRef.current !== threadId) return;
-      // Kept as an error rather than resolved to an empty timeline: "this chat
-      // never lost its internet" and "we could not read whether it did" are
-      // opposite answers, and the bubble exists to answer the first honestly.
-      setError(err instanceof Error ? err.message : String(err));
-    }
+  // A promise chain, not async/await: the timeline writes happen in the
+  // continuation after the read settles, never synchronously in the effect
+  // that starts the poll.
+  const load = React.useCallback(() => {
+    if (!threadId || currentThreadRef.current !== threadId) return Promise.resolve();
+    return fetchThreadNetworkWaits(threadId)
+      .then((result) => {
+        // The reset effect already cleared the previous thread's timeline. A
+        // response that lands after navigation must not resurrect it inside the
+        // new conversation, so the guard is re-checked after the await as well.
+        if (currentThreadRef.current !== threadId) return;
+        setData(result);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (currentThreadRef.current !== threadId) return;
+        // Kept as an error rather than resolved to an empty timeline: "this chat
+        // never lost its internet" and "we could not read whether it did" are
+        // opposite answers, and the bubble exists to answer the first honestly.
+        setError(err instanceof Error ? err.message : String(err));
+      });
   }, [threadId]);
 
   React.useEffect(() => {

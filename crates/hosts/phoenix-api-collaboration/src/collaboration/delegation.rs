@@ -117,8 +117,7 @@ fn apply_backend_selection(
         return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &reason);
     }
     let rebuild_session = requested_rebuild_session(request);
-    let rebuild_requested =
-        rebuild_session.is_some_and(|session| switch.request_rebuild(session));
+    let rebuild_requested = rebuild_session.is_some_and(|session| switch.request_rebuild(session));
     Json(json!({
         "configured": switch.current(),
         // Sessions that already ran keep the backend they pinned; the new
@@ -358,12 +357,8 @@ mod tests {
     fn an_anonymous_caller_stays_allowed_only_while_auth_is_disabled() {
         let auth = auth_service(false);
         let switch = DelegationSwitch::new(DEFAULT_BACKEND);
-        let response = apply_backend_selection(
-            &auth,
-            &switch,
-            &Principal::anonymous(),
-            &request(None),
-        );
+        let response =
+            apply_backend_selection(&auth, &switch, &Principal::anonymous(), &request(None));
         assert_eq!(response.status(), StatusCode::OK);
     }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { CompanyDirectoryCard } from "../../components/common/CompanyDirectoryCard";
@@ -20,6 +20,14 @@ import {
 } from "../../lib/workspace-api";
 
 type Tab = CompanyWorkspaceTab;
+
+/** One completed company read, applied together so its panels never split. */
+interface CompanyLoad {
+  view: WorkspaceView;
+  analytics: CompanyAnalytics;
+  board: WorkspaceView["board"];
+  room: CompanyRoom | null;
+}
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -168,8 +176,13 @@ export function CompanyWorkspacePanel({
   const [editCompanyName, setEditCompanyName] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   // A request is an event: its nonce is acknowledged once, so a re-render (or a
-  // new handler identity) cannot re-open the same company.
-  const handledRequest = useRef<number | null>(null);
+  // new handler identity) cannot re-open the same company. The key is state
+  // because the request is resolved during render (see below).
+  const [handledRequestKey, setHandledRequestKey] = useState<string | null>(null);
+  const [pendingOpen, setPendingOpen] = useState<{
+    company: string;
+    request: CompanyWorkspaceOpenRequest;
+  } | null>(null);
 
   // The registry's one read, shared by the manual refresh and the mount effect.
   const readCompanies = useCallback(() => client.listCompanies(), [client]);
@@ -212,37 +225,59 @@ export function CompanyWorkspacePanel({
     };
   }, [readCompanies, onCompaniesLoaded]);
 
+  // The synchronous half of opening a company: the selection and everything
+  // derived from the previous one.
+  const beginOpen = useCallback((company: string, request?: CompanyWorkspaceOpenRequest) => {
+    setSelected(company);
+    setTab(request?.tab ?? "overview");
+    setView(null);
+    setBoard(null);
+    setBoardProject(request?.projectId ?? "");
+    setAnalytics(null);
+    setRoom(null);
+    setListError(null);
+    setViewError(null);
+    setBoardError(null);
+    setRoomError(null);
+    setActionError(null);
+    setBusy(true);
+    setEditingCompany(false);
+    setConfirmingDelete(false);
+    setEditCompanyName("");
+  }, []);
+
+  // The read half: no state of its own, so a caller can await it first and apply
+  // the answer afterwards.
+  const readCompany = useCallback(
+    async (company: string, request?: CompanyWorkspaceOpenRequest): Promise<CompanyLoad> => {
+      const [view, analytics, boardRead, room] = await Promise.all([
+        client.workspace(company),
+        client.analytics(company),
+        request?.tab === "board" ? client.board(company, request.projectId) : Promise.resolve(null),
+        request?.tab === "rooms" && request.roomName
+          ? client.readRoom(company, request.roomName)
+          : Promise.resolve(null),
+      ]);
+      return { view, analytics, board: boardRead?.board ?? view.board, room };
+    },
+    [client],
+  );
+
+  // The answer, applied in one place: the server's read replaces the
+  // placeholders the synchronous half left behind.
+  const landCompany = useCallback((load: CompanyLoad) => {
+    setView(load.view);
+    setBoard(load.board);
+    setAnalytics(load.analytics);
+    setRoom(load.room);
+    setViewError(null);
+  }, []);
+
   const open = useCallback(
     async (company: string, request?: CompanyWorkspaceOpenRequest) => {
-      setSelected(company);
-      setTab(request?.tab ?? "overview");
-      setView(null);
-      setBoard(null);
-      setBoardProject(request?.projectId ?? "");
-      setAnalytics(null);
-      setRoom(null);
-      setViewError(null);
-      setBoardError(null);
-      setRoomError(null);
-      setActionError(null);
-      setBusy(true);
-      setEditingCompany(false);
-      setConfirmingDelete(false);
-      setEditCompanyName("");
+      beginOpen(company, request);
       try {
-        const [nextView, nextAnalytics, nextBoard, nextRoom] = await Promise.all([
-          client.workspace(company),
-          client.analytics(company),
-          request?.tab === "board" ? client.board(company, request.projectId) : Promise.resolve(null),
-          request?.tab === "rooms" && request.roomName
-            ? client.readRoom(company, request.roomName)
-            : Promise.resolve(null),
-        ]);
-        setView(nextView);
-        setBoard(nextBoard?.board ?? nextView.board);
-        setAnalytics(nextAnalytics);
-        setRoom(nextRoom);
-        setViewError(null);
+        landCompany(await readCompany(company, request));
       } catch (failure) {
         setViewError(
           failure instanceof Error ? failure.message : "Could not load the company workspace.",
@@ -251,26 +286,51 @@ export function CompanyWorkspacePanel({
         setBusy(false);
       }
     },
-    [client],
+    [beginOpen, landCompany, readCompany],
   );
 
-  // A request from another surface opens exactly one company, once.
-  useEffect(() => {
-    const request = openCompanyRequest;
-    if (!request || !companiesLoaded) return;
-    if (handledRequest.current === request.nonce) return;
+  // A request from another surface opens exactly one company, once. It is
+  // resolved during render (React's derived-state pattern, as CompanySection
+  // does): the selection is synchronous, and the reads follow in the effect
+  // below.
+  const request = openCompanyRequest;
+  const requestKey = request ? `${request.nonce}:${request.companyId}` : null;
+  if (request && requestKey && companiesLoaded && handledRequestKey !== requestKey) {
     const match = companies.find((company) => company.id === request.companyId);
-    if (!match) {
-      // A core Company OS id won't match a plugin id. Do NOT acknowledge the
-      // request here - the parent CompanySection owns that case and opens it
-      // from the core list.
-      return;
+    if (match) {
+      setHandledRequestKey(requestKey);
+      setPendingOpen({ company: match.slug, request });
+      beginOpen(match.slug, request);
     }
-    handledRequest.current = request.nonce;
-    setListError(null);
-    void open(match.slug, request);
+    // A core Company OS id won't match a plugin id. Do NOT acknowledge the
+    // request here - the parent CompanySection owns that case and opens it
+    // from the core list.
+  }
+
+  useEffect(() => {
+    if (handledRequestKey === null) return;
     onOpenCompanyRequestHandled?.();
-  }, [openCompanyRequest, companies, companiesLoaded, open, onOpenCompanyRequestHandled]);
+  }, [handledRequestKey, onOpenCompanyRequestHandled]);
+
+  // The request's reads run from the promise callbacks, so the effect itself
+  // never sets state synchronously.
+  useEffect(() => {
+    if (!pendingOpen) return;
+    const pending = pendingOpen;
+    void readCompany(pending.company, pending.request)
+      .then((load) => {
+        landCompany(load);
+      })
+      .catch((failure: unknown) => {
+        setViewError(
+          failure instanceof Error ? failure.message : "Could not load the company workspace.",
+        );
+      })
+      .finally(() => {
+        setBusy(false);
+        setPendingOpen(null);
+      });
+  }, [pendingOpen, readCompany, landCompany]);
 
   useEffect(() => {
     const syncSelected = async () => {

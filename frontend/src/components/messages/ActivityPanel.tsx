@@ -15,6 +15,7 @@ import {
   senderColor,
   startRoomRun,
 } from "@/lib/comm";
+import { text } from "@/lib/api-envelope";
 import type { CouncilStrategy } from "@/lib/deliberation";
 import { errMsg } from "@/lib/http";
 import { GroupActivityPanel } from "@/components/groups/GroupActivityPanel";
@@ -285,8 +286,8 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
                   {runs.length > 5 ? " — showing the 5 most recent" : ""}
                 </p>
                 {runs.slice(0, 5).map((r, i) => {
-                  const rid = String(r["run_id"] ?? r["id"] ?? `run-${i}`);
-                  const st = String(r["status"] ?? r["state"] ?? "");
+                  const rid = text(r["run_id"] ?? r["id"], `run-${i}`);
+                  const st = text(r["status"] ?? r["state"]);
                   const live = st === "running" || st === "pending";
                   return (
                     <div

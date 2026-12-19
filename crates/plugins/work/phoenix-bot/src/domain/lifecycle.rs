@@ -46,7 +46,7 @@ pub fn transition_plan(
             (Archived, _) => Err("an archived bot cannot be put to sleep".into()),
             _ => Err("the bot repository has no operation that puts a bot to sleep".into()),
         },
-        Suspended => match (state, _) {
+        Suspended => match (state, paused) {
             (Archived, _) => Err("an archived bot cannot be paused".into()),
             (_, true) => Ok(Vec::new()),
             (_, false) => Ok(vec![BotVerb::Pause]),

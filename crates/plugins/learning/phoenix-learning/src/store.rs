@@ -89,22 +89,13 @@ impl MemoryStore {
         self.root.join(target.file_name())
     }
 
-    fn memory_store() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, String>> {
-        static STORE: std::sync::OnceLock<
-            std::sync::Mutex<std::collections::HashMap<PathBuf, String>>,
-        > = std::sync::OnceLock::new();
-        STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-    }
-
     pub fn read(&self, target: StoreTarget) -> Result<Vec<MemoryEntry>, MemoryStoreError> {
         let path = self.path(target);
-        let guard = Self::memory_store()
-            .lock()
-            .map_err(|e| MemoryStoreError::Io(std::io::Error::other(e.to_string())))?;
-        let Some(contents) = guard.get(&path) else {
-            return Ok(Vec::new());
-        };
-        Ok(parse_entries(contents))
+        match std::fs::read_to_string(&path) {
+            Ok(contents) => Ok(parse_entries(&contents)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(MemoryStoreError::Io(error)),
+        }
     }
 
     pub fn snapshot(&self) -> Result<(Vec<MemoryEntry>, Vec<MemoryEntry>), MemoryStoreError> {
@@ -179,10 +170,10 @@ impl MemoryStore {
             body.push_str(entry.content.trim());
             body.push('\n');
         }
-        let mut guard = Self::memory_store()
-            .lock()
-            .map_err(|e| MemoryStoreError::Io(std::io::Error::other(e.to_string())))?;
-        guard.insert(path, body);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, body)?;
         Ok(())
     }
 
@@ -286,6 +277,20 @@ mod tests {
         assert_eq!(store.read(StoreTarget::User).unwrap().len(), 1);
         assert!(dir.path().join(MEMORY_FILE).is_file());
         assert!(dir.path().join(USER_FILE).is_file());
+    }
+
+    #[test]
+    fn a_new_store_instance_reads_what_a_previous_one_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let writer = MemoryStore::new(dir.path());
+        writer
+            .append(StoreTarget::Memory, &MemoryEntry::new("survives a restart"))
+            .unwrap();
+        drop(writer);
+        let reader = MemoryStore::new(dir.path());
+        let entries = reader.read(StoreTarget::Memory).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].content, "survives a restart");
     }
 
     #[test]

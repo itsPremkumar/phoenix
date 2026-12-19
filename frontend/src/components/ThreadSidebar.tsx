@@ -49,6 +49,7 @@ import {
 } from "@/lib/chat-experience";
 import { listProjects, type Project } from "@/lib/projects";
 import { errMsg } from "@/lib/http";
+import { text } from "@/lib/api-envelope";
 import { branding } from "@/lib/branding";
 import { BrandMark } from "@/components/BrandLogo";
 import { ChatShell } from "@/components/chat-shell/ChatShell";
@@ -857,10 +858,12 @@ export function ThreadSidebar({
                 ) : (
                   serverHits !== null
                       ? serverHits.slice(0, 15).map((h, i) => {
-                          const id = String(h["thread_id"] ?? h["id"] ?? i);
-                          const title = String(
-                            h["title"] ?? h["display_name"] ?? "Untitled",
-                          );
+                          const id =
+                            text(h["thread_id"]) || text(h["id"]) || String(i);
+                          const title =
+                            text(h["title"]) ||
+                            text(h["display_name"]) ||
+                            "Untitled";
                           return (
                             <button
                               key={id}
@@ -1200,6 +1203,11 @@ function VirtualThreadRows({
     getItemKey: (index) => rows[index]?.thread_id ?? String(index),
   });
 
+  // Measured after layout, not derived: the offset above this list changes
+  // whenever the parent re-renders (a group above collapses or expands), and
+  // `renderRow` is recreated by the parent on every one of those renders, so
+  // its identity is the signal to re-measure. The threshold keeps the state
+  // write from looping on the margin it just set.
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list || !scrollElement) return;
@@ -1210,7 +1218,7 @@ function VirtualThreadRows({
     setScrollMargin((previous) =>
       Math.abs(previous - margin) < 0.5 ? previous : margin,
     );
-  });
+  }, [scrollElement, renderRow]);
 
   // Not resolved yet: one layout pass, nothing painted.
   if (scrollElement === undefined) return null;

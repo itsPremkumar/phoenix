@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { Btn, inputCls } from "@/components/ui";
+import { text } from "@/lib/api-envelope";
 import { apiFetch } from "@/lib/api-client";
 import { errMsg } from "@/lib/http";
 
@@ -64,7 +65,7 @@ async function jsonPost<T>(path: string, body: unknown): Promise<T> {
     let detail = `HTTP ${res.status}`;
     try {
       const parsed = (await res.json()) as Record<string, unknown>;
-      detail = String(parsed["detail"] ?? parsed["error"] ?? detail);
+      detail = text(parsed["detail"] ?? parsed["error"], detail);
     } catch {
       // keep the status-only reason
     }

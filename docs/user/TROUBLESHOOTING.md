@@ -11,7 +11,7 @@ cargo check -j 1
 ```
 
 **`rustc` version mismatch**
-`rust-toolchain.toml` pins 1.99.1 for the Windows MSVC host triple. On
+`rust-toolchain.toml` pins 1.100.1 for the Windows MSVC host triple. On
 Linux/macOS set `RUSTUP_TOOLCHAIN` to an installed toolchain (CI overrides it).
 The `rust-version` in `Cargo.toml` (1.87) is only an MSRV floor.
 

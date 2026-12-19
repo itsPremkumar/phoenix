@@ -7,7 +7,7 @@ Per AGENTS.md this file is the last-handoff record: verify it against `git statu
 ## Environment
 
 - Repository: `C:\Users\PREM KUMAR\Videos\phoenix`, branch `main`.
-- Toolchain: rustc 1.99.1 x86_64-pc-windows-msvc, Node v24.21.0, Bun 1.4.4, SurrealDB 4.1.0
+- Toolchain: rustc 1.100.1 x86_64-pc-windows-msvc, Node v26.15.1, Bun 1.4.4, SurrealDB 4.1.0
   (`%USERPROFILE%\.surrealdb\components\db\4.1.0\surreal-db.exe`).
 - `CARGO_TARGET_DIR=C:\phx-t`; one Cargo command at a time with `-j 1` (AGENTS.md), through the
   shared slot wrappers in `%TEMP%\opencode` (`with-cargo-slot.ps1`, `run-isolated-slot.ps1`).

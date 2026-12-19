@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { FileText, MessageSquare, Search } from "lucide-react";
 import type { Thread } from "@/types/chat";
 import type { SearchHit } from "@/lib/history-store";
+import { text } from "@/lib/api-envelope";
 import { threadTitle } from "@/lib/threads-ext";
 import {
   filterRosterThreads as filterThreadsByMode,
@@ -217,10 +218,9 @@ export function ChatRoster({
             Search results ({serverHits ? serverHits.length : visibleThreads.length})
           </p>
           {(serverHits ?? []).map((hit, index) => {
-            const id = String(hit["thread_id"] ?? hit["id"] ?? index);
-            const title = String(
-              hit["title"] ?? hit["display_name"] ?? threadTitle(hit),
-            );
+            const id = text(hit["thread_id"]) || text(hit["id"]) || String(index);
+            const title =
+              text(hit["title"]) || text(hit["display_name"]) || threadTitle(hit);
             return (
               <button
                 key={id}
