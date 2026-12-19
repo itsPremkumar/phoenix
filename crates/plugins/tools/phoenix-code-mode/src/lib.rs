@@ -41,6 +41,33 @@ impl CodeModeMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DynamicCallPolicy {
+    #[default]
+    Allow,
+    RequireApproval,
+    Deny,
+}
+
+impl DynamicCallPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DynamicCallPolicy::Allow => "allow",
+            DynamicCallPolicy::RequireApproval => "require_approval",
+            DynamicCallPolicy::Deny => "deny",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "allow" => Some(DynamicCallPolicy::Allow),
+            "require_approval" => Some(DynamicCallPolicy::RequireApproval),
+            "deny" => Some(DynamicCallPolicy::Deny),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CodeModeConfig {
     pub mode: CodeModeMode,
@@ -131,6 +158,23 @@ mod tests {
         }
         assert_eq!(CodeModeMode::parse("unknown"), None);
         assert_eq!(CodeModeMode::parse("FULL"), Some(CodeModeMode::Full));
+    }
+
+    #[test]
+    fn policies_round_trip() {
+        for policy in [
+            DynamicCallPolicy::Allow,
+            DynamicCallPolicy::RequireApproval,
+            DynamicCallPolicy::Deny,
+        ] {
+            assert_eq!(DynamicCallPolicy::parse(policy.as_str()), Some(policy));
+        }
+        assert_eq!(
+            DynamicCallPolicy::parse(" Require-Approval "),
+            Some(DynamicCallPolicy::RequireApproval)
+        );
+        assert_eq!(DynamicCallPolicy::parse("sometimes"), None);
+        assert_eq!(DynamicCallPolicy::default(), DynamicCallPolicy::Allow);
     }
 
     #[tokio::test]
