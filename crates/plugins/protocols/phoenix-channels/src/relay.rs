@@ -17,6 +17,35 @@ fn relay_client() -> reqwest::Client {
         .expect("a relay HTTP client")
 }
 
+/// One request failure without its URL.
+///
+/// Several channel endpoints carry the credential in the URL itself (the
+/// Telegram bot token in the path, the relay webhook access token and key in
+/// the query string), and `reqwest::Error`'s `Display` prints the whole URL.
+/// The URL is dropped and only the host and the error class are kept, so the
+/// failure stays diagnosable without echoing the credential into the channel
+/// error, the health reason or an API response.
+pub(crate) fn transport_detail(error: reqwest::Error) -> String {
+    let host = error
+        .url()
+        .and_then(reqwest::Url::host_str)
+        .map(str::to_owned);
+    let class = if error.is_timeout() {
+        "the request timed out"
+    } else if error.is_connect() {
+        "the connection failed"
+    } else if error.is_decode() || error.is_body() {
+        "the response could not be read"
+    } else {
+        "the request failed"
+    };
+    let detail = error.without_url();
+    match host {
+        Some(host) => format!("{class} for {host}: {detail}"),
+        None => format!("{class}: {detail}"),
+    }
+}
+
 fn relay_text(message: &OutboundMessage) -> Result<&str, ChannelError> {
     match message {
         OutboundMessage::Text { text } | OutboundMessage::Markdown { text } => {
@@ -58,11 +87,12 @@ impl FeishuAdapter {
             .json(&json!({"app_id": self.app_id, "app_secret": self.app_secret}))
             .send()
             .await
-            .map_err(|error| ChannelError::Unreachable("feishu".to_string(), error.to_string()))?;
-        let payload: Value = response
-            .json()
-            .await
-            .map_err(|error| ChannelError::Unreachable("feishu".to_string(), error.to_string()))?;
+            .map_err(|error| {
+                ChannelError::Unreachable("feishu".to_string(), transport_detail(error))
+            })?;
+        let payload: Value = response.json().await.map_err(|error| {
+            ChannelError::Unreachable("feishu".to_string(), transport_detail(error))
+        })?;
         if payload.get("code").and_then(Value::as_i64) != Some(0) {
             return Err(ChannelError::Refused {
                 channel: "feishu".to_string(),
@@ -123,11 +153,12 @@ impl ChannelAdapter for FeishuAdapter {
             }))
             .send()
             .await
-            .map_err(|error| ChannelError::Unreachable("feishu".to_string(), error.to_string()))?;
-        let payload: Value = response
-            .json()
-            .await
-            .map_err(|error| ChannelError::Unreachable("feishu".to_string(), error.to_string()))?;
+            .map_err(|error| {
+                ChannelError::Unreachable("feishu".to_string(), transport_detail(error))
+            })?;
+        let payload: Value = response.json().await.map_err(|error| {
+            ChannelError::Unreachable("feishu".to_string(), transport_detail(error))
+        })?;
         if payload.get("code").and_then(Value::as_i64) != Some(0) {
             return Err(ChannelError::Refused {
                 channel: "feishu".to_string(),
@@ -238,10 +269,10 @@ impl ChannelAdapter for DingTalkAdapter {
             .send()
             .await
             .map_err(|error| {
-                ChannelError::Unreachable("dingtalk".to_string(), error.to_string())
+                ChannelError::Unreachable("dingtalk".to_string(), transport_detail(error))
             })?;
         let payload: Value = response.json().await.map_err(|error| {
-            ChannelError::Unreachable("dingtalk".to_string(), error.to_string())
+            ChannelError::Unreachable("dingtalk".to_string(), transport_detail(error))
         })?;
         if payload.get("errcode").and_then(Value::as_i64) != Some(0) {
             return Err(ChannelError::Refused {
@@ -311,11 +342,12 @@ impl ChannelAdapter for WeComAdapter {
             .json(&json!({"msgtype": "text", "text": {"content": text}}))
             .send()
             .await
-            .map_err(|error| ChannelError::Unreachable("wecom".to_string(), error.to_string()))?;
-        let payload: Value = response
-            .json()
-            .await
-            .map_err(|error| ChannelError::Unreachable("wecom".to_string(), error.to_string()))?;
+            .map_err(|error| {
+                ChannelError::Unreachable("wecom".to_string(), transport_detail(error))
+            })?;
+        let payload: Value = response.json().await.map_err(|error| {
+            ChannelError::Unreachable("wecom".to_string(), transport_detail(error))
+        })?;
         if payload.get("errcode").and_then(Value::as_i64) != Some(0) {
             return Err(ChannelError::Refused {
                 channel: "wecom".to_string(),
@@ -508,6 +540,21 @@ mod tests {
             tokio_block_on(configured.health()),
             ChannelHealth::Degraded { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn a_transport_error_keeps_the_host_but_not_the_webhook_credential() {
+        let error = reqwest::Client::new()
+            .post("http://127.0.0.1:9/robot/send?access_token=sk-test-123&sign=sk-test-123")
+            .send()
+            .await
+            .expect_err("a closed port must fail");
+        let detail = transport_detail(error);
+        assert!(!detail.contains("sk-test-123"), "{detail}");
+        assert!(
+            detail.contains("127.0.0.1"),
+            "the host stays diagnosable: {detail}"
+        );
     }
 
     fn tokio_block_on<F: std::future::Future>(future: F) -> F::Output {

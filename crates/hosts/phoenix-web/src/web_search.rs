@@ -86,6 +86,53 @@ fn filter_safe_results(results: Vec<SearchResult>, limit: usize) -> Vec<SearchRe
         .collect()
 }
 
+/// A URL safe to show in an error: only the scheme and the host survive.
+///
+/// Userinfo, the path and the query string are all places a search backend
+/// key can ride, so none of them is kept; the host is the useful diagnostic.
+fn display_url(url: &url::Url) -> String {
+    let host = url.host_str().unwrap_or_default();
+    let port = url
+        .port()
+        .map_or_else(String::new, |port| format!(":{port}"));
+    format!("{}://{host}{port}", url.scheme())
+}
+
+/// Rewrites every URL in `text` to its credential-free form.
+///
+/// A `reqwest::Error`'s `Display` quotes the request URL, and a configured
+/// search backend URL may carry a key in its userinfo or query string. Every
+/// URL-shaped run is parsed and rebuilt without those parts; a run that does
+/// not parse is replaced rather than echoed.
+fn scrub_urls(text: &str) -> String {
+    const TERMINATORS: &[char] = &[
+        ' ', '\t', '\r', '\n', '(', ')', '"', '\'', '<', '>', '{', '}', ',',
+    ];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let next = ["https://", "http://"]
+            .iter()
+            .filter_map(|scheme| rest.find(scheme))
+            .min();
+        let Some(start) = next else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..start]);
+        let candidate = &rest[start..];
+        let end = match candidate.find(TERMINATORS) {
+            Some(end) => end,
+            None => candidate.len(),
+        };
+        match url::Url::parse(&candidate[..end]) {
+            Ok(url) if url.host_str().is_some() => out.push_str(&display_url(&url)),
+            _ => out.push_str("[url]"),
+        }
+        rest = &candidate[end..];
+    }
+}
+
 async fn search_duckduckgo(
     client: WebClient,
     query: &str,
@@ -167,10 +214,12 @@ async fn search_custom(
     let mut endpoint = url::Url::parse(url)
         .map_err(|error| format!("the search backend URL is invalid: {error}"))?;
     endpoint.query_pairs_mut().append_pair("q", query);
-    let response = client
-        .get(endpoint.as_str())
-        .await
-        .map_err(|error| format!("the search request failed: {error}"))?;
+    let response = client.get(endpoint.as_str()).await.map_err(|error| {
+        format!(
+            "the search request failed: {}",
+            scrub_urls(&error.to_string())
+        )
+    })?;
     if !(200..300).contains(&response.status) {
         return Err(format!(
             "the search backend answered with status {}",
@@ -208,6 +257,31 @@ mod tests {
             SearchBackend::Custom("https://search.example/api".into())
         );
         assert!(SearchBackend::parse("nonsense").is_err());
+    }
+
+    #[test]
+    fn a_backend_url_credential_is_scrubbed_from_errors() {
+        let message = "the search request failed: error sending request for url \
+                       (https://user:sk-test-123@search.example/api?q=rust&key=sk-test-123)";
+        let scrubbed = scrub_urls(message);
+        assert!(!scrubbed.contains("sk-test-123"), "{scrubbed}");
+        assert!(scrubbed.contains("https://search.example"), "{scrubbed}");
+        assert!(scrubbed.contains("error sending request"), "{scrubbed}");
+    }
+
+    #[test]
+    fn a_query_is_never_kept_even_without_a_known_credential() {
+        let scrubbed = scrub_urls("see https://example.com/research?page=2 for details");
+        assert!(scrubbed.contains("https://example.com"), "{scrubbed}");
+        assert!(!scrubbed.contains("page=2"), "{scrubbed}");
+        assert!(scrubbed.contains("for details"), "{scrubbed}");
+    }
+
+    #[test]
+    fn an_unparseable_url_run_is_replaced_not_echoed() {
+        let scrubbed = scrub_urls("broken https://user:sk-test-123@[oops here");
+        assert!(!scrubbed.contains("sk-test-123"), "{scrubbed}");
+        assert!(scrubbed.contains("[url]"), "{scrubbed}");
     }
 
     #[test]

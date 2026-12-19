@@ -5,6 +5,7 @@ use chrono::Utc;
 use serde_json::{json, Value};
 
 use crate::manager::{ChannelAdapter, ChannelError, ChannelHealth, ChannelTarget};
+use crate::relay::transport_detail;
 use crate::{DeliveryReceipt, InboundMessage, OutboundMessage};
 
 pub const TELEGRAM_API: &str = "https://api.telegram.org";
@@ -47,14 +48,13 @@ impl TelegramAdapter {
                 if error.is_timeout() {
                     ChannelError::Timeout("telegram".into())
                 } else {
-                    ChannelError::Unreachable("telegram".into(), error.to_string())
+                    ChannelError::Unreachable("telegram".into(), transport_detail(error))
                 }
             })?;
         let status = response.status();
-        let body: Value = response
-            .json()
-            .await
-            .map_err(|error| ChannelError::Other(format!("telegram: {error}")))?;
+        let body: Value = response.json().await.map_err(|error| {
+            ChannelError::Other(format!("telegram: {}", transport_detail(error)))
+        })?;
         if !status.is_success() {
             let description = body
                 .get("description")
@@ -500,5 +500,18 @@ mod tests {
         });
         let message = adapter.parse_update(&update).expect("parsed");
         assert!(message.mentioned_bot);
+    }
+
+    #[tokio::test]
+    async fn the_unreachable_error_never_carries_the_bot_token() {
+        let error = reqwest::Client::new()
+            .post("http://127.0.0.1:9/bot123456:sk-test-123/getMe")
+            .send()
+            .await
+            .expect_err("a closed port must fail");
+        let message =
+            ChannelError::Unreachable("telegram".into(), transport_detail(error)).to_string();
+        assert!(!message.contains("sk-test-123"), "{message}");
+        assert!(message.contains("127.0.0.1"), "{message}");
     }
 }

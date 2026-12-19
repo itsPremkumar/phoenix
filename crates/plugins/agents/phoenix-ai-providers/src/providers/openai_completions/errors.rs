@@ -1,6 +1,19 @@
+use phoenix_security::Redactor;
 use serde_json::Value;
 
 use crate::utils_inner::stream_failure::{ProviderError, ProviderHttpError};
+
+/// Upstream error text is persisted and re-served through run APIs, so it is
+/// bounded and passed through the standard redactor before it leaves here.
+const MAX_ERROR_MESSAGE_CHARS: usize = 500;
+
+fn bounded_redacted(message: &str) -> String {
+    Redactor::new()
+        .redact(message)
+        .chars()
+        .take(MAX_ERROR_MESSAGE_CHARS)
+        .collect()
+}
 
 pub fn openai_sdk_error_message(status: u16, body: &str) -> String {
     let parsed = match serde_json::from_str::<Value>(body) {
@@ -21,7 +34,7 @@ pub fn openai_sdk_error_message(status: u16, body: &str) -> String {
         None => err_message.map(str::to_string),
     };
     match msg.filter(|msg| !msg.is_empty()) {
-        Some(msg) => format!("{status} {msg}"),
+        Some(msg) => format!("{status} {}", bounded_redacted(&msg)),
         None => format!("{status} status code (no body)"),
     }
 }
@@ -134,6 +147,30 @@ mod tests {
             "400 status code (no body)"
         );
         assert_eq!(openai_sdk_error_message(400, "  "), "400   ");
+    }
+
+    #[test]
+    fn a_credential_in_the_error_body_is_redacted() {
+        let body = r#"{"error": {"message": "Incorrect API key provided: sk-abcdefghijklmnopqrstuvwxyz123456"}}"#;
+        let message = openai_sdk_error_message(401, body);
+        assert!(
+            !message.contains("sk-abcdefghijklmnopqrstuvwxyz123456"),
+            "{message}"
+        );
+        assert!(message.contains("[REDACTED]"), "{message}");
+        assert!(message.starts_with("401 "), "{message}");
+        assert!(message.contains("Incorrect API key provided"), "{message}");
+    }
+
+    #[test]
+    fn the_error_message_is_bounded() {
+        let body = "boom ".repeat(10_000);
+        let message = openai_sdk_error_message(500, &body);
+        assert!(
+            message.chars().count() <= "500 ".len() + MAX_ERROR_MESSAGE_CHARS,
+            "{}",
+            message.chars().count()
+        );
     }
 
     #[test]

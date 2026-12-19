@@ -102,6 +102,15 @@ fn decode_protocol_frame(line: &str) -> Result<Value, String> {
     serde_json::from_str(line.trim()).map_err(|error| error.to_string())
 }
 
+/// One stderr chunk as it may be logged.
+///
+/// A plugin's stderr is arbitrary text from a child process that receives
+/// credentials through its environment, so it passes through the standard
+/// [`phoenix_security::Redactor`] before it reaches the log.
+fn redact_stderr(redactor: &phoenix_security::Redactor, chunk: &[u8]) -> String {
+    redactor.redact(&String::from_utf8_lossy(chunk))
+}
+
 fn validate_response_envelope(response: &Value, expected_id: u64) -> Result<(), String> {
     if response.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
         || response.get("id").and_then(Value::as_u64) != Some(expected_id)
@@ -221,6 +230,7 @@ impl StdioTransport {
             )));
         }
         let stderr_plugin = plugin.to_string();
+        let stderr_redactor = phoenix_security::Redactor::new();
         let stderr_reader = std::thread::Builder::new()
             .name("phoenix-plugin-stderr-reader".into())
             .spawn(move || {
@@ -235,7 +245,7 @@ impl StdioTransport {
                         Ok(_) => {
                             let truncated = chunk.len() == MAX_PLUGIN_STDERR_CHUNK_BYTES
                                 && chunk.last() != Some(&b'\n');
-                            let output = String::from_utf8_lossy(&chunk);
+                            let output = redact_stderr(&stderr_redactor, &chunk);
                             tracing::debug!(
                                 plugin = %stderr_plugin,
                                 output = ?output.trim_end_matches(|character| {
@@ -1366,6 +1376,24 @@ mod tests {
         assert!(validate_response_envelope(&response, 7).is_ok());
         assert!(validate_response_envelope(&response, 8).is_err());
         assert!(validate_response_envelope(&json!({"id":7}), 7).is_err());
+    }
+
+    #[test]
+    fn plugin_stderr_is_redacted_before_it_is_logged() {
+        let redactor = phoenix_security::Redactor::new();
+        let output = redact_stderr(
+            &redactor,
+            b"upstream rejected key sk-abcdefghijklmnopqrstuvwxyz123456\n",
+        );
+        assert!(
+            !output.contains("sk-abcdefghijklmnopqrstuvwxyz123456"),
+            "{output}"
+        );
+        assert!(output.contains("[REDACTED]"), "{output}");
+        assert!(
+            output.contains("upstream rejected key"),
+            "the diagnostic is kept: {output}"
+        );
     }
 
     struct FakeTransport {

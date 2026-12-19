@@ -13,7 +13,7 @@ use phoenix_core::{
     ToolCall, ToolSpec, Usage,
 };
 use phoenix_model_providers::providers::api_client::DEFAULT_CONNECT_TIMEOUT_SECS;
-use phoenix_security::Secret as SecretType;
+use phoenix_security::{Redactor, Secret as SecretType};
 use serde_json::{json, Value};
 
 use crate::provider::ChatProvider;
@@ -235,13 +235,14 @@ impl ProviderAdapter {
 
     async fn exchange(&self, path: &str, body: &Value) -> PResult<Value> {
         let started = std::time::Instant::now();
+        let redactor = self.redactor();
         let response = self
             .request_builder(path)
             .json(body)
             .send()
             .await
             .map_err(|error| {
-                let detail = transport_detail(&error);
+                let detail = transport_detail(error, &redactor);
                 self.record_capture(
                     "provider-transport-completion",
                     path,
@@ -255,7 +256,7 @@ impl ProviderAdapter {
             })?;
         let status = response.status();
         let text = response.text().await.map_err(|error| {
-            let detail = transport_detail(&error);
+            let detail = transport_detail(error, &redactor);
             self.record_capture(
                 "provider-transport-completion",
                 path,
@@ -282,6 +283,7 @@ impl ProviderAdapter {
                 !self.inner.api_key.is_empty(),
                 status.as_u16(),
                 &text,
+                &redactor,
             ));
         }
         serde_json::from_str(&text).map_err(|error| {
@@ -366,6 +368,16 @@ impl ProviderAdapter {
         // and `get_builder`, which also cover callers that pass a pre-set
         // header so an operator-configured key always wins.
         format!("{}{}", base, path)
+    }
+
+    /// The house redactor with this adapter's API key registered.
+    ///
+    /// Upstream error bodies and URLs can echo the key that was sent, and the
+    /// resulting provider message is persisted as `run.error` and returned by
+    /// the run APIs, so every message built from upstream text passes through
+    /// this first.
+    fn redactor(&self) -> Redactor {
+        provider_redactor(&self.inner.api_key)
     }
 
     fn completion_path(&self) -> &str {
@@ -554,12 +566,12 @@ impl ChatProvider for ProviderAdapter {
                 let resp = self.get_builder("/v1/models").send().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(
                         self.inner.id.clone(),
-                        transport_detail(&e),
+                        transport_detail(e, &self.redactor()),
                     )
                 })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
+                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -581,12 +593,12 @@ impl ChatProvider for ProviderAdapter {
                 let resp = self.get_builder("/api/tags").send().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(
                         self.inner.id.clone(),
-                        transport_detail(&e),
+                        transport_detail(e, &self.redactor()),
                     )
                 })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
+                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -614,12 +626,12 @@ impl ChatProvider for ProviderAdapter {
                     .map_err(|e| {
                         phoenix_core::PhoenixError::provider(
                             self.inner.id.clone(),
-                            transport_detail(&e),
+                            transport_detail(e, &self.redactor()),
                         )
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
+                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -657,12 +669,12 @@ impl ChatProvider for ProviderAdapter {
                     .map_err(|e| {
                         phoenix_core::PhoenixError::provider(
                             self.inner.id.clone(),
-                            transport_detail(&e),
+                            transport_detail(e, &self.redactor()),
                         )
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
+                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -691,12 +703,12 @@ impl ChatProvider for ProviderAdapter {
                     .map_err(|e| {
                         phoenix_core::PhoenixError::provider(
                             self.inner.id.clone(),
-                            transport_detail(&e),
+                            transport_detail(e, &self.redactor()),
                         )
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
+                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -734,12 +746,12 @@ impl ChatProvider for ProviderAdapter {
                     .map_err(|e| {
                         phoenix_core::PhoenixError::provider(
                             self.inner.id.clone(),
-                            transport_detail(&e),
+                            transport_detail(e, &self.redactor()),
                         )
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
+                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -781,7 +793,7 @@ impl ChatProvider for ProviderAdapter {
                         .map_err(|e| {
                             phoenix_core::PhoenixError::provider(
                                 self.inner.id.clone(),
-                                transport_detail(&e),
+                                transport_detail(e, &self.redactor()),
                             )
                         })?
                 } else {
@@ -793,13 +805,15 @@ impl ChatProvider for ProviderAdapter {
                         .map_err(|e| {
                             phoenix_core::PhoenixError::provider(
                                 self.inner.id.clone(),
-                                transport_detail(&e),
+                                transport_detail(e, &self.redactor()),
                             )
                         })?
                 };
                 let status = response.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), response).await);
+                    return Err(
+                        map_http_error(&self.inner.id, &self.inner.api_key, response).await,
+                    );
                 }
                 let value: Value = response.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -1151,11 +1165,12 @@ impl ProviderAdapter {
 
     fn from_responses_response(&self, v: Value) -> PResult<ChatResponse> {
         if v["status"] == "failed" || !v["error"].is_null() {
+            let message = v["error"]["message"]
+                .as_str()
+                .unwrap_or("Responses generation failed");
             return Err(phoenix_core::PhoenixError::provider(
                 self.inner.id.clone(),
-                v["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Responses generation failed"),
+                self.redactor().redact(message),
             ));
         }
         let mut content = String::new();
@@ -1395,7 +1410,7 @@ impl ProviderAdapter {
             .map_err(|error| {
                 phoenix_core::PhoenixError::provider(
                     self.inner.id.clone(),
-                    transport_detail(&error),
+                    transport_detail(error, &self.redactor()),
                 )
             })?;
         let status = resp.status();
@@ -1409,10 +1424,11 @@ impl ProviderAdapter {
             None,
         );
         if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
+            return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
         }
         let provider = self.inner.id.clone();
-        let events = sse_data_lines(resp, &provider);
+        let redactor = self.redactor();
+        let events = sse_data_lines(resp, &provider, redactor.clone());
         let result = stream! {
             let mut events = Box::pin(events);
             let mut ended = false;
@@ -1528,7 +1544,7 @@ impl ProviderAdapter {
                             .unwrap_or("Responses generation failed");
                         yield Err(phoenix_core::PhoenixError::provider(
                             provider.clone(),
-                            message,
+                            redactor.redact(message),
                         ));
                         return;
                     }
@@ -1549,7 +1565,7 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|e| {
-                let detail = transport_detail(&e);
+                let detail = transport_detail(e, &self.redactor());
                 self.record_capture(
                     "provider-transport-stream",
                     self.completion_path(),
@@ -1572,10 +1588,10 @@ impl ProviderAdapter {
             None,
         );
         if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
+            return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
         }
         let provider = self.inner.id.clone();
-        let s = sse_data_lines(resp, &provider);
+        let s = sse_data_lines(resp, &provider, self.redactor());
         let st = stream! {
             let mut buf = Box::pin(s);
             while let Some(item) = buf.next().await {
@@ -1653,7 +1669,7 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|e| {
-                let detail = transport_detail(&e);
+                let detail = transport_detail(e, &self.redactor());
                 self.record_capture(
                     "provider-transport-stream",
                     self.completion_path(),
@@ -1676,10 +1692,11 @@ impl ProviderAdapter {
             None,
         );
         if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
+            return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
         }
         let provider = self.inner.id.clone();
-        let s = sse_event_lines(resp, &provider);
+        let redactor = self.redactor();
+        let s = sse_event_lines(resp, &provider, redactor.clone());
         let st = stream! {
             let mut buf = Box::pin(s);
             let mut partial_args: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
@@ -1755,7 +1772,7 @@ impl ProviderAdapter {
                         }
                     }
                     "error" => {
-                        yield Err(phoenix_core::PhoenixError::provider(provider.clone(), v["error"]["message"].as_str().unwrap_or("Anthropic streaming failed"))); return;
+                        yield Err(phoenix_core::PhoenixError::provider(provider.clone(), redactor.redact(v["error"]["message"].as_str().unwrap_or("Anthropic streaming failed")))); return;
                     }
                     _ => {}
                 }
@@ -1774,7 +1791,7 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|e| {
-                let detail = transport_detail(&e);
+                let detail = transport_detail(e, &self.redactor());
                 self.record_capture(
                     "provider-transport-stream",
                     self.completion_path(),
@@ -1797,10 +1814,11 @@ impl ProviderAdapter {
             None,
         );
         if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
+            return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
         }
         let provider = self.inner.id.clone();
-        let s = ndjson_lines(resp, &provider);
+        let redactor = self.redactor();
+        let s = ndjson_lines(resp, &provider, redactor.clone());
         let st = stream! {
             let mut buf = Box::pin(s);
             while let Some(item) = buf.next().await {
@@ -1838,7 +1856,7 @@ impl ProviderAdapter {
                     }
                 }
                 if !v["error"].is_null() {
-                    yield Err(phoenix_core::PhoenixError::provider(provider.clone(),v["error"].as_str().unwrap_or("Ollama failed")));return;
+                    yield Err(phoenix_core::PhoenixError::provider(provider.clone(), redactor.redact(v["error"].as_str().unwrap_or("Ollama failed"))));return;
                 }
                 if !chunk.delta_text.is_empty() || chunk.finish_reason.is_some() || chunk.usage.is_some() {
                     yield Ok(chunk);
@@ -1851,7 +1869,7 @@ impl ProviderAdapter {
 
 async fn map_http_error(
     provider: &str,
-    api_key_configured: bool,
+    api_key: &SecretType,
     resp: reqwest::Response,
 ) -> phoenix_core::PhoenixError {
     let status = resp.status().as_u16();
@@ -1861,7 +1879,8 @@ async fn map_http_error(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
     let text = resp.text().await.unwrap_or_default();
-    let mut error = http_error(provider, api_key_configured, status, &text);
+    let redactor = provider_redactor(api_key);
+    let mut error = http_error(provider, !api_key.is_empty(), status, &text, &redactor);
     if let phoenix_core::PhoenixError::RateLimited { retry_after_ms, .. } = &mut error {
         if let Some(seconds) = retry_after {
             *retry_after_ms = seconds.saturating_mul(1000);
@@ -1870,11 +1889,19 @@ async fn map_http_error(
     error
 }
 
+/// The house redactor with `api_key` registered as a secret to mask.
+fn provider_redactor(api_key: &SecretType) -> Redactor {
+    let mut redactor = Redactor::new();
+    redactor.register_secret(api_key.expose());
+    redactor
+}
+
 fn http_error(
     provider: &str,
     api_key_configured: bool,
     status: u16,
     text: &str,
+    redactor: &Redactor,
 ) -> phoenix_core::PhoenixError {
     let retryable = status == 408 || status == 409 || status == 429 || status >= 500;
     if status == 429 {
@@ -1887,10 +1914,10 @@ fn http_error(
     let message = if missing_key {
         format!(
             "no API key is configured for this provider; HTTP {status}: {}",
-            provider_detail(text)
+            provider_detail(text, redactor)
         )
     } else {
-        format!("HTTP {status}: {}", provider_detail(text))
+        format!("HTTP {status}: {}", provider_detail(text, redactor))
     };
     phoenix_core::PhoenixError::Provider {
         provider: provider.to_string(),
@@ -1905,7 +1932,7 @@ fn http_error(
 /// A bot-challenge or gateway error page is HTML (often a Cloudflare
 /// interstitial) that says nothing useful when quoted into a run error;
 /// collapse it to one sentence instead of copying markup.
-fn provider_detail(text: &str) -> String {
+fn provider_detail(text: &str, redactor: &Redactor) -> String {
     if text.trim_start().starts_with('<') {
         let lower = text.to_ascii_lowercase();
         let cause = if lower.contains("cloudflare") {
@@ -1917,7 +1944,9 @@ fn provider_detail(text: &str) -> String {
             "the endpoint returned {cause} instead of an API response; it is likely blocked by a bot check or is not an OpenAI-compatible API"
         );
     }
-    text.chars().take(500).collect()
+    // Redact before truncating: a key that straddles the bound must be
+    // masked whole, never kept as a prefix.
+    redactor.redact(text).chars().take(500).collect()
 }
 
 fn map_finish_reason(reason: Option<&str>) -> (FinishReason, Option<String>) {
@@ -2189,14 +2218,29 @@ fn to_anthropic_messages(messages: &[Message]) -> (Option<String>, Vec<Value>) {
     (system, out)
 }
 
-fn transport_detail(error: &(dyn std::error::Error + 'static)) -> String {
-    let mut text = error.to_string();
-    let mut source = error.source();
+/// Bounded, redacted detail from a transport failure.
+///
+/// `reqwest::Error`'s `Display` quotes the request URL, which may carry
+/// credentials in its userinfo or query string, so the URL is dropped and only
+/// the host is kept. The cause chain is appended and the whole text passes
+/// through the redactor before it can reach a persisted run error.
+fn transport_detail(error: reqwest::Error, redactor: &Redactor) -> String {
+    let host = error
+        .url()
+        .and_then(reqwest::Url::host_str)
+        .map(str::to_owned);
+    let stripped = error.without_url();
+    let mut text = stripped.to_string();
+    let mut source = std::error::Error::source(&stripped);
     while let Some(cause) = source {
         text.push_str(&format!(": {cause}"));
-        source = cause.source();
+        source = std::error::Error::source(cause);
     }
-    text
+    let text = redactor.redact(&text);
+    match host {
+        Some(host) => format!("{host}: {text}"),
+        None => text,
+    }
 }
 
 /// Incremental newline splitter for streamed provider payloads.
@@ -2258,6 +2302,7 @@ fn sse_event(line: &str) -> Option<&str> {
 fn sse_data_lines(
     resp: reqwest::Response,
     provider: &str,
+    redactor: Redactor,
 ) -> impl futures_util::Stream<Item = PResult<String>> + Send {
     let provider = provider.to_string();
     let mut lines = LineBuffer::new();
@@ -2266,7 +2311,7 @@ fn sse_data_lines(
         while let Some(chunk) = bytes.next().await {
             let chunk = match chunk {
                 Ok(c) => c,
-                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(&e))); return; }
+                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(e, &redactor))); return; }
             };
             lines.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(range) = lines.next_line() {
@@ -2289,6 +2334,7 @@ fn sse_data_lines(
 fn sse_event_lines(
     resp: reqwest::Response,
     provider: &str,
+    redactor: Redactor,
 ) -> impl futures_util::Stream<Item = PResult<(String, String)>> + Send {
     let provider = provider.to_string();
     let mut lines = LineBuffer::new();
@@ -2298,7 +2344,7 @@ fn sse_event_lines(
         while let Some(chunk) = bytes.next().await {
             let chunk = match chunk {
                 Ok(c) => c,
-                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(&e))); return; }
+                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(e, &redactor))); return; }
             };
             lines.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(range) = lines.next_line() {
@@ -2326,6 +2372,7 @@ fn sse_event_lines(
 fn ndjson_lines(
     resp: reqwest::Response,
     provider: &str,
+    redactor: Redactor,
 ) -> impl futures_util::Stream<Item = PResult<String>> + Send {
     let provider = provider.to_string();
     let mut lines = LineBuffer::new();
@@ -2334,7 +2381,7 @@ fn ndjson_lines(
         while let Some(chunk) = bytes.next().await {
             let chunk = match chunk {
                 Ok(c) => c,
-                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(&e))); return; }
+                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(e, &redactor))); return; }
             };
             lines.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(range) = lines.next_line() {
@@ -2659,63 +2706,24 @@ mod tests {
         }
     }
 
-    /// A stand-in for a reqwest transport error: `reqwest::Error` has no public
-    /// constructor, but the detail formatter only walks the standard
-    /// `Error::source` chain, so a synthetic chain covers the same contract.
-    #[derive(Debug)]
-    struct SyntheticTransportError {
-        message: &'static str,
-        source: Option<Box<dyn std::error::Error + 'static>>,
-    }
-
-    impl SyntheticTransportError {
-        fn root(message: &'static str) -> Self {
-            Self {
-                message,
-                source: None,
-            }
-        }
-
-        fn caused_by(message: &'static str, source: Box<dyn std::error::Error + 'static>) -> Self {
-            Self {
-                message,
-                source: Some(source),
-            }
-        }
-    }
-
-    impl std::fmt::Display for SyntheticTransportError {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str(self.message)
-        }
-    }
-
-    impl std::error::Error for SyntheticTransportError {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            self.source.as_deref()
-        }
-    }
-
-    #[test]
-    fn transport_detail_appends_the_whole_cause_chain() {
-        let error = SyntheticTransportError::caused_by(
-            "error sending request for url (https://provider.example/v1/chat/completions)",
-            Box::new(SyntheticTransportError::caused_by(
-                "client error (Connect)",
-                Box::new(SyntheticTransportError::root(
-                    "tcp connect error: timed out",
-                )),
-            )),
-        );
-        assert_eq!(
-            transport_detail(&error),
-            "error sending request for url (https://provider.example/v1/chat/completions): \
-             client error (Connect): tcp connect error: timed out"
-        );
-        assert_eq!(
-            transport_detail(&SyntheticTransportError::root("connection refused")),
-            "connection refused"
-        );
+    /// `reqwest::Error` has no public constructor, so the detail formatter is
+    /// exercised with a real request to a closed loopback port: the URL is
+    /// present in the raw error and must not survive formatting.
+    #[tokio::test]
+    async fn a_transport_error_keeps_the_host_but_not_a_url_credential() {
+        let redactor = Redactor::new().with_secrets(&["sk-test-123"]);
+        let error = reqwest::Client::new()
+            .post("http://127.0.0.1:9/v1/chat/completions?api_key=sk-test-123")
+            .send()
+            .await
+            .expect_err("a closed port must fail");
+        // RED evidence: the raw reqwest display carries the URL, and with it
+        // the credential; the formatter under test must drop it.
+        let raw = error.to_string();
+        assert!(raw.contains("sk-test-123"), "{raw}");
+        let detail = transport_detail(error, &redactor);
+        assert!(!detail.contains("sk-test-123"), "{detail}");
+        assert!(detail.contains("127.0.0.1"), "{detail}");
     }
 
     /// Flattens a provider error into its parts for assertions; a different
@@ -2741,7 +2749,8 @@ mod tests {
 
     #[test]
     fn provider_http_errors_name_the_provider_and_collapse_html_challenges() {
-        let unauthorized = http_error("kenari", false, 401, "missing authorization");
+        let unauthorized =
+            http_error("kenari", false, 401, "missing authorization", &Redactor::new());
         let (provider, message, status, retryable) = provider_parts(&unauthorized);
         assert_eq!(provider, "kenari");
         assert_eq!(status, Some(401));
@@ -2758,6 +2767,7 @@ mod tests {
             true,
             403,
             "<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>Cloudflare</body></html>",
+            &Redactor::new(),
         );
         let (_, message, status, _) = provider_parts(&html);
         assert_eq!(status, Some(403));
@@ -2769,23 +2779,48 @@ mod tests {
             true,
             400,
             "At most 64 tools are supported per request",
+            &Redactor::new(),
         );
         let (_, message, _, _) = provider_parts(&limited);
         assert!(message.contains("HTTP 400"), "{message}");
         assert!(message.contains("64 tools"), "{message}");
 
-        let rate_limited = http_error("openrouter", true, 429, "");
+        let rate_limited = http_error("openrouter", true, 429, "", &Redactor::new());
         assert!(matches!(
             rate_limited,
             phoenix_core::PhoenixError::RateLimited { .. }
         ));
     }
 
+    /// An upstream body can echo the key that was sent; the provider message
+    /// is persisted as `run.error` and served by the run APIs, so the key
+    /// must be masked while the status and the useful text stay.
+    #[test]
+    fn an_upstream_body_that_echoes_the_api_key_is_redacted() {
+        let redactor = Redactor::new().with_secrets(&["sk-test-123"]);
+        let error = http_error(
+            "openrouter",
+            true,
+            401,
+            r#"{"error":{"message":"Incorrect API key provided: sk-test-123"}}"#,
+            &redactor,
+        );
+        let (_, message, status, _) = provider_parts(&error);
+        assert_eq!(status, Some(401));
+        assert!(!message.contains("sk-test-123"), "{message}");
+        assert!(message.contains("[REDACTED]"), "{message}");
+        assert!(message.contains("Incorrect API key provided"), "{message}");
+    }
+
     #[test]
     fn provider_detail_is_bounded() {
+        let redactor = Redactor::new();
         let long = "x".repeat(2_000);
-        assert_eq!(provider_detail(&long).chars().count(), 500);
-        assert_eq!(provider_detail("invalid_api_key"), "invalid_api_key");
+        assert_eq!(provider_detail(&long, &redactor).chars().count(), 500);
+        assert_eq!(
+            provider_detail("invalid_api_key", &redactor),
+            "invalid_api_key"
+        );
     }
 
     #[test]
