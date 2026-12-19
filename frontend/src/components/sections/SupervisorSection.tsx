@@ -17,7 +17,7 @@ import { stampOr } from "@/lib/time";
 //   * Report and signal rows are read from each record's `body`; the flat
 //     wrapper carries no counts of its own.
 //   * Reading the signal list fixes nothing, and the page never says it did.
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import {
   getSupervisorStatus,
   getSentinelReports,
@@ -37,6 +37,7 @@ import {
   SettingsCard,
   SettingsRow,
   StateBoundary,
+  pageTabIds,
 } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Play, ShieldAlert, Radar } from "lucide-react";
@@ -100,23 +101,22 @@ const TAB_IDS: SupervisorTab[] = ["loops", "sentinel", "history", "signals"];
  * and in-progress state (a repair-mode toggle, a loaded signal list, a pass
  * error) must survive a tab switch.
  */
-function SupervisorTabPanel({
-  id,
-  active,
-  children,
-}: {
+function SupervisorTabPanel(props: {
   id: SupervisorTab;
   active: boolean;
+  baseId: string;
   children: React.ReactNode;
 }) {
+  const ids = pageTabIds(props.baseId, props.id);
   return (
     <div
       role="tabpanel"
-      hidden={!active}
-      aria-label={TAB_LABELS[id]}
+      id={ids.panel}
+      aria-labelledby={ids.tab}
+      hidden={!props.active}
       className="space-y-4 focus-visible:outline-none"
     >
-      {children}
+      {props.children}
     </div>
   );
 }
@@ -125,6 +125,9 @@ export function SupervisorSection() {
   const [tab, setTab] = useState<SupervisorTab>("loops");
   const [refreshKey, setRefreshKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  // One id base for the strip and its panels, so every tab controls the panel
+  // it really renders and every panel is named by its tab.
+  const tabsBaseId = useId();
 
   const { flash } = useNoticeTimer(setNotice, 8000);
 
@@ -147,26 +150,28 @@ export function SupervisorSection() {
           }
           tabs={
             <PageTabs
+              id={tabsBaseId}
               aria-label="Supervisor domains"
               items={TAB_IDS.map((id) => ({ id, label: TAB_LABELS[id] }))}
               value={tab}
               onChange={selectTab}
+              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
             />
           }
         />
 
         {notice && <Notice message={notice} />}
 
-        <SupervisorTabPanel id="loops" active={tab === "loops"}>
+        <SupervisorTabPanel id="loops" active={tab === "loops"} baseId={tabsBaseId}>
           <StatusPanel refreshKey={refreshKey} />
         </SupervisorTabPanel>
-        <SupervisorTabPanel id="sentinel" active={tab === "sentinel"}>
+        <SupervisorTabPanel id="sentinel" active={tab === "sentinel"} baseId={tabsBaseId}>
           <RunPanel onNotice={flash} onRan={() => setRefreshKey((k) => k + 1)} />
         </SupervisorTabPanel>
-        <SupervisorTabPanel id="history" active={tab === "history"}>
+        <SupervisorTabPanel id="history" active={tab === "history"} baseId={tabsBaseId}>
           <HistoryPanel refreshKey={refreshKey} />
         </SupervisorTabPanel>
-        <SupervisorTabPanel id="signals" active={tab === "signals"}>
+        <SupervisorTabPanel id="signals" active={tab === "signals"} baseId={tabsBaseId}>
           <SignalsPanel />
         </SupervisorTabPanel>
       </div>

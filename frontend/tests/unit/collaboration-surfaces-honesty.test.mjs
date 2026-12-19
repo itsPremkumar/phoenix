@@ -854,6 +854,7 @@ export function PageTabs() { return null; }
 export function StateBoundary(props) { return props.children ?? null; }
 export function SettingsCard(props) { return props.children ?? null; }
 export function SettingsRow(props) { return props.children ?? null; }
+export function pageTabIds(baseId, tabId) { return { tab: baseId + "-tab-" + tabId, panel: baseId + "-panel-" + tabId }; }
 `);
 // The owned notice timer is a React hook; this pure render harness stubs it.
 const useNoticeStubUrl = toUrl(`

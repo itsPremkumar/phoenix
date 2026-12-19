@@ -22,10 +22,10 @@
 //    needlessly manual.
 
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, Copy, Link2, QrCode, RefreshCw, ScanLine, ShieldAlert, Upload, X } from "lucide-react";
 import { Badge, Btn, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
-import { PageTabs } from "@/components/patterns";
+import { PageTabs, pageTabIds } from "@/components/patterns";
 import {
   buildInvite,
   pairPeer,
@@ -62,6 +62,11 @@ export interface PeerConnectPanelProps {
 export function PeerConnectPanel({ status, onConnected }: PeerConnectPanelProps) {
   const [tab, setTab] = useState<Tab>("share");
   const enabled = status?.enabled === true;
+  // One id base for the strip and its panels, so every tab controls the panel
+  // it really renders and every panel is named by its tab.
+  const tabsBaseId = useId();
+  const shareIds = pageTabIds(tabsBaseId, "share");
+  const joinIds = pageTabIds(tabsBaseId, "join");
 
   // The inner strip is the same tablist pattern as the page's, so a keyboard
   // user gets one consistent model. Both panels stay mounted: the minted invite
@@ -76,7 +81,15 @@ export function PeerConnectPanel({ status, onConnected }: PeerConnectPanelProps)
 
   return (
     <div className="space-y-4">
-      <PageTabs aria-label="Connect a Phoenix" items={tabItems} value={tab} onChange={selectTab} variant="segmented" />
+      <PageTabs
+        id={tabsBaseId}
+        aria-label="Connect a Phoenix"
+        items={tabItems}
+        value={tab}
+        onChange={selectTab}
+        variant="segmented"
+        getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
+      />
 
       {!enabled && (
         <Notice
@@ -85,10 +98,10 @@ export function PeerConnectPanel({ status, onConnected }: PeerConnectPanelProps)
         />
       )}
 
-      <div role="tabpanel" aria-label="Share this Phoenix" hidden={tab !== "share"} className="space-y-3">
+      <div role="tabpanel" id={shareIds.panel} aria-labelledby={shareIds.tab} hidden={tab !== "share"} className="space-y-3">
         <ShareInvite enabled={enabled} />
       </div>
-      <div role="tabpanel" aria-label="Add a friend" hidden={tab !== "join"} className="space-y-3">
+      <div role="tabpanel" id={joinIds.panel} aria-labelledby={joinIds.tab} hidden={tab !== "join"} className="space-y-3">
         <JoinInvite enabled={enabled} onConnected={onConnected} />
       </div>
     </div>

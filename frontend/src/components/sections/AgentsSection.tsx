@@ -2,10 +2,10 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { listAgents, createAgent, updateAgent, deleteAgent, fetchUserProfile, saveUserProfile, type CustomAgent } from "@/lib/agents";
 import { EmptyState, ErrorBox, Notice, Btn, Field, SkeletonList, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
+import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { isAgentsApiDisabled, serverReason, AGENTS_API_DISABLED_VIEW } from "@/lib/server-reasons";
 import { Plus, Trash2, RefreshCw } from "lucide-react";
@@ -21,20 +21,18 @@ const AGENTS_TABS: ReadonlyArray<{ id: AgentsTab; label: string }> = [
   { id: "about", label: "About you" },
 ];
 
-/** The one label source: the tab strip and each panel's `aria-label` read it. */
-function tabLabel(id: AgentsTab): string {
-  return AGENTS_TABS.find((item) => item.id === id)?.label ?? id;
-}
-
 /**
  * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
  *
  * Inactive panels are hidden, not unmounted: a half-written agent form and an
- * unsaved profile edit survive a look at the other tab.
+ * unsaved profile edit survive a look at the other tab. The strip and its
+ * panels share one id base through `pageTabIds`, so each tab controls a panel
+ * that actually exists and each panel is named by its tab.
  */
-function AgentsTabPanel(props: { id: AgentsTab; active: boolean; children: React.ReactNode }) {
+function AgentsTabPanel(props: { id: AgentsTab; active: boolean; baseId: string; children: React.ReactNode }) {
+  const ids = pageTabIds(props.baseId, props.id);
   return (
-    <div role="tabpanel" aria-label={tabLabel(props.id)} hidden={!props.active} className="space-y-4">
+    <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} hidden={!props.active} className="space-y-4">
       {props.children}
     </div>
   );
@@ -52,6 +50,9 @@ export function AgentsSection(props: { enabled: boolean | null }) {
   // The two domains are navigated, not stacked: the agent list and its create
   // form on one tab, the shared USER.md profile on the other.
   const [tab, setTab] = useState<AgentsTab>("agents");
+  // One id base for the strip and its panels, so every tab controls the panel
+  // it really renders and every panel is named by its tab.
+  const tabsBaseId = useId();
   /**
    * The Gateway answered the read with its own "this API is off" 403.
    *
@@ -181,7 +182,16 @@ export function AgentsSection(props: { enabled: boolean | null }) {
               </Btn>
             </>
           }
-          tabs={<PageTabs aria-label="Agents domains" items={tabItems} value={tab} onChange={selectTab} />}
+          tabs={
+            <PageTabs
+              id={tabsBaseId}
+              aria-label="Agents domains"
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
+            />
+          }
         />
 
         {/* One error surface for both domains: the read and every action in
@@ -189,7 +199,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
         {error && <ErrorBox message={error} onRetry={load} />}
         {notice && <Notice message={notice} />}
 
-        <AgentsTabPanel id="agents" active={tab === "agents"}>
+        <AgentsTabPanel id="agents" active={tab === "agents"} baseId={tabsBaseId}>
           {showForm && (
             <SettingsCard
               title="New agent"
@@ -237,7 +247,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
           </SettingsCard>
         </AgentsTabPanel>
 
-        <AgentsTabPanel id="about" active={tab === "about"}>
+        <AgentsTabPanel id="about" active={tab === "about"} baseId={tabsBaseId}>
           <SettingsCard
             title="About you (USER.md)"
             description="One profile injected into every custom agent — background, preferences, how to address you."

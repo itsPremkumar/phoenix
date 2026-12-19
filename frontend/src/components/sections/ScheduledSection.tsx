@@ -2,12 +2,12 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, triggerTask, deleteTask, taskRuns, previewCron, describeSchedule, type ScheduledTask } from "@/lib/scheduled";
 import { browserTimezone } from "@/lib/time";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
+import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { Plus, Pause, Play, Zap, Trash2, RefreshCw, History } from "lucide-react";
@@ -33,9 +33,21 @@ const SCHEDULED_TABS: ReadonlyArray<{ id: ScheduledTab; label: string }> = [
   { id: "history", label: "Run history" },
 ];
 
-/** The one label source: the tab strip and each panel's `aria-label` read it. */
-function tabLabel(id: ScheduledTab): string {
-  return SCHEDULED_TABS.find((item) => item.id === id)?.label ?? id;
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Inactive panels are hidden, not unmounted: a half-written schedule, the cron
+ * preview and the selected run history all survive a look at another tab. The
+ * strip and its panels share one id base through `pageTabIds`, so each tab
+ * controls a panel that actually exists.
+ */
+function ScheduledTabPanel(props: { id: ScheduledTab; active: boolean; baseId: string; children: React.ReactNode }) {
+  const ids = pageTabIds(props.baseId, props.id);
+  return (
+    <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} hidden={!props.active} className="space-y-4">
+      {props.children}
+    </div>
+  );
 }
 
 /**
@@ -61,20 +73,6 @@ export function nextRunLabel(
   return ` • next: ${when}`;
 }
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Inactive panels are hidden, not unmounted: a half-written schedule, the cron
- * preview and the selected run history all survive a look at another tab.
- */
-function ScheduledTabPanel(props: { id: ScheduledTab; active: boolean; children: React.ReactNode }) {
-  return (
-    <div role="tabpanel" aria-label={tabLabel(props.id)} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
-  );
-}
-
 export function ScheduledSection(props: { bots: Array<{ name: string; display_name: string }> }) {
   const [tasks, setTasks] = useState<ScheduledTask[]>([]);
   const [loading, setLoading] = useState(true);
@@ -84,6 +82,9 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<ScheduledTab>("schedules");
+  // One id base for the strip and its panels, so every tab controls the panel
+  // it really renders and every panel is named by its tab.
+  const tabsBaseId = useId();
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [preview, setPreview] = useState<string[]>([]);
   /**
@@ -241,14 +242,24 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
               </Btn>
             </>
           }
-          tabs={<PageTabs aria-label="Scheduled domains" items={tabItems} value={tab} onChange={selectTab} variant="underline" />}
+          tabs={
+            <PageTabs
+              id={tabsBaseId}
+              aria-label="Scheduled domains"
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+              variant="underline"
+              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
+            />
+          }
         />
 
         {actionError && <ErrorBox message={actionError} onRetry={load} />}
         {notice && <Notice message={notice} />}
 
         {/* ── Schedules ─────────────────────────────────────────────────── */}
-        <ScheduledTabPanel id="schedules" active={tab === "schedules"}>
+        <ScheduledTabPanel id="schedules" active={tab === "schedules"} baseId={tabsBaseId}>
           <SettingsCard title="Schedules" description="Each run happens on its own — trigger one manually any time.">
             <div className="py-3">
               <StateBoundary
@@ -322,7 +333,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
         </ScheduledTabPanel>
 
         {/* ── New schedule ──────────────────────────────────────────────── */}
-        <ScheduledTabPanel id="new" active={tab === "new"}>
+        <ScheduledTabPanel id="new" active={tab === "new"} baseId={tabsBaseId}>
           <SettingsCard title="New schedule" description="Title it, say who should do it and what to do, then choose when it repeats.">
             <div className="space-y-3 py-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -376,7 +387,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
         </ScheduledTabPanel>
 
         {/* ── Run history ───────────────────────────────────────────────── */}
-        <ScheduledTabPanel id="history" active={tab === "history"}>
+        <ScheduledTabPanel id="history" active={tab === "history"} baseId={tabsBaseId}>
           <SettingsCard title="Run history" description="Every recorded run for the selected schedule, exactly as the Gateway returned it.">
             <div className="space-y-3 py-3">
               {runsFor === null ? (

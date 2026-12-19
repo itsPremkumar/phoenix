@@ -117,7 +117,9 @@ test("the page opens with PageHeader and groups its domains in PageTabs", () => 
   // One label source: the tab strip and its panel cannot drift apart.
   assert.match(section, /items=\{TAB_IDS\.map\(\(id\) => \(\{ id, label: TAB_LABELS\[id\] \}\)\)\}/);
   assert.match(section, /role="tabpanel"/);
-  assert.match(section, /aria-label=\{TAB_LABELS\[id\]\}/);
+  assert.match(section, /const ids = pageTabIds\(props\.baseId, props\.id\);/);
+  assert.match(section, /id=\{ids\.panel\}/);
+  assert.match(section, /aria-labelledby=\{ids\.tab\}/);
 });
 
 test("every tab panel stays mounted and is hidden, not unmounted, when inactive", () => {
@@ -126,11 +128,11 @@ test("every tab panel stays mounted and is hidden, not unmounted, when inactive"
   // (repair-mode toggle, pending handoff decision, observed signals).
   for (const tab of ["overview", "kinds", "handoffs", "passes", "signals"]) {
     assert.ok(
-      section.includes(`<SentinelTabPanel id="${tab}" active={tab === "${tab}"}>`),
+      section.includes(`<SentinelTabPanel id="${tab}" active={tab === "${tab}"} baseId={tabsBaseId}>`),
       `expected the ${tab} panel to stay mounted`,
     );
   }
-  assert.ok(section.includes("hidden={!active}"), "inactive tabs must be hidden, not unmounted");
+  assert.ok(section.includes("hidden={!props.active}"), "inactive tabs must be hidden, not unmounted");
   assert.doesNotMatch(section, /\{tab === "[a-z]+" && \(/, "a tab must not conditionally mount its panel");
 });
 

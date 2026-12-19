@@ -55,11 +55,13 @@ test("the three domains are the schedules, the create form and the run history",
   assert.equal((section.match(/id: "(?:schedules|new|history)"/g) ?? []).length, 3, "exactly three domains");
 });
 
-test("each panel is named by its tab label and stays mounted when inactive", () => {
-  // PageTabs emits no DOM ids, so the panel is named by the same label table
-  // the strip reads. Inactive panels are hidden, never unmounted: a
-  // half-written schedule and the selected run history survive a tab switch.
-  assert.match(section, /role="tabpanel" aria-label=\{tabLabel\(props\.id\)\} hidden=\{!props\.active\}/);
+test("each panel is named by its tab and stays mounted when inactive", () => {
+  // The strip and its panels share one id base through `pageTabIds`, so a tab
+  // controls the panel it really renders. Inactive panels are hidden, never
+  // unmounted: a half-written schedule and the selected run history survive a
+  // tab switch.
+  assert.match(section, /const ids = pageTabIds\(props\.baseId, props\.id\);/);
+  assert.match(section, /role="tabpanel" id=\{ids\.panel\} aria-labelledby=\{ids\.tab\} hidden=\{!props\.active\}/);
 });
 
 test("every existing read and action survives the restructure", () => {

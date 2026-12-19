@@ -57,6 +57,36 @@ const PANEL_VIEWS = [
     panel: "SkillsTabPanel",
     panels: 2,
   },
+  {
+    name: "AgentsSection",
+    file: "../../src/components/sections/AgentsSection.tsx",
+    panel: "AgentsTabPanel",
+    panels: 2,
+  },
+  {
+    name: "SentinelSection",
+    file: "../../src/components/sections/SentinelSection.tsx",
+    panel: "SentinelTabPanel",
+    panels: 5,
+  },
+  {
+    name: "SystemSection",
+    file: "../../src/components/sections/SystemSection.tsx",
+    panel: "SystemTabPanel",
+    panels: 6,
+  },
+  {
+    name: "ScheduledSection",
+    file: "../../src/components/sections/ScheduledSection.tsx",
+    panel: "ScheduledTabPanel",
+    panels: 3,
+  },
+  {
+    name: "SupervisorSection",
+    file: "../../src/components/sections/SupervisorSection.tsx",
+    panel: "SupervisorTabPanel",
+    panels: 4,
+  },
 ];
 
 for (const view of PANEL_VIEWS) {
@@ -90,8 +120,30 @@ for (const view of PANEL_VIEWS) {
   });
 }
 
-// ── The Agent Hub strip adopts the shared contract ────────────────────────
+// ── The inner Connect strip links its inline panels ───────────────────────
 
+test("PeerConnectPanel threads one id base through its strip and both panels", () => {
+  const source = read("../../src/components/sections/PeerConnectPanel.tsx");
+  assert.match(
+    source,
+    /import\s*\{[^}]*pageTabIds[^}]*\}\s*from\s*"@\/components\/patterns"/,
+    "the id pair comes from the pattern that owns it",
+  );
+  assert.match(source, /const tabsBaseId = useId\(\);/, "one base id for the inner strip");
+  assert.match(source, /<PageTabs\b[\s\S]*?id=\{tabsBaseId\}/, "the strip owns the base");
+  assert.match(
+    source,
+    /getPanelId=\{\(tabId\) => pageTabIds\(tabsBaseId, tabId\)\.panel\}/,
+    "each tab controls the panel it will really render",
+  );
+  for (const id of ["share", "join"]) {
+    assert.match(source, new RegExp(`const ${id}Ids = pageTabIds\\(tabsBaseId, "${id}"\\);`));
+    assert.match(source, new RegExp(`id=\\{${id}Ids\\.panel\\}`), `${id} panel is the element the tab controls`);
+    assert.match(source, new RegExp(`aria-labelledby=\\{${id}Ids\\.tab\\}`), `${id} panel is named by its tab`);
+  }
+});
+
+// ── The Agent Hub strip adopts the shared contract ────────────────────────
 const utilsUrl = dataUrl(
   'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
 );

@@ -2,13 +2,13 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { probeAll, type Probe } from "@/lib/system";
 import { listCommands, searchCommands, commandCategories, executeCommand, type SlashCommand } from "@/lib/commands";
 import { fetchMcpConfig, setMcpServerEnabled, addMcpServer, deleteMcpServer, resetMcpCache, type McpServer } from "@/lib/mcp";
 import { evaluatePlan, dispatchPlan, navigateBrowser } from "@/lib/plan";
 import { EmptyState, ErrorBox, NOT_REPORTED, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
 import { SystemMonitorSection } from "@/components/sections/SystemMonitorSection";
 import { AuditLogPanel } from "@/components/sections/AuditLogPanel";
 import { errMsg } from "@/lib/http";
@@ -27,21 +27,18 @@ const SYSTEM_TABS: ReadonlyArray<{ id: SystemTab; label: string }> = [
   { id: "tools", label: "Tools" },
 ];
 
-/** The one label source: the tab strip and each panel's `aria-label` read it. */
-function tabLabel(id: SystemTab): string {
-  return SYSTEM_TABS.find((item) => item.id === id)?.label ?? id;
-}
-
 /**
  * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
  *
  * Inactive panels are hidden, not unmounted: the monitor keeps its last
  * reading, a search keeps its query, and a half-written plan survives a look at
- * another domain.
+ * another domain. The strip and its panels share one id base through
+ * `pageTabIds`, so each tab controls a panel that actually exists.
  */
-function SystemTabPanel(props: { id: SystemTab; active: boolean; children: React.ReactNode }) {
+function SystemTabPanel(props: { id: SystemTab; active: boolean; baseId: string; children: React.ReactNode }) {
+  const ids = pageTabIds(props.baseId, props.id);
   return (
-    <div role="tabpanel" aria-label={tabLabel(props.id)} hidden={!props.active} className="space-y-4">
+    <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} hidden={!props.active} className="space-y-4">
       {props.children}
     </div>
   );
@@ -49,6 +46,9 @@ function SystemTabPanel(props: { id: SystemTab; active: boolean; children: React
 
 export function SystemSection(props: { threadId: string | null; browserActive: boolean | null }) {
   const [tab, setTab] = useState<SystemTab>("status");
+  // One id base for the strip and its panels, so every tab controls the panel
+  // it really renders and every panel is named by its tab.
+  const tabsBaseId = useId();
 
   // One read, one state: a failed probe must not replace a command result, and
   // a failed app-connection read must not hide the host monitor.
@@ -297,14 +297,24 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
               </Btn>
             </>
           }
-          tabs={<PageTabs aria-label="System domains" items={tabItems} value={tab} onChange={selectTab} variant="underline" />}
+          tabs={
+            <PageTabs
+              id={tabsBaseId}
+              aria-label="System domains"
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+              variant="underline"
+              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
+            />
+          }
         />
 
         {actionError && <ErrorBox message={actionError} />}
         {notice && <Notice message={notice} />}
 
         {/* ── Status ───────────────────────────────────────────────────── */}
-        <SystemTabPanel id="status" active={tab === "status"}>
+        <SystemTabPanel id="status" active={tab === "status"} baseId={tabsBaseId}>
           <SettingsCard title={`Live capabilities (${capabilitySummary})`}>
             <div className="space-y-3 py-3">
               {probing && <p className="text-xs text-agent-ink-secondary animate-pulse">checking…</p>}
@@ -337,7 +347,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
         </SystemTabPanel>
 
         {/* ── Host ─────────────────────────────────────────────────────── */}
-        <SystemTabPanel id="host" active={tab === "host"}>
+        <SystemTabPanel id="host" active={tab === "host"} baseId={tabsBaseId}>
           {/* Host resources — continuous backend monitor, RAM first. */}
           <div className="rounded-2xl border border-agent-line-subtle bg-agent-surface-panel p-4">
             <SystemMonitorSection />
@@ -345,13 +355,13 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
         </SystemTabPanel>
 
         {/* ── Audit ────────────────────────────────────────────────────── */}
-        <SystemTabPanel id="audit" active={tab === "audit"}>
+        <SystemTabPanel id="audit" active={tab === "audit"} baseId={tabsBaseId}>
           {/* Audit trail — the append-only record behind every run, tool and message. */}
           <AuditLogPanel />
         </SystemTabPanel>
 
         {/* ── Commands ─────────────────────────────────────────────────── */}
-        <SystemTabPanel id="commands" active={tab === "commands"}>
+        <SystemTabPanel id="commands" active={tab === "commands"} baseId={tabsBaseId}>
           <SettingsCard
             title={`Shortcut commands (${commandsLoading || commandsError ? NOT_REPORTED : commands.length})`}
             description="Type /help in chat, or run one here. Shortcuts do multi-step chores in one tap."
@@ -406,7 +416,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
         </SystemTabPanel>
 
         {/* ── Connections ─────────────────────────────────────────────── */}
-        <SystemTabPanel id="connections" active={tab === "connections"}>
+        <SystemTabPanel id="connections" active={tab === "connections"} baseId={tabsBaseId}>
           <SettingsCard
             title={`App connections (${serversLoading || serversError ? NOT_REPORTED : servers.length})`}
             description="Connect external apps (search, docs, dev tools…) so the agent can use them. Needs admin rights."
@@ -478,7 +488,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
         </SystemTabPanel>
 
         {/* ── Tools ────────────────────────────────────────────────────── */}
-        <SystemTabPanel id="tools" active={tab === "tools"}>
+        <SystemTabPanel id="tools" active={tab === "tools"} baseId={tabsBaseId}>
           {/* Strategic planner */}
           <SettingsCard
             title="Strategic planner"

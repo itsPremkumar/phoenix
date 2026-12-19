@@ -32,7 +32,7 @@ import { useNoticeTimer } from "@/lib/use-notice";
 //  4. **A ledger record is read as a record.** Id, state and body come from
 //     `{ id, state, body }`, never from a flat shape the route stopped sending.
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import {
   acknowledgeSentinelEscalation,
   analyticsHealthView,
@@ -73,6 +73,7 @@ import {
   SettingsCard,
   SettingsRow,
   StateBoundary,
+  pageTabIds,
 } from "@/components/patterns";
 import { Activity, Radar, RefreshCw } from "lucide-react";
 
@@ -99,23 +100,22 @@ const TAB_IDS: SentinelTab[] = ["overview", "kinds", "handoffs", "passes", "sign
  * and in-progress state (a pending handoff decision, an observed signal list)
  * must survive a tab switch.
  */
-function SentinelTabPanel({
-  id,
-  active,
-  children,
-}: {
+function SentinelTabPanel(props: {
   id: SentinelTab;
   active: boolean;
+  baseId: string;
   children: React.ReactNode;
 }) {
+  const ids = pageTabIds(props.baseId, props.id);
   return (
     <div
       role="tabpanel"
-      hidden={!active}
-      aria-label={TAB_LABELS[id]}
+      id={ids.panel}
+      aria-labelledby={ids.tab}
+      hidden={!props.active}
       className="space-y-4 focus-visible:outline-none"
     >
-      {children}
+      {props.children}
     </div>
   );
 }
@@ -124,6 +124,9 @@ export function SentinelSection() {
   const [tab, setTab] = useState<SentinelTab>("overview");
   const [refreshKey, setRefreshKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  // One id base for the strip and its panels, so every tab controls the panel
+  // it really renders and every panel is named by its tab.
+  const tabsBaseId = useId();
 
   const { flash } = useNoticeTimer(setNotice, 9000);
 
@@ -146,30 +149,32 @@ export function SentinelSection() {
           }
           tabs={
             <PageTabs
+              id={tabsBaseId}
               aria-label="Sentinel domains"
               items={TAB_IDS.map((id) => ({ id, label: TAB_LABELS[id] }))}
               value={tab}
               onChange={selectTab}
+              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
             />
           }
         />
 
         {notice && <Notice message={notice} />}
 
-        <SentinelTabPanel id="overview" active={tab === "overview"}>
+        <SentinelTabPanel id="overview" active={tab === "overview"} baseId={tabsBaseId}>
           <AnalyticsPanel refreshKey={refreshKey} />
         </SentinelTabPanel>
-        <SentinelTabPanel id="kinds" active={tab === "kinds"}>
+        <SentinelTabPanel id="kinds" active={tab === "kinds"} baseId={tabsBaseId}>
           <KindRegistryPanel refreshKey={refreshKey} />
         </SentinelTabPanel>
-        <SentinelTabPanel id="handoffs" active={tab === "handoffs"}>
+        <SentinelTabPanel id="handoffs" active={tab === "handoffs"} baseId={tabsBaseId}>
           <HandoffPanel refreshKey={refreshKey} onNotice={flash} />
         </SentinelTabPanel>
-        <SentinelTabPanel id="passes" active={tab === "passes"}>
+        <SentinelTabPanel id="passes" active={tab === "passes"} baseId={tabsBaseId}>
           <PassControls onNotice={flash} onRan={() => setRefreshKey((key) => key + 1)} />
           <HistoryPanel refreshKey={refreshKey} />
         </SentinelTabPanel>
-        <SentinelTabPanel id="signals" active={tab === "signals"}>
+        <SentinelTabPanel id="signals" active={tab === "signals"} baseId={tabsBaseId}>
           <SignalsPanel />
         </SentinelTabPanel>
       </div>
