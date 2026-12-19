@@ -19,6 +19,10 @@ pre-commit:
       run: bunx oxlint {staged_files}
 
 pre-push:
+  # Serialized on purpose: the typechecker, the test suite and the
+  # architecture tools are memory-hungry, and running them at the same time
+  # exhausts the commit limit on a small host (tsc aborts with errno=1455).
+  parallel: false
   jobs:
     - name: typecheck
       root: frontend
