@@ -29,6 +29,7 @@ import { AlertTriangle, Check, Download, Loader2, RefreshCw, Search } from "luci
 
 import { Btn, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import {
   fetchToolsSettings,
   installAvailability,
@@ -79,22 +80,29 @@ export function ToolsSkillsPanel({
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const land = useCallback((read: AsyncRead<ToolsSettings>) => {
+    if (read.state === "ok") setPhase({ kind: "ready", settings: read.value });
+    else if (read.state === "error") setPhase({ kind: "error", reason: read.reason });
+  }, []);
+
+  // Action-driven re-read: the loading resets belong to the event that asks
+  // for them, not to the mount effect (whose initial state is already loading).
+  const reload = useCallback(async () => {
     setPhase({ kind: "loading" });
     setActionError(null);
     setNotice(null);
     setDraftToolsets(null);
     setDraftSkills(null);
-    try {
-      setPhase({ kind: "ready", settings: await fetchToolsSettings(name) });
-    } catch (err) {
-      setPhase({ kind: "error", reason: errMsg(err) });
-    }
-  }, [name]);
+    await settleRead(() => fetchToolsSettings(name), () => false, land);
+  }, [name, land]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let live = true;
+    void settleRead(() => fetchToolsSettings(name), () => !live, land);
+    return () => {
+      live = false;
+    };
+  }, [name, land]);
 
   // The repo's install route exists (lib/skills.ts); a caller without one
   // passes null and gets the honest disabled state below.
@@ -130,7 +138,7 @@ export function ToolsSkillsPanel({
             <span className="font-mono text-xs">{phase.reason}</span>
           </span>
         </p>
-        <Btn variant="ghost" className="mt-3" onClick={() => void load()}>
+        <Btn variant="ghost" className="mt-3" onClick={() => void reload()}>
           <RefreshCw className="size-3" /> Retry
         </Btn>
       </section>
@@ -206,7 +214,7 @@ export function ToolsSkillsPanel({
             report is not an empty one.
           </p>
         </div>
-        <Btn variant="ghost" onClick={() => void load()} disabled={saving}>
+        <Btn variant="ghost" onClick={() => void reload()} disabled={saving}>
           <RefreshCw className="size-3" /> Refresh
         </Btn>
       </header>

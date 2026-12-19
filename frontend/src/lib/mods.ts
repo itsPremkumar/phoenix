@@ -54,11 +54,11 @@ export { failureText };
 
 /** Server bound for `GET /mods/audit` — `Query(default=100, ge=1, le=1000)`. */
 export const AUDIT_LIMIT_DEFAULT = 100;
-export const AUDIT_LIMIT_MAX = 1000;
+const AUDIT_LIMIT_MAX = 1000;
 
 /** Server bound for `GET /mods/holds` — `Query(default=100, ge=1, le=500)`. */
 export const HOLDS_LIMIT_DEFAULT = 100;
-export const HOLDS_LIMIT_MAX = 500;
+const HOLDS_LIMIT_MAX = 500;
 
 /** `HoldDecisionRequest.reason` — `Field(default="", max_length=2000)`. */
 export const HOLD_REASON_MAX_LENGTH = REASON_MAX_LENGTH;
@@ -67,7 +67,7 @@ export const HOLD_REASON_MAX_LENGTH = REASON_MAX_LENGTH;
 export const HOLD_DECISIONS = ["pending", "approved", "rejected", "expired"] as const;
 
 /** Which of the two mutations a hold row may take. */
-export const HOLD_VERBS = ["approve", "reject"] as const;
+const HOLD_VERBS = ["approve", "reject"] as const;
 export type HoldVerb = (typeof HOLD_VERBS)[number];
 
 // ---------------------------------------------------------------------------
@@ -78,7 +78,7 @@ export type HoldVerb = (typeof HOLD_VERBS)[number];
  * One row of the dispatch chain, as `control_chain()` reports it: sorted by the
  * same priority key `dispatch` uses, never by registration time.
  */
-export interface ChainRow {
+interface ChainRow {
   order: number | null;
   mod: string;
   version: string | null;
@@ -163,7 +163,7 @@ export interface AuditEntry {
 }
 
 /** Aggregate counters over the *retained window* — not over all time. */
-export interface AuditStats {
+interface AuditStats {
   retained: number | null;
   capacity: number | null;
   events: number | null;

@@ -15,10 +15,9 @@ import {
   roomViewUrl,
   workspaceViewUrl,
   workspaceViewUrlFor,
-  type WorkspaceView,
 } from "./workspace-view"
 
-export type EntityKind =
+type EntityKind =
   | "project"
   | "board"
   | "room"
@@ -60,37 +59,7 @@ export function entityUrl(ref: EntityRef): string {
 }
 
 /** View that owns each entity — used by the shell's one-shot request layer. */
-export const ENTITY_VIEW: Record<EntityKind, WorkspaceView> = {
-  project: "projects",
-  board: "kanban",
-  room: "messages",
-  company: "company",
-  bot: "bots",
-  run: "run-inspector",
-  thread: "chat",
-  skills: "skills",
-  messages: "messages",
-}
 
 /** Human label for the "Open in…" menus shared across sections. */
-export const ENTITY_LABEL: Record<EntityKind, string> = {
-  project: "Projects",
-  board: "Board",
-  room: "Messages",
-  company: "Company",
-  bot: "Bot profile",
-  run: "Run inspector",
-  thread: "Conversation",
-  skills: "Skills",
-  messages: "Messages",
-}
 
 /** Build the full "Open in…" set for an entity that has the given ids. */
-export function relatedEntityLinks(ids: Partial<Record<EntityKind, string>>): EntityRef[] {
-  const out: EntityRef[] = []
-  for (const kind of ["project", "board", "room", "company", "bot", "run"] as const) {
-    const id = ids[kind]
-    if (id) out.push({ kind, id })
-  }
-  return out
-}

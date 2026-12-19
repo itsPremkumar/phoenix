@@ -79,7 +79,10 @@ export function ChannelsSection() {
   }, []);
 
   useEffect(() => {
-    load();
+    // External reads: the loader updates state only after the routes answer.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);

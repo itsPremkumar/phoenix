@@ -306,8 +306,23 @@ export function ThreadSidebar({
     listProjects()
       .then(setProjects)
       .catch((err) => setError(errMsg(err)));
-    void refreshStorage();
-  }, [refreshStorage]);
+    let live = true;
+    historyArchiveStats().then(
+      (stats) => {
+        if (!live) return;
+        setStorage(stats);
+        setStorageError(null);
+      },
+      (err: unknown) => {
+        if (!live) return;
+        setStorage(null);
+        setStorageError(errMsg(err));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (search.trim().length < 2) return;
@@ -649,11 +664,14 @@ export function ThreadSidebar({
       <aside
         ref={asideRef}
         data-dense-controls=""
-        /* The overlay is modal below `lg`: the backdrop covers the chat, so
-           the panel is a dialog and announces itself as one. At `lg`+ the very
-           same element is a plain column and must claim no dialog role. */
+        /* Below `lg` the overlay is announced as a dialog named by its title:
+           the backdrop covers the chat and the shared focus trap owns Tab and
+           Escape. `aria-modal` is deliberately NOT claimed - the page behind
+           the backdrop is not made inert for assistive technology, so the
+           attribute would promise modality the markup does not implement; the
+           trap is what actually holds focus. At `lg`+ the very same element is
+           a plain column and claims no dialog role. */
         role={isOverlay ? "dialog" : undefined}
-        aria-modal={isOverlay ? true : undefined}
         aria-labelledby={isOverlay ? "thread-sidebar-title" : undefined}
         className="w-64 border-r border-border bg-card/40 flex flex-col h-full shrink-0 motion-safe:transition-all motion-reduce:transition-none max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:elev-3"
       >

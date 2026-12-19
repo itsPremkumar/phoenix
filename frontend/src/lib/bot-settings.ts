@@ -44,7 +44,7 @@ export type BotSettingSection = (typeof BOT_SETTING_SECTIONS)[number];
 
 // ── Section shapes (all fields optional: only what the server sent) ────────
 
-export interface GeneralSettings {
+interface GeneralSettings {
   display_name?: string;
   role?: string;
   department?: string;
@@ -54,26 +54,26 @@ export interface GeneralSettings {
   avatar?: string;
 }
 
-export interface InstructionsSettings {
+interface InstructionsSettings {
   soul?: string;
   instructions?: string;
   personality?: string;
 }
 
-export interface ChatSettings {
+interface ChatSettings {
   reasoning_effort?: string;
   streaming?: boolean;
   tool_call_display?: string;
   temperature?: number;
 }
 
-export interface MemorySettings {
+interface MemorySettings {
   enabled?: boolean;
   provider?: string;
   context_files?: string[];
 }
 
-export interface VoiceSettings {
+interface VoiceSettings {
   enabled?: boolean;
   tts_provider?: string;
   wake_word?: string;
@@ -84,16 +84,16 @@ export interface VoiceSettings {
  * verbatim so a future form can read exactly what the Gateway sent without
  * this client having guessed a schema in the meantime.
  */
-export interface ToolsSettings {
+interface ToolsSettings {
   [key: string]: unknown;
 }
-export interface PluginsSettings {
+interface PluginsSettings {
   [key: string]: unknown;
 }
-export interface ProvidersSettings {
+interface ProvidersSettings {
   [key: string]: unknown;
 }
-export interface SafetySettings {
+interface SafetySettings {
   [key: string]: unknown;
 }
 
@@ -110,7 +110,7 @@ export interface SectionValueMap {
   safety: SafetySettings;
 }
 
-export type BotSettingsSections = Partial<SectionValueMap>;
+type BotSettingsSections = Partial<SectionValueMap>;
 
 export interface BotSettings {
   sections: BotSettingsSections;
@@ -201,19 +201,19 @@ export function parseVoiceSettings(value: unknown): VoiceSettings {
   });
 }
 
-export function parseToolsSettings(value: unknown): ToolsSettings {
+function parseToolsSettings(value: unknown): ToolsSettings {
   return objectOr(value);
 }
 
-export function parsePluginsSettings(value: unknown): PluginsSettings {
+function parsePluginsSettings(value: unknown): PluginsSettings {
   return objectOr(value);
 }
 
-export function parseProvidersSettings(value: unknown): ProvidersSettings {
+function parseProvidersSettings(value: unknown): ProvidersSettings {
   return objectOr(value);
 }
 
-export function parseSafetySettings(value: unknown): SafetySettings {
+function parseSafetySettings(value: unknown): SafetySettings {
   return objectOr(value);
 }
 
@@ -230,7 +230,7 @@ const SECTION_PARSERS: { [S in BotSettingSection]: (value: unknown) => SectionVa
 };
 
 /** Parse one section's value with the parser that owns it (exported for tests). */
-export function parseSectionValue<S extends BotSettingSection>(section: S, value: unknown): SectionValueMap[S] {
+function parseSectionValue<S extends BotSettingSection>(section: S, value: unknown): SectionValueMap[S] {
   return SECTION_PARSERS[section](value);
 }
 
@@ -251,7 +251,7 @@ export function parseBotSettings(body: unknown): BotSettings {
 }
 
 /** Parse the single-section envelope, using the requested section as the parser. */
-export function parseBotSetting<S extends BotSettingSection>(body: unknown, section: S): BotSettingEntry<S> {
+function parseBotSetting<S extends BotSettingSection>(body: unknown, section: S): BotSettingEntry<S> {
   const raw = objectOr(body);
   const reported = optStr(raw.section);
   return {

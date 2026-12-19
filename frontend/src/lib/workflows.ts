@@ -35,7 +35,7 @@ export async function listWorkflows(): Promise<WorkflowListItem[]> {
   return asList(d, ["workflows", "data"]).map(toWorkflowListItem);
 }
 
-export interface WorkflowGraphNode {
+interface WorkflowGraphNode {
   id: string;
   type: string;
   executor?: string | undefined;
@@ -288,7 +288,7 @@ export async function stepWorkflowRun(runId: string): Promise<WorkflowRun> {
 
 /* ── Observability, forking, and run control ────────────────────────────── */
 
-export interface RunHistoryEntry {
+interface RunHistoryEntry {
   index: number;
   event_id: string;
   event_type: string;
@@ -796,7 +796,7 @@ export async function runWorkflowTurn(req: TurnRequest): Promise<TurnOutcome> {
 
 /* ── Events, replay, durability ──────────────────────────────────────── */
 
-export interface WorkflowEvent {
+interface WorkflowEvent {
   event_id: string;
   workflow_run_id: string;
   event_type: string;
@@ -853,7 +853,7 @@ export async function getDurableRunEvents(runId: string): Promise<DurableRunEven
   };
 }
 
-export interface ReplayEvent {
+interface ReplayEvent {
   seq: number;
   event_id: string;
   event_type: string;
@@ -1219,10 +1219,6 @@ export async function listJobs(opts: { status?: string; tag?: string; limit?: nu
 }
 
 /** GET /jobs/{job_id} → JobResult.model_dump() (jobs.py:99) */
-export async function getJob(jobId: string): Promise<JobRecord> {
-  const d = await get<Record<string, unknown>>(`/jobs/${encodeURIComponent(jobId)}`);
-  return toJob(d);
-}
 
 export interface JobSubmitRequest {
   command: string;

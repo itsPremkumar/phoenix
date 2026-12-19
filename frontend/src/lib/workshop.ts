@@ -4,13 +4,13 @@ import { get, send, asList, pick } from "./http";
 // Rust routes: crates/hosts/phoenix-api/src/routes/skills.rs and routes/parity/tail.rs (/api/skills/workshop).
 
 /** Evidence reference record as normalized by _normalize_evidence ({"ref": ...} plus caller keys). */
-export interface WorkshopEvidence {
+interface WorkshopEvidence {
   ref: string;
   [key: string]: unknown;
 }
 
 /** Offline evaluation record returned by SkillEvolutionEngine.evaluate (evaluation dict). */
-export interface WorkshopEvaluation {
+interface WorkshopEvaluation {
   ran_at?: string;
   error?: string | null;
   /** "structural-only" | "structural+subprocess-suite" | null — the validation ACTUALLY performed. */
@@ -24,7 +24,7 @@ export interface WorkshopEvaluation {
 }
 
 /** Moderation result recorded alongside an evaluation (status/model/reason). */
-export interface WorkshopModeration {
+interface WorkshopModeration {
   status?: string;
   model?: string | null;
   reason?: string;

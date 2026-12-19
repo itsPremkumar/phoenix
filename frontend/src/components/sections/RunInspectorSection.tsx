@@ -1730,8 +1730,17 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
   /** Synchronous lock so a double-click cannot start a second page read. */
   const loadingOlder = useRef(false);
 
+  // A different list read (thread, host run, or picker visibility) starts from
+  // an empty inspector state. Adjusting it during render (React's derived-state
+  // pattern) keeps the reset out of the read effect.
+  const listKey = JSON.stringify([props.threadId, props.runId, showPicker]);
+  const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
+  if (listKey !== loadedListKey) {
+    setLoadedListKey(listKey);
+    setState({ ...EMPTY_STATE, showPicker, threadId: props.threadId ?? "" });
+  }
+
   useEffect(() => {
-    setState(() => ({ ...EMPTY_STATE, showPicker, threadId: props.threadId ?? "" }));
     if (!props.threadId) return;
     const threadId = props.threadId;
     const token = ++listGeneration.current;
@@ -1777,10 +1786,8 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     // host (the Runs page) changes it when the operator picks another run, and
     // without it this effect never re-ran, so the embedded inspector kept
     // showing the first run's prompt, tool calls and tokens under the new
-    // selection. `reloadKey` stays a dependency although the body never reads
-    // it: it is the explicit reload trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.threadId, props.runId, showPicker]);
+    // selection.
+  }, [props.threadId, props.runId]);
 
   const runId = state.selectedRunId;
   useEffect(() => {
@@ -1792,7 +1799,6 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     const threadId = props.threadId;
     const token = ++detailGeneration.current;
     let cancelled = false;
-    setState((prev) => ({ ...prev, loadingRun: true, loadingDelegations: true, errors: {} }));
     const read = async <T,>(
       key: "record" | "verification" | "transcript" | "timeline" | "workspace" | "usage" | "manifest" | "delegations",
       call: () => Promise<T>
@@ -1804,6 +1810,8 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
       }
     };
     void (async () => {
+      // The in-flight markers belong to the read they describe.
+      setState((prev) => ({ ...prev, loadingRun: true, loadingDelegations: true, errors: {} }));
       const results = await Promise.all([
         read("record", () => fetchRunRecord(threadId, runId)),
         read("verification", () => fetchRunVerification(threadId, runId)),
@@ -1840,7 +1848,6 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.threadId, runId, state.threadId]);
 
   const onSelect = useCallback(

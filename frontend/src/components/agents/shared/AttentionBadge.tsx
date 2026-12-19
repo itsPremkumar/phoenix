@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 import { cn } from "@/lib/utils";
-import type { AttentionKind } from "./types";
+import type { AttentionKind } from "@/types/agents";
 
 /** Wording used in the accessible name, one per attention kind. */
 export const ATTENTION_KIND_LABELS: Record<AttentionKind, string> = {

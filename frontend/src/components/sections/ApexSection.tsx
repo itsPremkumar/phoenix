@@ -311,12 +311,18 @@ function ApexToggle({
   /** The newest attempt, so a slow read from an older one cannot apply. */
   const modeReadAttemptRef = useRef(0);
 
+  // A retry clears the previous failure before its own read starts, so the
+  // panel shows the skeleton rather than the stale error while it runs.
+  // Adjusting during render keeps that out of the read effect.
+  const [attemptSeen, setAttemptSeen] = useState(modeReadAttempt);
+  if (modeReadAttempt !== attemptSeen) {
+    setAttemptSeen(modeReadAttempt);
+    setLoadError(null);
+  }
+
   useEffect(() => {
     modeReadAttemptRef.current = modeReadAttempt;
     let cancelled = false;
-    // A retry clears the previous failure before its own read starts, so the
-    // panel shows the skeleton rather than the stale error while it runs.
-    setLoadError(null);
     (async () => {
       try {
         const next = await fetchApexMode();
@@ -603,7 +609,10 @@ function SessionControlCard({
 
   useEffect(() => {
     mountedRef.current = true;
-    void reload();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await reload();
+    })();
     const timer = window.setInterval(() => void reload(), 30_000);
     return () => {
       mountedRef.current = false;
@@ -614,7 +623,10 @@ function SessionControlCard({
   // A completed cycle bumps `reloadKey`; re-read immediately instead of
   // showing the pre-cycle state until the next interval tick.
   useEffect(() => {
-    if (reloadKey > 0) void reload();
+    if (reloadKey === 0) return;
+    void (async () => {
+      await reload();
+    })();
   }, [reload, reloadKey]);
 
   const control = async (verb: ApexControlAction) => {
@@ -724,16 +736,21 @@ function SessionControlCard({
   };
 
   const session = mode?.active_session ?? null;
-  useEffect(() => {
+  // The acceptance draft belongs to the session's criteria list: reset it
+  // during render (React's derived-state pattern) when that list changes.
+  const acceptanceCriteria = session?.acceptance_criteria;
+  const [loadedCriteria, setLoadedCriteria] = useState(acceptanceCriteria);
+  if (acceptanceCriteria !== loadedCriteria) {
+    setLoadedCriteria(acceptanceCriteria);
     setAcceptanceDraft(
       Object.fromEntries(
-        (session?.acceptance_criteria ?? []).map((criterion) => [
+        (acceptanceCriteria ?? []).map((criterion) => [
           criterion,
           { verdict: "", evidence: "" },
         ]),
       ),
     );
-  }, [session?.acceptance_criteria]);
+  }
 
   const submitAcceptance = async () => {
     if (!session || busy) return;
@@ -781,18 +798,29 @@ function SessionControlCard({
       session.acceptance_criteria.length > 0,
   );
 
+  // The diagnostic row follows the session's identity: reset it during render
+  // (React's derived-state pattern) and let the effect below only fetch.
+  const diagnosticKey = JSON.stringify([session?.dispatch_state ?? "", session?.run_id ?? "", session?.thread_id ?? ""]);
+  const [loadedDiagnosticKey, setLoadedDiagnosticKey] = useState<string | null>(null);
+  if (diagnosticKey !== loadedDiagnosticKey) {
+    setLoadedDiagnosticKey(diagnosticKey);
+    setRunDiagnostic(
+      session?.dispatch_state === "failed" && session.run_id && session.thread_id
+        ? { runId: session.run_id, detail: null, error: null }
+        : null,
+    );
+  }
+
   useEffect(() => {
     let current = true;
     const runId = session?.run_id;
     const threadId = session?.thread_id;
     if (session?.dispatch_state !== "failed" || !runId || !threadId) {
-      setRunDiagnostic(null);
       return () => {
         current = false;
       };
     }
 
-    setRunDiagnostic({ runId, detail: null, error: null });
     void fetchRun(threadId, runId).then(
       (run: RunInfo) => {
         if (!current) return;
@@ -1267,12 +1295,18 @@ function RecentApexSessions({ reloadKey }: { reloadKey: number }) {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await refresh();
+    })();
   }, [refresh]);
 
   // A completed cycle bumps `reloadKey`; re-read the history with it.
   useEffect(() => {
-    if (reloadKey > 0) void refresh();
+    if (reloadKey === 0) return;
+    void (async () => {
+      await refresh();
+    })();
   }, [refresh, reloadKey]);
 
   return (

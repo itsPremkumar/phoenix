@@ -19,7 +19,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { GroupBreadcrumbs } from "@/components/sections/GroupTreeSidebar";
+import { GroupBreadcrumbs } from "@/components/groups/GroupTreeSidebar";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { OPERATOR } from "@/lib/comm";
 import { groupAvatarEmoji, GROUP_AVATAR_GENERATED_TITLE } from "@/lib/group-avatar";

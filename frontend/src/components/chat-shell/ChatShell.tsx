@@ -4,12 +4,11 @@ import { type BotProfile, botDisplayName } from "@/types/bots";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import type { Project } from "@/lib/projects";
 import type { WorkspaceView } from "@/lib/workspace-view";
-import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
+import type { InspectorTab } from "@/lib/project-hub";
 import { threadTitle } from "@/lib/threads-ext";
 import { BotWorkspaceRail } from "./BotWorkspaceRail";
 import { ProjectContextHeader } from "./ProjectContextHeader";
 import { ChatShellLanding } from "./ChatShellLanding";
-import { ProjectDetailPanel } from "./ProjectDetailPanel";
 import { WorkspaceTopBar } from "./WorkspaceTopBar";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
@@ -95,7 +94,6 @@ export { ChatShellLanding as ChatShellEmptyState };
 export {
   BotWorkspaceRail,
   ProjectContextHeader,
-  ProjectDetailPanel,
   WorkspaceTopBar,
   BotDropdownMenu,
   ProjectDropdownMenu,

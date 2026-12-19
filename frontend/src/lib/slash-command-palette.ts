@@ -65,28 +65,11 @@ export interface SlashCommandPalette {
  * back carries a trailing space; collapsing runs and trimming is what lets
  * `/agent ` mean "list `/agent`'s subcommands" instead of "no match".
  */
-export function normaliseCommandDraft(draft: string): string {
-  return draft.replace(/\s+/g, " ").trim();
-}
 
 /**
  * Map one registry row, preserving the two absences this surface can hit: a row
  * with no description, and a read that reported no handler either way.
  */
-export function toPaletteCommand(raw: unknown): PaletteCommand | null {
-  if (!raw || typeof raw !== "object") return null;
-  const row = raw as Record<string, unknown>;
-  const command = String(row.command ?? "").trim();
-  if (!command) return null;
-  const hasHandler = row.has_handler;
-  return {
-    command,
-    category: String(row.category ?? "general"),
-    description: String(row.description ?? ""),
-    usage: typeof row.usage === "string" ? row.usage : command,
-    hasHandler: typeof hasHandler === "boolean" ? hasHandler : null,
-  };
-}
 
 /**
  * Split palette rows for the "runnable only" toggle.
@@ -164,15 +147,6 @@ export function completes(command: string, prefix: string): boolean {
  * the registry's own ordering, so the palette cannot reshuffle between two
  * identical reads.
  */
-export function byPickOrder(a: PaletteCommand, b: PaletteCommand, prefix: string): number {
-  const aExact = a.command === prefix;
-  const bExact = b.command === prefix;
-  if (aExact !== bExact) return aExact ? -1 : 1;
-  const al = a.command.toLowerCase();
-  const bl = b.command.toLowerCase();
-  if (al !== bl) return al < bl ? -1 : 1;
-  return a.command < b.command ? -1 : a.command > b.command ? 1 : 0;
-}
 
 /**
  * Every command reachable by completing `draft`.
@@ -184,38 +158,6 @@ export function byPickOrder(a: PaletteCommand, b: PaletteCommand, prefix: string
  * render closed, but they are different facts and only the first is a decision
  * this palette makes.
  */
-export function buildSlashCommandPalette(
-  commands: readonly unknown[],
-  draft: string,
-): SlashCommandPalette {
-  const prefix = normaliseCommandDraft(draft);
-  const rows: PaletteCommand[] = [];
-  const seen = new Set<string>();
-
-  for (const raw of commands ?? []) {
-    const row = toPaletteCommand(raw);
-    if (!row || seen.has(row.command)) continue;
-    seen.add(row.command);
-    rows.push(row);
-  }
-
-  const total = rows.length;
-  if (!prefix.startsWith("/")) {
-    return { rows: [], applicable: false, prefix, matched: 0, total };
-  }
-
-  const matchedRows = rows
-    .filter((row) => completes(row.command, prefix))
-    .sort((a, b) => byPickOrder(a, b, prefix));
-
-  return {
-    rows: matchedRows,
-    applicable: true,
-    prefix,
-    matched: matchedRows.length,
-    total,
-  };
-}
 
 /**
  * The sentence under the list.
@@ -260,18 +202,12 @@ export interface FamilyCommand extends PaletteCommand {
 }
 
 /** State for expanded command families */
-export interface FamilyExpansionState {
-  /** Set of expanded family IDs */
-  expandedFamilies: Set<string>;
-  /** Current navigation path (for breadcrumb) */
-  navigationPath: string[];
-}
 
 /**
  * Extract the parent path from a command.
  * e.g., "/goal create" -> "/goal", "/agent spawn researcher" -> "/agent"
  */
-export function getParentPath(command: string): string | null {
+function getParentPath(command: string): string | null {
   const parts = command.split(" ");
   if (parts.length <= 1) return null;
   return parts[0] ?? null;
@@ -282,14 +218,14 @@ export function getParentPath(command: string): string | null {
  * All commands sharing the same first token belong to the same family.
  * e.g., "/goal", "/goal create", "/goal start" all have familyId "/goal"
  */
-export function getFamilyId(command: string): string {
+function getFamilyId(command: string): string {
   return command.split(" ")[0] ?? "";
 }
 
 /**
  * Check if a command is a family parent (has subcommands).
  */
-export function isFamilyParent(command: string, allCommands: readonly PaletteCommand[]): boolean {
+function isFamilyParent(command: string, allCommands: readonly PaletteCommand[]): boolean {
   const familyId = getFamilyId(command);
   return allCommands.some(
     (cmd) => getFamilyId(cmd.command) === familyId && cmd.command !== command
@@ -299,12 +235,6 @@ export function isFamilyParent(command: string, allCommands: readonly PaletteCom
 /**
  * Get all subcommands for a family parent.
  */
-export function getSubcommands(parentCommand: string, allCommands: readonly PaletteCommand[]): PaletteCommand[] {
-  const familyId = getFamilyId(parentCommand);
-  return allCommands
-    .filter((cmd) => getFamilyId(cmd.command) === familyId && cmd.command !== parentCommand)
-    .sort((a, b) => a.command.localeCompare(b.command));
-}
 
 /**
  * Build the command hierarchy from flat command list.
@@ -378,64 +308,23 @@ export function filterCommandsWithFamilies(
 /**
  * Toggle family expansion.
  */
-export function toggleFamilyExpansion(
-  expandedFamilies: Set<string>,
-  familyId: string
-): Set<string> {
-  const newSet = new Set(expandedFamilies);
-  if (newSet.has(familyId)) {
-    newSet.delete(familyId);
-  } else {
-    newSet.add(familyId);
-  }
-  return newSet;
-}
 
 /**
  * Navigate into a family (for subcommand view).
  */
-export function navigateIntoFamily(
-  navigationPath: string[],
-  familyId: string
-): string[] {
-  if (!navigationPath.includes(familyId)) {
-    return [...navigationPath, familyId];
-  }
-  return navigationPath;
-}
 
 /**
  * Navigate back (pop navigation path).
  */
-export function navigateBack(navigationPath: string[]): string[] {
-  if (navigationPath.length === 0) return [];
-  return navigationPath.slice(0, -1);
-}
 
 /**
  * Get the display path for the current navigation context.
  */
-export function getNavigationDisplay(navigationPath: string[]): string {
-  if (navigationPath.length === 0) return "All Commands";
-  return navigationPath.map((p) => `/${p}`).join(" > ");
-}
 
 /**
  * Check if a command is a leaf (executable) vs a family parent.
  */
-export function isLeafCommand(
-  command: FamilyCommand,
-  _allCommands: readonly FamilyCommand[]
-): boolean {
-  return !command.isFamily;
-}
 
 /**
  * Get keyboard hint for a command row.
  */
-export function getCommandKeyHint(command: FamilyCommand): string {
-  if (command.isFamily) {
-    return "→ expand";
-  }
-  return "Enter";
-}

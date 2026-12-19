@@ -1,7 +1,6 @@
 // lib/phoenix-link.ts — client for Phoenix Link (worldwide E2E agent messaging).
 // Phoenix-branded: the transport is an implementation detail. Absent fields stay
 // absent (never fabricated zeros) — the same honesty rule used across Phoenix.
-import { apiFetch } from "./api-client";
 import { ApiError, get, send, asList } from "./http";
 
 export interface PhoenixLinkIdentity {
@@ -222,9 +221,6 @@ export async function sendPhoenixLinkMessage(to: string, text: string): Promise<
 }
 
 /** POST /api/phoenix-link/messages/{id}/read — mark a remote message read. */
-export async function markPhoenixLinkRead(id: string): Promise<void> {
-  await send(`/phoenix-link/messages/${encodeURIComponent(id)}/read`, "POST", {});
-}
 
 export interface PhoenixLinkContact {
   /** Remote agent key (hex) — what `send` accepts as `to`. */
@@ -309,9 +305,3 @@ export async function initPhoenixLinkIdentity(force = false): Promise<PhoenixLin
 }
 
 /** SSE stream placeholder: Phoenix Link uses polling (relays queue messages). */
-export function subscribePhoenixLink(_onEvent: (event: Record<string, unknown>) => void): () => void {
-  // Relays are async; the inbox poll is the transport. No live socket needed.
-  const controller = new AbortController();
-  void apiFetch("/phoenix-link/identity", { signal: controller.signal }).catch(() => {});
-  return () => controller.abort();
-}

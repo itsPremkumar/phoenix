@@ -16,14 +16,14 @@
 export type SseChannelStatus = "connecting" | "online" | "offline";
 
 /** The reconnect strategies the UI's streams actually use. */
-export type SseReconnectPolicy =
+type SseReconnectPolicy =
   | "ExplicitBackoff"
   | "NativeAuto"
   | "FetchNoReconnect"
   | "RelayNoReconnect"
   | "HeaderlessFetch";
 
-export interface SsePolicy {
+interface SsePolicy {
   readonly reconnect: SseReconnectPolicy;
   readonly transport: "eventsource" | "fetch" | "relay";
   /** We close and reopen the source ourselves (only ExplicitBackoff). */

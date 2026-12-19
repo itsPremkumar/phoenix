@@ -97,7 +97,6 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
   const hasOpenWait = data?.open_wait != null;
   React.useEffect(() => {
     if (!hasOpenWait) return;
-    setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [hasOpenWait]);

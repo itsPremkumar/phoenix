@@ -68,9 +68,19 @@ export function FilesSection(props: { threadId: string | null }) {
     }
   }, [props.threadId]);
 
-  useEffect(() => {
+  // A different thread has a different file list: reset the preview during
+  // render (React's derived-state pattern) rather than from the read effect.
+  const [loadedThreadId, setLoadedThreadId] = useState(props.threadId);
+  if (props.threadId !== loadedThreadId) {
+    setLoadedThreadId(props.threadId);
     setPreview(null);
-    void load();
+  }
+
+  useEffect(() => {
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -159,7 +159,10 @@ function ToolsPanel() {
   }, []);
 
   useEffect(() => {
-    void load();
+    // External reads: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const visibility = (name: string) => {
@@ -301,7 +304,10 @@ function ApprovalsPanel() {
   }, []);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const decide = useCallback(
@@ -637,7 +643,9 @@ function LearningPanel() {
   }, []);
 
   useEffect(() => {
-    void load();
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const stats = graph?.stats ?? {};
@@ -756,7 +764,9 @@ function RecoveryPanel() {
   }, []);
 
   useEffect(() => {
-    void load();
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const resume = useCallback(

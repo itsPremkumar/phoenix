@@ -49,7 +49,7 @@ import type { ArenaCatalogue, ArenaCeiling } from "./arena";
  */
 export type ModeReadiness = "live" | "auto-routed" | "not-exposed";
 
-export interface ModeFact {
+interface ModeFact {
   label: string;
   /** `null` when the Gateway did not report it - never a substituted zero. */
   value: string | number | null;

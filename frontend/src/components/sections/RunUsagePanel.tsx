@@ -44,7 +44,10 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
   }, [threadId, runId]);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const totalTokens = usage ? usage.total_tokens : run.total_tokens;

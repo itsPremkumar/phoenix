@@ -26,7 +26,7 @@ import type { FreeProviderHealth } from "@/lib/freeModels";
 import type { MentionAgent } from "@/lib/agent-mentions";
 import type { QueuedSend } from "@/components/chat/composer/queued-send";
 import type { SlashCommand } from "@/lib/commands";
-import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
+import type { InspectorTab } from "@/lib/project-hub";
 
 export interface ComposerFooterProps {
   pinnedSwarmId: string | null;

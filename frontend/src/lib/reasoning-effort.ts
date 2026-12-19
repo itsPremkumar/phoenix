@@ -43,7 +43,7 @@ export const FALLBACK_LABELS: Readonly<Record<string, string>> = {
 
 /** The "send nothing and let the provider decide" choice. Not a rung. */
 export const DEFAULT_EFFORT = "default" as const;
-export type DefaultEffort = typeof DEFAULT_EFFORT;
+type DefaultEffort = typeof DEFAULT_EFFORT;
 
 /** A selected effort: the default choice, or a canonical rung. */
 export type EffortChoice = DefaultEffort | string;

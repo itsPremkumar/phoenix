@@ -203,7 +203,10 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
   }, []);
 
   useEffect(() => {
-    load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const runAction = async (id: string, label: string, fn: () => Promise<unknown>) => {
@@ -630,7 +633,10 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
   }, []);
 
   useEffect(() => {
-    load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const onCheck = async () => {
@@ -945,7 +951,10 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
   }, []);
 
   useEffect(() => {
-    load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const onEvaluate = async () => {
@@ -1216,7 +1225,10 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
   }, []);
 
   useEffect(() => {
-    load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const onRun = async (name: string) => {

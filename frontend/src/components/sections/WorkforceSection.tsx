@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { EmptyState, ErrorBox, Btn, Badge, Field, inputCls } from "@/components/ui";
 import { SearchField } from "@/components/primitives";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
@@ -225,10 +225,17 @@ function PresenceTab(props: {
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [projectsNonce, setProjectsNonce] = useState(0);
   const [projectId, setProjectId] = useState("");
+  // Identity of the project-list read: focus, page refresh and the retry
+  // nonce are read triggers, so an answer from an older input set is dropped
+  // instead of repainting the picker.
+  const projectsReadKey = useRef("");
   useEffect(() => {
     let live = true;
+    const key = `${props.focusedProjectId ?? ""}|${props.refreshToken}|${projectsNonce}`;
+    projectsReadKey.current = key;
     listProjects().then((p) => {
       if (!live) return;
+      if (projectsReadKey.current !== key) return;
       setProjects(p.map((x) => ({ id: x.id, name: x.name })));
       // The focused project wins over the first one, but only if the server
       // actually lists it. A focused id the server does not have (a deleted
@@ -239,6 +246,7 @@ function PresenceTab(props: {
       setProjectsError(null);
     }).catch((e) => {
       if (!live) return;
+      if (projectsReadKey.current !== key) return;
       // An empty picker is "unavailable", not "this owner has no projects".
       // Keeping the failure separate lets the tab say which answer it has.
       setProjects([]);
@@ -684,10 +692,17 @@ function WarRoomTab(props: {
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [projectsNonce, setProjectsNonce] = useState(0);
 
+  // Identity of the project-list read: focus, page refresh and the retry
+  // nonce are read triggers, so an answer from an older input set is dropped
+  // instead of repainting the picker.
+  const projectsReadKey = useRef("");
   useEffect(() => {
     let live = true;
+    const key = `${props.focusedProjectId ?? ""}|${props.refreshToken}|${projectsNonce}`;
+    projectsReadKey.current = key;
     listProjects().then((p) => {
       if (!live) return;
+      if (projectsReadKey.current !== key) return;
       // Always publish the server's answer, including an empty one: a retained
       // list would let the picker fire reads at a project that no longer exists.
       setProjects(p.map((x) => ({ id: x.id, name: x.name })));
@@ -703,6 +718,7 @@ function WarRoomTab(props: {
       setProjectsError(null);
     }).catch((e) => {
       if (!live) return;
+      if (projectsReadKey.current !== key) return;
       // A failed list is disclosed, never rendered as "no projects exist".
       setProjects([]);
       setProjectsError(errMsg(e));

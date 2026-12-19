@@ -921,12 +921,15 @@ export function HarnessLabSection() {
     }
   }, []);
 
-  const reloadAll = useCallback(() => {
-    void Promise.allSettled([loadStatus(), loadRuns(), loadBundles(), loadPromotions(), loadExperiences(), loadBudgets()]);
+  const reloadAll = useCallback(async () => {
+    await Promise.allSettled([loadStatus(), loadRuns(), loadBundles(), loadPromotions(), loadExperiences(), loadBudgets()]);
   }, [loadStatus, loadRuns, loadBundles, loadPromotions, loadExperiences, loadBudgets]);
 
   useEffect(() => {
-    reloadAll();
+    // External reads: the loaders update state only after the API answers.
+    void (async () => {
+      await reloadAll();
+    })();
   }, [reloadAll]);
 
   const openRun = useCallback(

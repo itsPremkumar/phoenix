@@ -1,14 +1,8 @@
 import { apiFetch } from "./api-client";
 import { enqueueSpeech, isSpeechCancellation } from "./speech";
-import { synthesizeSpeech, transcribeUpload, MultimodalError } from "./multimodal";
+import { synthesizeSpeech, MultimodalError } from "./multimodal";
 import type { CapabilitiesReport } from "./multimodal";
 
-export interface VoiceCapabilities {
-  enabled: boolean;
-  stt: boolean;
-  tts: boolean;
-  detail?: unknown;
-}
 
 /**
  * Pure parsing of GET /api/multimodal/capabilities → boolean flags.
@@ -16,39 +10,10 @@ export interface VoiceCapabilities {
  * (`enabled` comes from the nested `voice.enabled` block; stt/tts require at least
  * one row with status `available`).
  */
-export function parseVoiceCapabilities(data: unknown): VoiceCapabilities {
-  const report = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
-  const voice = report.voice && typeof report.voice === "object" ? (report.voice as Record<string, unknown>) : {};
-  const rows = Array.isArray(report.rows) ? (report.rows as Array<Record<string, unknown>>) : [];
-  const engineAvailable = (capability: string) =>
-    rows.some((row) => row && row.capability === capability && row.status === "available");
-  const enabled = voice.enabled === true;
-  return {
-    enabled,
-    stt: enabled && engineAvailable("stt"),
-    tts: enabled && engineAvailable("tts"),
-    detail: data,
-  };
-}
 
 /** GET /api/multimodal/capabilities — honest: returns enabled=false when voice is off or unreachable. */
-export async function fetchVoiceCapabilities(): Promise<VoiceCapabilities> {
-  try {
-    const res = await apiFetch(`/api/multimodal/capabilities`);
-    if (!res.ok) return { enabled: false, stt: false, tts: false };
-    return parseVoiceCapabilities(await res.json());
-  } catch {
-    return { enabled: false, stt: false, tts: false };
-  }
-}
 
 /** POST /api/multimodal/stt with a recorded audio blob. Returns transcript text. */
-export async function transcribeAudio(blob: Blob, filename = "dictation.webm"): Promise<string> {
-  const result = await transcribeUpload(blob, filename);
-  const text = (result.text || "").trim();
-  if (!text) throw new Error("Empty transcript — try again.");
-  return text;
-}
 
 // ---------------------------------------------------------------------------
 // Speaker autoplay preference (SurrealDB-backed via /api/preferences/voice.autoplay;
@@ -58,12 +23,11 @@ export async function transcribeAudio(blob: Blob, filename = "dictation.webm"): 
 
 import { readServerPreference, writeServerPreference } from "./preferences";
 
-export const AUTOPLAY_STORAGE_KEY = "alpha_voice_autoplay";
 const AUTOPLAY_PREF_NS = "voice.autoplay";
 let cachedAutoplayEnabled = false;
 let autoplayHydrated = false;
 
-export async function hydrateAutoplayEnabled(): Promise<boolean> {
+async function hydrateAutoplayEnabled(): Promise<boolean> {
   autoplayHydrated = true;
   const result = await readServerPreference<{ enabled?: boolean }>(AUTOPLAY_PREF_NS);
   // Unreadable preference is not "off"; keep the current value.
@@ -105,7 +69,7 @@ export function speakErrorMessage(err: unknown): string {
 }
 
 /** Same per-request cap the per-message speaker uses (MessageItem): 4000 chars. */
-export const MAX_SPEECH_CHARS = 4000;
+const MAX_SPEECH_CHARS = 4000;
 
 type AudioContextConstructor = new (options?: AudioContextOptions) => AudioContext;
 
@@ -293,7 +257,7 @@ export interface VoiceTranscriptMeta {
 }
 
 /** Pure protocol classification shared by the session and offline tests. */
-export function classifyVoiceTranscriptEvent(message: Record<string, unknown>): "partial" | "final" | null {
+function classifyVoiceTranscriptEvent(message: Record<string, unknown>): "partial" | "final" | null {
   const type = typeof message.type === "string" ? message.type : "";
   if (["transcript_partial", "partial_transcript", "interim", "interim_transcript", "transcript_delta", "partial"].includes(type)) return "partial";
   if (["transcript", "final_transcript", "transcript_final"].includes(type)) {
@@ -340,15 +304,14 @@ export type VoiceEvent =
   | { type: "reset" };
 
 /** Keep the socket and its reconnect mailbox finite even on a slow server. */
-export const MAX_VOICE_SOCKET_BUFFERED_BYTES = 256 * 1024;
-export const MAX_VOICE_OUTBOX_MESSAGES = 128;
+const MAX_VOICE_SOCKET_BUFFERED_BYTES = 256 * 1024;
+const MAX_VOICE_OUTBOX_MESSAGES = 128;
 /** Legacy-safe upper bound when the server does not advertise a frame size. */
-export const VOICE_AUDIO_BATCH_MS = 100;
-export const DEFAULT_VOICE_FRAME_MS = 20;
+const VOICE_AUDIO_BATCH_MS = 100;
+const DEFAULT_VOICE_FRAME_MS = 20;
 
-export const INITIAL_VOICE_STATE: VoiceState = "idle";
+const INITIAL_VOICE_STATE: VoiceState = "idle";
 
-export const TERMINAL_VOICE_STATES = ["engine_missing", "auth_failed", "ws_closed"] as const;
 
 export function isTerminalVoiceState(state: VoiceState): boolean {
   return state === "engine_missing" || state === "auth_failed" || state === "ws_closed";
@@ -359,7 +322,7 @@ export function isTerminalVoiceState(state: VoiceState): boolean {
  * (explicit user recovery); payloads (`reason`/`detail`) are carried by the
  * session, never by the state string itself.
  */
-export function voiceReducer(state: VoiceState, event: VoiceEvent): VoiceState {
+function voiceReducer(state: VoiceState, event: VoiceEvent): VoiceState {
   if (event.type === "reset") return "idle";
   if (isTerminalVoiceState(state)) return state;
   switch (event.type) {
@@ -408,10 +371,10 @@ export function voiceReducer(state: VoiceState, event: VoiceEvent): VoiceState {
 // Frame encoding (pure; unit-tested in Node where no browser APIs exist).
 // ---------------------------------------------------------------------------
 
-export const TARGET_SAMPLE_RATE = 16000;
+const TARGET_SAMPLE_RATE = 16000;
 
 /** Float32 [-1,1] → Int16 PCM. Non-finite samples become silence; values clamp. */
-export function floatToPcm16(samples: Float32Array): Int16Array {
+function floatToPcm16(samples: Float32Array): Int16Array {
   const out = new Int16Array(samples.length);
   for (const [i, value] of samples.entries()) {
     const clamped = Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
@@ -424,7 +387,7 @@ export function floatToPcm16(samples: Float32Array): Int16Array {
  * Box-filtered decimation to a requested mono rate (AudioContext rates are
  * typically 44.1/48 kHz). Identity at the target; refuses to silently upsample.
  */
-export function downsampleToRate(samples: Float32Array, sourceRate: number, targetRate: number): Float32Array {
+function downsampleToRate(samples: Float32Array, sourceRate: number, targetRate: number): Float32Array {
   if (!Number.isFinite(sourceRate) || sourceRate <= 0) {
     throw new Error(`invalid source sample rate: ${sourceRate}`);
   }
@@ -465,7 +428,7 @@ export function downsampleToRate(samples: Float32Array, sourceRate: number, targ
 }
 
 /** Backwards-compatible 16 kHz helper used by the legacy wake scorer. */
-export function downsampleTo16k(samples: Float32Array, sourceRate: number): Float32Array {
+function downsampleTo16k(samples: Float32Array, sourceRate: number): Float32Array {
   if (Number.isFinite(sourceRate) && sourceRate > 0 && sourceRate < TARGET_SAMPLE_RATE) {
     throw new Error(`source sample rate ${sourceRate} < ${TARGET_SAMPLE_RATE}; upsampling is not supported`);
   }
@@ -473,7 +436,7 @@ export function downsampleTo16k(samples: Float32Array, sourceRate: number): Floa
 }
 
 /** Int16 PCM → base64 for the WebSocket wire format (LE bytes). */
-export function pcm16ToBase64(pcm: Int16Array): string {
+function pcm16ToBase64(pcm: Int16Array): string {
   const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
   let binary = "";
   const chunkSize = 0x8000;
@@ -492,7 +455,7 @@ export function pcm16ToBase64(pcm: Int16Array): string {
  * Forwards mono Float32 frames to the main thread; browser APIs only ever run
  * inside session methods, never at module evaluation.
  */
-export const WORKLET_SOURCE = `
+const WORKLET_SOURCE = `
 class AlphaPcmCaptureProcessor extends AudioWorkletProcessor {
   process(inputs) {
     const input = inputs[0];
@@ -548,7 +511,7 @@ async function voiceWsUrl(signal: AbortSignal): Promise<string> {
  * carry the report at the top level; unwrap both so the UI never receives an
  * envelope it would mistake for an empty capability set.
  */
-export function capabilitiesReportFromFrame(message: Record<string, unknown>): CapabilitiesReport {
+function capabilitiesReportFromFrame(message: Record<string, unknown>): CapabilitiesReport {
   const data = message.data;
   return (data && typeof data === "object" && !Array.isArray(data) ? data : message) as unknown as CapabilitiesReport;
 }
@@ -1533,7 +1496,7 @@ export class VoiceSession {
 // `speak`) can honestly mark the SPEAKING state without prop-drilling the tree.
 let activeSession: VoiceSession | null = null;
 
-export function notifyVoicePlayback(active: boolean): void {
+function notifyVoicePlayback(active: boolean): void {
   if (!activeSession) return;
   if (active) activeSession.playbackStarted();
   else activeSession.playbackFinished();

@@ -2,8 +2,8 @@ import { create as createQrCode } from "qrcode";
 
 /** Quiet zone in modules. The QR specification requires at least four. */
 export const QUIET_ZONE = 4;
-export const QR_MIN_VERSION = 1;
-export const QR_MAX_VERSION = 20;
+const QR_MIN_VERSION = 1;
+const QR_MAX_VERSION = 20;
 
 export interface QrMatrix {
   size: number;
@@ -12,7 +12,7 @@ export interface QrMatrix {
   modules: boolean[][];
 }
 
-export class QrEncodeError extends Error {}
+class QrEncodeError extends Error {}
 
 /**
  * Generate a standards-compliant QR matrix using the maintained node-qrcode

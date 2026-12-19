@@ -428,6 +428,9 @@ export const PROJECT_PANELS = [
 
 export type ProjectPanel = (typeof PROJECT_PANELS)[number]["id"];
 
+/** A tab in the project inspector. Each is one cluster of related reads. */
+export type InspectorTab = ProjectPanel;
+
 /** The query parameter that names an expanded project panel. */
 export const PROJECT_PANEL_PARAM = "panel";
 

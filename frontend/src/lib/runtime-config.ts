@@ -38,7 +38,7 @@ import { errMsg, get, send } from "./http";
 
 /* ── Section catalogue ──────────────────────────────────────────────────── */
 
-export interface RuntimeSectionDefinition {
+interface RuntimeSectionDefinition {
   id: string;
   label: string;
   hint: string;
@@ -75,14 +75,14 @@ export const RUNTIME_CONFIG_SECTIONS: readonly RuntimeSectionDefinition[] = [
   },
 ];
 
-export function runtimeSectionLabel(id: string): string {
+function runtimeSectionLabel(id: string): string {
   return RUNTIME_CONFIG_SECTIONS.find((definition) => definition.id === id)?.label ?? id;
 }
 
 /* ── Secret hygiene ─────────────────────────────────────────────────────── */
 
 /** What a redacted value looks like on the wire (`REDACTED_SECRET` in Rust). */
-export const REDACTED_PLACEHOLDER = "[REDACTED]";
+const REDACTED_PLACEHOLDER = "[REDACTED]";
 
 /** Components that always name a credential, wherever they appear. */
 const SECRET_COMPONENTS = new Set([
@@ -240,7 +240,7 @@ function updatedAtText(value: unknown): string | null {
 }
 
 /** One section entry, from the entry shape or a bare value. */
-export function normalizeRuntimeConfigEntry(section: string, raw: unknown): RuntimeConfigEntry {
+function normalizeRuntimeConfigEntry(section: string, raw: unknown): RuntimeConfigEntry {
   const record = asRecord(raw);
   if (record === null) {
     const present = raw !== undefined && raw !== null;
@@ -374,19 +374,19 @@ export function runtimeSectionRows(config: RuntimeConfig): RuntimeSectionRow[] {
  */
 
 export const UI_THEME_IDS = ["light", "dark", "system"] as const;
-export type UiThemeId = (typeof UI_THEME_IDS)[number];
+type UiThemeId = (typeof UI_THEME_IDS)[number];
 
 /** Bounds from the runtime-configuration spec (RC-WS-04). */
 export const UI_PAGE_SIZE_MIN = 1;
 export const UI_PAGE_SIZE_MAX = 500;
 export const UI_REFRESH_MIN_MS = 1000;
 
-export interface UiPaginationDefaults {
+interface UiPaginationDefaults {
   defaultPageSize: number | null;
   maxPageSize: number | null;
 }
 
-export interface UiRefreshDefaults {
+interface UiRefreshDefaults {
   listRefreshMs: number | null;
   pollBackoffBaseMs: number | null;
   pollBackoffMaxMs: number | null;
@@ -408,7 +408,7 @@ export interface UiOverrides {
 }
 
 /** Last-resort values when neither the user nor the workspace chose one. */
-export const UI_DEFAULTS_FALLBACK: {
+const UI_DEFAULTS_FALLBACK: {
   themeId: UiThemeId;
   locale: string;
   pageSize: number;
@@ -422,12 +422,12 @@ export const UI_DEFAULTS_FALLBACK: {
   refresh: { listRefreshMs: 5000, pollBackoffBaseMs: 1000, pollBackoffMaxMs: 30000 },
 };
 
-export function isKnownThemeId(value: unknown): value is UiThemeId {
+function isKnownThemeId(value: unknown): value is UiThemeId {
   return typeof value === "string" && (UI_THEME_IDS as readonly string[]).includes(value);
 }
 
 /** A syntactically valid BCP-47 tag; `Intl.Locale` throws on garbage. */
-export function isI18nLocale(value: unknown): value is string {
+function isI18nLocale(value: unknown): value is string {
   if (typeof value !== "string" || !value.trim()) return false;
   try {
     new Intl.Locale(value.trim());
@@ -437,7 +437,7 @@ export function isI18nLocale(value: unknown): value is string {
   }
 }
 
-export function isPageSize(value: unknown): value is number {
+function isPageSize(value: unknown): value is number {
   return (
     typeof value === "number" &&
     Number.isInteger(value) &&
@@ -550,9 +550,9 @@ export function uiDefaultsProblems(defaults: UiDefaults): UiDefaultsProblem[] {
   return problems;
 }
 
-export type UiValueSource = "override" | "default" | "fallback";
+type UiValueSource = "override" | "default" | "fallback";
 
-export interface UiEffective<T> {
+interface UiEffective<T> {
   value: T;
   source: UiValueSource;
 }
@@ -737,7 +737,7 @@ export function normalizeProviderKeys(body: unknown): ProviderKeyRow[] {
 }
 
 /** The POST receipt: ref/status only - a key the server echoes is never read. */
-export function normalizeProviderKeyReceipt(body: unknown): ProviderKeyReceipt {
+function normalizeProviderKeyReceipt(body: unknown): ProviderKeyReceipt {
   const record = asRecord(body);
   if (record === null) return { ref: null, status: null };
   return {
@@ -772,7 +772,7 @@ export interface RuntimeConfigReload {
   reason: string | null;
 }
 
-export function normalizeReloadResult(body: unknown): RuntimeConfigReload {
+function normalizeReloadResult(body: unknown): RuntimeConfigReload {
   const record = asRecord(body);
   return {
     applied: record !== null && typeof record.applied === "boolean" ? record.applied : null,
@@ -782,7 +782,7 @@ export function normalizeReloadResult(body: unknown): RuntimeConfigReload {
 }
 
 /** `{removed: true}`; null = the Gateway did not report a verdict. */
-export function normalizeRemoved(body: unknown): boolean | null {
+function normalizeRemoved(body: unknown): boolean | null {
   const record = asRecord(body);
   return record !== null && typeof record.removed === "boolean" ? record.removed : null;
 }

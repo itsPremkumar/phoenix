@@ -184,10 +184,19 @@ export function NotificationsBell(props: {
 
   useEffect(() => {
     primeNotificationAudio();
-    void loadPrefs();
-    void loadList()
-      .then(() => void loadUnread())
-      .catch((e) => setItemsError(errMsg(e)));
+    // External reads: the loaders update state only after the API answers.
+    void (async () => {
+      await loadPrefs();
+    })();
+    void (async () => {
+      try {
+        await loadList();
+      } catch (e) {
+        setItemsError(errMsg(e));
+        return;
+      }
+      void loadUnread();
+    })();
 
     const handle = window.setInterval(() => {
       void loadList()
@@ -195,7 +204,6 @@ export function NotificationsBell(props: {
         .catch((e) => setItemsError(errMsg(e)));
     }, POLL_MS);
     return () => window.clearInterval(handle);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadUnread, loadPrefs, loadList]);
 
   // Toast expiry: the stack is newest-first, so one tick retires the oldest —

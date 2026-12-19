@@ -171,10 +171,13 @@ export function CompanyWorkspacePanel({
   // new handler identity) cannot re-open the same company.
   const handledRequest = useRef<number | null>(null);
 
+  // The registry's one read, shared by the manual refresh and the mount effect.
+  const readCompanies = useCallback(() => client.listCompanies(), [client]);
+
   const refresh = useCallback(async () => {
     setBusy(true);
     try {
-      const rows = await client.listCompanies();
+      const rows = await readCompanies();
       setCompanies(rows);
       onCompaniesLoaded?.(rows.length);
       setListError(null);
@@ -186,11 +189,28 @@ export function CompanyWorkspacePanel({
       setBusy(false);
       setCompaniesLoaded(true);
     }
-  }, [client, onCompaniesLoaded]);
+  }, [readCompanies, onCompaniesLoaded]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let live = true;
+    readCompanies().then(
+      (rows) => {
+        if (!live) return;
+        setCompanies(rows);
+        onCompaniesLoaded?.(rows.length);
+        setListError(null);
+        setCompaniesLoaded(true);
+      },
+      (failure: unknown) => {
+        if (!live) return;
+        setListError(failure instanceof Error ? failure.message : "Could not load companies.");
+        setCompaniesLoaded(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [readCompanies, onCompaniesLoaded]);
 
   const open = useCallback(
     async (company: string, request?: CompanyWorkspaceOpenRequest) => {

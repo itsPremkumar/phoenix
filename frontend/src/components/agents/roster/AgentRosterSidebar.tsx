@@ -11,7 +11,7 @@ import {
   Users,
 } from "lucide-react";
 import { AgentCard, rosterReadState } from "@/components/agents/shared";
-import type { AgentRosterItem } from "@/components/agents/shared";
+import type { AgentRosterItem } from "@/types/agents";
 import type { AgentRosterSnapshot } from "@/lib/agent-roster";
 import { cn } from "@/lib/utils";
 import { AgentRosterTree, type AgentRosterSort } from "./AgentRosterTree";

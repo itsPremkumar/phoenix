@@ -12,7 +12,7 @@ import { get, send, asList, pick } from "./http";
 
 /* ── Goal contracts (goal_contracts.py) ──────────────────────────────── */
 
-export type GoalContractStatus = "active" | "achieved" | "abandoned";
+type GoalContractStatus = "active" | "achieved" | "abandoned";
 
 export interface GoalContract {
   id: string;
@@ -43,10 +43,6 @@ export async function listGoalContracts(): Promise<GoalContract[]> {
 }
 
 /** GET /goals/contracts/{contract_id} → GoalContract (goal_contracts.py:86) */
-export async function getGoalContract(contractId: string): Promise<GoalContract> {
-  const d = await get<Record<string, unknown>>(`/goals/contracts/${encodeURIComponent(contractId)}`);
-  return toContract(d);
-}
 
 /** POST /goals/contracts → GoalContract (goal_contracts.py:80) */
 export async function createGoalContract(objective: string): Promise<GoalContract> {
@@ -54,7 +50,7 @@ export async function createGoalContract(objective: string): Promise<GoalContrac
   return toContract(d);
 }
 
-export type PlanStatus = "draft" | "approved" | "superseded";
+type PlanStatus = "draft" | "approved" | "superseded";
 
 export interface PlanVersion {
   id: string;
@@ -167,7 +163,7 @@ export async function transitionGoalAttempt(
 
 /* ── Goal integrity audit (goal_integrity.py) ────────────────────────── */
 
-export interface IntegrityFlaggedTask {
+interface IntegrityFlaggedTask {
   task_id: string;
   description: string;
   reason: string;
@@ -221,7 +217,7 @@ function toStringArray(v: unknown): string[] {
 
 /* ── Missions (missions.py) ──────────────────────────────────────────── */
 
-export type MissionStatus = "draft" | "active" | "paused" | "completed" | "cancelled";
+type MissionStatus = "draft" | "active" | "paused" | "completed" | "cancelled";
 
 /** Values the transition route itself accepts (missions.py:91); the store enforces legality. */
 export const MISSION_TRANSITION_TARGETS = ["active", "paused", "completed", "cancelled"] as const;
@@ -286,10 +282,6 @@ export async function createMission(
 }
 
 /** GET /missions/{mission_id} → Mission.to_dict() (missions.py:58) */
-export async function getMission(missionId: string): Promise<Mission> {
-  const d = await get<Record<string, unknown>>(`/missions/${encodeURIComponent(missionId)}`);
-  return toMission(d);
-}
 
 /** POST /missions/{mission_id}/transition?to=X → Mission.to_dict() (missions.py:77; `to` is a query param) */
 export async function transitionMission(missionId: string, to: string): Promise<Mission> {

@@ -80,7 +80,6 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
   useEffect(() => {
     const controller = new AbortController();
     controllerRef.current = controller;
-    setError(null);
     void fetchBrowserSession(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])).then((next) => {
       if (controller.signal.aborted) return;
       if (next.status === "authenticated") accept(next.session);

@@ -17,7 +17,7 @@ import {
 } from "@/lib/comm";
 import type { CouncilStrategy } from "@/lib/deliberation";
 import { errMsg } from "@/lib/http";
-import { GroupActivityPanel } from "@/components/sections/GroupActivityPanel";
+import { GroupActivityPanel } from "@/components/groups/GroupActivityPanel";
 import { Badge, Btn, ErrorBox, Field, SkeletonList, inputCls } from "@/components/ui";
 import { railReadState } from "./context-rail";
 import type { MessagesModel } from "./useMessagesWorkspace";
@@ -69,23 +69,25 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
     setOpenCouncil(false);
   }
 
-  // The run history is its own read, settled apart from the forms above.
-  useEffect(() => {
-    let live = true;
+  // A different room supersedes the run history: reset during render (React's
+  // prop-change pattern) instead of in an effect.
+  const [readRoom, setReadRoom] = useState(room);
+  if (readRoom !== room) {
+    setReadRoom(room);
     setRuns([]);
     setRunsError(null);
-    if (!room) {
-      setRunsLoading(false);
-      return () => {
-        live = false;
-      };
-    }
-    setRunsLoading(true);
+    setRunsLoading(room !== null);
+  }
+
+  // The run history is its own read, settled apart from the forms above.
+  useEffect(() => {
+    if (!room) return undefined;
+    let live = true;
     listRoomRuns(room)
       .then((result) => {
         if (live) setRuns(result);
       })
-      .catch((e) => {
+      .catch((e: unknown) => {
         if (live) setRunsError(errMsg(e));
       })
       .finally(() => {

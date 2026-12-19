@@ -30,9 +30,10 @@ import {
   UNAVAILABLE_SOURCES,
 } from "@/lib/chat-shell";
 
-import { ProjectCrewPanel } from "@/components/sections/ProjectCrewPanel";
+import { ProjectCrewPanel } from "@/components/projects/ProjectCrewPanel";
 import type { WorkspaceView } from "@/lib/workspace-view";
 import { get } from "@/lib/http";
+import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import { Btn, SkeletonList } from "@/components/ui";
 import { nextInspectorTabIndex } from "@/components/chat/ChatInspector";
 import {
@@ -104,16 +105,11 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
   const [threadsRead, setThreadsRead] = useState<ThreadsRead | null>(null);
   const threadsSeq = useRef(0);
 
-  const loadThreads = useCallback(async () => {
+  // Retry-driven re-read: showing the loading claim immediately is an
+  // event-caused update (a project switch already derives it from the id).
+  const refreshThreads = useCallback(async () => {
+    if (!projectId) return;
     const token = ++threadsSeq.current;
-    if (!projectId) {
-      setThreadsRead(null);
-      return;
-    }
-    // A refresh keeps this project's rows readable; a read for a different
-    // project starts from nothing so its rows can never be shown under the
-    // wrong header. The token, not the id alone, also covers two reads of the
-    // same project landing out of order.
     setThreadsRead((previous) =>
       previous?.projectId === projectId
         ? { ...previous, loading: true, error: null }
@@ -121,24 +117,43 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
     );
     try {
       const threads = await projectThreads(projectId);
-      if (threadsSeq.current === token) {
-        setThreadsRead({ projectId, loading: false, threads, error: null });
-      }
+      if (threadsSeq.current !== token) return;
+      setThreadsRead({ projectId, loading: false, threads, error: null });
     } catch (error) {
-      if (threadsSeq.current === token) {
-        setThreadsRead({
-          projectId,
-          loading: false,
-          threads: null,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+      if (threadsSeq.current !== token) return;
+      setThreadsRead({
+        projectId,
+        loading: false,
+        threads: null,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }, [projectId]);
 
   useEffect(() => {
-    void loadThreads();
-  }, [loadThreads]);
+    if (!projectId) return undefined;
+    const token = ++threadsSeq.current;
+    projectThreads(projectId).then(
+      (threads) => {
+        if (threadsSeq.current === token) {
+          setThreadsRead({ projectId, loading: false, threads, error: null });
+        }
+      },
+      (error: unknown) => {
+        if (threadsSeq.current === token) {
+          setThreadsRead({
+            projectId,
+            loading: false,
+            threads: null,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+    );
+    return () => {
+      threadsSeq.current += 1;
+    };
+  }, [projectId]);
 
   // Only the read for the project on screen is visible, so switching projects
   // shows the loading claim immediately rather than the previous rows.
@@ -412,7 +427,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                 <Failed
                   what="Recent conversations"
                   reason={threadsError || "The read failed without a reason."}
-                  onRetry={() => void loadThreads()}
+                  onRetry={() => void refreshThreads()}
                 />
               ) : conversationClaim === "loading" ? (
                 <SkeletonList rows={2} />
@@ -522,7 +537,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
               </span>
               <button
                 type="button"
-                onClick={() => void loadThreads()}
+                onClick={() => void refreshThreads()}
                 disabled={loadingThreads}
                 className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted text-xs"
                 aria-label="Refresh conversations"
@@ -538,7 +553,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
               <Failed
                 what="Conversations"
                 reason={threadsError || "The read failed without a reason."}
-                onRetry={() => void loadThreads()}
+                onRetry={() => void refreshThreads()}
               />
             ) : conversationClaim === "empty" ? (
               <ServerSaidNothing what="No conversations recorded in this project." />
@@ -610,28 +625,52 @@ function TasksSection(props: { projectId: string; onOpenView: (view: WorkspaceVi
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const body = await get<Record<string, unknown>>(
-        `/projects/${encodeURIComponent(props.projectId)}/state`,
-      );
+  const land = useCallback((read: AsyncRead<Record<string, unknown>>) => {
+    if (read.state === "loading") return;
+    if (read.state === "ok") {
+      const body = read.value;
       setState(body && typeof body === "object" ? body : null);
       if (!body || typeof body !== "object") {
         setError("The server returned an unreadable project state.");
       }
-    } catch (err) {
+    } else {
       setState(null);
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
+      setError(read.reason);
     }
-  }, [props.projectId]);
+    setLoading(false);
+  }, []);
+
+  // A different project supersedes the read: reset during render (React's
+  // supported prop-change pattern) instead of in an effect.
+  const [readProjectId, setReadProjectId] = useState(props.projectId);
+  if (readProjectId !== props.projectId) {
+    setReadProjectId(props.projectId);
+    setLoading(true);
+    setError(null);
+  }
+
+  // Retry/refresh-driven re-read: the loading claim is event-caused.
+  const reload = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    await settleRead(
+      () => get<Record<string, unknown>>(`/projects/${encodeURIComponent(props.projectId)}/state`),
+      () => false,
+      land,
+    );
+  }, [props.projectId, land]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let live = true;
+    void settleRead(
+      () => get<Record<string, unknown>>(`/projects/${encodeURIComponent(props.projectId)}/state`),
+      () => !live,
+      land,
+    );
+    return () => {
+      live = false;
+    };
+  }, [props.projectId, land]);
 
   const read = (key: string): number | null => {
     const value = state?.[key];
@@ -647,7 +686,7 @@ function TasksSection(props: { projectId: string; onOpenView: (view: WorkspaceVi
         </span>
         <button
           type="button"
-          onClick={() => void load()}
+          onClick={() => void reload()}
           disabled={loading}
           className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
           aria-label="Refresh task counters"
@@ -660,7 +699,7 @@ function TasksSection(props: { projectId: string; onOpenView: (view: WorkspaceVi
       {loading && !state ? (
         <Loading what="Reading project task state..." />
       ) : error ? (
-        <Failed what="Task state" reason={error} onRetry={() => void load()} />
+        <Failed what="Task state" reason={error} onRetry={() => void reload()} />
       ) : (
         <div className="grid grid-cols-2 gap-2">
           <CountTile label="Active Tasks" value={read("active_tasks")} source="state.active_tasks" />

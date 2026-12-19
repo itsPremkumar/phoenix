@@ -179,7 +179,10 @@ export function WarRoomSection() {
   }, []);
 
   useEffect(() => {
-    void loadAll();
+    // External reads: the loader updates state only after the API answers.
+    void (async () => {
+      await loadAll();
+    })();
   }, [loadAll]);
 
   const handleHeartbeat = async () => {

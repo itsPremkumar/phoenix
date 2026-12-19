@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Search, Settings, ExternalLink, Compass, LogOut } from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
-import { NotificationsBell } from "@/components/sections/NotificationsBell";
+import { NotificationsBell } from "@/components/shell/NotificationsBell";
 import { UpdateControl } from "@/components/UpdateControl";
 import { ANONYMOUS_INITIALS, ANONYMOUS_LABEL, ANONYMOUS_ROLE } from "@/lib/operator";
 import type { WorkspaceView } from "@/lib/workspace-view";

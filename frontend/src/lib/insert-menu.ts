@@ -26,7 +26,7 @@ export type InsertActionKey = "upload-image" | "upload-file" | "code-block";
 
 /** Sections in render order. Upload comes first because it is the reason the menu exists. */
 export const INSERT_GROUP_ORDER = ["upload", "insert"] as const;
-export type InsertGroupKey = (typeof INSERT_GROUP_ORDER)[number];
+type InsertGroupKey = (typeof INSERT_GROUP_ORDER)[number];
 
 export const INSERT_GROUP_LABELS: Record<InsertGroupKey, string> = {
   upload: "From this device",
@@ -102,7 +102,7 @@ export interface InsertAvailability {
  * exist — this composer simply was not wired for attachments — and it invites
  * a click that can only do nothing.
  */
-export function visibleInsertActions(availability: InsertAvailability): InsertAction[] {
+function visibleInsertActions(availability: InsertAvailability): InsertAction[] {
   return INSERT_ACTIONS.filter((a) => !(a.requiresUpload && !availability.canUpload));
 }
 

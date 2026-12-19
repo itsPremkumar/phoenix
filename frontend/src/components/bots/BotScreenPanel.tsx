@@ -32,26 +32,47 @@ export function BotScreenPanel({ name }: { name: string }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
+  const readStatus = useCallback(async () => {
+    const res = await apiFetch(`/api/bots/${encodeURIComponent(name)}/screen`);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return (await res.json()) as BotScreenStatus;
+  }, [name]);
+
+  const land = useCallback((data: BotScreenStatus) => setStatus(data), []);
+  const fail = useCallback((err: unknown) => setError(errMsg(err)), []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch(`/api/bots/${encodeURIComponent(name)}/screen`);
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as BotScreenStatus;
-      setStatus(data);
+      land(await readStatus());
     } catch (err) {
-      setError(errMsg(err));
+      fail(err);
     } finally {
       setLoading(false);
     }
-  }, [name]);
+  }, [readStatus, land, fail]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let live = true;
+    readStatus().then(
+      (data) => {
+        if (!live) return;
+        land(data);
+        setLoading(false);
+      },
+      (err: unknown) => {
+        if (!live) return;
+        fail(err);
+        setLoading(false);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [readStatus, land, fail]);
 
   const toggleTakeover = async (takeover: boolean) => {
     setBusy(true);

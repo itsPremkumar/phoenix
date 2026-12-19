@@ -1,4 +1,4 @@
-export const SUBAGENT_CONCURRENCY_OPTIONS = [1, 2, 3, 4, 6, 8] as const;
+const SUBAGENT_CONCURRENCY_OPTIONS = [1, 2, 3, 4, 6, 8] as const;
 
 /** Keep the operator-facing concurrency choices within this run's total cap. */
 export function concurrencyOptionsForTotal(total: number): number[] {

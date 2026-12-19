@@ -8,7 +8,7 @@ import { get, send, asList, pick } from "./http";
  * flat mirrors. Values the server did not send stay `null` here; they are
  * never defaulted to an empty text or a zero budget.
  */
-export interface SubagentContract {
+interface SubagentContract {
   objective: string | null;
   role: string;
   instructions: string | null;

@@ -68,12 +68,8 @@ export function ThreadBatchRunBoard(props: {
     }
   }, []);
 
-  const load = useCallback(async () => {
-    const threadId = props.threadId;
-    if (!threadId || inFlight.current === threadId) return;
-    inFlight.current = threadId;
-    try {
-      const result = await listBatches(threadId);
+  const landBatches = useCallback(
+    (threadId: string, result: Batch[]) => {
       if (threadIdRef.current !== threadId) return;
       setBatches(result.slice(0, MAX_BOARD_BATCHES));
       setBatchTotal(result.length);
@@ -84,17 +80,31 @@ export function ThreadBatchRunBoard(props: {
       if (expanded && result.some((batch) => batch.id === expanded && isActiveBatch(batch))) {
         void readBatchItems(threadId, expanded);
       }
+    },
+    [readBatchItems],
+  );
+
+  const failBatches = useCallback((threadId: string, cause: unknown) => {
+    if (threadIdRef.current !== threadId) return;
+    // Preserve previous rows and disclose the failed refresh instead of
+    // presenting an unavailable read as an empty task list.
+    hasErrorRef.current = true;
+    setError(cause instanceof Error ? cause.message : String(cause));
+  }, []);
+
+  const load = useCallback(async () => {
+    const threadId = props.threadId;
+    if (!threadId || inFlight.current === threadId) return;
+    inFlight.current = threadId;
+    try {
+      landBatches(threadId, await listBatches(threadId));
     } catch (cause) {
-      if (threadIdRef.current !== threadId) return;
-      // Preserve previous rows and disclose the failed refresh instead of
-      // presenting an unavailable read as an empty task list.
-      hasErrorRef.current = true;
-      setError(cause instanceof Error ? cause.message : String(cause));
+      failBatches(threadId, cause);
     } finally {
       if (inFlight.current === threadId) inFlight.current = null;
       if (threadIdRef.current === threadId) setLoaded(true);
     }
-  }, [props.threadId, readBatchItems]);
+  }, [props.threadId, landBatches, failBatches]);
 
   const toggleBatch = (batchId: string) => {
     const threadId = props.threadId;
@@ -109,27 +119,47 @@ export function ThreadBatchRunBoard(props: {
     void readBatchItems(threadId, batchId);
   };
 
-  useEffect(() => {
+  // A different thread supersedes the board: reset during render (React's
+  // prop-change pattern) instead of in an effect.
+  const [readThreadId, setReadThreadId] = useState(props.threadId);
+  if (readThreadId !== props.threadId) {
+    setReadThreadId(props.threadId);
     setBatches([]);
     setBatchTotal(null);
     setExpandedBatchId(null);
-    expandedBatchRef.current = null;
     setItemsByBatch({});
     setItemErrors({});
     setLoadingItemBatch(null);
     setError(null);
     setLoaded(false);
+  }
+
+  useEffect(() => {
     hasActiveRef.current = false;
     hasErrorRef.current = false;
-    if (!props.threadId) return;
-    void load();
+    const threadId = props.threadId;
+    if (!threadId) return undefined;
+    let live = true;
+    listBatches(threadId).then(
+      (result) => {
+        if (!live) return;
+        landBatches(threadId, result);
+        setLoaded(true);
+      },
+      (cause: unknown) => {
+        if (!live) return;
+        failBatches(threadId, cause);
+        setLoaded(true);
+      },
+    );
     const timer = window.setInterval(() => {
       if (hasActiveRef.current || hasErrorRef.current) void load();
     }, 3_000);
     return () => {
+      live = false;
       window.clearInterval(timer);
     };
-  }, [props.threadId, load]);
+  }, [props.threadId, load, landBatches, failBatches]);
 
   if (!props.threadId || (!loaded && !error) || (loaded && batches.length === 0 && !error)) {
     return null;

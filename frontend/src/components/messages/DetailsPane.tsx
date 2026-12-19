@@ -12,7 +12,7 @@ import { useState, type ReactNode } from "react";
 import { deleteRoom } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
 import { companyViewUrl, projectViewUrl } from "@/lib/workspace-view";
-import { GroupProfilePanel } from "@/components/sections/GroupProfilePanel";
+import { GroupProfilePanel } from "@/components/groups/GroupProfilePanel";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import {
   Btn,

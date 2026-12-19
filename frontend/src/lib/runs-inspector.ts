@@ -91,21 +91,21 @@ function rec(value: unknown): Record<string, unknown> | null {
 /* ── the run record ───────────────────────────────────────────────────────── */
 
 /** One message as it was submitted with the run, read from `kwargs.input`. */
-export interface RunInputMessage {
+interface RunInputMessage {
   /** `user` / `system` / whatever the server recorded — verbatim. */
   role: string | null;
   /** The body, or `null` when it was not text this client can display. */
   text: string | null;
 }
 
-export interface RunModelSplit {
+interface RunModelSplit {
   model: string;
   input: number | null;
   output: number | null;
   total: number | null;
 }
 
-export interface RunVerificationCriterion {
+interface RunVerificationCriterion {
   criterion: string | null;
   verdict: string | null;
   evidence: string | null;
@@ -124,7 +124,7 @@ export interface RunVerification {
   historyCount: number | null;
 }
 
-export function toRunVerification(raw: unknown): RunVerification {
+function toRunVerification(raw: unknown): RunVerification {
   const body = rec(raw) ?? {};
   const report = rec(body.report);
   const criteria = report && Array.isArray(report.criteria)
@@ -304,12 +304,12 @@ export async function fetchRunRecord(threadId: string, runId: string): Promise<R
 
 /* ── the run list (offset pages) ──────────────────────────────────────────── */
 
-export interface RunPageQuery {
+interface RunPageQuery {
   limit?: number;
   offset?: number;
 }
 
-export interface RunPage {
+interface RunPage {
   runs: RunRecord[];
   /** The server's total row count for the thread, or `null` when it reported none. */
   total: number | null;
@@ -327,9 +327,9 @@ export interface RunPage {
   hasMore: boolean;
 }
 
-export const RUN_PAGE_LIMIT = 50;
+const RUN_PAGE_LIMIT = 50;
 /** The page route's own maximum (`limit.clamp(1, 500)` in threads.rs). */
-export const RUN_PAGE_MAX_LIMIT = 500;
+const RUN_PAGE_MAX_LIMIT = 500;
 
 /**
  * One page of a thread's runs, newest first.
@@ -432,7 +432,7 @@ export async function fetchOlderRuns(
 }
 
 /** Page cap for one bounded history walk. */
-export const RUN_LIST_MAX_PAGES = 4;
+const RUN_LIST_MAX_PAGES = 4;
 
 /**
  * The newest runs for a thread, following the server's offset pages.
@@ -460,7 +460,7 @@ export async function fetchRecentRuns(threadId: string, maxRuns = 100): Promise<
 /* ── the transcript ───────────────────────────────────────────────────────── */
 
 /** What a transcript row is, derived from the server's own `event_type`. */
-export type TranscriptKind = "prompt" | "answer" | "tool_call" | "tool_result" | "note" | "unknown";
+type TranscriptKind = "prompt" | "answer" | "tool_call" | "tool_result" | "note" | "unknown";
 
 export interface TranscriptEntry {
   /** The run-event `seq` this row was projected from. */
@@ -605,7 +605,7 @@ export function finalAnswer(transcript: Transcript): TranscriptEntry | null {
 
 /* ── the model that actually answered ─────────────────────────────────────── */
 
-export interface ServingModel {
+interface ServingModel {
   /** `response_metadata.model_name`, verbatim, as the provider reported it. */
   model: string;
   /** How many of the run's model responses named it. */
@@ -1032,7 +1032,7 @@ export function runFailureFrom(timeline: Timeline | null): RunFailureReport | nu
 
 /* ── workspace changes ────────────────────────────────────────────────────── */
 
-export interface WorkspaceFile {
+interface WorkspaceFile {
   path: string | null;
   /** `created` / `modified` / `deleted` / `symlink_created` — verbatim. */
   status: string | null;
@@ -1049,7 +1049,7 @@ export interface WorkspaceFile {
   deletions: number | null;
 }
 
-export interface WorkspaceChangeSummary {
+interface WorkspaceChangeSummary {
   created: number | null;
   modified: number | null;
   deleted: number | null;
@@ -1262,7 +1262,7 @@ export function artifactsFrom(calls: ToolCallRecord[]): RunArtifact[] {
 
 /* ── thread context usage ─────────────────────────────────────────────────── */
 
-export interface ThreadContextUsage {
+interface ThreadContextUsage {
   tokenCount: number | null;
   maxContextTokens: number | null;
   /** The server's own percentage, or `null` when it did not compute one. */
@@ -1284,7 +1284,7 @@ export interface ThreadContextUsage {
  * figure — which is why a thread can be 100% of its declared window and still
  * read as `over` rather than exactly full.
  */
-export interface ThreadContextPressure {
+interface ThreadContextPressure {
   band: string;
   occupancyTokens: number;
   declaredInputWindow: number | null;

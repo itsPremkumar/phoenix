@@ -17,7 +17,7 @@ import { errMsg, get, send } from "./http";
  */
 export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-export interface PreferenceRecord<T = Record<string, unknown>> {
+interface PreferenceRecord<T = Record<string, unknown>> {
   owner_id: string;
   namespace: string;
   payload: T;
@@ -30,7 +30,7 @@ export interface ReadCursorRecord {
   seen_at: string;
 }
 
-export interface SoulDocRecord {
+interface SoulDocRecord {
   owner_id: string;
   kind: "soul" | "user";
   scope_id: string;
@@ -38,30 +38,15 @@ export interface SoulDocRecord {
   version: number;
 }
 
-export interface PromptHistoryRecord {
-  owner_id: string;
-  session_id?: string | null;
-  text: string;
-}
 
-export interface SkillDocRecord {
-  owner_id: string;
-  slug: string;
-  name: string;
-  description: string;
-  body_md: string;
-  tier: string;
-  active_version: number;
-  source_hash: string;
-}
 
 /** `ok: false` carries the backend's own reason; it never means "no value". */
 export type PreferenceRead<T> =
   | { ok: true; value: T | null }
   | { ok: false; reason: string };
 
-export const PREFERENCE_READ_FAILED_EVENT = "phoenix:preference-read-failed";
-export const PREFERENCE_WRITE_FAILED_EVENT = "phoenix:preference-write-failed";
+const PREFERENCE_READ_FAILED_EVENT = "phoenix:preference-read-failed";
+const PREFERENCE_WRITE_FAILED_EVENT = "phoenix:preference-write-failed";
 
 function reportFailure(kind: typeof PREFERENCE_READ_FAILED_EVENT | typeof PREFERENCE_WRITE_FAILED_EVENT,
   namespace: string, reason: string): void {
@@ -150,21 +135,8 @@ export async function readSoulDoc(
  * returns `null` BUT also publishes the reason, so a surface that cares can
  * show it instead of presenting a default as if the server chose it.
  */
-export async function getServerPreference<T = Record<string, unknown>>(
-  namespace: string,
-): Promise<T | null> {
-  const result = await readServerPreference<T>(namespace);
-  return result.ok ? result.value : null;
-}
 
 /** Compatibility wrapper for the soul document; see `readSoulDoc`. */
-export async function getSoulDoc(
-  kind: "soul" | "user",
-  scopeId = "default",
-): Promise<SoulDocRecord | null> {
-  const result = await readSoulDoc(kind, scopeId);
-  return result.ok ? result.value : null;
-}
 
 /**
  * Awaitable write. Callers that optimistically changed UI state must roll it
@@ -184,16 +156,7 @@ export async function writeServerPreference<T = Record<string, unknown>>(
   }
 }
 
-export async function saveServerPreference<T = Record<string, unknown>>(
-  namespace: string,
-  payload: T,
-): Promise<void> {
-  await writeServerPreference(namespace, payload);
-}
 
-export async function deleteServerPreference(namespace: string): Promise<void> {
-  await send(`/preferences/${encodeURIComponent(namespace)}`, "DELETE");
-}
 
 export async function listReadCursors(channel: string): Promise<ReadCursorRecord[]> {
   const res = await get<{ ok: boolean; data?: ReadCursorRecord[] }>(
@@ -214,39 +177,6 @@ export async function saveReadCursor(
   );
 }
 
-export async function saveSoulDoc(
-  kind: "soul" | "user",
-  scopeId: string,
-  bodyMd: string,
-): Promise<SoulDocRecord> {
-  const res = await send<{ ok: boolean; data: SoulDocRecord }>(
-    `/souls/${encodeURIComponent(kind)}/${encodeURIComponent(scopeId)}`,
-    "PUT",
-    { body_md: bodyMd },
-  );
-  return res.data;
-}
 
-export async function searchPromptHistory(q = "", limit = 50): Promise<PromptHistoryRecord[]> {
-  const params = new URLSearchParams();
-  if (q.trim()) params.set("q", q.trim());
-  params.set("limit", String(limit));
-  const res = await get<{ ok: boolean; data?: PromptHistoryRecord[] }>(
-    `/prompt-history?${params.toString()}`,
-  );
-  return res.data ?? [];
-}
 
-export async function appendPromptHistory(
-  text: string,
-  sessionId?: string,
-): Promise<void> {
-  await send("/prompt-history", "POST", { text, session_id: sessionId });
-}
 
-export async function searchSkillDocs(q: string, limit = 20): Promise<SkillDocRecord[]> {
-  const res = await get<{ ok: boolean; data?: SkillDocRecord[] }>(
-    `/skills/search?q=${encodeURIComponent(q)}&limit=${limit}`,
-  );
-  return res.data ?? [];
-}

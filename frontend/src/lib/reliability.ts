@@ -29,7 +29,7 @@ import { get } from "./http";
  */
 
 /** One adjudicated workload attempt. */
-export interface ReliabilityWorkload {
+interface ReliabilityWorkload {
   /** Workload key, e.g. `A`. */
   key: string;
   title: string | null;
@@ -102,7 +102,6 @@ const REASON_TEXT: Record<string, string> = {
 };
 
 /** Verdict words that mean "this did not work". Unknown words are never assumed to pass. */
-export const BROKEN_VERDICTS = ["FAIL", "ERROR", "UNVERIFIED"];
 
 type Rec = Record<string, unknown>;
 

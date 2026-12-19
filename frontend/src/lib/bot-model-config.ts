@@ -41,7 +41,7 @@ export interface ModelConfigIssue {
   severity: string;
 }
 
-export interface CounselView {
+interface CounselView {
   enabled: boolean;
   members: string[];
   rounds: number;
@@ -49,7 +49,7 @@ export interface CounselView {
   effort: string | null;
 }
 
-export interface MixtureView {
+interface MixtureView {
   enabled: boolean;
   references: string[];
   aggregator: string | null;
@@ -57,7 +57,7 @@ export interface MixtureView {
   max_workers: number;
 }
 
-export interface ModelPlanView {
+interface ModelPlanView {
   primary: string | null;
   primary_source: string;
   fallbacks: string[];
@@ -70,7 +70,7 @@ export interface ModelPlanView {
   sampling_source: string;
 }
 
-export interface ModelPlanLimits {
+interface ModelPlanLimits {
   max_fallbacks: number;
   max_mixture_references: number;
   max_counsel_members: number;
@@ -170,12 +170,12 @@ export function messageFromBody(body: unknown): string | null {
 
 // ── Draft model (what the panel edits) ─────────────────────────────────────
 
-export interface SamplingRow {
+interface SamplingRow {
   key: string;
   value: string;
 }
 
-export interface CounselDraft {
+interface CounselDraft {
   enabled: boolean;
   members: string[];
   rounds: number;
@@ -183,7 +183,7 @@ export interface CounselDraft {
   effort: string;
 }
 
-export interface MixtureDraft {
+interface MixtureDraft {
   enabled: boolean;
   references: string[];
   aggregator: string;
@@ -212,8 +212,8 @@ export interface ModelConfigDraft {
 const KNOWN_CONFIG_KEYS = new Set(["primary", "fallbacks", "sampling", "counsel", "mixture"]);
 
 /** Server defaults, mirrored so "unchanged" can be detected without a diff. */
-export const DEFAULT_COUNSEL: CounselDraft = { enabled: false, members: [], rounds: 1, quorum: 0, effort: "" };
-export const DEFAULT_MIXTURE: MixtureDraft = {
+const DEFAULT_COUNSEL: CounselDraft = { enabled: false, members: [], rounds: 1, quorum: 0, effort: "" };
+const DEFAULT_MIXTURE: MixtureDraft = {
   enabled: false,
   references: [],
   aggregator: "",
@@ -383,14 +383,14 @@ export function draftsEqual(a: ModelConfigDraft, b: ModelConfigDraft): boolean {
 
 // ── Transport ──────────────────────────────────────────────────────────────
 
-export interface ModelConfigClientOptions {
+interface ModelConfigClientOptions {
   /** Injected in tests; defaults to `globalThis.fetch` at call time. */
   fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   getCookie?: () => string;
   baseUrl?: string;
 }
 
-export interface ModelConfigClient {
+interface ModelConfigClient {
   get(name: string): Promise<BotModelConfigView>;
   put(name: string, config: Record<string, unknown>): Promise<BotModelConfigView>;
   clear(name: string): Promise<ModelConfigClearResult>;
@@ -503,7 +503,7 @@ export function createModelConfigClient(options: ModelConfigClientOptions = {}):
 }
 
 /** The default client components import. */
-export const modelConfigClient = createModelConfigClient();
+const modelConfigClient = createModelConfigClient();
 
 export function fetchBotModelConfig(name: string): Promise<BotModelConfigView> {
   return modelConfigClient.get(name);

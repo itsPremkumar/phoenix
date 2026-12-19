@@ -225,9 +225,6 @@ export function modelCapabilities(model: AIModel | null | undefined, discovered:
 }
 
 /** Fold unknown into a boolean. Use only where "not reported" means "no". */
-export function isUnsupported(capability: Capability): boolean {
-  return capability === false;
-}
 
 /** Format a token count compactly: 128000 → `128K`, 1048576 → `1M`. */
 export function formatContextWindow(tokens: number | null): string | null {

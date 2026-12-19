@@ -1051,33 +1051,34 @@ export function Composer({
    * and the fan-out ceiling. The client mirror is used only for DMs (`threadId`
    * without `roomName`), where no server-side role index exists.
    */
-  const [serverTagStatus, setServerTagStatus] = useState<MentionPreviewResponse | null>(null);
-  const [serverPreviewLoading, setServerPreviewLoading] = useState(false);
-  const [serverPreviewError, setServerPreviewError] = useState<string | null>(null);
+  // One landing per draft: the answer is kept with the input it describes, so
+  // "loading" is derived below rather than written synchronously from the
+  // effect (which also made the effect re-run on its own loading flag).
+  const [serverPreview, setServerPreview] = useState<{
+    input: string;
+    status: MentionPreviewResponse | null;
+    error: string | null;
+  } | null>(null);
+  const mentionTokenCount = countMentionTokens(input);
+  const serverPreviewLoading =
+    roomName !== null && mentionTokenCount > 0 && serverPreview?.input !== input;
+  const serverTagStatus = serverPreview?.input === input ? serverPreview.status : null;
+  const serverPreviewError = serverPreview?.input === input ? serverPreview.error : null;
 
   useEffect(() => {
-    if (!roomName || serverPreviewLoading) return;
-    if (countMentionTokens(input) === 0) {
-      setServerTagStatus(null);
-      return;
-    }
+    if (!roomName || countMentionTokens(input) === 0) return;
     let cancelled = false;
-    setServerPreviewLoading(true);
-    setServerPreviewError(null);
     previewMentions(roomName, input, currentUserHandle ?? undefined)
       .then((res) => {
-        if (!cancelled) setServerTagStatus(res);
+        if (!cancelled) setServerPreview({ input, status: res, error: null });
       })
-      .catch((err) => {
-        if (!cancelled) setServerPreviewError(errMsg(err));
-      })
-      .finally(() => {
-        if (!cancelled) setServerPreviewLoading(false);
+      .catch((err: unknown) => {
+        if (!cancelled) setServerPreview({ input, status: null, error: errMsg(err) });
       });
     return () => {
       cancelled = true;
     };
-  }, [roomName, input, currentUserHandle, serverPreviewLoading]);
+  }, [roomName, input, currentUserHandle]);
 
   /** The authoritative status: server in a room, client mirror in a DM. */
   const authoritativeStatus = roomName ? serverTagStatus : tagStatus;

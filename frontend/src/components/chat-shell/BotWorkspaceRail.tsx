@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import { type BotProfile, botDisplayName} from "@/types/bots";
 import Link from "@/components/Link";
-import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
+import type { InspectorTab } from "@/lib/project-hub";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { type Project, listBotProjects, scopeProjectsToBot } from "@/lib/projects";
 import {
@@ -46,6 +46,7 @@ import { groupThreadsByAge, nextGrowCount } from "@/lib/chat-experience";
 import { errMsg, send } from "@/lib/http";
 import { removeLocalThread, upsertLocalThread } from "@/lib/history-store";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
+import { settleRead, type AsyncRead } from "@/lib/use-async-read";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
@@ -198,7 +199,11 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     bot: string;
     message: string;
   } | null>(null);
-  const [_membershipRefresh, setMembershipRefresh] = useState(0);
+  // Monotonic token for membership reads: the botId effect, a project-list
+  // change and the Retry buttons all supersede each other. Kept as a state
+  // nonce because `bot-workspace-project-scope.test.mjs` pins the effect's
+  // dependency list.
+  const [membershipRefresh, setMembershipRefresh] = useState(0);
 
   const [rows, setRows] = useState<ProjectRailRow[] | null>(null);
   const [rowsError, setRowsError] = useState<string | null>(null);
@@ -235,14 +240,21 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
    * deleting a project changes the membership answer, and the refresh control
    * below can re-ask explicitly.
    */
+  /**
+   * Which projects this bot belongs to - read once per bot, from the Gateway's
+   * crew membership index (`GET /bots/{name}/projects`).
+   *
+   * Membership is NOT inferred from the conversation list: a bot can have
+   * chatted in a project it was never staffed to, and a project can staff a bot
+   * that has never spoken there. The aggregated read answers the whole
+   * workspace in one request, so selecting a bot does not fan out one presence
+   * request per project. `projects` is a dependency because creating or
+   * deleting a project changes the membership answer, and the refresh control
+   * below can re-ask explicitly.
+   */
   useEffect(() => {
-    if (!botName) {
-      setMembership(null);
-      setMembershipError(null);
-      return;
-    }
+    if (!botName) return undefined;
     let live = true;
-    setMembershipError(null);
     listBotProjects(botName).then(
       (rows) => {
         if (!live) return;
@@ -262,7 +274,10 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     return () => {
       live = false;
     };
-  }, [botName]);
+    // `membershipRefresh` is the retry control and `projects` changes when a
+    // project is created or deleted; without both, the Retry button and the
+    // documented "membership follows the project list" behavior were dead.
+  }, [botName, membershipRefresh, projects]);
 
   const membershipForBot =
     botName && membership && membership.bot === botName
@@ -285,32 +300,45 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     return visible.filter((project) => project.id === activeProjectId || expandedProjects[project.id]);
   }, [activeProjectId, expandedProjects, projects, showAllProjects]);
 
-  const loadRows = useCallback(async () => {
-    const generation = generationRef.current + 1;
-    generationRef.current = generation;
-    setRefreshing(true);
-    try {
-      const next = await readProjectRailRows(projectsToRead, botName);
-      if (generationRef.current !== generation) return;
-      setRows(next);
+  const landRows = useCallback((read: AsyncRead<ProjectRailRow[]>) => {
+    if (read.state === "ok") {
+      setRows(read.value);
       setRowsError(null);
-    } catch (error) {
-      if (generationRef.current !== generation) return;
-      setRowsError(errMsg(error));
-    } finally {
-      if (generationRef.current === generation) setRefreshing(false);
+    } else if (read.state === "error") {
+      setRowsError(read.reason);
     }
-  }, [botName, projectsToRead]);
+  }, []);
+
+  // Refresh-driven re-read: the spinner is an event-caused update.
+  const refreshRows = useCallback(async () => {
+    const generation = ++generationRef.current;
+    setRefreshing(true);
+    await settleRead(
+      () => readProjectRailRows(projectsToRead, botName),
+      () => generationRef.current !== generation,
+      landRows,
+    );
+    if (generationRef.current === generation) setRefreshing(false);
+  }, [botName, projectsToRead, landRows]);
+
+  const noProjects = projects.length === 0;
+  // Rows read under a project list that no longer exists are hidden by the
+  // per-project join below and by the derived error, so an empty list needs no
+  // render-time state reset.
 
   useEffect(() => {
-    if (projects.length === 0) {
-      generationRef.current += 1;
-      setRows(null);
-      setRowsError(null);
-      return;
-    }
-    void loadRows();
-  }, [projects, loadRows]);
+    if (noProjects) return undefined;
+    let live = true;
+    const generation = ++generationRef.current;
+    void settleRead(
+      () => readProjectRailRows(projectsToRead, botName),
+      () => !live || generationRef.current !== generation,
+      landRows,
+    );
+    return () => {
+      live = false;
+    };
+  }, [noProjects, projectsToRead, botName, landRows]);
 
   // Keep active project expanded. This is a prop-change adjustment, derived
   // during render (React's documented pattern) instead of an effect.
@@ -605,9 +633,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
               <div className="space-y-0.5 mt-1">
                 {visibleStandalone.map((thread) => {
                   const isActive = thread.thread_id === activeThreadId;
-                  const title = threadTitle(
-                    thread as unknown as Record<string, unknown>,
-                  );
+                  const title = threadTitle({ ...thread });
                   const heading = ageHeadingByThread.get(thread.thread_id);
                   const isPinned = pinnedThreadIds.includes(thread.thread_id);
 
@@ -711,7 +737,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
               type="button"
               onClick={() => {
                 setMembershipRefresh((count) => count + 1);
-                void loadRows();
+                void refreshRows();
               }}
               disabled={refreshing}
               className="p-1 min-h-6 min-w-6 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors disabled:opacity-40 cursor-pointer"
@@ -769,7 +795,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
             Refresh failed: {rowsError}{" "}
             <button
               type="button"
-              onClick={() => void loadRows()}
+              onClick={() => void refreshRows()}
               className="min-h-6 font-semibold text-primary hover:underline"
             >
               Retry
@@ -1100,9 +1126,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                             projThreads.map((thread) => {
                               const isCurrent =
                                 thread.thread_id === activeThreadId;
-                              const title = threadTitle(
-                                thread as unknown as Record<string, unknown>,
-                              );
+                              const title = threadTitle({ ...thread });
 
                               return (
                                 <ThreadRow

@@ -40,7 +40,7 @@ export interface CapabilityCeiling {
 }
 
 /** The recorded re-scope: who, why, and what the grant was before. */
-export interface CapabilityRescope {
+interface CapabilityRescope {
   by: string | null;
   reason: string | null;
   /** `null` when the server did not record the previous grant. */
@@ -48,7 +48,7 @@ export interface CapabilityRescope {
 }
 
 /** The declared surface shown beside the grant — NOT written by this route. */
-export interface CapabilityDeclared {
+interface CapabilityDeclared {
   toolsets: string[] | null;
   skills: string[] | null;
   mcp_servers: string[] | null;
@@ -57,7 +57,7 @@ export interface CapabilityDeclared {
 }
 
 /** What a successful save changed, as the route itself answered it. */
-export interface CapabilityChange {
+interface CapabilityChange {
   previous_capabilities: string[] | null;
   effective_capabilities: string[] | null;
   epoch_before: string | null;
@@ -227,13 +227,13 @@ export function messageFromBody(body: unknown): string | null {
   return row ? asString(row.message) : null;
 }
 
-export interface CapabilityClientOptions {
+interface CapabilityClientOptions {
   baseUrl?: string;
   fetch?: typeof fetch;
   getCookie?: () => string;
 }
 
-export interface CapabilityClient {
+interface CapabilityClient {
   get(name: string): Promise<CapabilityScope>;
   /** The one scoping write: the requested grant, plus the recorded reason. */
   put(name: string, capabilities: string[], reason?: string): Promise<CapabilityScope>;
@@ -291,11 +291,8 @@ export function createCapabilityClient(options: CapabilityClientOptions = {}): C
 }
 
 /** The default client components import. */
-export const capabilityClient = createCapabilityClient();
+const capabilityClient = createCapabilityClient();
 
-export function fetchBotCapabilities(name: string): Promise<CapabilityScope> {
-  return capabilityClient.get(name);
-}
 
 export function rescopeBotCapabilities(name: string, capabilities: string[], reason?: string): Promise<CapabilityScope> {
   return capabilityClient.put(name, capabilities, reason);

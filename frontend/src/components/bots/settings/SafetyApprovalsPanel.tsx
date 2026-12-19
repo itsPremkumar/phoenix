@@ -39,6 +39,7 @@ import {
   type SafetySettingsDraft,
 } from "@/lib/bot-access-settings";
 import { errMsg } from "@/lib/http";
+import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 
 type Phase = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ready" };
 
@@ -64,28 +65,43 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const generation = useRef(0);
 
-  const load = useCallback(async () => {
-    const token = ++generation.current;
-    setPhase({ kind: "loading" });
-    setActionError(null);
-    setNotice(null);
-    try {
-      const next = await fetchBotSafetySettings(name);
-      if (generation.current !== token) return;
+  const land = useCallback((read: AsyncRead<SafetySettings>) => {
+    if (read.state === "ok") {
+      const next = read.value;
       setSettings(next);
       const base = safetySettingsDraft(next);
       setSaved(base);
       setDraft(base);
       setPhase({ kind: "ready" });
-    } catch (err) {
-      if (generation.current !== token) return;
-      setPhase({ kind: "error", reason: errMsg(err) });
+    } else if (read.state === "error") {
+      setPhase({ kind: "error", reason: read.reason });
     }
-  }, [name]);
+  }, []);
+
+  const reload = useCallback(async () => {
+    const token = ++generation.current;
+    setPhase({ kind: "loading" });
+    setActionError(null);
+    setNotice(null);
+    await settleRead(
+      () => fetchBotSafetySettings(name),
+      () => generation.current !== token,
+      land,
+    );
+  }, [name, land]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let live = true;
+    const token = ++generation.current;
+    void settleRead(
+      () => fetchBotSafetySettings(name),
+      () => !live || generation.current !== token,
+      land,
+    );
+    return () => {
+      live = false;
+    };
+  }, [name, land]);
 
   const dirty = saved !== null && draft !== null && !safetySettingsEqual(saved, draft);
 
@@ -133,7 +149,7 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
           <AlertTriangle className="size-3.5" /> Could not load this bot&apos;s safety settings.
         </p>
         <p className="mt-1 font-mono text-xs text-muted-foreground">{phase.reason}</p>
-        <Btn variant="ghost" className="mt-2" onClick={() => void load()}>
+        <Btn variant="ghost" className="mt-2" onClick={() => void reload()}>
           Try again
         </Btn>
       </div>

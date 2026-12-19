@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import {
   Power,
   Settings2,
@@ -70,7 +70,8 @@ export function useSwarmPreferenceSync({
   onModeChange,
   onConcurrencyChange,
 }: SwarmPreferenceState): void {
-  const [restored, setRestored] = useState(false);
+  // A ref, not state: it only gates the write effect and is never rendered.
+  const restored = useRef(false);
   // What the store currently holds, so the write effect can tell a restore
   // (nothing to write) from an operator change (write it).
   const snapshot = useRef<string | null>(null);
@@ -103,17 +104,17 @@ export function useSwarmPreferenceSync({
     snapshot.current = JSON.stringify(
       stored ?? { enabled: false, mode: "auto", concurrency: 4 },
     );
-    setRestored(true);
+    restored.current = true;
   }, []);
 
   useEffect(() => {
-    if (!restored) return;
+    if (!restored.current) return;
     const next = { enabled, mode, concurrency };
     const serialized = JSON.stringify(next);
     if (snapshot.current === serialized) return;
     snapshot.current = serialized;
     storeSwarmPreference(defaultStorage(), next);
-  }, [restored, enabled, mode, concurrency]);
+  }, [enabled, mode, concurrency]);
 }
 
 export function SwarmModeControl({

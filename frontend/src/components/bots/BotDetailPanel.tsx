@@ -49,14 +49,15 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
   };
 
   return (
-    // Dialog semantics, matching the shared `Modal` in components/ui.tsx. This
-    // panel was a hand-copied variant of it and lost the attributes, so a
-    // screen reader announced nothing when the drawer opened, Escape/focus
-    // tooling had no handle, and nothing marked it as an overlay for the
-    // companion to step out of. Found in the live UI, not by reading.
-    <div
-      className="fixed inset-0 z-50 flex justify-end"
-      role="dialog"
+    // The drawer is a native <dialog open>, matching the shared Sheet and
+    // Dialog primitives: the element carries the dialog role itself, so a
+    // screen reader announces the overlay, and the companion's keep-out
+    // selector still finds it through aria-modal. The UA's absolute
+    // positioning, margin, border, padding, background and fit-content sizing
+    // are reset explicitly so the fixed full-viewport frame stays what it was.
+    <dialog
+      open
+      className="fixed inset-0 z-50 m-0 flex h-full w-full max-h-none max-w-none justify-end border-0 bg-transparent p-0 text-inherit"
       aria-modal="true"
       aria-label={botDisplayName(bot)}
     >
@@ -268,6 +269,6 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
           </button>
         </div>
       </aside>
-    </div>
+    </dialog>
   );
 }

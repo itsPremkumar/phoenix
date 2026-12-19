@@ -35,12 +35,6 @@ export async function stepSwarm(swarmId: string): Promise<SwarmStepResult> {
 }
 
 /** `POST /swarms/supervise` — one bounded sweep over every running swarm. */
-export async function superviseSwarms(): Promise<{
-  swept: number;
-  results: SwarmStepResult[];
-}> {
-  return send(`/swarms/supervise`, "POST", {}, 180000);
-}
 
 // ── Consensus ───────────────────────────────────────────────────────────────
 
@@ -88,13 +82,13 @@ export async function evaluateSwarmConsensus(
 
 // ── Restart recovery ────────────────────────────────────────────────────────
 
-export interface RestartStallEvidence {
+interface RestartStallEvidence {
   running_tasks: Array<{ task_id: string; title: string; attempts: number }>;
   live_looking_claims: number;
   stalled_seconds: number | null;
 }
 
-export interface RestartStalledSwarm {
+interface RestartStalledSwarm {
   swarm_id: string;
   goal_id: string;
   objective: string | null;
@@ -141,23 +135,7 @@ export async function abandonRestartRecovery(
 
 // ── Recovery inventory (partial creates) ────────────────────────────────────
 
-export interface SwarmRecoveryOrphan {
-  goal_id: string;
-  objective: string | null;
-  task_count: number;
-}
 
 /** `GET /swarms/recovery` — planning goals with a task graph and no swarm. */
-export async function fetchRecoveryOrphans(): Promise<SwarmRecoveryOrphan[]> {
-  const d = await get<Record<string, unknown>>(`/swarms/recovery`);
-  const list = (d as { orphans?: unknown }).orphans;
-  return Array.isArray(list) ? (list as SwarmRecoveryOrphan[]) : [];
-}
 
 /** `POST /swarms/recovery/{goal_id}` — register or discard one partial create. */
-export async function recoverSwarmGoal(
-  goalId: string,
-  action: "register" | "discard",
-): Promise<Record<string, unknown>> {
-  return send(`/swarms/recovery/${encodeURIComponent(goalId)}`, "POST", { action });
-}

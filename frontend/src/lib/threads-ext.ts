@@ -12,7 +12,7 @@ export interface ThreadGoal {
   last_evaluation: ThreadGoalEvaluation | null;
 }
 
-export interface ThreadGoalEvaluation {
+interface ThreadGoalEvaluation {
   satisfied: boolean | null;
   blocker: string | null;
   reason: string | null;

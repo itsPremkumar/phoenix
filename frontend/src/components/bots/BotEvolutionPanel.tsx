@@ -100,22 +100,42 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
   const [busy, setBusy] = useState(false);
   const [reviewNote, setReviewNote] = useState<Record<string, string>>({});
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const readLedgers = useCallback(async () => {
     const enc = encodeURIComponent(name);
     const [proposalsRes, revisionsRes] = await Promise.allSettled([
       jsonGet<{ data?: Proposal[] }>(`/bots/${enc}/profile/proposals?limit=50`).then(ledgerRows),
       jsonGet<{ data?: Revision[] }>(`/bots/${enc}/profile/revisions?limit=50`).then(ledgerRows),
     ]);
-    setProposalsRead(ledgerRead(proposalsRes));
-    setRevisionsRead(ledgerRead(revisionsRes));
-    setLoading(false);
+    return {
+      proposals: ledgerRead(proposalsRes),
+      revisions: ledgerRead(revisionsRes),
+    };
   }, [name]);
 
+  const applyLedgers = useCallback(
+    (next: { proposals: LedgerRead<Proposal>; revisions: LedgerRead<Revision> }) => {
+      setProposalsRead(next.proposals);
+      setRevisionsRead(next.revisions);
+      setLoading(false);
+    },
+    [],
+  );
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    applyLedgers(await readLedgers());
+  }, [readLedgers, applyLedgers]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    let live = true;
+    readLedgers().then((next) => {
+      if (live) applyLedgers(next);
+    });
+    return () => {
+      live = false;
+    };
+  }, [readLedgers, applyLedgers]);
 
   const propose = useCallback(async () => {
     setBusy(true);

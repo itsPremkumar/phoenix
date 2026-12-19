@@ -87,8 +87,11 @@ export function ProjectCrewPanel(props: {
     }
   }, [props.projectId]);
 
-  useEffect(() => {
-    void load();
+  // Opening a different project resets the panel; adjust during render
+  // (React's derived-state pattern) instead of in the read effect.
+  const [loadedProjectId, setLoadedProjectId] = useState(props.projectId);
+  if (props.projectId !== loadedProjectId) {
+    setLoadedProjectId(props.projectId);
     setTab("roster");
     setShowSettings(false);
     setDraft(null);
@@ -96,7 +99,13 @@ export function ProjectCrewPanel(props: {
     setMemoryError(null);
     setMemoryLoading(false);
     setNotice(null);
-    // Re-reads when the user opens a different project.
+  }
+
+  useEffect(() => {
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const openMemory = async () => {
@@ -183,7 +192,7 @@ export function ProjectCrewPanel(props: {
         loading={loading && !crew}
         error={!crew ? error || "The project crew is unavailable." : null}
         onRetry={() => void load()}
-        skeleton={<p className="text-[11px] text-muted-foreground">Reading the project crew…</p>}
+        skeleton={<p className="text-xs text-muted-foreground">Reading the project crew…</p>}
       >
         {!crew ? null : (
           <div className="space-y-3">
@@ -206,11 +215,11 @@ export function ProjectCrewPanel(props: {
                   aria-label="Group room"
                   className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-1.5"
                 >
-                  <h3 className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+                  <h3 className="text-xs font-semibold inline-flex items-center gap-1.5">
                     <MessagesSquare className="size-3.5 text-primary" /> Group room
                   </h3>
                   {room ? (
-                    <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                    <div className="flex items-center gap-2 flex-wrap text-xs">
                       <span className="font-medium">{room.name || "Unnamed room"}</span>
                       <Badge tone={room.parked ? "amber" : "green"}>{room.parked ? "parked" : "active"}</Badge>
                       <Badge tone="blue">{room.mode}</Badge>
@@ -223,26 +232,26 @@ export function ProjectCrewPanel(props: {
                       </span>
                     </div>
                   ) : (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {needsSecondMember
                         ? `No room yet — a shared room opens once this project has 2 agents. It has ${members.length}.`
                         : "No room reported by the server."}
                     </p>
                   )}
                   {room?.parked && (
-                    <p className="text-[11px] text-agent-status-attention">
+                    <p className="text-xs text-agent-status-attention">
                       The room is parked with its history kept. Add an agent to resume it.
                     </p>
                   )}
                 </section>
 
                 <section aria-label="Crew members" className="space-y-1.5">
-                  <h3 className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+                  <h3 className="text-xs font-semibold inline-flex items-center gap-1.5">
                     <Users className="size-3.5 text-primary" /> Crew members ({members.length})
                   </h3>
                   {members.length === 0 ? (
                     <div className="space-y-1.5">
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         No agents are attached to this project yet.
                       </p>
                       {props.onAddAgent && (
@@ -268,12 +277,12 @@ export function ProjectCrewPanel(props: {
                             */}
                             <Link
                               href={`/bots/${encodeURIComponent(member.bot_name)}`}
-                              className="block text-[11px] font-medium truncate hover:text-primary hover:underline"
+                              className="block text-xs font-medium truncate hover:text-primary hover:underline"
                               title={`Open ${member.bot_name}'s full profile: soul, capabilities, skills, model and performance`}
                             >
                               {member.bot_name}
                             </Link>
-                            <span className="block text-[11px] text-muted-foreground">
+                            <span className="block text-xs text-muted-foreground">
                               {member.role_in_project}
                               {member.current_task_id ? ` · on ${member.current_task_id}` : ""}
                             </span>
@@ -282,7 +291,7 @@ export function ProjectCrewPanel(props: {
                             {member.status}
                           </Badge>
                           {member.blocked_reason && (
-                            <span className="text-[11px] text-destructive inline-flex items-center gap-1" title={member.blocked_reason}>
+                            <span className="text-xs text-destructive inline-flex items-center gap-1" title={member.blocked_reason}>
                               <ShieldAlert className="size-3" /> blocked
                             </span>
                           )}
@@ -297,11 +306,11 @@ export function ProjectCrewPanel(props: {
                     aria-label="Active locks"
                     className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-1.5"
                   >
-                    <h3 className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+                    <h3 className="text-xs font-semibold inline-flex items-center gap-1.5">
                       <Lock className="size-3.5 text-primary" /> Active locks ({crew.active_locks.length})
                     </h3>
                     {crew.active_locks.map((held) => (
-                      <p key={`${held.resource ?? ""}-${held.holder ?? ""}`} className="text-[11px] text-muted-foreground">
+                      <p key={`${held.resource ?? ""}-${held.holder ?? ""}`} className="text-xs text-muted-foreground">
                         <span className="font-mono break-all">{held.resource || "resource not reported"}</span>
                         {" — by "}
                         {held.holder ?? "holder not reported"}
@@ -312,12 +321,12 @@ export function ProjectCrewPanel(props: {
 
                 {crew.recent_events.length > 0 && (
                   <details className="rounded-xl border border-border/60 bg-card p-3">
-                    <summary className="text-[11px] font-semibold cursor-pointer">
+                    <summary className="text-xs font-semibold cursor-pointer">
                       Recent crew events ({crew.recent_events.length})
                     </summary>
                     <div className="mt-2 space-y-1">
                       {crew.recent_events.slice(0, 12).map((event) => (
-                        <p key={`${String(event.type ?? "event")}-${String(event.actor ?? "system")}-${event.detail ? JSON.stringify(event.detail) : ""}`} className="text-[11px] text-muted-foreground font-mono">
+                        <p key={`${String(event.type ?? "event")}-${String(event.actor ?? "system")}-${event.detail ? JSON.stringify(event.detail) : ""}`} className="text-xs text-muted-foreground font-mono">
                           {String(event.type ?? "event")} · {String(event.actor ?? "system")}
                           {event.detail ? ` · ${JSON.stringify(event.detail).slice(0, 120)}` : ""}
                         </p>
@@ -379,22 +388,22 @@ function MemoryPanel(props: {
       loading={props.loading}
       error={props.error ?? (!memory ? "Shared memory could not be read for this project." : null)}
       onRetry={props.onRetry}
-      skeleton={<p className="text-[11px] text-muted-foreground">Reading shared memory…</p>}
+      skeleton={<p className="text-xs text-muted-foreground">Reading shared memory…</p>}
     >
       {!memory ? null : (
         <div className="space-y-3">
           <div className="grid sm:grid-cols-3 gap-2">
             <div className="rounded-xl border border-border/60 bg-card px-3 py-2">
-              <p className="text-[11px] text-muted-foreground">Goal</p>
-              <p className="text-[11px] mt-0.5">{memory.goal || "Not set"}</p>
+              <p className="text-xs text-muted-foreground">Goal</p>
+              <p className="text-xs mt-0.5">{memory.goal || "Not set"}</p>
             </div>
             <div className="rounded-xl border border-border/60 bg-card px-3 py-2">
-              <p className="text-[11px] text-muted-foreground">Phase</p>
-              <p className="text-[11px] mt-0.5">{memory.phase || "Not set"}</p>
+              <p className="text-xs text-muted-foreground">Phase</p>
+              <p className="text-xs mt-0.5">{memory.phase || "Not set"}</p>
             </div>
             <div className="rounded-xl border border-border/60 bg-card px-3 py-2">
-              <p className="text-[11px] text-muted-foreground">Constitution</p>
-              <p className="text-[11px] mt-0.5 font-mono">
+              <p className="text-xs text-muted-foreground">Constitution</p>
+              <p className="text-xs mt-0.5 font-mono">
                 {memory.constitution_hash && memory.constitution_hash !== "none" ? memory.constitution_hash : "none"}
               </p>
             </div>
@@ -405,31 +414,31 @@ function MemoryPanel(props: {
             className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-1.5"
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[11px] font-semibold">Conversation digest</h3>
+              <h3 className="text-xs font-semibold">Conversation digest</h3>
               {memory.transcript_digest && (
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   {memory.transcript_digest.total} message
                   {memory.transcript_digest.total === 1 ? "" : "s"} total
                 </span>
               )}
             </div>
             {!memory.transcript_digest ? (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 The server did not report a transcript digest for this project.
               </p>
             ) : memory.transcript_digest.messages.length === 0 && !memory.transcript_digest.summary ? (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 No group transcript yet — the crew has not held a room conversation.
               </p>
             ) : (
               <div className="space-y-1">
                 {memory.transcript_digest.summary && (
-                  <p className="text-[11px] text-muted-foreground border-l-2 border-border pl-2">
+                  <p className="text-xs text-muted-foreground border-l-2 border-border pl-2">
                     Earlier: {memory.transcript_digest.summary}
                   </p>
                 )}
                 {memory.transcript_digest.messages.map((message) => (
-                  <p key={`${message.from}-${message.intent}-${message.text}`} className="text-[11px]">
+                  <p key={`${message.from}-${message.intent}-${message.text}`} className="text-xs">
                     <strong>{message.from}</strong>
                     <span className="text-muted-foreground"> ({message.intent})</span>
                     <span className="text-muted-foreground"> — {message.text}</span>
@@ -444,11 +453,11 @@ function MemoryPanel(props: {
               aria-label="Unanswered mentions"
               className="rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5 p-3 space-y-1.5"
             >
-              <h3 className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+              <h3 className="text-xs font-semibold inline-flex items-center gap-1.5">
                 <Radio className="size-3.5" /> Unanswered mentions ({pending.length})
               </h3>
               {pending.map(([bot, items]) => (
-                <p key={bot} className="text-[11px] text-muted-foreground">
+                <p key={bot} className="text-xs text-muted-foreground">
                   <strong>{bot}</strong>: {items.length} awaiting a reply
                 </p>
               ))}
@@ -460,9 +469,9 @@ function MemoryPanel(props: {
               aria-label="Member briefs"
               className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5"
             >
-              <h3 className="text-[11px] font-semibold">Member briefs</h3>
+              <h3 className="text-xs font-semibold">Member briefs</h3>
               {briefs.map(([bot, brief]) => (
-                <p key={bot} className="text-[11px] text-muted-foreground">
+                <p key={bot} className="text-xs text-muted-foreground">
                   <strong>{bot}</strong>: {brief}
                 </p>
               ))}
@@ -474,9 +483,9 @@ function MemoryPanel(props: {
               aria-label="Open questions"
               className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5"
             >
-              <h3 className="text-[11px] font-semibold">Open questions ({memory.open_questions.length})</h3>
+              <h3 className="text-xs font-semibold">Open questions ({memory.open_questions.length})</h3>
               {memory.open_questions.map((question) => (
-                <p key={String(question.text ?? question.question ?? JSON.stringify(question))} className="text-[11px] text-muted-foreground">
+                <p key={String(question.text ?? question.question ?? JSON.stringify(question))} className="text-xs text-muted-foreground">
                   {String(question.text ?? question.question ?? JSON.stringify(question).slice(0, 160))}
                 </p>
               ))}
@@ -488,9 +497,9 @@ function MemoryPanel(props: {
               aria-label="Recent decisions in memory"
               className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5"
             >
-              <h3 className="text-[11px] font-semibold">Recent decisions ({memory.recent_decisions.length})</h3>
+              <h3 className="text-xs font-semibold">Recent decisions ({memory.recent_decisions.length})</h3>
               {memory.recent_decisions.map((decision) => (
-                <p key={String(decision.title ?? decision.summary ?? JSON.stringify(decision))} className="text-[11px] text-muted-foreground">
+                <p key={String(decision.title ?? decision.summary ?? JSON.stringify(decision))} className="text-xs text-muted-foreground">
                   {String(decision.title ?? decision.summary ?? JSON.stringify(decision).slice(0, 160))}
                 </p>
               ))}
@@ -629,7 +638,7 @@ function CollaborationForm(props: {
       </SettingsRow>
 
       <div className="flex items-center gap-3 flex-wrap py-3">
-        <label className="inline-flex items-center gap-1.5 text-[11px]">
+        <label className="inline-flex items-center gap-1.5 text-xs">
           <input
             type="checkbox"
             checked={props.draft.auto_handoff}
@@ -638,7 +647,7 @@ function CollaborationForm(props: {
           />
           Hand work to the next agent automatically
         </label>
-        <label className="inline-flex items-center gap-1.5 text-[11px]">
+        <label className="inline-flex items-center gap-1.5 text-xs">
           <input
             type="checkbox"
             checked={props.draft.require_evidence}
@@ -657,7 +666,7 @@ function CollaborationForm(props: {
           Cancel
         </Btn>
       </div>
-      <p className="text-[11px] text-muted-foreground py-3">
+      <p className="text-xs text-muted-foreground py-3">
         Saved to this project&apos;s own coordination policy
         {props.crew.room ? " and re-applied to its group room." : ". A group room is created once the crew has 2 agents."}
       </p>

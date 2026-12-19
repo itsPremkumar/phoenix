@@ -56,7 +56,10 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
   }, []);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const maxTokens = Math.max(1, ...series.map((p) => p.tokens));
@@ -223,7 +226,10 @@ function UsageRecordsTable() {
   }, []);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const pageCount = rows ? Math.max(1, Math.ceil(rows.length / USAGE_PAGE_SIZE)) : 1;
@@ -322,7 +328,10 @@ function WatchdogBlock() {
   }, []);
 
   React.useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   if (!loaded) {

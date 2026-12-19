@@ -51,7 +51,10 @@ export function ContextWindowsPanel() {
   }, []);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   return (

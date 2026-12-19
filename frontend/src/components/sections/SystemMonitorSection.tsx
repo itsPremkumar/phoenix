@@ -146,7 +146,10 @@ export function SystemMonitorSection() {
   }, []);
 
   useEffect(() => {
-    void refresh(true);
+    // External read: the loader updates state only after the host answers.
+    void (async () => {
+      await refresh(true);
+    })();
     timer.current = window.setInterval(() => {
       if (!document.hidden) void refresh(false);
     }, 5000);

@@ -85,7 +85,7 @@ export function isDisplayableSummary(summary: unknown): boolean {
 }
 
 /** One row of the task DAG. Every note is what to print when the value is absent. */
-export interface SwarmTaskRow {
+interface SwarmTaskRow {
   taskId: string;
   /** `null` when the server reported no objective. */
   objective: string | null;
@@ -379,7 +379,7 @@ export function swarmTeamView(detail: unknown): SwarmTeamView {
   };
 }
 
-export interface SwarmEventRow {
+interface SwarmEventRow {
   sequence: number | null;
   /** Verbatim. An unrecognised type is shown, not dropped. */
   eventType: string;

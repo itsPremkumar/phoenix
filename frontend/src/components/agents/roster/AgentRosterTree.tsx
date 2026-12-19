@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { JSX } from "react";
 import { AgentCard, MachineGroup } from "@/components/agents/shared";
-import type { AgentRosterItem, AgentStatus } from "@/components/agents/shared";
+import type { AgentRosterItem, AgentStatus } from "@/types/agents";
 import type { AgentSection } from "@/lib/agent-roster";
 
 /** How the roster is ordered inside each group. */

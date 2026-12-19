@@ -682,12 +682,18 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   }, [props.threadId]);
 
   // External sync: a thread change invalidates the previous thread's room
-  // state, and the fresh read comes from the Gateway (no render-time equivalent).
-  useEffect(() => {
+  // state, and the fresh read comes from the Gateway (no render-time
+  // equivalent). The invalidation itself is a prop-change reset, so it is
+  // adjusted during render instead of in the effect.
+  const [readThreadId, setReadThreadId] = useState(props.threadId);
+  if (readThreadId !== props.threadId) {
+    setReadThreadId(props.threadId);
     setSel(null);
     setRoomMsgs({});
     setRoomRead(null);
     setRoomReadError(null);
+  }
+  useEffect(() => {
     load();
   }, [load]);
 

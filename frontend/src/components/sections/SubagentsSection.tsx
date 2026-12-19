@@ -170,7 +170,10 @@ export function SubagentsSection(props: { threadId: string | null }) {
   }, []);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
@@ -993,11 +996,21 @@ function BatchesBlock(props: {
     }
   }, [threadId, onError]);
 
-  useEffect(() => {
+  // A different thread has a different batch list: reset the expanded state
+  // during render (React's derived-state pattern) instead of in the effect.
+  const [loadedThreadId, setLoadedThreadId] = useState(threadId);
+  if (threadId !== loadedThreadId) {
+    setLoadedThreadId(threadId);
     setOpen(null);
     setItems({});
     setItemErrors({});
-    void load();
+  }
+
+  useEffect(() => {
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const openBatch = async (b: Batch) => {

@@ -37,10 +37,10 @@ import { get, send } from "./http";
 /** The four states the runtime defines. `unknown` is real and is never rounded. */
 export const CONNECTIVITY_STATES = ["online", "degraded", "offline", "unknown"] as const;
 
-export type KnownConnectivityState = (typeof CONNECTIVITY_STATES)[number];
+type KnownConnectivityState = (typeof CONNECTIVITY_STATES)[number];
 
 /** One reachability endpoint and the round-trip the last probe measured. */
-export interface ConnectivityTarget {
+interface ConnectivityTarget {
   name: string;
   reachable: boolean;
   /** Measured connect round-trip. Reported for unreachable targets too. */
@@ -64,7 +64,7 @@ export interface ConnectivityRetry {
 }
 
 /** What one operator-triggered re-probe did. */
-export interface ConnectivityRecheck {
+interface ConnectivityRecheck {
   performed: boolean;
   reason: string;
   detail: string;
@@ -75,7 +75,7 @@ export interface ConnectivityRecheck {
   confirmations_required: number | null;
 }
 
-export interface ConnectivityParkedSessions {
+interface ConnectivityParkedSessions {
   reported: boolean;
   reason: string;
   detail: string;

@@ -13,7 +13,7 @@ import type { ThreadNetworkWait, ThreadNetworkWaits } from "./network-wait";
  * The component renders these; it must not branch on a state of its own.
  */
 
-export type NetworkWaitKind = "waiting" | "resumed" | "gave_up" | "unavailable";
+type NetworkWaitKind = "waiting" | "resumed" | "gave_up" | "unavailable";
 
 export interface NetworkWaitBubble {
   /** Stable identity of the wait this bubble describes; unique per timeline. */
@@ -87,7 +87,7 @@ export function formatDuration(seconds: number | null): string | null {
 /** The unmeasured disclosure. Every missing duration renders these words. */
 export const DURATION_UNMEASURED = "wait duration not reported";
 /** The unmeasured disclosure for a timestamp the client could not read. */
-export const STAMP_UNREADABLE = "time not reported";
+const STAMP_UNREADABLE = "time not reported";
 
 function isOpen(wait: ThreadNetworkWait): boolean {
   return wait.state === "waiting" || wait.state === "resuming";

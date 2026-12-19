@@ -8,7 +8,7 @@ import {
   formatAttentionCount,
 } from "./AttentionBadge";
 import { STATUS_LABELS, StatusDot } from "./StatusDot";
-import type { AgentRosterItem } from "./types";
+import type { AgentRosterItem } from "@/types/agents";
 
 /**
  * A roster row for one agent.

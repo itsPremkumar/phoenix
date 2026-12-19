@@ -39,9 +39,25 @@ export function useLionPetActivity({ isLoading, hasApproval }: UseLionPetActivit
     }
   }, []);
 
+  // A pending approval is a fact about props. Entering that mode is a
+  // prop-change transition, so it is adjusted during render (React's supported
+  // pattern) rather than copied into state by an effect; the timer it cancels
+  // is a real side effect and stays in an effect below.
+  const waitingNow = !isLoading && hasApproval;
+  const [waitingSeen, setWaitingSeen] = useState(false);
+  if (waitingNow !== waitingSeen) {
+    setWaitingSeen(waitingNow);
+    if (waitingNow) {
+      setState("waiting");
+      setMessage(DEFAULT_MESSAGES.waiting);
+    }
+  }
+
   useEffect(() => {
-    if (!isLoading && hasApproval) update("waiting");
-  }, [hasApproval, isLoading, update]);
+    if (!waitingNow || resetTimerRef.current === null) return;
+    clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = null;
+  }, [waitingNow]);
 
   useEffect(() => () => {
     if (resetTimerRef.current) clearTimeout(resetTimerRef.current);

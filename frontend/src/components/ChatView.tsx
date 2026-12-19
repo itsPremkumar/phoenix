@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useCallback,
+  useEffectEvent,
   startTransition,
   Suspense,
 } from "react";
@@ -32,6 +33,7 @@ import {
   emptyQueuedSends,
   enqueueQueuedSend,
   takeNextQueuedSend,
+  type QueuedSend,
   type QueuedSendState,
 } from "@/components/chat/composer/queued-send";
 import { readServerPreference, writeServerPreference } from "@/lib/preferences";
@@ -149,7 +151,7 @@ import {
   deleteThread,
 } from "@/lib/threads-ext";
 import { ensureProjectFolder, listProjects, projectWorkspaceFolder, type Project } from "@/lib/projects";
-import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
+import type { InspectorTab } from "@/lib/project-hub";
 import { fetchFreeCatalog, type FreeProviderHealth } from "@/lib/freeModels";
 import { freeCatalogTone, type FreeCatalogTone } from "@/lib/freeCatalogTone";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -251,6 +253,15 @@ function restoredModelChoice(
 const RUN_WATCH_INTERVAL_MS = 4_000;
 
 /**
+ * Selected model before the saved composer preference is applied.
+ *
+ * The mount effect runs exactly once, so the value it sees is this initial one;
+ * naming it lets that effect read the initializer instead of taking the live
+ * state as a dependency (which would re-run the whole bootstrap on a change).
+ */
+const INITIAL_SELECTED_MODEL = "default";
+
+/**
  * Run states that still move on their own.
  *
  * A paused or awaiting-approval run waits for a person, so polling it forever
@@ -296,7 +307,11 @@ export default function ChatView({
   // can archive their result under the owning thread without repainting the
   // newly active conversation.
   const activeThreadIdRef = useRef(activeThreadId);
-  activeThreadIdRef.current = activeThreadId;
+  // Written after commit, not during render: every reader is an async callback
+  // or effect that runs later, so the committed value is the one they need.
+  useEffect(() => {
+    activeThreadIdRef.current = activeThreadId;
+  }, [activeThreadId]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // The rendered transcript window (see lib/transcript-window). Kept as state
   // so a reveal pins it and a thread switch resets it; the render derives the
@@ -309,7 +324,10 @@ export default function ChatView({
   // The committed transcript, for async callbacks (the run watcher below)
   // that outlive the render that started them.
   const messagesRef = useRef(messages);
-  messagesRef.current = messages;
+  // Same as `activeThreadIdRef`: only the run watcher's async poll reads it.
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
   // The run this page is watching after a reload: `threadId` scopes it so a
   // later thread switch cannot mistake another thread's run for this one.
   const watchedRunRef = useRef<{ threadId: string; runId: string } | null>(null);
@@ -317,7 +335,7 @@ export default function ChatView({
   // list must not watch them again and reload in a loop.
   const settledRunsRef = useRef<Set<string>>(new Set());
   const [models, setModels] = useState<AIModel[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>("default");
+  const [selectedModel, setSelectedModel] = useState<string>(INITIAL_SELECTED_MODEL);
   /**
    * Selected reasoning effort. `default` means "send nothing", so the model
    * entry's own default (or the provider's) applies. Reconciled against the
@@ -351,9 +369,13 @@ export default function ChatView({
    */
   const [queuedSends, setQueuedSends] = useState<QueuedSendState>(emptyQueuedSends);
   const queuedSendSequenceRef = useRef(0);
-  /** The queue as of the latest render, for the settle effect below. */
+  /** The queue as of the latest commit, for the settle effect below. */
   const queuedSendsRef = useRef(queuedSends);
-  queuedSendsRef.current = queuedSends;
+  // Written after commit, never during render; the settle effect below runs
+  // later in the same commit and reads the committed queue.
+  useEffect(() => {
+    queuedSendsRef.current = queuedSends;
+  }, [queuedSends]);
   /** The id already tried, so a refused dispatch waits instead of looping. */
   const lastQueuedDispatchRef = useRef<string | null>(null);
   const queueCurrentMessage = useCallback((text: string) => {
@@ -366,21 +388,21 @@ export default function ChatView({
   /**
    * Keep the selected model addressable in the picker's list.
    *
-   * The trigger resolves its label from `models`; an id this catalog read did
+   * The trigger resolves its label from this list; an id the catalog read did
    * not list (a saved selection from another deployment, or a catalog that
    * failed to load) used to render as "Default (auto-routed)" - a claim the
    * operator never made. Representing the selected id by itself keeps the chip
    * honest until the real catalog entry (or a new choice) replaces it, and the
    * entry carries no invented capabilities.
+   *
+   * Derived during render: the effect this replaces wrote the same union back
+   * into `models` one commit later, so every consumer already saw it.
    */
-  useEffect(() => {
-    if (selectedModel === "default") return;
-    setModels((current) =>
-      current.some((model) => model.id === selectedModel)
-        ? current
-        : [...current, { id: selectedModel, name: selectedModel, provider: "" }],
-    );
-  }, [selectedModel]);
+  const modelChoices = useMemo(() => {
+    if (selectedModel === "default") return models;
+    if (models.some((model) => model.id === selectedModel)) return models;
+    return [...models, { id: selectedModel, name: selectedModel, provider: "" }];
+  }, [models, selectedModel]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [requestError, setRequestError] = useState<{
@@ -790,7 +812,11 @@ export default function ChatView({
    * again — and `popstate` reuses this exact resolver, which is what makes
    * Back/Forward restore the deep-linked target and not just the section.
    */
-  const applyUrlTargets = useCallback(() => {
+  //
+  // An effect event: it is invoked only from the two effects below (the
+  // post-hydration seed and the popstate listener), and it calls the current
+  // openers, so it needs no dependency list of per-render functions.
+  const applyUrlTargets = useEffectEvent(() => {
     const params = new URLSearchParams(window.location.search);
     const projectId = params.get("project");
     const companyId = params.get("company");
@@ -809,33 +835,13 @@ export default function ChatView({
     if (projectId) openProjectDetails(projectId);
     else if (companyId) openCompany(companyId, isCompanyPanel(params.get("panel")) ? params.get("panel") as CompanyPanel : undefined);
     else if (room) openRoomDetail(room);
-  }, [openRoomDetail, openBoardAssignee, openProjectDetails, openCompany, openProjectBoard]);
+  });
   // It runs once, after hydration, for the same reason the view seed above
   // does: reading `window` during the first render is what caused the SSR
   // mismatch documented there.
-  useEffect(() => applyUrlTargets(), [applyUrlTargets]);
-  // Back/Forward now walk the section URLs `setView` writes. Re-derive both the
-  // section and its deep-link target from the restored URL instead of leaving
-  // the previous section on screen under the new address.
   useEffect(() => {
-    const onPopState = () => {
-      applyView(
-        workspaceViewFromSearch(window.location.search),
-        Object.fromEntries(new URLSearchParams(window.location.search)),
-        "replace",
-      );
-      applyUrlTargets();
-      // The inspector tab rides in the same URL, so Back/Forward restores the
-      // panel too - not just the section around it.
-      const tab = inspectorTabFromSearch(
-        window.location.search,
-        CHAT_INSPECTOR_TABS,
-      );
-      if (tab) setActiveContextTab(tab);
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, [applyView, applyUrlTargets]);
+    applyUrlTargets();
+  }, []);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     "general" | "models" | "connectivity" | "appearance" | "diagnostics"
   >("general");
@@ -905,6 +911,18 @@ export default function ChatView({
   // it is the sheet: a modal covering the chat on first paint is not an
   // "open by default" any reader asked for.
   const [inspectorOpen, setInspectorOpen] = useState(matchesWideInspectorLayout);
+  // Declared before its first readers (`openWorkspace` and the URL effects):
+  // the tab is part of the address (`?inspector=files`), so a reload or a
+  // shared link lands on the same panel, and an unknown value resolves to the
+  // default instead of selecting a retired panel.
+  const [activeContextTab, setActiveContextTab] =
+    useState<ChatInspectorTab>(() => {
+      if (typeof window === "undefined") return "conversation";
+      return (
+        inspectorTabFromSearch(window.location.search, CHAT_INSPECTOR_TABS) ??
+        "conversation"
+      );
+    });
   const inspectorVisible = inspectorSurfaceVisible({
     inspectorOpen,
     workspaceRequested: workspaceOpen,
@@ -970,12 +988,6 @@ export default function ChatView({
   // the sheet on its own — the product of the session deserves to be
   // seen. An explicit close wins permanently for the thread, and a
   // thread switch re-arms the behaviour for the next conversation.
-  useEffect(() => {
-    setWorkspaceDismissed(false);
-    setWorkspaceOpen(false);
-    setWorkspaceAutoOpened(false);
-    setInspectorOpen(matchesWideInspectorLayout());
-  }, []);
   useEffect(() => {
     if (workspaceContent.total > 0 && !workspaceDismissed && !workspaceOpen) {
       setInspectorOpen(false);
@@ -1043,19 +1055,31 @@ export default function ChatView({
   const [projects, setProjects] = useState<Project[]>([]);
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
   const [omnisearchOpen, setOmnisearchOpen] = useState(false);
-  const [activeContextTab, setActiveContextTab] =
-    useState<ChatInspectorTab>(() => {
-      // The inspector tab is part of the address (`?inspector=files`), so a
-      // reload or a shared link lands on the same panel. An unknown value
-      // resolves to the default instead of selecting a retired panel.
-      if (typeof window === "undefined") return "conversation";
-      return (
-        inspectorTabFromSearch(window.location.search, CHAT_INSPECTOR_TABS) ??
-        "conversation"
-      );
-    });
   /** The shortcut legend dialog (opened with `?`). */
   const [shortcutLegendOpen, setShortcutLegendOpen] = useState(false);
+  // Back/Forward now walk the section URLs `setView` writes. Re-derive both the
+  // section and its deep-link target from the restored URL instead of leaving
+  // the previous section on screen under the new address. Declared after
+  // `activeContextTab` because it restores that tab from the URL too.
+  useEffect(() => {
+    const onPopState = () => {
+      applyView(
+        workspaceViewFromSearch(window.location.search),
+        Object.fromEntries(new URLSearchParams(window.location.search)),
+        "replace",
+      );
+      applyUrlTargets();
+      // The inspector tab rides in the same URL, so Back/Forward restores the
+      // panel too - not just the section around it.
+      const tab = inspectorTabFromSearch(
+        window.location.search,
+        CHAT_INSPECTOR_TABS,
+      );
+      if (tab) setActiveContextTab(tab);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [applyView]);
 
   const localThreadMetaRef = useRef<Record<string, ThreadMeta>>({});
   const historyLoadGenerationRef = useRef(0);
@@ -1131,7 +1155,9 @@ export default function ChatView({
   // fraction of its window. The handle is kept so a newer notice cancels the
   // pending clear of the older one.
   const noticeTimerRef = useRef<number | null>(null);
-  const flash = (msg: string) => {
+  // Stable identity: `flash` is a dependency of effects and memoized callbacks
+  // below, so a per-render function would re-run them for no reason.
+  const flash = useCallback((msg: string) => {
     setNotice(msg);
     if (noticeTimerRef.current !== null)
       window.clearTimeout(noticeTimerRef.current);
@@ -1139,7 +1165,7 @@ export default function ChatView({
       setNotice(null);
       noticeTimerRef.current = null;
     }, 4500);
-  };
+  }, []);
   /**
    * Swap the Bots view between the Agents workspace and the classic gallery,
    * persisting the choice in `agents.workspace_v2`. The view changes first so
@@ -1177,7 +1203,7 @@ export default function ChatView({
    * optimistically so the selector feels immediate, but the previous choice is
    * restored when the backend rejects the write.
    */
-  const persistComposerPreference = async (
+  const persistComposerPreference = useCallback(async (
     previous: { model: string; effort: EffortChoice },
     payload: { selected_model: string; reasoning_effort: string | null },
   ) => {
@@ -1189,7 +1215,7 @@ export default function ChatView({
     } catch {
       flash("Model settings could not be saved — previous choice restored.");
     }
-  };
+  }, [flash]);
 
   // Gateway connectivity is a changing fact, not a mount-time snapshot. It used
   // to be probed exactly once, inside the mount effect: the offline banner and
@@ -1199,7 +1225,9 @@ export default function ChatView({
   // The probe re-runs on an interval, on the browser's own network
   // transitions, and when the tab returns to the foreground — each a moment
   // where the answer can genuinely have changed.
-  const probeGateway = useCallback(() => {
+  // An effect event, not a useCallback: the probe only reads stable setters,
+  // and the one effect that subscribes to it must not re-subscribe per render.
+  const probeGateway = useEffectEvent(() => {
     fetchOpsStatus()
       .then(() => {
         setGatewayOk(true);
@@ -1209,7 +1237,7 @@ export default function ChatView({
         setOfflineDismissed(false);
       })
       .catch(() => setGatewayOk(false));
-  }, []);
+  });
 
   useEffect(() => {
     probeGateway();
@@ -1235,7 +1263,7 @@ export default function ChatView({
       window.removeEventListener("offline", probeGateway);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [probeGateway]);
+  }, []);
 
   // Provider health can change while this chat remains open. Re-read the
   // gateway's cached catalog while the tab is foregrounded; this is a read,
@@ -1281,7 +1309,9 @@ export default function ChatView({
     };
   }, []);
 
-  const persistLocalHistory = async (
+  // Stable identity: effects list it as a dependency, and a new function per
+  // render would re-run them (and their reads) on every keystroke.
+  const persistLocalHistory = useCallback(async (
     operation: () => Promise<void>,
     failureMessage: string,
   ): Promise<boolean> => {
@@ -1292,7 +1322,7 @@ export default function ChatView({
       flash(`${failureMessage} ${errMsg(error)}`);
       return false;
     }
-  };
+  }, [flash]);
 
   /**
    * The server's own reason for a failed run, read from the durable record.
@@ -1521,6 +1551,52 @@ export default function ChatView({
     [],
   );
 
+  /**
+   * Union of server + locally stored threads.
+   *
+   * The merge is field-wise with the same two exceptions as
+   * `history-store.mergeThreadFields`: an absent/empty field means the server
+   * did not mention it (an older Gateway omits `bot_name` / `project_id`), so
+   * the locally known value must survive. An explicit `null` is the server
+   * saying "unassigned" and does clear it — otherwise a chat just moved out of
+   * a project would keep that scope forever.
+   *
+   * Declared before its first caller (the mount effect) and memoized: it reads
+   * no component state, so its identity never needs to change.
+   */
+  const mergeThreads = useCallback(async (serverList: Thread[]): Promise<Thread[]> => {
+    let localThreads: Thread[] = [];
+    try {
+      localThreads = (await loadStore()).threads;
+    } catch (error) {
+      console.error("Local chat metadata is unavailable:", error);
+    }
+    const byId = new Map<string, Thread>(
+      localThreads.map((thread) => [thread.thread_id, thread]),
+    );
+    for (const serverThread of serverList) {
+      const local = byId.get(serverThread.thread_id);
+      const merged: Thread = { ...(local ?? ({} as Thread)) };
+      for (const [key, value] of Object.entries(serverThread)) {
+        if (value === undefined || value === "") continue;
+        Object.assign(merged, { [key]: value });
+      }
+      merged.thread_id = serverThread.thread_id;
+      byId.set(serverThread.thread_id, merged);
+      try {
+        await upsertLocalThread(merged);
+      } catch (error) {
+        console.error(
+          `Local metadata write failed for thread ${serverThread.thread_id}:`,
+          error,
+        );
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) =>
+      (b.updated_at || "").localeCompare(a.updated_at || ""),
+    );
+  }, []);
+
   // Initial load: complete local archive first (instant), then merge every
   // server page. Read failures keep the local archive visible and are surfaced
   // instead of being converted into a convincing empty history.
@@ -1634,9 +1710,12 @@ export default function ChatView({
         setEffortLabels(effortCatalog.reasoningEffortLabels);
       const composerPref = await composerPrefPromise;
       // A failed read keeps whatever the operator is using now; only a server
-      // answer is allowed to change the model or effort.
-      let initialModel = selectedModel;
-      let initialEffort: EffortChoice = reasoningEffort;
+      // answer is allowed to change the model or effort. This mount effect sees
+      // the initial state, so it reads the initializer values instead of the
+      // live state (which would have to be dependencies and re-run the whole
+      // bootstrap on every pick).
+      let initialModel = INITIAL_SELECTED_MODEL;
+      let initialEffort: EffortChoice = DEFAULT_EFFORT;
       if (composerPref.ok) {
         const savedModel = composerPref.value?.selected_model ?? null;
         const restored = restoredModelChoice(savedModel, mList);
@@ -1742,8 +1821,8 @@ export default function ChatView({
           // previous green dot in place through this catch.
           setFreeTone("unknown");
         });
-      // Lightweight liveness probe for the header status pill — moved out of
-      // this mount effect; see `probeGateway` below.
+      // Lightweight liveness probe for the header status pill - it lives in
+      // its own effect above, so it keeps re-probing after this mount read.
       // Shortcut commands for the "/" palette (quiet if unavailable).
       listCommands()
         .then((rows) => {
@@ -1763,8 +1842,11 @@ export default function ChatView({
       setBotsLoading(false);
       setThreadsLoading(false);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    // Mount-only on purpose: every value read here is an import, a ref, an
+    // initializer constant or one of these stable callbacks. Live state is read
+    // through refs or applied through setters, so adding it would re-run the
+    // whole bootstrap rather than refresh it.
+  }, [flash, mergeThreads, persistComposerPreference]);
 
   const refreshBots = async () => {
     setBotsLoading(true);
@@ -1795,49 +1877,6 @@ export default function ChatView({
     } finally {
       setBotsLoading(false);
     }
-  };
-
-  /**
-   * Union of server + locally stored threads.
-   *
-   * The merge is field-wise with the same two exceptions as
-   * `history-store.mergeThreadFields`: an absent/empty field means the server
-   * did not mention it (an older Gateway omits `bot_name` / `project_id`), so
-   * the locally known value must survive. An explicit `null` is the server
-   * saying "unassigned" and does clear it — otherwise a chat just moved out of
-   * a project would keep that scope forever.
-   */
-  const mergeThreads = async (serverList: Thread[]): Promise<Thread[]> => {
-    let localThreads: Thread[] = [];
-    try {
-      localThreads = (await loadStore()).threads;
-    } catch (error) {
-      console.error("Local chat metadata is unavailable:", error);
-    }
-    const byId = new Map<string, Thread>(
-      localThreads.map((thread) => [thread.thread_id, thread]),
-    );
-    for (const serverThread of serverList) {
-      const local = byId.get(serverThread.thread_id);
-      const merged: Thread = { ...(local ?? ({} as Thread)) };
-      for (const [key, value] of Object.entries(serverThread)) {
-        if (value === undefined || value === "") continue;
-        (merged as unknown as Record<string, unknown>)[key] = value;
-      }
-      merged.thread_id = serverThread.thread_id;
-      byId.set(serverThread.thread_id, merged);
-      try {
-        await upsertLocalThread(merged);
-      } catch (error) {
-        console.error(
-          `Local metadata write failed for thread ${serverThread.thread_id}:`,
-          error,
-        );
-      }
-    }
-    return Array.from(byId.values()).sort((a, b) =>
-      (b.updated_at || "").localeCompare(a.updated_at || ""),
-    );
   };
 
   const reloadThreads = async (selectId?: string) => {
@@ -1912,10 +1951,12 @@ export default function ChatView({
       }).catch((error) => flash(`The local draft history could not be read. ${errMsg(error)}`));
       return;
     }
+    // Narrowed once, outside the loader: inside the nested function the state
+    // variable loses its narrowing (and a non-null assertion would be a lie).
+    const threadId = activeThreadId;
     async function loadMessages() {
       const generation = historyLoadGenerationRef.current + 1;
       historyLoadGenerationRef.current = generation;
-      const threadId = activeThreadId!;
       /**
        * The server says this id is not a usable conversation: it was deleted
        * (404), the id is malformed (400), or a stale id was restored from this
@@ -1989,16 +2030,19 @@ export default function ChatView({
           setGoalReadError(null);
           setGoalDetails(threadGoal.goal ? threadGoal : null);
           if (threadGoal.goal) {
-            setGoalText(threadGoal.goal);
+            // Captured in a const: the archive callback below runs after this
+            // block, when property narrowing on `threadGoal` no longer applies.
+            const goalText = threadGoal.goal;
+            setGoalText(goalText);
             localThreadMetaRef.current[threadId] = {
               ...(localThreadMetaRef.current[threadId] || {
                 botName: null,
                 goal: null,
               }),
-              goal: threadGoal.goal,
+              goal: goalText,
             };
             void persistLocalHistory(
-              () => setThreadMeta(threadId, { goal: threadGoal.goal! }),
+              () => setThreadMeta(threadId, { goal: goalText }),
               "The goal loaded, but its local copy could not be updated.",
             );
           } else {
@@ -2245,12 +2289,15 @@ export default function ChatView({
       setGoalDetails(threadGoal.goal ? threadGoal : null);
       setGoalText(threadGoal.goal);
       if (threadGoal.goal) {
+        // Captured in a const: the archive callback below runs after this
+        // block, when property narrowing on `threadGoal` no longer applies.
+        const goalText = threadGoal.goal;
         localThreadMetaRef.current[threadId] = {
           ...(localThreadMetaRef.current[threadId] || { botName: null, goal: null }),
-          goal: threadGoal.goal,
+          goal: goalText,
         };
         void persistLocalHistory(
-          () => setThreadMeta(threadId, { goal: threadGoal.goal! }),
+          () => setThreadMeta(threadId, { goal: goalText }),
           "The latest goal status loaded, but its local copy could not be updated.",
         );
       } else {
@@ -2308,18 +2355,23 @@ export default function ChatView({
     hitIndex >= 0 ? hitIndex : null,
     messages.length,
   );
-  // Advance the remembered window after each render: bounded at the live tail,
-  // frozen while the operator reads history, always covering a search hit.
-  useEffect(() => {
-    setWindowState((prev) =>
-      nextWindowState(prev, {
-        threadId: activeThreadId,
-        total: messages.length,
-        hitIndex: hitIndex >= 0 ? hitIndex : null,
-        scrolledUp,
-      }),
-    );
-  }, [activeThreadId, messages.length, hitIndex, scrolledUp]);
+  // Advance the remembered window during render (the documented way to adjust
+  // state from props/state): bounded at the live tail, frozen while the
+  // operator reads history, always covering a search hit. `nextWindowState` is
+  // idempotent for one input, so the immediate re-render settles.
+  const nextWindow = nextWindowState(windowState, {
+    threadId: activeThreadId,
+    total: messages.length,
+    hitIndex: hitIndex >= 0 ? hitIndex : null,
+    scrolledUp,
+  });
+  if (
+    nextWindow.threadId !== windowState.threadId ||
+    nextWindow.start !== windowState.start ||
+    nextWindow.pinned !== windowState.pinned
+  ) {
+    setWindowState(nextWindow);
+  }
 
   // Copy/export actions and their transient "done" flag.
   const { exported, downloadTranscript, copyTranscript } =
@@ -2377,12 +2429,13 @@ export default function ChatView({
    *
    * Kept in a ref so the one window listener never goes stale: the handler
    * closes over the current inspector state, but re-subscribing on every
-   * render would churn the listener for no benefit. Editable targets keep
-   * their keys except for the modified chords, which cannot be mistaken for
-   * typing.
+   * render would churn the listener for no benefit. The ref is written from an
+   * effect (not during render) and read only from the listener below.
+   * Editable targets keep their keys except for the modified chords, which
+   * cannot be mistaken for typing.
    */
   const globalShortcutRef = useRef<(event: KeyboardEvent) => void>(() => {});
-  globalShortcutRef.current = (event: KeyboardEvent) => {
+  const handleGlobalShortcut = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat) return;
     // An overlay (sheet, dialog, palette, roster drawer) owns the keyboard
     // while it is open. Escape is the one key it expects to route, and the
@@ -2438,6 +2491,11 @@ export default function ChatView({
       setShortcutLegendOpen((open) => !open);
     }
   };
+  // Latest-ref write after commit: the listener below is subscribed once and
+  // must still see the current handler.
+  useEffect(() => {
+    globalShortcutRef.current = handleGlobalShortcut;
+  });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => globalShortcutRef.current(event);
     window.addEventListener("keydown", onKeyDown);
@@ -3163,8 +3221,12 @@ export default function ChatView({
   };
   // The queued-send effect below is keyed on run lifecycle, not on this
   // function's identity (which changes every render), so it reads the latest
-  // send path through a ref instead of capturing a stale closure.
-  sendMessageRef.current = sendMessage;
+  // send path through a ref instead of capturing a stale closure. The ref is
+  // written after commit; every reader (a later effect, voice handlers) runs
+  // after that.
+  useEffect(() => {
+    sendMessageRef.current = sendMessage;
+  });
 
   // Kept as a named binding: the voice wiring itself lives in
   // `chat/voice-conversation`, and the sent path above stays its only exit.
@@ -3198,8 +3260,27 @@ export default function ChatView({
    * `lastQueuedDispatchRef` keeps the effect idempotent across the re-renders
    * that accompany one settle.
    */
+  // The dispatch closure is kept latest in a ref: it reads the visible draft,
+  // which must not become a dependency of the settle effect below (that would
+  // re-run the dispatch on every keystroke).
+  const dispatchQueuedSendRef = useRef<(next: QueuedSend) => void>(() => {});
+  useEffect(() => {
+    dispatchQueuedSendRef.current = (next: QueuedSend) => {
+      // `sendMessage` clears the composer for the message it sends; this draft
+      // is not that message, so it is put back instead of being destroyed.
+      const draft = draftValueRef.current;
+      sendMessageRef.current(next.text);
+      if (draft) setInput(draft);
+    };
+  });
   useEffect(() => {
     if (isLoading || activeRunRef.current) return;
+    // Nothing queued at all: the same outcome as `takeNextQueuedSend`
+    // returning no candidate, without touching the queue.
+    if (queuedSends.pending.length === 0) {
+      lastQueuedDispatchRef.current = null;
+      return;
+    }
     const { state, next } = takeNextQueuedSend(queuedSendsRef.current, activeThreadId);
     if (!next) {
       lastQueuedDispatchRef.current = null;
@@ -3208,11 +3289,7 @@ export default function ChatView({
     if (lastQueuedDispatchRef.current === next.id) return;
     lastQueuedDispatchRef.current = next.id;
     setQueuedSends(state);
-    // `sendMessage` clears the composer for the message it sends; this draft is
-    // not that message, so it is put back instead of being destroyed.
-    const draft = draftValueRef.current;
-    sendMessageRef.current(next.text);
-    if (draft) setInput(draft);
+    dispatchQueuedSendRef.current(next);
   }, [isLoading, activeThreadId, queuedSends]);
 
   /** Execute a "/command" and show its result right in the chat. */
@@ -3781,7 +3858,7 @@ export default function ChatView({
   const selectedModelName =
     selectedModel === "default"
       ? "Default (auto-routed)"
-      : models.find((m) => m.id === selectedModel)?.name || "Unknown model";
+      : modelChoices.find((m) => m.id === selectedModel)?.name || "Unknown model";
   // Unread is a measured total only if the roster read asked for it: a row
   // without `unread_count` means "not projected", and mixing an unknown row
   // into a sum would invent a number. `null` (unknown) hides the badge instead
@@ -3828,7 +3905,7 @@ export default function ChatView({
       <WorkspaceTopBar
         onOpenSearch={() => setOmnisearchOpen(true)}
         onOpenSettings={() => setView("settings")}
-        onOpenView={(v: any) => setView(v)}
+        onOpenView={setView}
         gatewayOk={gatewayOk}
         searchShortcutEnabled={!shellV2}
         userInitials={operator.name ? operator.initials : null}
@@ -4109,13 +4186,15 @@ export default function ChatView({
             <div className="shrink-0 px-4 pt-2">
               {/* Transient by design, so `status` (polite) rather than `alert`
                 (interruptive): it reports a completed action, not a failure. */}
-              <div
-                role="status"
+              {/* `output` carries the implicit `status` role (a polite live
+                  region), so the explicit ARIA role is no longer needed. The
+                  `block` keeps the box layout the replaced `div` had. */}
+              <output
                 aria-live="polite"
-                className="max-w-4xl mx-auto rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-xs"
+                className="block max-w-4xl mx-auto rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-xs"
               >
                 {notice}
-              </div>
+              </output>
             </div>
           )}
 
@@ -4164,7 +4243,7 @@ export default function ChatView({
               setSelectedModel={setSelectedModel}
               setReasoningEffort={setReasoningEffort}
               reasoningEffort={reasoningEffort}
-              models={models}
+              models={modelChoices}
               persistComposerPreference={persistComposerPreference}
               setModels={setModels}
               renderChatColumn={() => (
@@ -4306,8 +4385,10 @@ export default function ChatView({
                       aria-label="Conversation transcript"
                     >
                       <div className="min-h-full flex flex-col justify-end gap-4">
+                        {/* `section` with a name is a region, which supports
+                            `aria-label`; a bare `div` (generic role) does not. */}
                         {messages.length === 0 ? (
-                          <div
+                          <section
                             className="h-full flex flex-col items-center justify-center text-center max-w-2xl mx-auto space-y-4 w-full px-2"
                             aria-label={branding.name}
                           >
@@ -4339,7 +4420,7 @@ export default function ChatView({
                                 onReviewProject={openInspector}
                               />
                             </div>
-                          </div>
+                          </section>
                         ) : (
                           <>
                             {windowStart > 0 && (
@@ -4571,9 +4652,9 @@ export default function ChatView({
                     {suggestions.length > 0 && !isLoading && (
                       <div className="shrink-0 px-3 pb-1">
                         <div className="max-w-4xl mx-auto flex gap-1.5 flex-wrap">
-                          {suggestions.map((s, i) => (
+                          {suggestions.map((s) => (
                             <button
-                              key={i}
+                              key={s}
                               type="button"
                               onClick={() => sendMessage(s)}
                               className="text-[11px] px-2.5 py-1.5 rounded-full border border-border/70 text-muted-foreground hover:text-foreground hover:border-primary/40 motion-safe:transition-colors motion-reduce:transition-none text-left"
@@ -4758,7 +4839,7 @@ export default function ChatView({
                       setSwarmModeEnabled={setSwarmModeEnabled}
                       setSwarmMode={setSwarmMode}
                       setSwarmConcurrency={setSwarmConcurrency}
-                      models={models}
+                      models={modelChoices}
                       selectedModel={selectedModel}
                       setSelectedModel={setSelectedModel}
                       setReasoningEffort={setReasoningEffort}

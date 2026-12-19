@@ -105,7 +105,7 @@ export function applyRunFilter(runs: RunRecord[], query: string): RunFilter {
 
 /* ── the permalink ─────────────────────────────────────────────────────────── */
 
-export const RUN_INSPECTOR_HASH_PREFIX = "run-inspector";
+const RUN_INSPECTOR_HASH_PREFIX = "run-inspector";
 
 /**
  * The hash a permalink carries: `#run-inspector/<threadId>/<runId>`.

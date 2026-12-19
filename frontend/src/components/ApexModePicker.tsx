@@ -71,21 +71,40 @@ export function ApexModePicker() {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setMode(await fetchApexMode());
-      setReadError(null);
-    } catch (error) {
-      // Cleared rather than kept: a stale reading rendered as current is the
-      // claim this component exists to avoid.
-      setMode(null);
-      setReadError(errMsg(error));
-    }
+  const readMode = useCallback(() => fetchApexMode(), []);
+  const land = useCallback((next: ApexMode) => {
+    setMode(next);
+    setReadError(null);
+  }, []);
+  const fail = useCallback((error: unknown) => {
+    // Cleared rather than kept: a stale reading rendered as current is the
+    // claim this component exists to avoid.
+    setMode(null);
+    setReadError(errMsg(error));
   }, []);
 
+  const load = useCallback(async () => {
+    try {
+      land(await readMode());
+    } catch (error) {
+      fail(error);
+    }
+  }, [readMode, land, fail]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    let live = true;
+    readMode().then(
+      (next) => {
+        if (live) land(next);
+      },
+      (error: unknown) => {
+        if (live) fail(error);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [readMode, land, fail]);
 
   // Placement, re-placement on resize/scroll, outside-click and Escape are
   // the shared floating-menu behaviour. This menu's own variations: its

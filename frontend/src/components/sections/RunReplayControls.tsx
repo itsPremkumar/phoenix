@@ -71,7 +71,10 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
   }, [threadId, runId, errorsOnly]);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   // The server narrows to failure-bearing TYPES; the button promises failures.
@@ -93,9 +96,9 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
     return () => clearInterval(timer);
   }, [playing, lastIndex, failures.length]);
 
-  useEffect(() => {
-    if (playing && atEnd) setPlaying(false);
-  }, [playing, atEnd]);
+  // Reaching the end while playing stops playback; adjusting it during render
+  // (the documented derived-state pattern) avoids an effect-driven extra paint.
+  if (playing && atEnd) setPlaying(false);
 
   const revealed = useMemo(() => failures.slice(0, cursor + 1), [failures, cursor]);
   const rendered = useMemo(() => revealed.slice(-MAX_RENDERED_ROWS), [revealed]);

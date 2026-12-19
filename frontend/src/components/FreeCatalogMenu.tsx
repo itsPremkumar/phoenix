@@ -117,8 +117,20 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   // Read the router state when the panel opens, so the candidates line is a
   // measurement taken at open time rather than a cached claim.
   useEffect(() => {
-    if (open) void readRouter();
-  }, [open, readRouter]);
+    if (!open) return undefined;
+    let live = true;
+    fetchFreeRouter().then(
+      (next) => {
+        if (live) setRouterView(next);
+      },
+      () => {
+        if (live) setRouterView(null);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [open]);
 
   // Placement, re-placement, outside-click and Escape are the shared
   // floating-menu behaviour. This menu focuses the trigger on open and

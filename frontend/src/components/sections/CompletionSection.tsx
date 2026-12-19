@@ -734,7 +734,10 @@ export function CompletionSection() {
   }, [loadHealth, loadChecks, loadList]);
 
   useEffect(() => {
-    void load();
+    // External reads: the loaders update state only after the server answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const openScope = useCallback(

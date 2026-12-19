@@ -10,10 +10,10 @@ import { subscribeSseChannel, type SseChannelStatus } from "./sse-channel";
  */
 const ROOM_SSE_BASE = "/api";
 import { fetchRoster, fetchInbox, registerRosterAgent } from "./inbox";
-import type { Breadcrumb, MembershipRule, RoomRoster, RoomScope, RoomState, RulePreview, TreeNode } from "./groups-tree";
+import type { Breadcrumb, MembershipRule, RoomRoster, RoomScope, RoomState, TreeNode } from "./groups-tree";
 import { toRoomActivity, type RoomActivity } from "./group-activity";
 
-export type { Breadcrumb, MembershipRule, RoomRoster, RoomScope, RoomState, RulePreview, TreeNode };
+export type { Breadcrumb, RoomRoster, RoomScope, RoomState, TreeNode };
 export type { RoomActivity } from "./group-activity";
 
 export const OPERATOR = "operator";
@@ -307,7 +307,7 @@ export async function ensureRosterAgent(threadId: string, name: string): Promise
 
 /* ---------------- Presence (roster + company roll-call) ---------------- */
 
-export interface PresenceEntry {
+interface PresenceEntry {
   name: string;
   status: string;
   detail: string;
@@ -394,55 +394,12 @@ export async function roomActivity(name: string): Promise<RoomActivity> {
  * claim, so this cannot lose work to a wrong record. It answers with the
  * conflicts the caller's own claim now overlaps.
  */
-export async function claimWork(
-  name: string,
-  botName: string,
-  subject: string,
-  opts: { kind?: string; intent?: string; detail?: string } = {},
-): Promise<{ claim: Record<string, unknown>; conflicts: unknown[] }> {
-  const body = {
-    bot_name: botName,
-    // The backend ClaimResource requires `resource`; the old body sent only
-    // subject/kind/intent and every claim was rejected.
-    resource: subject,
-    subject,
-    kind: opts.kind ?? "file",
-    intent: opts.intent ?? "editing",
-    detail: opts.detail ?? "",
-  };
-  const d = (await send(`/groups/${encodeURIComponent(name)}/claims`, "POST", body)) as Record<string, unknown>;
-  return { claim: (d?.claim as Record<string, unknown>) ?? {}, conflicts: asList(d, ["conflicts"]) };
-}
 
-export async function releaseClaim(name: string, claimId: string, requesterBot: string): Promise<void> {
-  await send(
-    `/groups/${encodeURIComponent(name)}/claims/${encodeURIComponent(claimId)}?requester_bot=${encodeURIComponent(requesterBot)}`,
-    "DELETE",
-  );
-}
 
 /** Take over a claim abandoned by a confirmed-dead agent. */
-export async function reclaimClaim(name: string, claimId: string, botName: string): Promise<void> {
-  await send(`/groups/${encodeURIComponent(name)}/claims/${encodeURIComponent(claimId)}/reclaim`, "POST", {
-    bot_name: botName,
-  });
-}
 
 /** Turn a crash verdict into available work. Idempotent on the server. */
-export async function reconcileActivity(name: string): Promise<{ crashed: string[]; orphaned: unknown[]; announced: number }> {
-  // The rich crash verdict (crashed/orphaned/announced) lives on the
-  // coordination route, not on /activity/reconcile (which returns members/offline).
-  const d = (await send(`/groups/${encodeURIComponent(name)}/reconcile`, "POST", {})) as Record<string, unknown>;
-  return {
-    crashed: asList(d, ["crashed"]).map((c) => String(c)),
-    orphaned: asList(d, ["orphaned"]),
-    announced: typeof d?.announced === "number" ? d.announced : 0,
-  };
-}
 
-export async function deleteRoomCascade(name: string, cascade: boolean): Promise<void> {
-  await send(`/groups/${encodeURIComponent(name)}?cascade=${cascade ? "true" : "false"}`, "DELETE");
-}
 
 /** Every room in the forest. Declared server-side before the `/{name}` catch-all. */
 export async function groupTree(): Promise<TreeNode[]> {
@@ -555,10 +512,6 @@ export async function createSubgroup(
   });
 }
 
-export async function listChildren(name: string): Promise<string[]> {
-  const d = await get<unknown>(`/groups/${encodeURIComponent(name)}/children`);
-  return asList(d, ["children", "data"]).map((c) => String(pick(c, ["name"], "")));
-}
 
 export async function roomBreadcrumbs(name: string): Promise<Breadcrumb[]> {
   const d = await get<unknown>(`/groups/${encodeURIComponent(name)}/ancestors`);
@@ -571,16 +524,7 @@ export async function roomBreadcrumbs(name: string): Promise<Breadcrumb[]> {
   }));
 }
 
-export async function setRoomLifecycle(name: string, state: string): Promise<void> {
-  await send(`/groups/${encodeURIComponent(name)}/lifecycle`, "PATCH", { state });
-}
 
-export async function setRoomPolicy(
-  name: string,
-  body: { inbound?: string; outbound?: string; max_hop?: number; authority_parent?: string | null; clear_authority?: boolean },
-): Promise<void> {
-  await send(`/groups/${encodeURIComponent(name)}/policy`, "PATCH", body);
-}
 
 export async function moveGroup(name: string, parent: string | null): Promise<void> {
   // The route reads a single `parent` group name. The old `parents` array was
@@ -590,9 +534,6 @@ export async function moveGroup(name: string, parent: string | null): Promise<vo
   });
 }
 
-export async function promoteGroup(name: string): Promise<void> {
-  await send(`/groups/${encodeURIComponent(name)}/promote`, "POST", {});
-}
 
 /**
  * Merge every direct child into this room. Resolves with the server's own
@@ -623,51 +564,9 @@ export async function setMemberExcluded(name: string, botName: string, excluded:
 }
 
 /** Declare a rule and learn what it matches, in one round trip. */
-export async function addRoomRule(
-  name: string,
-  body: { field: string; op: string; value: string; enabled?: boolean; label?: string },
-): Promise<RulePreview> {
-  const d = await send<Record<string, unknown>>(`/groups/${encodeURIComponent(name)}/rules`, "POST", {
-    ...body,
-    enabled: body.enabled ?? true,
-    label: body.label ?? "",
-  });
-  return {
-    id: String(pick(d, ["id"], "")),
-    field: String(pick(d, ["field"], "role")) as MembershipRule["field"],
-    op: String(pick(d, ["op"], "eq")) as MembershipRule["op"],
-    value: String(pick(d, ["value"], "")),
-    enabled: pick<boolean | undefined>(d, ["enabled"], undefined) !== false,
-    label: String(pick(d, ["label"], "")),
-    matches: Number(pick(d, ["matches"], 0)) || 0,
-    matched_names: asNumberList(d.matched_names),
-  };
-}
 
-export async function removeRoomRule(name: string, ruleId: string): Promise<void> {
-  await send(`/groups/${encodeURIComponent(name)}/rules/${encodeURIComponent(ruleId)}`, "DELETE");
-}
 
 /** Who each rule matches right now — before it is trusted to populate a room. */
-export async function previewRoomRules(name: string): Promise<{ rules: RulePreview[]; valid_fields: string[]; valid_ops: string[] }> {
-  const d = await get<Record<string, unknown>>(`/groups/${encodeURIComponent(name)}/rules/preview`);
-  return {
-    rules: asList(d, ["rules"]).map(
-      (r): RulePreview => ({
-        id: String(pick(r, ["id"], "")),
-        field: String(pick(r, ["field"], "role")) as MembershipRule["field"],
-        op: String(pick(r, ["op"], "eq")) as MembershipRule["op"],
-        value: String(pick(r, ["value"], "")),
-        enabled: pick<boolean | undefined>(r, ["enabled"], undefined) !== false,
-        label: String(pick(r, ["label"], "")),
-        matches: Number(pick(r, ["matches"], 0)) || 0,
-        matched_names: asNumberList(r.matched_names),
-      }),
-    ),
-    valid_fields: asNumberList(d.valid_fields),
-    valid_ops: asNumberList(d.valid_ops),
-  };
-}
 
 /* ---------------- Read tracking (SurrealDB read_cursor via /api/cursors/comm) ---------------- */
 
@@ -676,7 +575,7 @@ import { listReadCursors, saveReadCursor } from "./preferences";
 const seenCache: Record<string, string> = {};
 let seenHydrated = false;
 
-export async function hydrateSeenCursors(): Promise<void> {
+async function hydrateSeenCursors(): Promise<void> {
   seenHydrated = true;
   const cursors = await listReadCursors("comm");
   for (const c of cursors) {
@@ -745,7 +644,6 @@ export const MESSAGE_KINDS = [
   "task_completion",
 ] as const;
 
-export type MessageKind = (typeof MESSAGE_KINDS)[number];
 
 /**
  * Envelope kinds for direct agent↔agent messages. Mirrors
@@ -773,7 +671,6 @@ export const DM_MESSAGE_KINDS = [
   "review",
 ] as const;
 
-export type DmMessageKind = (typeof DM_MESSAGE_KINDS)[number];
 
 /** Emoji the room accepts for a reaction; mirrors `alpha.groups.room.REACTION_EMOJI`. */
 export const REACTION_EMOJI = ["👍", "👎", "🎉", "🚀", "👀", "❤️", "🔥", "🤔"] as const;

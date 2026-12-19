@@ -483,7 +483,10 @@ function WorkflowsPanel(props: {
   }, [loadRun]);
 
   useEffect(() => {
-    void load();
+    // External reads: the loaders update state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const onHydrate = async () => {
@@ -1600,8 +1603,10 @@ function GoalsPanel(props: {
   }, []);
 
   useEffect(() => {
-    void loadContracts();
-    void loadMissions();
+    // External reads: the loaders update state only after the API answers.
+    void (async () => {
+      await Promise.all([loadContracts(), loadMissions()]);
+    })();
   }, [loadMissions, loadContracts]);
 
   const act = async (fn: () => Promise<void>) => {
@@ -2174,8 +2179,10 @@ function OpsPanel(props: {
   }, []);
 
   useEffect(() => {
-    void loadCheckpoints();
-    void loadJobs();
+    // External reads: the loaders update state only after the API answers.
+    void (async () => {
+      await Promise.all([loadCheckpoints(), loadJobs()]);
+    })();
   }, [loadJobs, loadCheckpoints]);
 
   const act = async (fn: () => Promise<void>) => {

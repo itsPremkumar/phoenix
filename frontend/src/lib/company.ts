@@ -44,7 +44,7 @@ export interface CompanySummary {
   updated_at: number;
 }
 
-export interface KeyResult {
+interface KeyResult {
   key_result_id: string;
   title: string;
   unit: string;
@@ -66,7 +66,7 @@ export interface Objective {
   project_ids: string[];
 }
 
-export interface OrgUnit {
+interface OrgUnit {
   unit_id: string;
   name: string;
   kind: string;
@@ -119,14 +119,14 @@ export interface ProjectLink {
   objective_ids: string[];
 }
 
-export interface GroupLink {
+interface GroupLink {
   room_id: string;
   name: string;
   purpose: string;
   member_agent_handles: string[];
 }
 
-export interface ScheduleLink {
+interface ScheduleLink {
   schedule_id: string;
   backend: string;
   backend_task_id: string;
@@ -135,7 +135,7 @@ export interface ScheduleLink {
   enabled: boolean;
 }
 
-export interface Accountability {
+interface Accountability {
   accountability_id: string;
   title: string;
   primary_agent_handle: string;
@@ -180,7 +180,7 @@ export interface Health {
   components?: Record<string, number>;
 }
 
-export interface WorkSummary {
+interface WorkSummary {
   reachable: boolean;
   error?: string;
   measured?: boolean;
@@ -194,7 +194,7 @@ export interface WorkSummary {
   items_missing_dod?: number;
 }
 
-export interface RosterDrift {
+interface RosterDrift {
   employment_count: number;
   active_employment_count: number;
   missing_profile_count: number;
@@ -204,7 +204,7 @@ export interface RosterDrift {
   measured?: boolean;
 }
 
-export interface CostStatus {
+interface CostStatus {
   spent_today_usd: number | null;
   budget_daily_usd: number | null;
   budget_total_usd: number | null;
@@ -214,7 +214,7 @@ export interface CostStatus {
   last_measured_at: number | null;
 }
 
-export interface LoopState {
+interface LoopState {
   enabled: boolean;
   state: string;
   consecutive_no_progress_ticks: number;
@@ -282,18 +282,6 @@ export interface OrgNode {
   decision_authority: string[];
 }
 
-export interface PlannedEmployee {
-  handle: string;
-  display_name: string;
-  role: string;
-  unit: string;
-  reports_to: string | null;
-  employment_type: string;
-  clearance: string;
-  bot_template: string | null;
-  requested_capabilities: string[];
-  decision_authority: string[];
-}
 
 /** Rejects on failure — an unreachable catalogue must not read as "no archetypes". */
 export async function listArchetypes(): Promise<CompanyArchetype[]> {
@@ -422,17 +410,12 @@ export async function getCompany(companyId: string): Promise<Overview> {
   };
 }
 
-export { boolOrNull, numOrNull };
+export { numOrNull };
 
 /** Normalises an absent numeric to `null`, never to `0` and never to `undefined`. */
 function numOrNull(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   return null;
-}
-
-/** Normalises an absent boolean to `null` so the UI can say "not reported". */
-function boolOrNull(value: unknown): boolean | null {
-  return typeof value === "boolean" ? value : null;
 }
 
 function rec_bool(v: unknown): boolean {
@@ -461,28 +444,6 @@ export async function createCompany(payload: {
   };
 }
 
-export async function getOrgChart(companyId: string): Promise<{
-  nodes: OrgNode[];
-  units: OrgUnit[];
-  accountabilities: Accountability[];
-}> {
-  const d = await get<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/org`);
-  return {
-    nodes: asList(d, ["nodes"]).map((n) => ({
-      handle: String(pick(n, ["handle"], "")),
-      employment_type: String(pick(n, ["employment_type"], "employee")),
-      status: String(pick(n, ["status"], "unknown")),
-      reports_to: pick(n, ["reports_to"], null) as string | null,
-      unit_id: pick(n, ["unit_id"], null) as string | null,
-      unit_name: pick(n, ["unit_name"], null) as string | null,
-      role_title: pick(n, ["role_title"], null) as string | null,
-      clearance: pick(n, ["clearance"], null) as string | null,
-      decision_authority: Array.isArray(n.decision_authority) ? (n.decision_authority as string[]) : [],
-    })) as OrgNode[],
-    units: asList(d, ["units"]) as unknown as OrgUnit[],
-    accountabilities: asList(d, ["accountabilities"]) as unknown as Accountability[],
-  };
-}
 
 export async function hireEmployee(
   companyId: string,
@@ -497,12 +458,6 @@ export async function hireEmployee(
   return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/employees`, "POST", payload);
 }
 
-export async function cloneEmployee(
-  companyId: string,
-  payload: { source: string; handle: string; role?: string | null; display_name?: string | null },
-): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/employees/clone`, "POST", payload);
-}
 
 export async function terminateEmployee(companyId: string, handle: string): Promise<Record<string, unknown>> {
   return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/employees/terminate`, "POST", { handle });
@@ -512,17 +467,6 @@ export async function promoteEmployee(companyId: string, handle: string): Promis
   return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/employees/promote`, "POST", { handle });
 }
 
-export async function reviewEmployee(
-  companyId: string,
-  handle: string,
-  payload: { score: number | null; note?: string },
-): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/employees/review`, "POST", {
-    handle,
-    score: payload.score,
-    note: payload.note ?? "",
-  });
-}
 
 export async function createWorkItem(
   companyId: string,

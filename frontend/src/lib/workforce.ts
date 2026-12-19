@@ -1,7 +1,5 @@
 import { get, send, asList } from "./http";
 import type {
-  ProjectConstitution,
-  ProjectDecision,
   ProjectStateDigest,
   WarRoomCanaryResult,
   WarRoomLeaderboardEntry,
@@ -13,13 +11,10 @@ import type {
 // exported names for existing importers, but they are the same type.
 export type {
   WarRoomCanaryResult,
-  WarRoomLeaderboardEntry,
-  WarRoomStandup,
 };
 export type ProjectStateSnapshot = ProjectStateDigest;
 // The wire row identifies a decision by `decision_id`; the inspector normalises
 // that to `id`. Sharing every other field keeps the two mirrors from drifting.
-export type DecisionRecord = Omit<ProjectDecision, "id"> & { decision_id: string };
 
 /**
  * Intentionally NOT merged with `project-inspector.WarRoomCostSummary`: the
@@ -27,7 +22,7 @@ export type DecisionRecord = Omit<ProjectDecision, "id"> & { decision_id: string
  * relies on the non-null numbers this route reports, while the inspector's
  * read-only view keeps an absent field as `null`.
  */
-export interface WarRoomCostSummary {
+interface WarRoomCostSummary {
   project_id: string;
   daily_budget_usd: number;
   current_spend_24h: number;
@@ -50,14 +45,6 @@ export interface PresenceMember {
   last_activity: string;
 }
 
-export interface CandidatePick {
-  bot_name: string;
-  capability_match: number;
-  available: boolean;
-  load: number;
-  reputation: number;
-  score: number;
-}
 
 const enc = encodeURIComponent;
 
@@ -65,9 +52,6 @@ export async function joinProject(projectId: string, botName: string, role = "wo
   return send<PresenceMember>(`/projects/${enc(projectId)}/join`, "POST", { bot_name: botName, role_in_project: role });
 }
 
-export async function leaveProject(projectId: string, botName: string): Promise<{ left: boolean }> {
-  return send(`/projects/${enc(projectId)}/leave`, "POST", { bot_name: botName });
-}
 
 export async function fetchPresence(projectId: string): Promise<PresenceMember[]> {
   const d = await get<{ members: PresenceMember[] }>(`/projects/${enc(projectId)}/presence`);
@@ -78,35 +62,16 @@ export async function fetchProjectState(projectId: string, refresh = false): Pro
   return get<ProjectStateSnapshot>(`/projects/${enc(projectId)}/state${refresh ? "?refresh=true" : ""}`);
 }
 
-export async function setProjectPhase(projectId: string, phase: string): Promise<ProjectStateSnapshot> {
-  return send(`/projects/${enc(projectId)}/phase`, "POST", { phase });
-}
 
-export async function searchDecisions(projectId: string, q?: string): Promise<DecisionRecord[]> {
-  const d = await get<{ decisions: DecisionRecord[] }>(`/projects/${enc(projectId)}/decisions${q ? `?q=${enc(q)}` : ""}`);
-  return d.decisions || [];
-}
 
-export async function recordDecision(projectId: string, input: { title: string; body: string; reason?: string; made_by?: string }): Promise<DecisionRecord> {
-  return send(`/projects/${enc(projectId)}/decisions`, "POST", input);
-}
 
 export async function fetchProjectEvents(projectId: string, afterSeq = 0): Promise<Array<Record<string, unknown>>> {
   const d = await get<{ events: Array<Record<string, unknown>> }>(`/projects/${enc(projectId)}/events?after_seq=${afterSeq}`);
   return d.events || [];
 }
 
-export async function fetchProjectContext(projectId: string, botRole = "worker"): Promise<Record<string, unknown>> {
-  return get(`/projects/${enc(projectId)}/context?bot_role=${enc(botRole)}`);
-}
 
-export async function selectAgent(requiredCapabilities: string[], projectId?: string): Promise<{ candidates: CandidatePick[]; selected: CandidatePick | null }> {
-  return send("/bots/select", "POST", { required_capabilities: requiredCapabilities, project_id: projectId });
-}
 
-export async function routeTaskType(taskType: string): Promise<{ primary: string; chain: string[]; category: string }> {
-  return send("/bots/route-task", "POST", { task_type: taskType });
-}
 
 /** One row of GET /api/ops/advice: the resource monitor's severity-tagged advice. */
 export interface OpsAdviceRow {
@@ -124,17 +89,8 @@ export async function fetchOpsAdvice(currentWorkers = 1): Promise<OpsAdviceRow[]
   }));
 }
 
-export async function evaluatePolicy(action: string, actor = "*", projectId = "*"): Promise<{ verdict: string; reason: string }> {
-  return send("/policy/evaluate", "POST", { action, actor, project_id: projectId });
-}
 
-export async function openCouncilCase(artifactId: string, artifactRef: string): Promise<Record<string, unknown>> {
-  return send("/council/cases", "POST", { artifact_id: artifactId, artifact_ref: artifactRef });
-}
 
-export async function submitCouncilReview(caseId: string, reviewer: string, verdict: string, evidence = ""): Promise<{ outcome: string; reason: string }> {
-  return send(`/council/cases/${enc(caseId)}/reviews`, "POST", { reviewer, verdict, evidence });
-}
 
 export async function createMission(objective: string): Promise<Record<string, unknown>> {
   return send("/missions", "POST", { objective });
@@ -149,13 +105,7 @@ export async function runBenchmarkSuite(name: string): Promise<Record<string, un
   return send(`/benchmarks/suites/${enc(name)}/run`, "POST", {});
 }
 
-export async function interviewQuestions(objective: string): Promise<{ plan: Record<string, unknown>; questions: Array<Record<string, unknown>> }> {
-  return send("/plan-mode/interview/questions", "POST", { objective });
-}
 
-export async function checkCompletion(projectId: string, evidence: Array<Record<string, unknown>>, taskKind = "code"): Promise<{ passed: boolean; missing: string[] }> {
-  return send(`/projects/${enc(projectId)}/completion-check`, "POST", { evidence, task_kind: taskKind });
-}
 
 export interface DMInboxMessage {
   delivery_id: string;
@@ -178,34 +128,15 @@ export async function ackDM(botName: string, deliveryId: string): Promise<Record
   return send(`/bots/${enc(botName)}/inbox/${enc(deliveryId)}/ack`, "POST", {});
 }
 
-export async function fetchBotChat(botName: string): Promise<{ canonical_thread_id: string; unread_count: number; recent: DMInboxMessage[] }> {
-  return get(`/bots/${enc(botName)}/chat`);
-}
 
-export async function fetchConstitution(projectId: string): Promise<ProjectConstitution> {
-  return get(`/projects/${enc(projectId)}/constitution`);
-}
 
-export async function fetchLocks(projectId: string): Promise<{ locks: Array<Record<string, unknown>>; pending_requests: Array<Record<string, unknown>> }> {
-  return get(`/projects/${enc(projectId)}/locks`);
-}
 
-export async function acquireLock(projectId: string, input: { scope: string; path: string; owner_bot: string; reason?: string }): Promise<Record<string, unknown>> {
-  return send(`/projects/${enc(projectId)}/locks`, "POST", input);
-}
 
 export async function releaseLock(projectId: string, lockId: string, requesterBot: string): Promise<Record<string, unknown>> {
   return send(`/projects/${enc(projectId)}/locks/${enc(lockId)}?requester_bot=${enc(requesterBot)}`, "DELETE");
 }
 
-export async function fetchHandoffs(projectId: string): Promise<Array<Record<string, unknown>>> {
-  const d = await get<{ handoffs: Array<Record<string, unknown>> }>(`/projects/${enc(projectId)}/handoffs`);
-  return d.handoffs || [];
-}
 
-export async function acceptHandoff(projectId: string, handoffId: string, toBot: string): Promise<Record<string, unknown>> {
-  return send(`/projects/${enc(projectId)}/handoffs/${enc(handoffId)}/accept`, "POST", { to_bot: toBot });
-}
 
 /** One telemetry row of GET /api/skills/usage. */
 export interface SkillUsageRow {
@@ -226,7 +157,7 @@ export async function fetchSkillUsage(): Promise<SkillUsageRow[]> {
 }
 
 /** One tier row of GET /api/skills/curator (tier_json). */
-export interface CuratorTierRow {
+interface CuratorTierRow {
   skill_name: string;
   tier: string;
   reason: string | null;
@@ -235,7 +166,7 @@ export interface CuratorTierRow {
 }
 
 /** One curator-log row (curator_json); `detail` is the stored JSON, already parsed. */
-export interface CuratorLogRow {
+interface CuratorLogRow {
   id: string;
   action: string;
   skill_name: string | null;
@@ -311,10 +242,6 @@ export async function launchBlueprint(blueprintId: string, values: Record<string
   return send(`/scheduled-tasks/blueprints/${enc(blueprintId)}/launch`, "POST", { values });
 }
 
-export async function fetchIncidents(taskId: string): Promise<Array<Record<string, unknown>>> {
-  const d = await get<{ incidents: Array<Record<string, unknown>> }>(`/scheduled-tasks/${enc(taskId)}/incidents`);
-  return d.incidents || [];
-}
 
 export async function fetchBenchmarkSuites(): Promise<Array<Record<string, unknown>>> {
   const d = await get<{ suites: Array<Record<string, unknown>> }>(`/benchmarks/suites`);
@@ -330,10 +257,6 @@ export async function listCouncilCases(status?: string): Promise<Array<Record<st
   return d.cases || [];
 }
 
-export async function fetchPolicies(): Promise<Array<Record<string, unknown>>> {
-  const d = await get<{ policies: Array<Record<string, unknown>> }>(`/policy/policies`);
-  return d.policies || [];
-}
 
 export async function fetchPendingApprovals(): Promise<Array<Record<string, unknown>>> {
   const d = await get<{ approvals: Array<Record<string, unknown>> }>(`/policy/approvals?status=pending`);
@@ -454,7 +377,7 @@ export interface WarRoomApprovalItem {
   created_at: string;
 }
 
-export interface WarRoomContractItem {
+interface WarRoomContractItem {
   task_id: string;
   project_id: string;
   title: string;
@@ -475,7 +398,7 @@ export interface WarRoomContractItem {
  * payloads, not different nullability, so a single canonical type would only
  * force one consumer to narrow a union.
  */
-export interface WarRoomLivingSpec {
+interface WarRoomLivingSpec {
   project_id: string;
   title: string;
   updated_at: string;
@@ -532,7 +455,7 @@ export async function probeCanary(projectId: string, port = 3000, mockSuccess = 
 // Phase 7 ASI Core Models & API helpers
 // ---------------------------------------------------------------------------
 
-export interface WarRoomAVOVersion {
+interface WarRoomAVOVersion {
   version_id: string;
   parent_id: string | null;
   hypothesis: string;
@@ -546,7 +469,7 @@ export interface WarRoomAVOVersion {
   created_at: number;
 }
 
-export interface WarRoomAVOLineage {
+interface WarRoomAVOLineage {
   head_id: string | null;
   versions: WarRoomAVOVersion[];
   pareto_frontier: WarRoomAVOVersion[];
@@ -567,13 +490,13 @@ export interface WarRoomEpistemicClaim {
   is_verified?: boolean;
 }
 
-export interface WarRoomRSIStatus {
+interface WarRoomRSIStatus {
   stage: "idle" | "bottleneck_detected" | "hypothesis_generated" | "candidate_created" | "ab_test_running" | "holdout_evaluation" | "promoted" | "rolled_back";
   active_configurations: Record<string, Record<string, unknown>>;
   last_cycle_summary?: string;
 }
 
-export interface WarRoomTrajectoryStep {
+interface WarRoomTrajectoryStep {
   step_id: string;
   goal_id: string;
   step_index: number;
@@ -586,29 +509,13 @@ export interface WarRoomTrajectoryStep {
   created_at: string;
 }
 
-export interface WarRoomTrajectoryTrace {
+interface WarRoomTrajectoryTrace {
   goal_id: string;
   steps: WarRoomTrajectoryStep[];
   total_steps: number;
   created_at: string;
 }
 
-export async function triggerAVOIteration(
-  projectId: string,
-  // Honesty: every field is required — the server no longer defaults
-  // correctness/performance_score/quality_score, so callers must supply
-  // real measured values; a POST without them fails with 422 instead of
-  // committing a VersionRecord built from invented scores.
-  payload: {
-    hypothesis: string;
-    modification: string;
-    correctness: boolean;
-    performance_score: number;
-    quality_score: number;
-  }
-): Promise<Record<string, unknown>> {
-  return send(`/projects/${enc(projectId)}/avo/iterate`, "POST", payload);
-}
 
 export async function registerEpistemicClaim(
   projectId: string,
@@ -617,13 +524,6 @@ export async function registerEpistemicClaim(
   return send(`/projects/${enc(projectId)}/epistemics/claims`, "POST", payload);
 }
 
-export async function addEpistemicEvidence(
-  projectId: string,
-  claimId: string,
-  payload: { evidence: string; is_supporting?: boolean; likelihood_ratio?: number }
-): Promise<WarRoomEpistemicClaim> {
-  return send(`/projects/${enc(projectId)}/epistemics/claims/${enc(claimId)}/evidence`, "POST", payload);
-}
 
 export async function triggerRSICycle(
   projectId: string,
@@ -752,15 +652,6 @@ export interface BenchmarkScorecard {
   evaluated_at: string;
 }
 
-export interface HotSwapOutcome {
-  success: boolean;
-  previous_head_id: string;
-  new_head_id: string;
-  generation: number;
-  migrated_tasks: number;
-  telemetry: Record<string, unknown>;
-  promoted_at: string;
-}
 
 export interface MetaLineageData {
   project_id: string;
@@ -795,19 +686,7 @@ export async function benchmarkBlueprint(
   return send(`/projects/${enc(projectId)}/meta-compiler/benchmark`, "POST", { blueprint_id: blueprintId, baseline_score: baselineScore });
 }
 
-export async function hotswapBlueprint(
-  projectId: string,
-  blueprintId: string
-): Promise<HotSwapOutcome> {
-  return send(`/projects/${enc(projectId)}/meta-compiler/hotswap`, "POST", { blueprint_id: blueprintId, force: false });
-}
 
-export async function rollbackBlueprint(
-  projectId: string,
-  targetBlueprintId: string
-): Promise<{ success: boolean; active_head_id: string; generation: number }> {
-  return send(`/projects/${enc(projectId)}/meta-compiler/rollback`, "POST", { target_blueprint_id: targetBlueprintId });
-}
 
 // ==============================================================================
 // Perpetual Never-Ending Autonomous Daemon Interfaces & APIs
@@ -836,7 +715,7 @@ export interface AutonomousTaskItem {
   created_at: string;
 }
 
-export interface StagnationIncidentItem {
+interface StagnationIncidentItem {
   incident_id: string;
   detected_at: string;
   signature: string;
@@ -846,7 +725,7 @@ export interface StagnationIncidentItem {
   resolved: boolean;
 }
 
-export interface MemoryConsolidationReportItem {
+interface MemoryConsolidationReportItem {
   report_id: string;
   timestamp: string;
   traces_analyzed: number;
@@ -856,7 +735,7 @@ export interface MemoryConsolidationReportItem {
   summary: string;
 }
 
-export interface PerpetualDaemonTelemetry {
+interface PerpetualDaemonTelemetry {
   state: "stopped" | "running" | "paused" | "stagnation_recovery" | "consolidating_memory" | "discovering_tasks";
   heartbeat_count: number;
   uptime_seconds: number;

@@ -21,7 +21,7 @@
  */
 
 /** Which column of the workspace a conversation belongs to. */
-export type ConversationKind = "group" | "dm";
+type ConversationKind = "group" | "dm";
 
 /**
  * One row of the conversation column.

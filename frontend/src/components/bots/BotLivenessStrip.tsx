@@ -152,6 +152,24 @@ export function BotLivenessStrip({
     : overview.fleet_health_score;
   const stalledNames = overview.stalled_workers?.map((w) => w.bot_name)
     .filter((n): n is string => typeof n === "string" && n.length > 0);
+  // Every row is accounted for: the grid has cells for healthy/stale/stalled/
+  // dead/sleeping/idle, and anything else (paused, suspended, archived, or a
+  // liveness word this build cannot read - including a null heartbeat whose
+  // timestamp was unreadable) is named here rather than silently missing from
+  // a total that still counts it.
+  const unshownStates: string[] = rowCounts
+    ? [
+        rowCounts.paused > 0 ? `${rowCounts.paused} paused` : null,
+        rowCounts.suspended > 0 ? `${rowCounts.suspended} suspended` : null,
+        rowCounts.archived > 0 ? `${rowCounts.archived} archived` : null,
+        rowCounts.unclassified > 0
+          ? `${rowCounts.unclassified} with no readable liveness state`
+          : null,
+      ].filter((line): line is string => line !== null)
+    : [
+        (s.suspended ?? 0) > 0 ? `${s.suspended} suspended` : null,
+        (s.archived ?? 0) > 0 ? `${s.archived} archived` : null,
+      ].filter((line): line is string => line !== null);
 
   return (
     <div className="space-y-2" data-liveness-strip="">
@@ -229,9 +247,16 @@ export function BotLivenessStrip({
             · stalled: {stalledNames.join(", ")}
           </span>
         )}
-        {overview.stalled_workers === null && s.stalled !== 0 && (
+        {overview.stalled_workers === null && (s.stalled ?? 0) > 0 && (
           <span title="The Gateway did not report the stalled-worker detail list">
             · stalled worker names not reported
+          </span>
+        )}
+        {/* Counts the grid has no cell for. The unreadable ones are the point:
+            a parsed-failed heartbeat must never disappear into a green 0. */}
+        {unshownStates.length > 0 && (
+          <span data-unshown-states={unshownStates.join(" · ")}>
+            · also measured: {unshownStates.join(" · ")}
           </span>
         )}
         {/* The run-store reading, in words when it is absent. A bot with a run

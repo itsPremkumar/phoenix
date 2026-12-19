@@ -170,12 +170,9 @@ export function BotGallery({
   /** Guards against a slow first read landing after a refresh has started. */
   const readGeneration = useRef(0);
 
-  const reloadWorkingSources = useCallback(() => {
+  const readWorkingSources = useCallback(() => {
     const generation = readGeneration.current + 1;
     readGeneration.current = generation;
-    setLiveness({ state: "loading" });
-    setPauses({ state: "loading" });
-    setWork({ state: "loading" });
     const settle = <T,>(
       result: ReadResult<T>,
       apply: (value: Read<T>) => void,
@@ -192,11 +189,20 @@ export function BotGallery({
     void fetchBotWork().then((r) => settle(r, setWork));
   }, []);
 
+  // Event-driven re-read: the loading resets belong to the control that asks
+  // for them, not to the mount effect (whose initial state is already loading).
+  const reloadWorkingSources = useCallback(() => {
+    setLiveness({ state: "loading" });
+    setPauses({ state: "loading" });
+    setWork({ state: "loading" });
+    readWorkingSources();
+  }, [readWorkingSources]);
+
   // A roster refresh carries new `last_active` values, so the liveness read
   // rides with it instead of going stale over the same cards.
   useEffect(() => {
-    reloadWorkingSources();
-  }, [reloadWorkingSources]);
+    readWorkingSources();
+  }, [readWorkingSources]);
 
   /**
    * One working status per bot, derived once and shared by the cards, the
@@ -275,6 +281,21 @@ export function BotGallery({
     () => sortBots(filterBots(bots, filters, statusOf), filters.sort),
     [bots, filters, statusOf],
   );
+  /**
+   * The section filter is part of the same pipeline as every other facet.
+   *
+   * It used to be applied only while grouping the cards, so the "Showing N of
+   * M" line, the empty state and the hidden-only message all still described
+   * the unfiltered view - and a section with no matching bots rendered an
+   * empty page under a line that claimed N shown.
+   */
+  const sectionScoped = useMemo(
+    () =>
+      sectionFilter === "all"
+        ? filtered
+        : filtered.filter((bot) => sections[bot.name] === sectionFilter),
+    [filtered, sections, sectionFilter],
+  );
 
   // Roster previews ride their own cheap fleet read; a failed read leaves the
   // cards preview-less rather than lying with an empty snippet.
@@ -320,8 +341,21 @@ export function BotGallery({
   /** The roster the operator sees: hidden bots stay hidden until shown. */
   const visible = useMemo(() => {
     const hidden = new Set(showHidden ? [] : hiddenBots);
-    return filtered.filter((bot) => !hidden.has(bot.name));
-  }, [filtered, hiddenBots, showHidden]);
+    return sectionScoped.filter((bot) => !hidden.has(bot.name));
+  }, [sectionScoped, hiddenBots, showHidden]);
+  /** Matching bots the hidden toggle is holding back from this view. */
+  const hiddenInView = sectionScoped.length - visible.length;
+  /** Everything narrowing the view, for the lines that must explain it. */
+  const viewSummary = useMemo(
+    () =>
+      [
+        filterSummary,
+        sectionFilter !== "all" ? `section: ${sectionFilter}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    [filterSummary, sectionFilter],
+  );
 
   /** Grouped filing: cards render under their section header when filed. */
   const visibleSections = useMemo(() => {
@@ -352,7 +386,13 @@ export function BotGallery({
     reloadWorkingSources();
   }, [onRefresh, reloadWorkingSources]);
 
-  const anyFilter = !isDefaultFilters(filters);
+  const anyFilter = !isDefaultFilters(filters) || sectionFilter !== "all";
+  /** Facets narrowing the view, including the section picker. */
+  const filterCount = activeFilterCount(filters) + (sectionFilter !== "all" ? 1 : 0);
+  const clearView = useCallback(() => {
+    setFilters(DEFAULT_BOT_FILTERS);
+    setSectionFilter("all");
+  }, []);
 
   return (
     <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4 max-w-6xl w-full mx-auto">
@@ -671,11 +711,11 @@ export function BotGallery({
           {anyFilter && (
             <button
               type="button"
-              onClick={() => setFilters(DEFAULT_BOT_FILTERS)}
+              onClick={clearView}
               className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-2 rounded-xl border border-border hover:bg-muted"
             >
-              <X className="size-3.5" /> Clear {activeFilterCount(filters)}{" "}
-              filter{activeFilterCount(filters) === 1 ? "" : "s"}
+              <X className="size-3.5" /> Clear {filterCount}{" "}
+              filter{filterCount === 1 ? "" : "s"}
             </button>
           )}
         </div>
@@ -700,7 +740,7 @@ export function BotGallery({
             </div>
           ))}
         </div>
-      ) : filtered.length === 0 ? (
+      ) : sectionScoped.length === 0 ? (
         <div className="text-center py-14 text-xs text-muted-foreground space-y-2">
           <p>
             {loadError
@@ -708,13 +748,13 @@ export function BotGallery({
               : bots.length === 0
                 ? "The Gateway reported no bots."
                 : anyFilter
-                  ? `No bots match these filters: ${filterSummary}.`
+                  ? `No bots match these filters: ${viewSummary}.`
                   : "No bots match these filters."}
           </p>
           {anyFilter && (
             <button
               type="button"
-              onClick={() => setFilters(DEFAULT_BOT_FILTERS)}
+              onClick={clearView}
               className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-xl border border-border hover:bg-muted"
             >
               <X className="size-3.5" /> Clear the filters
@@ -726,7 +766,7 @@ export function BotGallery({
            hidden and offer the one click that brings it back, instead of a
            bare "Showing 0 of N bots" over nothing. */
         <div className="text-center py-14 text-xs text-muted-foreground space-y-2">
-          <p>{hiddenOnlyMessage(filtered.length, filterSummary)}</p>
+          <p>{hiddenOnlyMessage(sectionScoped.length, viewSummary)}</p>
           <button
             type="button"
             onClick={() => setShowHidden(true)}
@@ -737,21 +777,19 @@ export function BotGallery({
         </div>
       ) : (
         <>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground" data-hidden-in-view={hiddenInView}>
             Showing {visible.length} of {bots.length} bots
             {filters.department !== "all" ? ` in ${filters.department}` : ""}
-            {filterSummary ? ` · ${filterSummary}` : ""}
-            {sectionFilter !== "all" ? ` · section: ${sectionFilter}` : ""}
+            {viewSummary ? ` · ${viewSummary}` : ""}
+            {hiddenInView > 0 ? ` · ${hiddenInView} hidden` : ""}
           </p>
-          {(sectionFilter === "all"
-            ? [{ section: null as string | null, bots: visibleSections.unfiled }]
-            : []
-          )
-            .concat(
-              [...visibleSections.filed.entries()]
-                .filter(([section]) => sectionFilter === "all" || sectionFilter === section)
-                .map(([section, botsInSection]) => ({ section, bots: botsInSection })),
-            )
+          {[
+            { section: null as string | null, bots: visibleSections.unfiled },
+            ...[...visibleSections.filed.entries()].map(([section, botsInSection]) => ({
+              section,
+              bots: botsInSection,
+            })),
+          ]
             .filter((group) => group.bots.length > 0)
             .map((group) => (
               <div key={group.section ?? "unfiled"} className="space-y-2 pb-4">

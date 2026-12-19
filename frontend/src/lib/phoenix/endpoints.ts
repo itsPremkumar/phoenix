@@ -36,7 +36,6 @@ export const endpoints: EndpointsConfig =
   typeof __PHOENIX_ENDPOINTS__ !== "undefined" ? __PHOENIX_ENDPOINTS__ : FALLBACK;
 
 export const phoenixBaseUrl = (): string => `http://${endpoints.host}:${endpoints.phoenix}`;
-export const devUiUrl = (): string => `http://${endpoints.host}:${endpoints.dev_ui}`;
 export const ollamaOriginUrl = (): string => `http://${endpoints.host}:${endpoints.ollama}`;
 export const ollamaBaseUrl = (): string => `${ollamaOriginUrl()}/v1`;
 export const lmStudioBaseUrl = (): string => `http://${endpoints.host}:${endpoints.lm_studio}/v1`;

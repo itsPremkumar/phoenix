@@ -42,17 +42,9 @@ export interface Peer {
   card: Record<string, unknown>;
 }
 
-export interface PeerDeliveryAttempt {
-  status: string;
-  transport: string | null;
-  error: string | null;
-  attempt_count: number | null;
-  last_attempt_at: string | null;
-  next_attempt_at: string | null;
-}
 
 /** The pairing row embedded in a peer detail (`phoenix_peer_pairing`). */
-export interface PeerPairing {
+interface PeerPairing {
   peer_id: string;
   state: string;
   scope: string;
@@ -70,7 +62,7 @@ export interface PeerTrustState {
 }
 
 /** The auto-reply ledger body (`peer_auto_reply`): what an auto-reply PATCH wrote. */
-export interface PeerAutoReplyState {
+interface PeerAutoReplyState {
   peer_id: string;
   enabled: boolean;
   updated_at: string | null;
@@ -81,7 +73,7 @@ export interface PeerAutoReplyState {
  * a detail envelope, not a peer card. Identity fields (name, url, capabilities)
  * are not part of it, so they are absent here rather than invented blank.
  */
-export interface PeerDetail {
+interface PeerDetail {
   peer_id: string;
   pairing: PeerPairing | null;
   trust: PeerTrustState | null;
@@ -89,10 +81,9 @@ export interface PeerDetail {
 }
 
 /** How a peer arrived. Provenance only — it grants nothing, unlike `trust`. */
-export type PeerLinkSource = "invite" | "manual-pair" | "remote-pair" | string;
 
 /** What the paste-preview card shows before an operator confirms a connect. */
-export interface InviteSummary {
+interface InviteSummary {
   agent_id: string;
   name: string | null;
   url: string;
@@ -132,7 +123,7 @@ export interface PeerConversation {
   updated_at: string;
 }
 
-export interface PeerDelivery {
+interface PeerDelivery {
   recipient_id: string;
   status: string;
   transport: string | null;

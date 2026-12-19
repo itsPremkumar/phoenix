@@ -56,7 +56,7 @@ export function inspectorShortcutTab(
 // Conversation grouping by age
 // ---------------------------------------------------------------------------
 
-export type AgeGroupId = "today" | "yesterday" | "earlier";
+type AgeGroupId = "today" | "yesterday" | "earlier";
 
 export interface AgeGroup<T> {
   id: AgeGroupId;
@@ -194,7 +194,7 @@ export function writePinnedThreads(
 // ---------------------------------------------------------------------------
 
 /** Prefix for one conversation's unsent draft. */
-export const THREAD_DRAFT_PREFIX = "phoenix.draft.";
+const THREAD_DRAFT_PREFIX = "phoenix.draft.";
 
 /** The storage key for a draft scope (a thread id, or `new`). */
 export function threadDraftKey(scope: string): string {

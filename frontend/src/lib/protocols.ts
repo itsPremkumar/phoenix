@@ -66,10 +66,6 @@ export async function listA2ACards(skillFilter?: string): Promise<A2ACapabilityC
 }
 
 /** GET /api/protocols/a2a/cards/{agent_id} — 404 rejects with the registry's reason. */
-export async function getA2ACard(agentId: string): Promise<A2ACapabilityCard> {
-  const d = await get<Record<string, unknown>>(`/protocols/a2a/cards/${encodeURIComponent(agentId)}`);
-  return toCard(d ?? {});
-}
 
 /** POST /api/protocols/a2a/cards — register a capability card. */
 export async function registerA2ACard(card: {

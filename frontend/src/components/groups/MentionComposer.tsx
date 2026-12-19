@@ -45,8 +45,8 @@ const MODE_SENTENCES: Record<string, string> = {
 type PreviewState =
   | { status: "idle" }
   | { status: "checking" }
-  | { status: "ok"; data: MentionPreviewResponse }
-  | { status: "error"; reason: string };
+  | { status: "ok"; data: MentionPreviewResponse; draft: string; room: string }
+  | { status: "error"; reason: string; draft: string; room: string };
 
 /** How the room will route this draft, in one line. */
 function routingLine(data: MentionPreviewResponse): { text: string; tone: "good" | "warn" | "neutral" } {
@@ -101,11 +101,18 @@ export function MentionComposer({
   const [notice, setNotice] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // A different room supersedes the roster read: reset during render (React's
+  // prop-change pattern) instead of in an effect.
+  const [readRoom, setReadRoom] = useState(room);
+  if (readRoom !== room) {
+    setReadRoom(room);
+    setRosterError(null);
+  }
+
   // The roster is the grammar's input; without it the palette has nothing
   // honest to offer, and the preview still works (it is server-side).
   useEffect(() => {
     let alive = true;
-    setRosterError(null);
     fetchGroupRoster(room)
       .then((result) => {
         if (alive) setRoster(result);
@@ -159,21 +166,26 @@ export function MentionComposer({
   }, [trigger, rows]);
 
   // The preview is the server's answer about THIS draft, debounced so every
-  // keystroke does not become a request. A newer draft replaces an older
-  // response only when its own request settles (the effect cleanup).
+  // keystroke does not become a request. A result is kept with the draft and
+  // room it describes, so the "checking" state is derived below rather than
+  // written synchronously from the effect.
   useEffect(() => {
-    if (!draft.trim()) {
-      setPreview({ status: "idle" });
-      return;
-    }
-    setPreview({ status: "checking" });
+    if (!draft.trim()) return;
     const timer = setTimeout(() => {
       previewMentions(room, draft, "user")
-        .then((data) => setPreview({ status: "ok", data }))
-        .catch((err: unknown) => setPreview({ status: "error", reason: errMsg(err) }));
+        .then((data) => setPreview({ status: "ok", data, draft, room }))
+        .catch((err: unknown) => setPreview({ status: "error", reason: errMsg(err), draft, room }));
     }, 250);
     return () => clearTimeout(timer);
   }, [draft, room]);
+
+  const shownPreview: PreviewState = !draft.trim()
+    ? { status: "idle" }
+    : (preview.status === "ok" || preview.status === "error") &&
+        preview.draft === draft &&
+        preview.room === room
+      ? preview
+      : { status: "checking" };
 
   const choose = (row: MentionRow) => {
     if (!trigger) return;
@@ -286,35 +298,35 @@ export function MentionComposer({
         )}
       </div>
 
-      {preview.status === "checking" && (
+      {shownPreview.status === "checking" && (
         <output className="block text-[11px] text-muted-foreground">
           Checking with the room…
         </output>
       )}
-      {preview.status === "error" && (
+      {shownPreview.status === "error" && (
         <p className="text-[11px] text-destructive" role="alert">
-          The room could not be asked how this routes: <span className="font-mono">{preview.reason}</span>. The send
-          still goes through — the server remains the authority.
+          The room could not be asked how this routes: <span className="font-mono">{shownPreview.reason}</span>. The
+          send still goes through — the server remains the authority.
         </p>
       )}
-      {preview.status === "ok" && preview.data && (
+      {shownPreview.status === "ok" && shownPreview.data && (
         <div className="space-y-1 rounded-lg border border-border/50 bg-muted/20 px-3 py-2">
-          {preview.data.text.trim() && (
+          {shownPreview.data.text.trim() && (
             <p className="text-[11px] text-muted-foreground">
-              <DraftWithChips text={preview.data.text} spans={preview.data.spans} />
+              <DraftWithChips text={shownPreview.data.text} spans={shownPreview.data.spans} />
             </p>
           )}
-          <p className="text-[11px] font-medium text-foreground">{routingLine(preview.data).text}</p>
-          {preview.data.unresolved.length > 0 && (
+          <p className="text-[11px] font-medium text-foreground">{routingLine(shownPreview.data).text}</p>
+          {shownPreview.data.unresolved.length > 0 && (
             <div className="space-y-0.5">
-              {preview.data.unresolved.map((u) => (
+              {shownPreview.data.unresolved.map((u) => (
                 <p key={u.raw} className="text-[11px] text-destructive">
                   <span className="font-mono">{u.raw}</span> will not route: {u.reason}
                 </p>
               ))}
             </div>
           )}
-          {preview.data.ok && preview.data.unresolved.length === 0 && (
+          {shownPreview.data.ok && shownPreview.data.unresolved.length === 0 && (
             <p className="text-[11px] text-muted-foreground">Every tag in this draft resolves.</p>
           )}
         </div>

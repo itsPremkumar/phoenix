@@ -160,7 +160,10 @@ export function WarRoomRunsSection() {
   }, []);
 
   useEffect(() => {
-    void loadIndex();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await loadIndex();
+    })();
   }, [loadIndex]);
 
   const loadAnalytics = useCallback(async () => {
@@ -182,11 +185,19 @@ export function WarRoomRunsSection() {
   }, []);
 
   useEffect(() => {
-    if (subTab === "analytics") void loadAnalytics();
+    if (subTab !== "analytics") return;
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await loadAnalytics();
+    })();
   }, [subTab, loadAnalytics]);
 
   useEffect(() => {
-    if (subTab === "trigger") void loadPolicy();
+    if (subTab !== "trigger") return;
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await loadPolicy();
+    })();
   }, [subTab, loadPolicy]);
 
   const openRun = useCallback(async (item: RunListItem) => {

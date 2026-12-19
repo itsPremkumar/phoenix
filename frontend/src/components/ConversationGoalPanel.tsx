@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Clock3, Edit3, PauseCircle, Target, X } from "lucide-react";
 import { stampOr } from "@/lib/time";
 import type { ThreadGoal } from "@/lib/threads-ext";
@@ -72,15 +72,22 @@ export function ConversationGoalPanel({
   const open = detailsOpen || editing;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const [now, setNow] = useState<number | null>(null);
+  const [now, setNow] = useState<number>(() => Date.now());
   const age = elapsedLabel(details?.created_at, now);
 
   useEffect(() => {
     if (!details?.created_at) return;
-    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, [details?.created_at]);
+
+  // An effect event: the dialog effect only calls it from its key handler, and
+  // it always reaches the current callbacks, so the lifecycle depends on `open`
+  // alone rather than on the parent's per-render setter identities.
+  const closeDialog = useEffectEvent(() => {
+    onEditingChange(false);
+    onDetailsOpenChange(false);
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -90,7 +97,7 @@ export function ConversationGoalPanel({
       (preferred || dialogRef.current?.querySelector<HTMLElement>("button, textarea, input, [tabindex='0']"))?.focus();
     });
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { onEditingChange(false); onDetailsOpenChange(false); }
+      if (event.key === "Escape") closeDialog();
       if (event.key === "Tab" && dialogRef.current) {
         const controls = Array.from(dialogRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [tabindex='0']"));
         if (!controls.length) return;
@@ -107,9 +114,7 @@ export function ConversationGoalPanel({
       window.cancelAnimationFrame(focusFrame);
       if (previouslyFocused?.isConnected) previouslyFocused.focus();
     };
-    // Setter identities are stable; the dialog lifecycle is keyed only by its open state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, onEditingChange, onDetailsOpenChange]);
+  }, [open]);
 
   if (!threadId) return null;
 

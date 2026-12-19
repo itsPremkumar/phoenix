@@ -118,7 +118,10 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
   }, []);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);

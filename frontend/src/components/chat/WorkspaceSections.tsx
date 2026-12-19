@@ -24,7 +24,7 @@ import type { AIModel, Thread } from "@/types/chat";
 
 import type { FeatureFlags } from "@/lib/workspace";
 import { DEFAULT_EFFORT, reconcileEffortForModel, type EffortChoice } from "@/lib/reasoning-effort";
-import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
+import type { InspectorTab } from "@/lib/project-hub";
 import { fetchAvailableModels } from "@/lib/api";
 import { errMsg } from "@/lib/http";
 

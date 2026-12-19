@@ -59,17 +59,6 @@ export const SCOPE_STATUSES = [
 ] as const;
 
 /** Every task state the engine can report. */
-export const TASK_STATES = [
-  "waiting",
-  "ready",
-  "in_flight",
-  "returned",
-  "verifying",
-  "verified",
-  "blocked",
-  "abandoned",
-  "failed",
-] as const;
 
 /** Every gate status the engine can report, and the list filter accepts. */
 export const GATE_STATUSES = [
@@ -84,7 +73,7 @@ export const GATE_STATUSES = [
 ] as const;
 
 /** Every event kind the journal filter accepts, in the server's enum order. */
-export const EVENT_KINDS = [
+const EVENT_KINDS = [
   "contract.created",
   "contract.revised",
   "contract.validation_failed",
@@ -118,15 +107,11 @@ export const EVENT_KINDS = [
 ] as const;
 
 /** The three verify modes `POST .../tasks/{tid}/verify` accepts. */
-export const VERIFY_MODES = ["status", "verify", "reverify"] as const;
+const VERIFY_MODES = ["status", "verify", "reverify"] as const;
 
 /** The only two verdicts a human review may record. */
-export const REVIEW_VERDICTS = ["pass", "fail"] as const;
+const REVIEW_VERDICTS = ["pass", "fail"] as const;
 
-export type ScopeStatus = (typeof SCOPE_STATUSES)[number];
-export type TaskState = (typeof TASK_STATES)[number];
-export type GateStatus = (typeof GATE_STATUSES)[number];
-export type EventKind = (typeof EVENT_KINDS)[number];
 export type VerifyMode = (typeof VERIFY_MODES)[number];
 export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 
@@ -186,7 +171,7 @@ export interface CompletionHealth {
 }
 
 /** The engine's ceilings. Every field is `null` when the block did not arrive. */
-export interface CompletionLimits {
+interface CompletionLimits {
   max_tasks: number | null;
   max_depth: number | null;
   max_concurrency: number | null;
@@ -253,7 +238,7 @@ export interface ScopeList {
 }
 
 /** One contract clause as the API projects it. */
-export interface RequirementRow {
+interface RequirementRow {
   requirement_id: string;
   intent: string | null;
   mandatory: boolean | null;
@@ -267,7 +252,7 @@ export interface RequirementRow {
 }
 
 /** One deterministic validation finding. `severity: "error"` blocks dispatch. */
-export interface ContractFinding {
+interface ContractFinding {
   code: string;
   severity: string;
   message: string;
@@ -373,7 +358,7 @@ export interface DispatchView {
 }
 
 /** A declared write scope with an expiry. */
-export interface OwnershipView {
+interface OwnershipView {
   task_id: string | null;
   owner: string | null;
   paths: string[] | null;
@@ -382,7 +367,7 @@ export interface OwnershipView {
 }
 
 /** The scope-level hard budget. */
-export interface BudgetView {
+interface BudgetView {
   max_tasks: number | null;
   max_depth: number | null;
   max_concurrency: number | null;
@@ -460,7 +445,7 @@ export interface ScopeDetail {
 }
 
 /** `GET /scopes/{id}/events` — the bounded journal. */
-export interface EventList {
+interface EventList {
   scope_id: string | null;
   count: number | null;
   /** `null` means the Gateway sent no rows; `[]` means the journal is empty. */
@@ -468,7 +453,7 @@ export interface EventList {
 }
 
 /** One journal entry. */
-export interface CompletionEvent {
+interface CompletionEvent {
   event_id: string;
   kind: string;
   at: string | null;
@@ -479,7 +464,7 @@ export interface CompletionEvent {
 }
 
 /** `GET /scopes/{id}/gates/{gid}/approval` — what a grant would cover. */
-export interface ApprovalBrief {
+interface ApprovalBrief {
   gate_id: string | null;
   definition_digest: string | null;
   reason: string | null;
@@ -504,7 +489,7 @@ export interface ScopeListQuery {
   limit?: number;
 }
 
-export interface EventQuery {
+interface EventQuery {
   limit?: number;
   /** Repeatable server-side; one kind per call here. */
   kind?: string;
@@ -578,7 +563,7 @@ export function mapHealth(raw: unknown): CompletionHealth {
 }
 
 /** Map the ceilings block. Pure; exported for tests. */
-export function mapLimits(raw: unknown): CompletionLimits {
+function mapLimits(raw: unknown): CompletionLimits {
   const l = rec(raw);
   return {
     max_tasks: optNum(l.max_tasks),
@@ -592,7 +577,7 @@ export function mapLimits(raw: unknown): CompletionLimits {
 }
 
 /** Map the check/vocabulary catalogue. Pure; exported for tests. */
-export function mapChecks(raw: unknown): CompletionChecks {
+function mapChecks(raw: unknown): CompletionChecks {
   const c = rec(raw);
   return {
     checks: optList(c.checks),
@@ -655,7 +640,7 @@ export function mapScopeList(raw: unknown): ScopeList {
 }
 
 /** Map one contract finding. Pure; exported for tests. */
-export function mapFinding(raw: unknown): ContractFinding {
+function mapFinding(raw: unknown): ContractFinding {
   const f = rec(raw);
   return {
     code: optStr(f.code) ?? "",
@@ -666,7 +651,7 @@ export function mapFinding(raw: unknown): ContractFinding {
 }
 
 /** Map one requirement clause. Pure; exported for tests. */
-export function mapRequirement(raw: unknown): RequirementRow {
+function mapRequirement(raw: unknown): RequirementRow {
   const r = rec(raw);
   return {
     requirement_id: optStr(r.requirement_id) ?? "",
@@ -698,7 +683,7 @@ export function mapContract(raw: unknown): ContractView {
 }
 
 /** Map one evidence row. Pure; exported for tests. */
-export function mapEvidence(raw: unknown): EvidenceRow {
+function mapEvidence(raw: unknown): EvidenceRow {
   const e = rec(raw);
   return {
     evidence_id: optStr(e.evidence_id) ?? "",
@@ -776,7 +761,7 @@ export function mapGate(raw: unknown): GateView {
 }
 
 /** Map one dispatch record. Pure; exported for tests. */
-export function mapDispatch(raw: unknown): DispatchView {
+function mapDispatch(raw: unknown): DispatchView {
   const d = rec(raw);
   return {
     dispatch_id: optStr(d.dispatch_id) ?? "",
@@ -808,7 +793,7 @@ export function mapOwnership(raw: unknown): OwnershipView {
 }
 
 /** Map the budget block. Pure; exported for tests. */
-export function mapBudget(raw: unknown): BudgetView {
+function mapBudget(raw: unknown): BudgetView {
   const b = rec(raw);
   return {
     max_tasks: optNum(b.max_tasks),
@@ -823,7 +808,7 @@ export function mapBudget(raw: unknown): BudgetView {
 }
 
 /** Map one finalization blocker. Pure; exported for tests. */
-export function mapBlocker(raw: unknown): Blocker {
+function mapBlocker(raw: unknown): Blocker {
   const b = rec(raw);
   return {
     code: optStr(b.code) ?? "",
@@ -834,7 +819,7 @@ export function mapBlocker(raw: unknown): Blocker {
 }
 
 /** Map the reconciliation audit. Pure; exported for tests. */
-export function mapReconciliation(raw: unknown): ReconciliationView {
+function mapReconciliation(raw: unknown): ReconciliationView {
   const r = rec(raw);
   return {
     basis: optStr(r.basis),
@@ -952,7 +937,7 @@ export function mapVerifyResult(raw: unknown): VerifyResult {
 }
 
 /** Map the approval brief. Pure; exported for tests. */
-export function mapApprovalBrief(raw: unknown): ApprovalBrief {
+function mapApprovalBrief(raw: unknown): ApprovalBrief {
   const r = rec(raw);
   return {
     gate_id: optStr(r.gate_id),
@@ -1018,7 +1003,7 @@ export function buildScopeListPath(query: ScopeListQuery = {}): string {
 }
 
 /** Build `GET /completion/scopes/{id}/events?…`. */
-export function buildEventPath(
+function buildEventPath(
   scopeId: string,
   query: EventQuery = {},
 ): string {
@@ -1048,7 +1033,7 @@ function assertReviewVerdict(verdict: string): void {
 }
 
 /** A refusal that carries the engine's own machine-readable code, if any. */
-export interface CompletionRefusal {
+interface CompletionRefusal {
   detail: string | null;
   code: string | null;
   subject: string | null;
@@ -1186,13 +1171,6 @@ export async function fetchApprovalBrief(
  * a 422 carrying every finding — and the refused scope is still readable,
  * because a rejected plan is a record the caller can repair.
  */
-export async function createScope(
-  body: Record<string, unknown>,
-): Promise<ScopeSummary> {
-  return mapScopeSummary(
-    await send<unknown>("/completion/scopes", "POST", body),
-  );
-}
 
 /** `POST /completion/scopes/{id}/start` — or resume a parked scope with its reason. */
 export async function startScope(

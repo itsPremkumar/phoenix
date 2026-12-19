@@ -309,7 +309,12 @@ export function PluginInventoryPanel() {
       setLoading(false);
     }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
+  }, [load]);
 
   return (
     <SettingsCard
@@ -425,7 +430,10 @@ export function IntegrationSection() {
   }, []);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);

@@ -160,7 +160,10 @@ export function PeerNetworkSection() {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await refresh();
+    })();
     const timer = window.setInterval(() => void refresh(true), 7000);
     return () => window.clearInterval(timer);
   }, [refresh]);
@@ -188,9 +191,16 @@ export function PeerNetworkSection() {
     }
   }, []);
 
+  // With no conversation selected there is nothing to show: clear during
+  // render (React's derived-state pattern) instead of from an effect.
+  if (!selectedConversationId && messages.length > 0) setMessages([]);
+
   useEffect(() => {
-    if (selectedConversationId) void loadMessages(selectedConversationId);
-    else setMessages([]);
+    if (!selectedConversationId) return;
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await loadMessages(selectedConversationId);
+    })();
   }, [loadMessages, selectedConversationId]);
 
   const selectedConversation = useMemo(

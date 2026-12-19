@@ -2,7 +2,7 @@ import { get } from "./http";
 import { optNum as envelopeOptNum } from "./api-envelope";
 
 /** RAM snapshot — the primary metric of the system monitor. */
-export interface SystemRam {
+interface SystemRam {
   total_mb: number;
   used_mb: number;
   available_mb: number;
@@ -15,20 +15,20 @@ export interface SystemRam {
   percent: number | null;
 }
 
-export interface SystemSwap {
+interface SystemSwap {
   total_mb: number;
   used_mb: number;
   free_mb: number;
   percent: number | null;
 }
 
-export interface SystemCpuCore {
+interface SystemCpuCore {
   core: number;
   percent: number;
   frequency_mhz: number | null;
 }
 
-export interface SystemCpu {
+interface SystemCpu {
   percent: number;
   cores: number;
   physical_cores: number | null;
@@ -39,7 +39,7 @@ export interface SystemCpu {
   per_core: SystemCpuCore[];
 }
 
-export interface SystemDisk {
+interface SystemDisk {
   mount: string;
   device: string;
   filesystem: string;
@@ -50,7 +50,7 @@ export interface SystemDisk {
   read_only: boolean | null;
 }
 
-export interface SystemGpu {
+interface SystemGpu {
   index: number;
   name: string;
   vendor: string;
@@ -62,7 +62,7 @@ export interface SystemGpu {
   source: string;
 }
 
-export interface SystemNetworkInterface {
+interface SystemNetworkInterface {
   name: string;
   is_up: boolean;
   speed_mbps: number | null;
@@ -74,7 +74,7 @@ export interface SystemNetworkInterface {
   packets_recv: number;
 }
 
-export interface SystemNetwork {
+interface SystemNetwork {
   bytes_sent: number;
   bytes_recv: number;
   upload_mbps: number;
@@ -82,13 +82,13 @@ export interface SystemNetwork {
   interfaces: SystemNetworkInterface[];
 }
 
-export interface SystemInternet {
+interface SystemInternet {
   reachable: boolean;
   rtt_ms: number | null;
   host: string;
 }
 
-export interface SystemHostInfo {
+interface SystemHostInfo {
   hostname: string;
   os: string;
   os_version: string;
@@ -105,7 +105,7 @@ export interface SystemAlert {
   timestamp: number | null;
 }
 
-export interface SystemProcess {
+interface SystemProcess {
   pid: number;
   name: string;
   status: string;

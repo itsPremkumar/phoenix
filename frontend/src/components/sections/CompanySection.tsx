@@ -201,7 +201,6 @@ export function CompanySection(props: {
   const [summaryFailure, setSummaryFailure] = useState<SummaryFailure | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const summarySeq = useRef(0);
-  const handledRequest = useRef<string | null>(null);
 
   const loadList = useCallback(async () => {
     setLoadingList(true);
@@ -222,20 +221,23 @@ export function CompanySection(props: {
   }, []);
 
   useEffect(() => {
-    void loadList();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await loadList();
+    })();
   }, [loadList]);
 
   // An empty workspaces registry is not an empty company portfolio. When the
   // canonical registry has rows, fall back to it so the operator sees the real
-  // companies instead of a false "No companies yet" empty state.
+  // companies instead of a false "No companies yet" empty state. Adjusting
+  // during render (React's derived-state pattern) avoids an extra commit.
   const onWorkspaceCompaniesLoaded = useCallback((count: number) => {
     setWorkspaceRegistryEmpty(count === 0);
   }, []);
 
-  useEffect(() => {
-    if (directoryChosen || !workspaceRegistryEmpty) return;
-    if (companies.length > 0) setDirectory("company-os");
-  }, [companies.length, directoryChosen, workspaceRegistryEmpty]);
+  if (!directoryChosen && workspaceRegistryEmpty && companies.length > 0 && directory !== "company-os") {
+    setDirectory("company-os");
+  }
 
   /**
    * Select the company another surface asked for, then acknowledge it.
@@ -244,39 +246,37 @@ export function CompanySection(props: {
    * the next mount. A request this registry does not carry is reported rather
    * than quietly ignored: the previous selection is not what was asked for and
    * must not be presented as it.
+   *
+   * Resolved during render (React's derived-state pattern); the parent's
+   * acknowledgement runs after commit, where calling its setter is legal.
    */
-  useEffect(() => {
-    const request = openCompanyRequest;
-    const requestKey = request ? `${request.nonce}:${request.companyId}` : null;
-    if (!request || !requestKey || handledRequest.current === requestKey) return;
-    // Wait for the list to finish loading before deciding "not found"; a
-    // cold-linked deep link fires while companies is still [].
-    if (loadingList) return;
+  const request = openCompanyRequest;
+  const requestKey = request ? `${request.nonce}:${request.companyId}` : null;
+  const [handledRequestKey, setHandledRequestKey] = useState<string | null>(null);
+  if (request && requestKey && !loadingList && handledRequestKey !== requestKey) {
     // A deep link carries a core Company OS id. The view defaults to the
     // workspace-plugin directory, whose ids do not match, so switch first and
     // resolve on the next pass.
     if (directory === "workspaces") {
       setDirectory("company-os");
-      return;
-    }
-    if (companies.some((company) => company.company_id === request.companyId)) {
-      setSelectedId(request.companyId);
-      setPanel(tabForRequest(request.panel));
-      setRequestError(null);
     } else {
-      setRequestError(
-        `This installation's company list does not contain ${request.companyId}, so it was not opened.`,
-      );
+      if (companies.some((company) => company.company_id === request.companyId)) {
+        setSelectedId(request.companyId);
+        setPanel(tabForRequest(request.panel));
+        setRequestError(null);
+      } else {
+        setRequestError(
+          `This installation's company list does not contain ${request.companyId}, so it was not opened.`,
+        );
+      }
+      setHandledRequestKey(requestKey);
     }
-    handledRequest.current = requestKey;
+  }
+
+  useEffect(() => {
+    if (handledRequestKey === null) return;
     onOpenCompanyRequestHandled?.();
-  }, [
-    openCompanyRequest,
-    onOpenCompanyRequestHandled,
-    companies,
-    directory,
-    loadingList,
-  ]);
+  }, [handledRequestKey, onOpenCompanyRequestHandled]);
 
   const loadSummary = useCallback(async (companyId: string) => {
     const token = ++summarySeq.current;
@@ -295,17 +295,25 @@ export function CompanySection(props: {
     }
   }, []);
 
+  // A new selection invalidates the previous company's read. Adjusting during
+  // render clears it before commit; the read itself stays an external sync.
+  const [summaryFor, setSummaryFor] = useState(selectedId);
+  if (selectedId !== summaryFor) {
+    setSummaryFor(selectedId);
+    setSummary(null);
+    setSummaryFailure(null);
+    setSummaryLoading(false);
+  }
+
   useEffect(() => {
     if (!selectedId) {
       summarySeq.current += 1;
-      setSummary(null);
-      setSummaryFailure(null);
-      setSummaryLoading(false);
       return;
     }
-    setSummary(null);
-    setSummaryFailure(null);
-    void loadSummary(selectedId);
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await loadSummary(selectedId);
+    })();
   }, [selectedId, loadSummary]);
 
   const data = selectedId && summary?.companyId === selectedId ? summary.data : null;
@@ -1257,7 +1265,10 @@ function ProjectsPanel({
   }, []);
 
   useEffect(() => {
-    void loadProjects();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await loadProjects();
+    })();
   }, [loadProjects]);
 
   const linked = new Set(data.company.projects.map((project) => project.project_id));

@@ -1,4 +1,4 @@
-import { get, send, asList, pick } from "./http";
+import { send } from "./http";
 
 export async function rateMessage(
   threadId: string,
@@ -15,40 +15,5 @@ export async function rateMessage(
   }
 }
 
-export async function fetchFeedback(
-  threadId: string,
-  runId: string
-): Promise<Array<Record<string, unknown>>> {
-  try {
-    const d = await get<unknown>(
-      `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/feedback`
-    );
-    return asList(d, ["feedback", "data"]);
-  } catch {
-    return [];
-  }
-}
 
-export interface FeedbackStats {
-  positive: number;
-  negative: number;
-  byCategory: Record<string, { positive: number; negative: number }>;
-}
 
-export async function fetchFeedbackStats(threadId: string, runId: string): Promise<FeedbackStats | null> {
-  try {
-    // The tally is the server's: the measured counts and the per-category
-    // breakdown. A category nobody rated is absent from the breakdown, not
-    // present with a zero.
-    const d = await get<Record<string, unknown>>(
-      `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/feedback/stats`
-    );
-    return {
-      positive: Number(pick(d, ["positive", "up"], 0)),
-      negative: Number(pick(d, ["negative", "down"], 0)),
-      byCategory: (d.by_category as unknown as FeedbackStats["byCategory"]) ?? {},
-    };
-  } catch {
-    return null;
-  }
-}

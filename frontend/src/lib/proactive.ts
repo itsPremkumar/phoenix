@@ -13,7 +13,7 @@ import { get, send } from "./http";
  * keep absent numbers as `null` rather than 0.
  */
 
-export type ProactiveCandidateStatus =
+type ProactiveCandidateStatus =
   | "proposed"
   | "accepted"
   | "dismissed"
@@ -390,7 +390,7 @@ export function isProactiveAttentionState(value: string): value is ProactiveAtte
   return (PROACTIVE_ATTENTION_STATES as readonly string[]).includes(value);
 }
 
-export type ProactiveAdmissionCell = "admit" | "defer" | "drop";
+type ProactiveAdmissionCell = "admit" | "defer" | "drop";
 
 /**
  * One admission rule exactly as `AdmissionRule` serializes (policy.rs): a
@@ -398,7 +398,7 @@ export type ProactiveAdmissionCell = "admit" | "defer" | "drop";
  * admit, defer or drop. `scope` is the rule's optional workspace scope, null
  * when the server sends none; `id` is null only if the row omitted it.
  */
-export interface ProactiveAdmissionRule {
+interface ProactiveAdmissionRule {
   id: string | null;
   source_id: string;
   scope: string | null;
@@ -479,7 +479,7 @@ export interface ProactiveEngineStatus {
 }
 
 /** AutonomyLevel serializes with its Rust variant names (mandate.rs). */
-export type ProactiveAutonomyLevel =
+type ProactiveAutonomyLevel =
   | "L0Observe"
   | "L1Inform"
   | "L2Recommend"
@@ -488,7 +488,7 @@ export type ProactiveAutonomyLevel =
   | "L5WorkflowMandate";
 
 /** One ladder move exactly as `TrustEvent` serializes (trust.rs). */
-export interface ProactiveTrustEvent {
+interface ProactiveTrustEvent {
   kind: string;
   from: ProactiveAutonomyLevel;
   to: ProactiveAutonomyLevel;
@@ -501,7 +501,7 @@ export interface ProactiveTrustEvent {
  * kind plus the recorded ladder events. A kind absent from `levels` has no
  * learned level yet; it is not at some assumed rung.
  */
-export interface ProactiveTrustSnapshot {
+interface ProactiveTrustSnapshot {
   levels: Record<string, ProactiveAutonomyLevel>;
   events: ProactiveTrustEvent[];
 }
@@ -510,7 +510,7 @@ export interface ProactiveTrustSnapshot {
  * One live insight exactly as `get_insights` serializes it: the route sends
  * id/kind/subject/statement/confidence/support and nothing else.
  */
-export interface ProactiveInsight {
+interface ProactiveInsight {
   id: string;
   kind: string;
   subject: string;
@@ -519,7 +519,7 @@ export interface ProactiveInsight {
   support: number;
 }
 
-export type ProactiveSuggestionStatus =
+type ProactiveSuggestionStatus =
   | "pending"
   | "approved"
   | "rejected"

@@ -137,6 +137,24 @@ export function GroupProfilePanel(props: {
   // the operator already left cannot repaint the charter now on screen.
   const roomGeneration = useRef(0);
 
+  // A different room's view state must never carry over. Adjusting it during
+  // render (React's documented derived-state pattern) resets the panel before
+  // anything is committed for the new room.
+  const [loadedRoom, setLoadedRoom] = useState(room);
+  if (room !== loadedRoom) {
+    setLoadedRoom(room);
+    setProfile(null);
+    setLinks(null);
+    setGoals(null);
+    setProjectLink(null);
+    setEditingProfile(false);
+    setEditingLinks(false);
+    setEditingGoals(false);
+    setLinkingProject(false);
+    setCloneFormOpen(false);
+    setProjectRead(false);
+  }
+
   const loadProfile = useCallback(async () => {
     const token = roomGeneration.current;
     setProfileError(null);
@@ -203,22 +221,10 @@ export function GroupProfilePanel(props: {
 
   useEffect(() => {
     roomGeneration.current += 1;
-    setProfile(null);
-    setLinks(null);
-    setGoals(null);
-    setProjectLink(null);
-    // A different room's edit state must never carry over — the fields shown
-    // belong to the room being opened, not the one just left.
-    setEditingProfile(false);
-    setEditingLinks(false);
-    setEditingGoals(false);
-    setLinkingProject(false);
-    setCloneFormOpen(false);
-    setProjectRead(false);
-    void loadProfile();
-    void loadLinks();
-    void loadGoals();
-    void loadProject();
+    // External reads: each loader updates state only after the server answers.
+    void (async () => {
+      await Promise.all([loadProfile(), loadLinks(), loadGoals(), loadProject()]);
+    })();
   }, [loadProfile, loadLinks, loadGoals, loadProject]);
 
   const onSaveProfile = async () => {

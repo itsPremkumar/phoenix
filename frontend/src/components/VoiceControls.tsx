@@ -73,7 +73,15 @@ export function VoiceControls({
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [mediaAccess, setMediaAccess] = useState({ microphone: false, speaker: false });
   const [speakerTesting, setSpeakerTesting] = useState(false);
-  const [autoplay, setAutoplay] = useState(false);
+  const [autoplay, setAutoplay] = useState(() => readAutoplayEnabled());
+  // A parent turning the conversation mode off clears the mute flag: this is a
+  // prop-change reset, adjusted during render (React's supported pattern)
+  // instead of in an effect.
+  const [prevConversationEnabled, setPrevConversationEnabled] = useState(conversationEnabled);
+  if (prevConversationEnabled !== conversationEnabled) {
+    setPrevConversationEnabled(conversationEnabled);
+    if (conversationEnabled === false) setConversationMuted(false);
+  }
   const sessionRef = useRef<VoiceSession | null>(null);
   const onTranscriptRef = useRef(onTranscript);
   const onVoiceTranscriptRef = useRef(onVoiceTranscript);
@@ -105,7 +113,6 @@ export function VoiceControls({
   }, []);
 
   useEffect(() => {
-    setAutoplay(readAutoplayEnabled());
     const session = new VoiceSession({
       onState: (next, previous) => {
         setState(next);
@@ -175,7 +182,6 @@ export function VoiceControls({
     if (conversationEnabled !== false) return;
     const session = sessionRef.current;
     if (session?.mode === "conversation") session.stopConversation();
-    setConversationMuted(false);
     if (conversationIntentRef.current) publishConversationState(false);
   }, [conversationEnabled, publishConversationState]);
 

@@ -137,7 +137,7 @@ let cachedOperatorName: string | null = null;
 let operatorHydrated = false;
 
 /** Hydrate the operator name from SurrealDB (`/api/preferences/operator.identity`). */
-export async function hydrateOperatorName(): Promise<string | null> {
+async function hydrateOperatorName(): Promise<string | null> {
   operatorHydrated = true;
   const result = await readServerPreference<{ name?: string | null }>(OPERATOR_PREF_NS);
   // A failed read is not "the operator has no name". Keep the current value and
@@ -191,7 +191,7 @@ export function currentOperatorIdentity(): OperatorIdentity {
  * without a reload. `storage` only fires in *other* tabs, so it cannot carry
  * this change to the tab that made it - hence an explicit event as well.
  */
-export const OPERATOR_NAME_CHANGED_EVENT = "alpha:operator-name-changed";
+const OPERATOR_NAME_CHANGED_EVENT = "alpha:operator-name-changed";
 
 /**
  * Subscribe to operator-name changes from this tab and from other tabs.

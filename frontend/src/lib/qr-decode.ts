@@ -1,27 +1,13 @@
-import jsQR from "jsqr";
 import { encodeQr } from "./qr-encode";
 
-export class QrDecodeError extends Error {}
+export { canDecodeQr } from "./qr-decode-support";
 
-export type QrDecodeStage = "geometry" | "payload" | "ok";
-
-export interface QrDecodeReport {
-  text: string | null;
-  stage: QrDecodeStage;
-  dimension: number | null;
-  moduleSize: number | null;
-  reason: string | null;
-}
+class QrDecodeError extends Error {}
 
 const MAX_IMAGE_PIXELS = 16_000_000;
 
-/** The bundled local decoder is available for both image uploads and camera frames. */
-export function canDecodeQr(): boolean {
-  return true;
-}
-
 /** Decode one QR code from RGBA pixels. Frames stay entirely in the browser. */
-export function decodeQrFromImageData(image: ImageData): string | null {
+export async function decodeQrFromImageData(image: ImageData): Promise<string | null> {
   if (image.width < 21 || image.height < 21) {
     throw new QrDecodeError("that image is too small to contain a QR code");
   }
@@ -31,30 +17,13 @@ export function decodeQrFromImageData(image: ImageData): string | null {
   if (image.data.length !== image.width * image.height * 4) {
     throw new QrDecodeError("the image pixel data is incomplete");
   }
+  // jsqr is ~227 KiB of source and is only needed once a frame is actually
+  // decoded, so it stays out of the chunks that merely render the scanner.
+  const { default: jsQR } = await import("jsqr");
   return jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" })?.data ?? null;
 }
 
 /** Return a useful distinction between a missing code and a rejected image. */
-export function decodeQrFromImageDataReport(image: ImageData): QrDecodeReport {
-  try {
-    const text = decodeQrFromImageData(image);
-    return {
-      text,
-      stage: text === null ? "geometry" : "ok",
-      dimension: null,
-      moduleSize: null,
-      reason: text === null ? "no readable QR code was found" : null,
-    };
-  } catch (cause) {
-    return {
-      text: null,
-      stage: "payload",
-      dimension: null,
-      moduleSize: null,
-      reason: cause instanceof Error ? cause.message : String(cause),
-    };
-  }
-}
 
 /** Decode an uploaded image using the same pixel path as the live camera. */
 export async function decodeQrFromImageFile(file: File): Promise<string | null> {
@@ -71,7 +40,7 @@ export async function decodeQrFromImageFile(file: File): Promise<string | null> 
     throw new QrDecodeError("the selected file is not a readable image");
   }
   try {
-    return decodeQrFromImageData(bitmapToImageData(bitmap));
+    return await decodeQrFromImageData(bitmapToImageData(bitmap));
   } finally {
     bitmap.close();
   }

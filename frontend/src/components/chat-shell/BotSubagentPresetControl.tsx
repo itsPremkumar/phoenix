@@ -31,10 +31,18 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
+  // A different bot supersedes the read: reset during render (React's
+  // supported prop-change pattern) instead of in an effect, which would paint
+  // one frame of the previous bot's preset.
+  const [readBotId, setReadBotId] = useState(botId);
+  if (readBotId !== botId) {
+    setReadBotId(botId);
     setView(loadingState());
     setNotice(null);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
     void fetchSubagentPresets()
       .then((catalog) => {
         if (!cancelled) setView((current) => ({ ...current, catalog: { state: "ok", value: catalog } }));

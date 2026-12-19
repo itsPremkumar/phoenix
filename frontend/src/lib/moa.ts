@@ -52,7 +52,7 @@ export async function getMoaStatus(): Promise<MoaStatus> {
   };
 }
 
-export interface MoaCandidate {
+interface MoaCandidate {
   model_name: string;
   success: boolean;
   response: string;
@@ -60,7 +60,7 @@ export interface MoaCandidate {
   duration_ms: number;
 }
 
-export type MoaEvidenceKind = "real" | "simulated" | "failed" | string;
+type MoaEvidenceKind = "real" | "simulated" | "failed" | string;
 
 export interface MoaRunResult {
   /** The engine-normalized (redacted) prompt that was actually used. */

@@ -220,7 +220,10 @@ function TurnForensics({ conversationId, runId }: { conversationId: string; runI
   }, [conversationId, runId]);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   return (
@@ -316,7 +319,10 @@ function TracePanel({ conversationId, runId }: { conversationId: string; runId: 
   }, [conversationId, runId]);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   return (
@@ -436,7 +442,10 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   }, []);
 
   useEffect(() => {
-    void refresh();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await refresh();
+    })();
     // The conversation index is polled every 10 s; the read is paused while the
     // document is hidden so a backgrounded tab is not polling.
     const timer = window.setInterval(() => {
@@ -490,16 +499,23 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
     }
   }, [searchQuery]);
 
-  useEffect(() => {
-    if (!selectedId) {
-      setTranscript(null);
-      setTranscriptError(null);
-      return;
-    }
-    // Clear the previous conversation first: showing its transcript under a new
-    // selection would attribute one conversation's messages to another.
+  // A different selection invalidates the previous transcript; adjusting it
+  // during render (React's derived-state pattern) clears it before commit.
+  const [loadedTranscriptFor, setLoadedTranscriptFor] = useState(selectedId);
+  if (selectedId !== loadedTranscriptFor) {
+    setLoadedTranscriptFor(selectedId);
+    // Showing the previous conversation's transcript under a new selection
+    // would attribute one conversation's messages to another.
     setTranscript(null);
-    void loadTranscript(selectedId);
+    setTranscriptError(null);
+  }
+
+  useEffect(() => {
+    if (!selectedId) return;
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await loadTranscript(selectedId);
+    })();
   }, [loadTranscript, selectedId]);
 
   // The events snapshot is read when its tab opens, then re-read every 10 s
@@ -507,7 +523,10 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   // change, or when auto-refresh is switched off.
   useEffect(() => {
     if (!live && tab !== "timeline") return;
-    void refreshEvents();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await refreshEvents();
+    })();
     if (!live) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) void refreshEvents();

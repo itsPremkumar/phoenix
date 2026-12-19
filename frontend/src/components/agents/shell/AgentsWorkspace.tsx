@@ -4,7 +4,7 @@ import { Plus, RotateCcw } from "lucide-react";
 import { AgentRosterSidebar } from "@/components/agents/roster/AgentRosterSidebar";
 import { AgentAvatar, StatusDot } from "@/components/agents/shared";
 import { STATUS_LABELS } from "@/components/agents/shared/StatusDot";
-import type { AgentRosterItem } from "@/components/agents/shared";
+import type { AgentRosterItem } from "@/types/agents";
 import { BotCreateDialog } from "@/components/bots/BotCreateDialog";
 import { fetchAgentRoster, type AgentRosterSnapshot } from "@/lib/agent-roster";
 import { useAsyncRead, type AsyncRead } from "@/lib/use-async-read";

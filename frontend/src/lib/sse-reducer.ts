@@ -17,8 +17,8 @@ type ToolResult = { eventId: string; status: ToolCallStatus; output: string };
 
 /** Non-message stream channels the Gateway can emit. Latest frame wins. */
 export const SSE_CHANNEL_EVENTS = ["custom", "updates", "debug", "tasks", "checkpoints"] as const;
-export type SseChannelEvent = (typeof SSE_CHANNEL_EVENTS)[number];
-export type SseChannelFrame = { event: SseChannelEvent; eventId?: string; data: unknown; truncated: boolean };
+type SseChannelEvent = (typeof SSE_CHANNEL_EVENTS)[number];
+type SseChannelFrame = { event: SseChannelEvent; eventId?: string; data: unknown; truncated: boolean };
 
 type ToolPart = { id?: string | undefined; index?: number | undefined; name?: string | undefined; args: string | Record<string, unknown> };
 type Part = { id: string; content: string; snapshot: boolean; toolCalls: ToolPart[]; thinking: string };
@@ -137,7 +137,7 @@ const TODO_STATUSES: ReadonlySet<string> = new Set(["pending", "in_progress", "c
 export type SubagentTaskStatus = "running" | "completed" | "failed" | "cancelled" | "timed_out";
 
 /** Cumulative token totals for one task, copied verbatim from the event. */
-export type SubagentUsage = { input_tokens: number; output_tokens: number; total_tokens: number };
+type SubagentUsage = { input_tokens: number; output_tokens: number; total_tokens: number };
 
 export type SubagentTask = {
   id: string;

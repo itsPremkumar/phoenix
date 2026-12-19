@@ -41,7 +41,7 @@ function bool(v: unknown): boolean {
 }
 
 /** A block the backend could not read, with the reason it could not. */
-export interface ApexUnavailable {
+interface ApexUnavailable {
   available: false;
   reason: string;
 }
@@ -121,7 +121,7 @@ const APEX_RUNG_LABELS: Record<ApexProfile, string> = {
  * zero budget: an unloaded catalog prints no budget sentence at all rather
  * than claiming a ceiling the server never declared.
  */
-export const APEX_MISSION_BUDGET = { tokens: 0, toolCalls: 0, minutes: 0 };
+const APEX_MISSION_BUDGET = { tokens: 0, toolCalls: 0, minutes: 0 };
 
 /** The part of each hint that does not depend on the served budget. */
 const APEX_RUNG_TAILS: Record<ApexProfile, string> = {
@@ -221,7 +221,7 @@ function applyMissionBudgets(raw: unknown): void {
 }
 
 /** Read the mission ceilings once; a failed read leaves every budget unloaded. */
-export function loadApexMissionBudget(): Promise<void> {
+function loadApexMissionBudget(): Promise<void> {
   if (budgetRequest) return budgetRequest;
   budgetRequest = (async () => {
     try {
@@ -251,7 +251,7 @@ export const APEX_COMPOSER_DISCLOSURE =
   "Sets the APEX autonomy contract for this scope — the same switch the APEX panel shows. It does not start a run: send a message as usual. A higher profile raises budgets only, never the emergency stop or a protected action.";
 
 /** Session quotas for the active contract. `null` means no APEX per-session quota. */
-export interface ApexBudget {
+interface ApexBudget {
   max_active_agents: number | null | undefined;
   max_parallel_tasks: number | null | undefined;
   max_delegation_depth: number | null | undefined;
@@ -263,7 +263,7 @@ export interface ApexBudget {
 }
 
 /** One delegated policy kernel. APEX records where each decision actually goes. */
-export interface ApexPolicySite {
+interface ApexPolicySite {
   name: string;
   module: string;
 }
@@ -291,7 +291,7 @@ export interface ApexContract {
 }
 
 /** Fleet control, read through the emergency stop's only home. */
-export interface ApexFleet {
+interface ApexFleet {
   mode: string;
   generation: number | null;
   reason: string;
@@ -300,7 +300,7 @@ export interface ApexFleet {
 }
 
 /** Session counts. `total` is `null` when the store could not be read. */
-export interface ApexSessions {
+interface ApexSessions {
   total: number | null;
   by_state: Record<string, number | null>;
   by_dispatch_state: Record<string, number | null> | null;
@@ -316,7 +316,7 @@ export interface ApexSessions {
  * `live` is retained as a compatibility field and only means the named module
  * imports and exposes the symbol. It does not prove runtime enforcement.
  */
-export interface ApexInvariant {
+interface ApexInvariant {
   id: string;
   statement: string;
   live: boolean;
@@ -327,7 +327,7 @@ export interface ApexInvariant {
   runtime_enforcement_verified: boolean;
 }
 
-export interface ApexInvariantReport {
+interface ApexInvariantReport {
   declared: number;
   live: number;
   all_live: boolean;
@@ -336,7 +336,7 @@ export interface ApexInvariantReport {
   invariants: ApexInvariant[];
 }
 
-export interface ApexSessionSummary {
+interface ApexSessionSummary {
   session_id: string;
   objective: string;
   state: string;
@@ -362,13 +362,13 @@ export interface ApexStatus {
 }
 
 /** One step of a cycle — why the decision came out the way it did. */
-export interface ApexCycleStep {
+interface ApexCycleStep {
   name: string;
   outcome: string;
   detail: string;
 }
 
-export interface ApexDecision {
+interface ApexDecision {
   action: string;
   reason: string;
   confidence: number;
@@ -820,7 +820,7 @@ export interface ApexSessionRecord {
   updated_at: number | null;
 }
 
-export interface ApexAcceptanceSummary {
+interface ApexAcceptanceSummary {
   report_id: string | null;
   passed: boolean | null;
   all_evaluated: boolean | null;
@@ -1025,7 +1025,7 @@ export async function setApexControl(
 // keeps that asymmetry visible — a rejection is not a "close" that makes the
 // row disappear into success.
 
-export interface ApexApprovalRecord {
+interface ApexApprovalRecord {
   approval_id: string;
   session_id: string;
   /** `pending` until an operator decides; then `approved` / `rejected`. */
@@ -1149,7 +1149,7 @@ export async function decideApexApproval(
 // Goals — the Goal Operating System's HTTP surface (spec §7, §33)
 // --------------------------------------------------------------------------- //
 
-export interface ApexGoalRecord {
+interface ApexGoalRecord {
   goal_id: string;
   objective: string;
   parent_goal_id: string;
@@ -1194,7 +1194,7 @@ function mapGoalRecord(v: unknown): ApexGoalRecord {
   };
 }
 
-export interface ApexGoals {
+interface ApexGoals {
   available: boolean;
   reason: string;
   /** `null` when the store could not be read — never 0. */

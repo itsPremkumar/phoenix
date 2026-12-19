@@ -21,7 +21,7 @@ export interface ClassCoverage {
 }
 
 /** One opt-in capability from backend alpha.capabilities.catalog. */
-export interface CapabilityStatus {
+interface CapabilityStatus {
   id: string;
   enabled: boolean;
   loadable: boolean;
@@ -67,14 +67,14 @@ export interface AutonomyLoopStatus {
  * false means the payload had no `autonomy` key (nothing was measured), true
  * means the server measured and answered — possibly with an empty loop set.
  */
-export interface AutonomyStatus {
+interface AutonomyStatus {
   reported: boolean;
   enabled: boolean | null;
   started_at: number | null;
   loops: AutonomyLoopStatus[];
 }
 
-export interface EventBusStatus {
+interface EventBusStatus {
   reported: boolean;
   enabled: boolean | null;
   published: number | null;
@@ -82,7 +82,7 @@ export interface EventBusStatus {
   subscribers: number | null;
 }
 
-export interface PeerNetworkSummary {
+interface PeerNetworkSummary {
   reported: boolean;
   enabled: boolean | null;
 }
@@ -95,7 +95,7 @@ export interface PeerNetworkSummary {
  * dependency lists are measured lists: an empty array means the server said
  * "none", never that it failed to say anything.
  */
-export interface IntegrationPluginStatus {
+interface IntegrationPluginStatus {
   plugin: string;
   state: string;
   category: string | null;
@@ -133,7 +133,7 @@ export interface IntegrationHealth {
   plugins: IntegrationPluginStatus[] | null;
 }
 
-export interface PluginHealthStatus {
+interface PluginHealthStatus {
   healthy: boolean;
   message: string | null;
 }

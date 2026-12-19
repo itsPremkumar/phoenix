@@ -8,6 +8,32 @@ this plan. Status legend: **DONE** (this wave) · **NEXT** (highest value) · **
 
 ---
 
+## 0. Status after the execution waves (2026-12-19)
+
+Landed and verified since the first draft:
+
+| Case | State | Evidence |
+|---|---|---|
+| FE-A2 suppression bailouts | part DONE | ConversationGoalPanel + Kanban suppressions removed; build log shows 0 suppression diagnostics for those files; ChatView's mount-init suppression remains (backlog) |
+| FE-B1 lazy jsqr | DONE | PeerNetworkSection 197.8 -> 67.0 kB, jsqr 129.9 kB lazy chunk, not preloaded |
+| FE-B2 entry split | DONE | entry 921.75 -> 794.62 kB (-127 kB raw, -35.8 kB gzip); VoiceControls, ProjectDetailPanel, ProjectCrewPanel deferred |
+| FE-F1 PWA gating | DONE | tested `__TAURI_INTERNALS__` predicate; `registerSW.js` no longer emitted; manifest + sw.js still generated |
+| Strict zero-warning batches | in progress | tests/ 38 -> 0; lib 41 -> 0; sections 107 -> 1 oxlint; shared components 79 -> 37 oxlint; ChatView 29 -> 4 oxlint |
+| Depcruise layering | DONE | 16 violations -> 0 (roster types to `src/types/agents.ts`, `InspectorTab` to `lib/project-hub.ts`, six section modules moved to their consuming domains) |
+| Knip batch | part DONE | 9 dead files deleted, postcss removed, 502 lib names resolved (365 de-exported, 137 deleted); knip.json pruned |
+| Api-contract baseline | DONE (cause was a stale manifest) | `qa/endpoint-manifest.json` regenerated from its generator; baseline stays empty |
+| Toolchain | DONE | React Compiler native Oxc path (build 7.8 s); Vite 8; Tailwind 4; Bun pin 1.5.0 |
+| Latest dependencies | applied | TypeScript 7.1.2, oxc-transform-react 0.163, Playwright 1.66.1, Tauri CLI 2.13.1, @types/node ^24, react 19.3.1, react-router-dom 7.18.8 |
+
+Still open from the case list below: **FE-A1** (advancedChunks ->
+`output.codeSplitting`), **FE-B3** (modulepreload hints), **FE-B4** (idle
+prefetch), **FE-G2** (property tests), **FE-F2** (early hints), the
+`set-state-in-effect` triage tail, ChatView's remaining refs/purity findings, the
+formatting adoption, and anything needing a browser (FE-G1).
+
+
+---
+
 ## 1. Baseline (measured, not assumed)
 
 ### Toolchain

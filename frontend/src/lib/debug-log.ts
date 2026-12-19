@@ -19,7 +19,7 @@
  * never prompt text, tokens, auth headers or credentialed URLs.
  */
 
-export type DebugLevel = "info" | "warn" | "error";
+type DebugLevel = "info" | "warn" | "error";
 
 export interface DebugEntry {
   /** Monotonic sequence number, unique per log instance; stable React list key. */
@@ -46,7 +46,6 @@ export interface DebugLog {
 /** Maximum entries retained by the shared {@link debugLog} ring buffer. */
 export const DEBUG_LOG_CAPACITY = 200;
 /** Alias kept for callers that prefer the longer name. */
-export const MAX_DEBUG_ENTRIES = DEBUG_LOG_CAPACITY;
 
 const MAX_MESSAGE_LENGTH = 1024;
 const MAX_STRING_LEAF_LENGTH = 512;
@@ -291,10 +290,7 @@ export function installDebugLog(
   return uninstall;
 }
 
-export const installGlobalDebugHandlers = installDebugLog;
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   installDebugLog(window as unknown as DebugLogTarget);
 }
-
-export default debugLog;

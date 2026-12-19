@@ -199,7 +199,10 @@ function StatusPanel(_props: { refreshKey: number }) {
   }, []);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the gateway answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   return (
@@ -323,7 +326,10 @@ function HistoryPanel(_props: { refreshKey: number }) {
   }, []);
 
   useEffect(() => {
-    void loadHistory();
+    // External read: the loader updates state only after the ledger answers.
+    void (async () => {
+      await loadHistory();
+    })();
   }, [loadHistory]);
 
   return (

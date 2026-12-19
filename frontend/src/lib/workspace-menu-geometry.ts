@@ -17,7 +17,7 @@
  * instead of only observable by clicking around a dev server.
  */
 
-export interface PanelTriggerRect {
+interface PanelTriggerRect {
   /** Viewport-space top edge of the trigger. */
   top: number;
   /** Viewport-space bottom edge of the trigger. */

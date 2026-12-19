@@ -22,7 +22,7 @@ export const CHAT_MODE_GROUPS = ["answer", "delegate", "multi-agent", "swarm"] a
 export type ChatModeGroup = (typeof CHAT_MODE_GROUPS)[number];
 
 /** Every mode the catalog declares. Stable ids; the wire value is `ChatMode.value`. */
-export type ChatModeId =
+type ChatModeId =
   | "answer"
   | "delegate:auto"
   | "delegate:quick"
@@ -340,7 +340,7 @@ export function chatModeFromSubagentValue(value: string): ChatModeId | null {
 //   * a string    the effective value -> its modes stay available.
 
 /** The backend-owned choices that decide which execution modes exist. */
-export type ExecutionChoiceId =
+type ExecutionChoiceId =
   | "bot_mode"
   | "plan_tool_policy"
   | "delegation_engine"
@@ -349,7 +349,7 @@ export type ExecutionChoiceId =
   | "automation_tier";
 
 /** One choice as the backend settings response reports it. */
-export interface ExecutionChoiceSettings {
+interface ExecutionChoiceSettings {
   bot_mode?: string | null;
   plan_tool_policy?: string | null;
   delegation_engine?: string | null;
@@ -364,7 +364,7 @@ export interface ExecutionChoiceSettings {
  * The known keys are typed; the index signature keeps an unrecognised limit
  * rather than dropping it, so a newer backend's ceiling is still shown.
  */
-export interface ExecutionModeLimits {
+interface ExecutionModeLimits {
   max_turns?: number | null;
   max_wall_seconds?: number | null;
   max_subagents?: number | null;
@@ -380,7 +380,7 @@ export interface ExecutionModeSettings extends ExecutionChoiceSettings {
 }
 
 /** One backend choice, what it owns here, and which limits apply to it. */
-export interface ExecutionChoiceDefinition {
+interface ExecutionChoiceDefinition {
   id: ExecutionChoiceId;
   label: string;
   /** Composer mode groups this choice owns; empty when it is not a mode family. */
@@ -397,7 +397,7 @@ export interface ExecutionChoiceDefinition {
  * and `automation_tier` own no composer rows - they are run-wide policy - but
  * they still report their effective value and limits.
  */
-export const EXECUTION_CHOICES: readonly ExecutionChoiceDefinition[] = Object.freeze([
+const EXECUTION_CHOICES: readonly ExecutionChoiceDefinition[] = Object.freeze([
   { id: "bot_mode", label: "Bot mode", groups: ["answer"], limits: ["max_turns", "max_wall_seconds"] },
   { id: "plan_tool_policy", label: "Plan and tool policy", groups: [], limits: ["max_turns"] },
   {
@@ -462,7 +462,7 @@ export function availableChatModeSections(
 }
 
 /** One limit as the modes sheet renders it. */
-export interface ModeLimitRow {
+interface ModeLimitRow {
   label: string;
   value: string;
 }

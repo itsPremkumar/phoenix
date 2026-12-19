@@ -64,7 +64,7 @@ export type SourceTone = "gray" | "blue" | "green" | "amber" | undefined;
  * never snapped to `builtin`, because "a source string from a newer Gateway
  * that happens to sort first" is not the same claim as "shipped with Phoenix".
  */
-export const SOURCE_META: Record<
+const SOURCE_META: Record<
   string,
   { label: string; tone: SourceTone; blurb: string }
 > = {

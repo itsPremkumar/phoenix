@@ -52,8 +52,10 @@ export function FolderPicker(props: {
   useEffect(() => {
     if (!props.open) return;
     const startPath = props.startPath?.trim() ? props.startPath : "";
-    void navigate(startPath);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await navigate(startPath);
+    })();
   }, [props.open, props.startPath, navigate]);
 
   if (!props.open) return null;

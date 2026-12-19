@@ -20,7 +20,7 @@
 import { get } from "./http";
 
 /** One engine's task, in the neutral contract vocabulary. */
-export interface RunTask {
+interface RunTask {
   task_id: string | null;
   run_id: string | null;
   parent_task_id: string | null;

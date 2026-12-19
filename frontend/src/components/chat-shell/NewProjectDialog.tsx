@@ -6,7 +6,7 @@ import { createProject, type Project } from "@/lib/projects";
 import { listCompanies, type CompanySummary } from "@/lib/company";
 import { errMsg } from "@/lib/http";
 import { Btn, ErrorBox, Field, inputCls } from "@/components/ui";
-import { FolderPicker } from "@/components/sections/FolderPicker";
+import { FolderPicker } from "@/components/common/FolderPicker";
 
 /**
  * Create a project under the selected bot.
@@ -46,8 +46,6 @@ export function NewProjectDialog(props: {
   // failed read — it never silently becomes "there are no companies".
   useEffect(() => {
     let active = true;
-    setCompanyListState("loading");
-    setCompanyListError(null);
     listCompanies()
       .then((rows) => {
         if (!active) return;

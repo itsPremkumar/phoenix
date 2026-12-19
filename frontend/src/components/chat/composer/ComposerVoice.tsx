@@ -16,12 +16,20 @@
  * install that nothing measured.
  */
 
-import { useEffect, useState } from "react";
-import {
-  VoiceControls,
-  type VoiceControlsProps,
-} from "@/components/VoiceControls";
+import { lazy, Suspense, useEffect, useState } from "react";
+import type { VoiceControlsProps } from "@/components/VoiceControls";
 import { getCapabilities } from "@/lib/multimodal";
+
+// The controls own a live voice WebSocket session and the browser audio stack,
+// so they load only once the capability read says voice can actually be used
+// (or nothing could be measured). While closed - loading or positively
+// unavailable - the lazy component is never mounted, so no session is opened
+// on speculation.
+const VoiceControls = lazy(() =>
+  import("@/components/VoiceControls").then((module) => ({
+    default: module.VoiceControls,
+  })),
+);
 
 export type ComposerVoiceProps = VoiceControlsProps;
 
@@ -65,14 +73,16 @@ export function ComposerVoice(props: ComposerVoiceProps) {
   const availability = useVoiceAvailability();
   if (availability === "loading" || availability === "unavailable") return null;
   return (
-    <div
-      role="group"
-      aria-label="Voice input"
-      data-composer-group="voice"
-      className="flex min-w-0 items-center rounded-lg border border-border/60 bg-muted/30 px-0.5"
-    >
-      <VoiceControls {...props} />
-    </div>
+    <Suspense fallback={null}>
+      <div
+        role="group"
+        aria-label="Voice input"
+        data-composer-group="voice"
+        className="flex min-w-0 items-center rounded-lg border border-border/60 bg-muted/30 px-0.5"
+      >
+        <VoiceControls {...props} />
+      </div>
+    </Suspense>
   );
 }
 

@@ -32,7 +32,7 @@ export interface SwarmSendInput {
 }
 
 /** `POST /api/swarms` body — the swarm-create branch's first request. */
-export interface SwarmCreateRequest {
+interface SwarmCreateRequest {
   goal: string;
   mode: string;
   max_concurrency: number;

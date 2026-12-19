@@ -24,7 +24,7 @@
  *    invented from the bot name.
  */
 
-import type { AgentRosterItem, AgentStatus, AttentionKind } from "@/components/agents/shared/types";
+import type { AgentRosterItem, AgentStatus, AttentionKind } from "@/types/agents";
 import {
   asRecord,
   entity,
@@ -38,10 +38,10 @@ import {
 import { get, send } from "./http";
 
 /** Gateway-relative root of the roster and per-agent routes. */
-export const ROSTER_BASE = "/bots";
+const ROSTER_BASE = "/bots";
 
 /** Gateway-relative root of the section routes. */
-export const SECTIONS_BASE = "/bot-sections";
+const SECTIONS_BASE = "/bot-sections";
 
 /** One agent section ("Team", "Workshop", ...), ordered by `sortOrder`. */
 export interface AgentSection {
@@ -59,7 +59,7 @@ export interface AgentRosterSnapshot {
 }
 
 /** The roster fields a caller may write back (camelCase view-model names). */
-export type AgentRosterPatch = Partial<
+type AgentRosterPatch = Partial<
   Pick<AgentRosterItem, "sectionId" | "hidden" | "pinned" | "sortOrder" | "isDefault">
 >;
 
@@ -93,7 +93,7 @@ function isAttentionKind(value: unknown): value is AttentionKind {
  * agent that cannot be named cannot be keyed or opened, and pretending it is
  * called "unknown" would make two broken rows collide.
  */
-export function parseAgent(raw: unknown): AgentRosterItem | null {
+function parseAgent(raw: unknown): AgentRosterItem | null {
   const row = asRecord(raw);
   if (!row) return null;
   const name = optStr(row.name);
@@ -123,7 +123,7 @@ export function parseAgent(raw: unknown): AgentRosterItem | null {
 }
 
 /** Parse one section row; a section without an id cannot be addressed. */
-export function parseAgentSection(raw: unknown): AgentSection | null {
+function parseAgentSection(raw: unknown): AgentSection | null {
   const row = asRecord(raw);
   if (!row) return null;
   const id = optStr(row.id);
@@ -167,7 +167,7 @@ export function parseAgentRoster(body: unknown): AgentRosterSnapshot {
 }
 
 /** Map the camelCase patch onto the API's snake_case body, key by key. */
-export function rosterPatchBody(patch: AgentRosterPatch): Record<string, unknown> {
+function rosterPatchBody(patch: AgentRosterPatch): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   // `section_id` must be sent as an explicit `null` to move a bot out of a
   // section, so presence is checked with `in`, not against `undefined`.

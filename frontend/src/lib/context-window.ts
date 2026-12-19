@@ -22,7 +22,6 @@
 import { get } from "./http";
 
 /** Occupancy bands the Gateway derives, weakest first. */
-export type ContextPressureBand = "unknown" | "nominal" | "elevated" | "critical" | "over";
 
 export interface ContextWindowRow {
   name: string;

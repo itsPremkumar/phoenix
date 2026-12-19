@@ -32,7 +32,7 @@ import { objectOr as record } from "./api-envelope";
 
 export type TranscriptRole = "peer_message" | "local_reply" | "local_event";
 
-export interface TranscriptDelivery {
+interface TranscriptDelivery {
   recipient_id: string | null;
   status: string | null;
   transport: string | null;
@@ -41,7 +41,7 @@ export interface TranscriptDelivery {
   read_at: string | null;
 }
 
-export interface TranscriptToolCall {
+interface TranscriptToolCall {
   id: string | null;
   name: string | null;
   args: Record<string, unknown>;
@@ -116,7 +116,7 @@ export interface Transcript {
 }
 
 /** One row of GET /transcripts/search?q= -- a matching message, not a full entry. */
-export interface TranscriptSearchHit {
+interface TranscriptSearchHit {
   message_id: string | null;
   conversation_id: string | null;
   peer_id: string | null;
@@ -150,7 +150,7 @@ export interface TranscriptAnalytics {
 }
 
 /** One journal event from GET /turns/{run_id}/trace (kernel `event_json`). */
-export interface TraceEvent {
+interface TraceEvent {
   event_id: string | null;
   seq: number | null;
   kind: string | null;

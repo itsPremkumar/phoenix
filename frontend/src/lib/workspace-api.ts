@@ -97,7 +97,7 @@ export interface CompanyRoom {
   messages: ChatMessage[];
 }
 
-export interface RoomSummary {
+interface RoomSummary {
   name: string;
   purpose: string;
   mode: string;

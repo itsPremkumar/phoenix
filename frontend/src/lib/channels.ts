@@ -55,7 +55,7 @@ export async function restartChannel(name: string): Promise<string> {
   return String(pick(d, ["message", "status"], "Restart requested."));
 }
 
-export interface ChannelCredentialField {
+interface ChannelCredentialField {
   /** The config key the server stores this value under. */
   name: string;
   /** The server's own label for the field. */
@@ -211,17 +211,6 @@ export async function activateChannel(provider: string): Promise<Record<string, 
 }
 
 /** Redeem a binding code into a durable channel connection (the adapter-side seam). */
-export async function redeemBinding(
-  provider: string,
-  code: string,
-  externalAccountId: string,
-): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(
-    `/channels/${encodeURIComponent(provider)}/redeem`,
-    "POST",
-    { code, external_account_id: externalAccountId },
-  );
-}
 
 export async function disconnectConnection(connectionId: string): Promise<void> {
   // Backend: DELETE /api/channels/connections/{connection_id} (204)

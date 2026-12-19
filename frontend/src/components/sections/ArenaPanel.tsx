@@ -43,7 +43,12 @@ export function ArenaPanel() {
     }
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await refresh();
+    })();
+  }, [refresh]);
 
   const create = async () => {
     if (!task.trim()) return;

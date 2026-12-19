@@ -66,26 +66,26 @@ export { failureText };
 // ---------------------------------------------------------------------------
 
 /** `GET /runs` bounds (`Query(ge=1, le=500)`, default 50). */
-export const HARNESS_RUN_LIMIT_DEFAULT = 50;
-export const HARNESS_RUN_LIMIT_MAX = 500;
+const HARNESS_RUN_LIMIT_DEFAULT = 50;
+const HARNESS_RUN_LIMIT_MAX = 500;
 
 /** `GET /runs/{id}/events` bounds (`Query(ge=1, le=2000)`, default 500). */
-export const HARNESS_EVENT_LIMIT_DEFAULT = 500;
-export const HARNESS_EVENT_LIMIT_MAX = 2000;
+const HARNESS_EVENT_LIMIT_DEFAULT = 500;
+const HARNESS_EVENT_LIMIT_MAX = 2000;
 
 /** `GET /experiences` bounds (`Query(ge=1, le=500)`, default 100). */
-export const HARNESS_EXPERIENCE_LIMIT_DEFAULT = 100;
-export const HARNESS_EXPERIENCE_LIMIT_MAX = 500;
+const HARNESS_EXPERIENCE_LIMIT_DEFAULT = 100;
+const HARNESS_EXPERIENCE_LIMIT_MAX = 500;
 
 /** `GET /budgets` bounds (`Query(ge=1, le=2000)`, default 200). */
-export const HARNESS_BUDGET_LIMIT_DEFAULT = 200;
-export const HARNESS_BUDGET_LIMIT_MAX = 2000;
+const HARNESS_BUDGET_LIMIT_DEFAULT = 200;
+const HARNESS_BUDGET_LIMIT_MAX = 2000;
 
 /** The request-body text bounds the server enforces (`Field(max_length=…)`). */
-export const HARNESS_REASON_MAX_LENGTH = REASON_MAX_LENGTH;
-export const HARNESS_TASK_MAX_LENGTH = 20000;
-export const HARNESS_OUTCOME_MAX_LENGTH = 4000;
-export const HARNESS_RUN_ID_MAX_LENGTH = 128;
+const HARNESS_REASON_MAX_LENGTH = REASON_MAX_LENGTH;
+const HARNESS_TASK_MAX_LENGTH = 20000;
+const HARNESS_OUTCOME_MAX_LENGTH = 4000;
+const HARNESS_RUN_ID_MAX_LENGTH = 128;
 
 /**
  * The privileged component kinds an operator approval may grant.
@@ -99,14 +99,13 @@ export const HARNESS_RUN_ID_MAX_LENGTH = 128;
  * *pending* for a given candidate.
  */
 export const HARNESS_APPROVAL_KINDS = ["scripts", "middleware"] as const;
-export type HarnessApprovalKind = (typeof HARNESS_APPROVAL_KINDS)[number];
 
 // ---------------------------------------------------------------------------
 // Types — the wire projection, mapped with nulls preserved
 // ---------------------------------------------------------------------------
 
 /** One missing wiring seam, as `/status` reports it. */
-export interface HarnessMissingWiring {
+interface HarnessMissingWiring {
   wiring_point: string;
   why_absent: string;
 }
@@ -124,7 +123,7 @@ export interface HarnessCapability {
 }
 
 /** The store's readability plus bounded counts. */
-export interface HarnessStoreView {
+interface HarnessStoreView {
   root: string | null;
   readable: boolean | null;
   /** `null` when no counts block arrived; never `{}` (an empty one is a claim). */
@@ -134,7 +133,7 @@ export interface HarnessStoreView {
 }
 
 /** The active-pointer shape shared by `/status` and `/promotions`. */
-export interface HarnessActivePointer {
+interface HarnessActivePointer {
   bundle_id: string;
   previous_bundle_id: string | null;
   activated_at: string | null;
@@ -147,13 +146,13 @@ export interface HarnessActivePointer {
  * `manifest_error` is the pointer answering with a degraded store — never
  * silently absent.
  */
-export interface HarnessStatusActiveBundle extends HarnessActivePointer {
+interface HarnessStatusActiveBundle extends HarnessActivePointer {
   manifest: HarnessBundleRow | null;
   manifest_error: string | null;
 }
 
 /** One component reference on a bundle manifest. */
-export interface HarnessComponentRef {
+interface HarnessComponentRef {
   component_id: string;
   kind: string;
   sha256: string | null;
@@ -180,7 +179,7 @@ export interface HarnessBundleRow {
 }
 
 /** The counts block on a run timeline row. `null` when it did not arrive whole. */
-export interface HarnessRunCounts {
+interface HarnessRunCounts {
   checkpoints: number;
   proposals: number;
   validations: number;
@@ -221,7 +220,7 @@ export interface HarnessRunList {
 }
 
 /** One journal line from a run's append-only JSONL journal. */
-export interface HarnessEventRow {
+interface HarnessEventRow {
   event: string | null;
   at: string | null;
   stage: string | null;
@@ -231,7 +230,7 @@ export interface HarnessEventRow {
 }
 
 /** One stage transition recorded inside the run record. */
-export interface HarnessStageEventRow {
+interface HarnessStageEventRow {
   event: string | null;
   stage: string | null;
   at: string | null;
@@ -245,7 +244,7 @@ export interface HarnessStageEventRow {
  * terminal reasons, the notes, the transition history and the opaque
  * budget/composition/deliverable blocks, all null-preserving.
  */
-export interface HarnessRunRecord {
+interface HarnessRunRecord {
   run_id: string | null;
   stage: string | null;
   mode: string | null;
@@ -291,7 +290,7 @@ export interface HarnessRunDetail {
 }
 
 /** `GET /runs/{id}/events` — the journal with its own presence disclosure. */
-export interface HarnessRunEvents {
+interface HarnessRunEvents {
   run_id: string | null;
   run_record_present: boolean | null;
   stage: string | null;
@@ -325,7 +324,7 @@ export interface HarnessBundleList {
 }
 
 /** A component body as `GET /bundles/{id}` redacts it on the way out. */
-export interface HarnessComponentBody extends HarnessComponentRef {
+interface HarnessComponentBody extends HarnessComponentRef {
   /** `null` when the body was redacted away or never stored. */
   content: string | null;
   /** `true` when the manifest references a blob this store does not hold. */
@@ -341,7 +340,7 @@ export interface HarnessBundleDetail {
 }
 
 /** One modified-component row in a diff. */
-export interface HarnessModifiedComponent {
+interface HarnessModifiedComponent {
   component_id: string;
   kind: string | null;
   before_sha256: string | null;
@@ -350,7 +349,7 @@ export interface HarnessModifiedComponent {
 }
 
 /** The component-level diff between two manifests. */
-export interface HarnessBundleDiff {
+interface HarnessBundleDiff {
   base_bundle_id: string | null;
   candidate_bundle_id: string | null;
   added: string[] | null;
@@ -360,7 +359,7 @@ export interface HarnessBundleDiff {
 }
 
 /** The diff bodies the route sends when `include_contents` is on. */
-export interface HarnessDiffContents {
+interface HarnessDiffContents {
   added: Record<string, string | null> | null;
   modified: Record<string, { before: string | null; after: string | null }> | null;
 }
@@ -407,7 +406,7 @@ export interface HarnessExperienceList {
 }
 
 /** `GET /experiences/{id}` — one entry plus its Markdown body. */
-export interface HarnessExperienceDetail {
+interface HarnessExperienceDetail {
   experience: HarnessExperienceRow | null;
   markdown: string | null;
   staleness: string[] | null;
@@ -493,7 +492,7 @@ export interface HarnessRollbackReceipt {
 }
 
 /** One deliverable check on a run request. */
-export interface HarnessDeliverableCheck {
+interface HarnessDeliverableCheck {
   name: string;
   path: string;
   kind?: string;
@@ -682,7 +681,7 @@ export function mapRunRecord(raw: unknown): HarnessRunRecord {
 }
 
 /** Map one component reference. Pure; exported for tests. */
-export function mapComponentRef(raw: unknown): HarnessComponentRef {
+function mapComponentRef(raw: unknown): HarnessComponentRef {
   const c = rec(raw);
   return {
     component_id: optStr(c.component_id) ?? "",
@@ -877,7 +876,7 @@ export function mapCancelReceipt(raw: unknown): HarnessCancelReceipt {
  * `activate` answers `{active, previous}` after a swap, or
  * `{active, changed: false}` when that bundle was already active.
  */
-export function mapActivationReceipt(raw: unknown): HarnessActivationReceipt {
+function mapActivationReceipt(raw: unknown): HarnessActivationReceipt {
   const r = rec(raw);
   const active = optStr(r.active);
   const previous = optStr(r.previous);
@@ -896,7 +895,7 @@ export function mapActivationReceipt(raw: unknown): HarnessActivationReceipt {
 }
 
 /** Map a rollback receipt (`{active, rolled_back_from}`). Pure; exported for tests. */
-export function mapRollbackReceipt(raw: unknown): HarnessRollbackReceipt {
+function mapRollbackReceipt(raw: unknown): HarnessRollbackReceipt {
   const r = rec(raw);
   const active = optStr(r.active);
   const from = optStr(r.rolled_back_from);
@@ -916,7 +915,7 @@ export function mapRollbackReceipt(raw: unknown): HarnessRollbackReceipt {
  * no separate bundle promotion state in it, so the candidate's state is shown
  * verbatim under `promotion_state` and the bundle id comes from the body.
  */
-export function mapRejectionReceipt(raw: unknown): HarnessRejectionReceipt {
+function mapRejectionReceipt(raw: unknown): HarnessRejectionReceipt {
   const r = rec(raw);
   const body = rec(r.body);
   const state = optStr(r.state);
@@ -979,12 +978,12 @@ export function assertApprovalKinds(kinds: readonly string[]): void {
 }
 
 /** Build `GET /runs?limit=…`. Exported for tests. */
-export function buildRunsPath(limit?: number): string {
+function buildRunsPath(limit?: number): string {
   return `/harness/runs?limit=${clampRunLimit(limit)}`;
 }
 
 /** Build `GET /runs/{id}/events?limit=…`. Exported for tests. */
-export function buildEventsPath(runId: string, limit?: number): string {
+function buildEventsPath(runId: string, limit?: number): string {
   return `/harness/runs/${encodeURIComponent(runId)}/events?limit=${clampEventLimit(limit)}`;
 }
 
@@ -1005,7 +1004,7 @@ export function buildExperiencesPath(query: HarnessExperienceQuery = {}): string
 }
 
 /** Build `GET /budgets?…`, omitting an empty `run_id` and clamping `limit`. */
-export function buildBudgetsPath(query: HarnessBudgetQuery = {}): string {
+function buildBudgetsPath(query: HarnessBudgetQuery = {}): string {
   const params = new URLSearchParams();
   if (query.run_id !== undefined && query.run_id !== "") params.set("run_id", query.run_id);
   params.set("limit", String(clampBudgetLimit(query.limit)));
@@ -1013,7 +1012,7 @@ export function buildBudgetsPath(query: HarnessBudgetQuery = {}): string {
 }
 
 /** Build `GET /bundles/{id}/diff` with its optional query. Exported for tests. */
-export function buildBundleDiffPath(bundleId: string, options: HarnessDiffOptions = {}): string {
+function buildBundleDiffPath(bundleId: string, options: HarnessDiffOptions = {}): string {
   const params = new URLSearchParams();
   if (options.base !== undefined && options.base !== "") params.set("base", options.base);
   if (options.includeContents === false) params.set("include_contents", "false");

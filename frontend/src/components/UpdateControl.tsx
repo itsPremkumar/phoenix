@@ -57,8 +57,24 @@ export function UpdateControl() {
   }, []);
 
   useEffect(() => {
-    void loadPersisted();
-  }, [loadPersisted]);
+    let live = true;
+    getEvolutionUpdateState().then(
+      (next) => {
+        if (!live) return;
+        setState(next);
+        setError(null);
+        setLoaded(true);
+      },
+      (err: unknown) => {
+        if (!live) return;
+        setError(`The update status could not be read. ${errMsg(err)}`);
+        setLoaded(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
 
   // Close the popover on an outside click, the same pattern NavTabs uses.
   useEffect(() => {

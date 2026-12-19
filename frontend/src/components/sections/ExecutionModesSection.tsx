@@ -188,7 +188,12 @@ export function ExecutionModesSection(props: {
     setLoading(false);
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    // External read: the loader updates state only after the Gateway answers.
+    void (async () => {
+      await refresh();
+    })();
+  }, [refresh]);
 
   const families = buildModeFamilies({ config, catalogue, arenaError: error });
   const familiesFor = (readiness: ModeReadiness) => families.filter((family) => family.readiness === readiness);

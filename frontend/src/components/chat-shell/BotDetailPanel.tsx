@@ -43,12 +43,27 @@ export interface BotDetailPanelProps {
 }
 
 export function BotDetailPanel({ bot, onSaved }: BotDetailPanelProps) {
-  const original = useMemo(() => ({ ...(bot as unknown as Record<string, unknown>) }), [bot]);
-  const [draft, setDraft] = useState<Record<string, unknown>>(() => ({ ...original }));
+  const original = useMemo<Record<string, unknown>>(() => ({ ...bot }), [bot]);
+  const [draft, setDraft] = useState<Record<string, unknown>>(() => ({ ...bot }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  /**
+   * Which bot the draft belongs to.
+   *
+   * The draft is state initialised from props, so a panel kept mounted across a
+   * selection change would render the previous bot's values - and Save would
+   * PATCH them onto the new bot. Adjusting state during render is React's
+   * documented pattern for exactly this; the intermediate render is discarded.
+   */
+  const [draftBot, setDraftBot] = useState(bot.name);
+  if (draftBot !== bot.name) {
+    setDraftBot(bot.name);
+    setDraft({ ...bot });
+    setSaved(false);
+    setError(null);
+  }
 
   const patch = changedBotFields(original, draft);
   const dirty = hasChanges(patch);
@@ -68,7 +83,7 @@ export function BotDetailPanel({ bot, onSaved }: BotDetailPanelProps) {
       const updated = await updateBotProfile(bot.name, patch);
       if (updated) {
         onSaved?.(updated);
-        setDraft({ ...(updated as unknown as Record<string, unknown>) });
+        setDraft({ ...updated });
         setSaved(true);
       } else {
         setError("The Gateway accepted the request but returned no profile to show.");

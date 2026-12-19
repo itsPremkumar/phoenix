@@ -19,7 +19,7 @@
  * of "not reported".
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { errMsg } from "@/lib/http";
 import type { AsyncRead } from "@/lib/use-async-read";
@@ -99,15 +99,23 @@ export function useSectionEditor<S extends BotSettingSection>(
 
   const entry = confirmed ?? (read.state === "ok" ? read.value : null);
 
-  useEffect(() => {
-    // A new read (mount, retry, bot or section switch) supersedes the draft.
+  // A new read (mount, retry, bot or section switch) supersedes the draft.
+  // This is a prop-driven reset, so it is adjusted during render - React's
+  // supported pattern - instead of in an effect, which would paint one frame
+  // of the old draft before clearing it.
+  const [draftRead, setDraftRead] = useState(read);
+  if (draftRead !== read) {
+    setDraftRead(read);
     setDraftState(null);
     setConfirmed(null);
     setSaveError(null);
     setSaved(false);
-  }, []);
+  }
 
-  const draft: Partial<SectionValueMap[S]> = draftState ?? entry?.value ?? {};
+  const draft: Partial<SectionValueMap[S]> = useMemo(
+    () => draftState ?? entry?.value ?? {},
+    [draftState, entry],
+  );
 
   const setField = useCallback(
     <K extends keyof SectionValueMap[S]>(key: K, value: SectionValueMap[S][K] | undefined) => {

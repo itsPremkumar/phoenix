@@ -356,7 +356,10 @@ export function IntelligenceSection() {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    // External read: the loader updates state only after the control plane answers.
+    void (async () => {
+      await refresh();
+    })();
   }, [refresh]);
 
   if (initialLoading) return <SkeletonList rows={6} />;

@@ -52,8 +52,9 @@ export function runListStatusTone(status: string): "green" | "blue" | "gray" | "
  *  - **The configured model is named as such.** `run.model` is the Alpha model
  *    name the run resolved to, not the provider that answered; saying only
  *    "model" let an operator read it as the latter.
- *  - **The card is a named control.** It carries an `aria-label` naming the run,
- *    its status and when it started, and answers both Enter and Space.
+ *  - **The card is a named control.** Its body is a native button carrying an
+ *    `aria-label` that names the run, its status and when it started; the Stop
+ *    control is a sibling, so a key aimed at it is never intercepted.
  */
 export function RunListCard(props: {
   run: RunInfo;
@@ -66,70 +67,62 @@ export function RunListCard(props: {
   const r = props.run;
   return (
     <div
-      className={`rounded-xl border bg-card p-3 cursor-pointer transition-colors ${props.selected ? "border-primary ring-1 ring-primary/30" : "border-border/60 hover:border-primary/40"}`}
-      onClick={() => props.onSelect(r)}
-      role="button"
-      tabIndex={0}
-      aria-pressed={props.selected}
-      aria-label={`Inspect run ${r.run_id}, status ${r.status}, created ${absoluteStamp(r.created_at) ?? "time not reported"}`}
-      onKeyDown={(e) => {
-        // The card is a button-like container with real buttons inside it.
-        // A key pressed on a child control (the Stop button) belongs to that
-        // control: intercepting it here opened the inspector and swallowed
-        // the stop, so Enter on "Stop this run" never fired. Only a key whose
-        // target is the card itself is the card's.
-        if (e.target !== e.currentTarget) return;
-        if (e.key !== "Enter" && e.key !== " ") return;
-        // Space would otherwise scroll the page; this control is a button.
-        e.preventDefault();
-        props.onSelect(r);
-      }}
+      className={`rounded-xl border bg-card p-3 transition-colors ${props.selected ? "border-primary ring-1 ring-primary/30" : "border-border/60 hover:border-primary/40"}`}
     >
-      <div className="flex items-center gap-2 flex-wrap">
-        <Badge tone={runListStatusTone(r.status)}>{r.status}</Badge>
-        <span className="text-xs font-mono text-muted-foreground" title={r.run_id}>
-          {r.run_id.slice(0, 12)}…
-        </span>
-        <span
-          className="text-xs text-muted-foreground ml-auto"
-          title={absoluteStamp(r.created_at) ?? "the Gateway reported no creation time for this run"}
-        >
-          {absoluteStamp(r.created_at) ?? "created time not reported"}
-        </span>
-      </div>
-      <div className="text-xs text-muted-foreground mt-1.5">
-        {r.assistant_id || "agent"} • configured model{" "}
-        <span
-          className="font-mono"
-          title="the Phoenix model name this run resolved to, not the provider that answered"
-        >
-          {r.model}
-        </span>
-        {r.error && <span className="text-destructive"> • {r.error.slice(0, 120)}</span>}
-      </div>
-      <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1.5 flex-wrap">
-        <Cpu className="size-3 text-primary" aria-hidden="true" />
-        {r.total_tokens === null ? (
-          <span className="italic">token totals not reported by this Gateway</span>
-        ) : (
-          <span className="font-mono" title={`${r.total_tokens} tokens, as reported by the Gateway on this run's record`}>
-            {formatTokenCount(r.total_tokens)} tokens
+      {/* The card body is a real button and the Stop control is its sibling,
+          never a descendant: a key aimed at Stop can no longer be intercepted
+          by the card, and a button no longer contains a button. Same split as
+          the roster's AgentCard. */}
+      <button
+        type="button"
+        onClick={() => props.onSelect(r)}
+        aria-pressed={props.selected}
+        aria-label={`Inspect run ${r.run_id}, status ${r.status}, created ${absoluteStamp(r.created_at) ?? "time not reported"}`}
+        className="w-full cursor-pointer rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas"
+      >
+        <div className="flex items-center gap-2 flex-wrap">
+          <Badge tone={runListStatusTone(r.status)}>{r.status}</Badge>
+          <span className="text-xs font-mono text-muted-foreground" title={r.run_id}>
+            {r.run_id.slice(0, 12)}…
           </span>
-        )}
-        {r.llm_call_count !== null && (
-          <span className="font-mono" title="how many model responses this run recorded">
-            • {r.llm_call_count} model calls
+          <span
+            className="text-xs text-muted-foreground ml-auto"
+            title={absoluteStamp(r.created_at) ?? "the Gateway reported no creation time for this run"}
+          >
+            {absoluteStamp(r.created_at) ?? "created time not reported"}
           </span>
-        )}
-      </div>
+        </div>
+        <div className="text-xs text-muted-foreground mt-1.5">
+          {r.assistant_id || "agent"} • configured model{" "}
+          <span
+            className="font-mono"
+            title="the Phoenix model name this run resolved to, not the provider that answered"
+          >
+            {r.model}
+          </span>
+          {r.error && <span className="text-destructive"> • {r.error.slice(0, 120)}</span>}
+        </div>
+        <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1.5 flex-wrap">
+          <Cpu className="size-3 text-primary" aria-hidden="true" />
+          {r.total_tokens === null ? (
+            <span className="italic">token totals not reported by this Gateway</span>
+          ) : (
+            <span className="font-mono" title={`${r.total_tokens} tokens, as reported by the Gateway on this run's record`}>
+              {formatTokenCount(r.total_tokens)} tokens
+            </span>
+          )}
+          {r.llm_call_count !== null && (
+            <span className="font-mono" title="how many model responses this run recorded">
+              • {r.llm_call_count} model calls
+            </span>
+          )}
+        </div>
+      </button>
       {(r.status === "running" || r.status === "pending") && (
         <div className="mt-2">
           <Btn
             variant="danger"
-            onClick={(e) => {
-              e.stopPropagation();
-              props.onCancel(r);
-            }}
+            onClick={() => props.onCancel(r)}
             disabled={props.cancelling}
             title={props.cancelling ? "The cancellation request is in flight" : `Ask the Gateway to stop run ${r.run_id}`}
           >
@@ -342,6 +335,21 @@ export function RunsSection(props: { threadId: string | null }) {
   // confident-looking answer about the wrong run.
   const inspectGeneration = useRef(0);
 
+  // A different conversation invalidates this page's per-thread view state.
+  // Adjusting it during render (React's derived-state pattern) drops the old
+  // rows before the new thread's read even starts.
+  const [loadedThreadId, setLoadedThreadId] = useState(props.threadId);
+  if (props.threadId !== loadedThreadId) {
+    setLoadedThreadId(props.threadId);
+    setTab("history");
+    setSelected(null);
+    setRuns([]);
+    setDetail(null);
+    setDetailError(null);
+    setCancelNotice(null);
+    setCancelling(null);
+  }
+
   const load = useCallback(async () => {
     if (!props.threadId) return;
     setLoading(true);
@@ -356,18 +364,12 @@ export function RunsSection(props: { threadId: string | null }) {
   }, [props.threadId]);
 
   useEffect(() => {
-    // Everything below is per-conversation, so it is dropped on a switch rather
-    // than carried across: the previous conversation's rows staying on screen
-    // under the new one's header is a claim about runs nobody is looking at.
+    // Invalidate any in-flight inspector read from the previous conversation.
     inspectGeneration.current += 1;
-    setTab("history");
-    setSelected(null);
-    setRuns([]);
-    setDetail(null);
-    setDetailError(null);
-    setCancelNotice(null);
-    setCancelling(null);
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const inspect = async (run: RunInfo) => {

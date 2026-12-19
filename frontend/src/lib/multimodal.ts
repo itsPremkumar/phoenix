@@ -10,9 +10,9 @@ import { apiUrl, csrfToken } from "./api-client";
  * the UI must always be able to show *why* a capability failed.
  */
 
-export type ProbeStatus = "available" | "not_installed" | "not_configured" | "skipped_no_provider" | "probe_failed";
+type ProbeStatus = "available" | "not_installed" | "not_configured" | "skipped_no_provider" | "probe_failed";
 
-export interface CapabilityRow {
+interface CapabilityRow {
   capability: string;
   tier: string;
   engine: string;
@@ -20,20 +20,20 @@ export interface CapabilityRow {
   detail: string;
 }
 
-export interface VoiceWakeConfig {
+interface VoiceWakeConfig {
   engine: string | null;
   threshold: number | null;
   armed_default: boolean | null;
 }
 
-export interface VoiceStreamingConfig {
+interface VoiceStreamingConfig {
   sample_rate?: number | null;
   frame_ms?: number | null;
   max_frame_bytes?: number | null;
   [key: string]: unknown;
 }
 
-export interface VoiceBlock {
+interface VoiceBlock {
   enabled: boolean;
   wake_word?: VoiceWakeConfig;
   tts?: { autoplay: boolean | null; voice: string | null };
@@ -57,7 +57,7 @@ export interface AttemptRow {
   retryable: boolean | null;
 }
 
-export interface SttResult {
+interface SttResult {
   ok: boolean;
   text: string;
   language?: string | null;
@@ -67,24 +67,7 @@ export interface SttResult {
   note?: string;
 }
 
-export interface OcrResult {
-  ok: boolean;
-  text: string;
-  engine: string;
-  tier: string;
-  attempts: AttemptRow[];
-  note?: string;
-}
 
-export interface ImageGenResult {
-  ok: boolean;
-  url?: string;
-  b64?: string;
-  engine: string;
-  tier: string;
-  attempts: AttemptRow[];
-  note?: string;
-}
 
 /** Honest failure: HTTP status + capability + the real attempt chain (may be empty). */
 export class MultimodalError extends Error {
@@ -223,23 +206,5 @@ export async function transcribeUpload(file: Blob, filename = "audio.webm"): Pro
 }
 
 /** POST /api/multimodal/ocr — multipart `image` → extracted text (rapidocr → tesseract → vision). */
-export async function recognizeText(file: Blob, filename = "image.png"): Promise<OcrResult> {
-  const form = new FormData();
-  form.append("image", file, filename);
-  const response = await request("/api/multimodal/ocr", "ocr", { method: "POST", body: form });
-  return (await response.json()) as OcrResult;
-}
 
 /** POST /api/multimodal/image-gen — {url|b64} or a 503 carrying the attempt chain. */
-export async function generateImage(prompt: string, options: { size?: string } = {}): Promise<ImageGenResult> {
-  const response = await request(
-    "/api/multimodal/image-gen",
-    "image_gen",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(options.size ? { prompt, size: options.size } : { prompt }),
-    },
-  );
-  return (await response.json()) as ImageGenResult;
-}

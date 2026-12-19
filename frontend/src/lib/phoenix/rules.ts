@@ -68,7 +68,7 @@ export interface RelayRequest {
 }
 
 /** A body in, a body out. */
-export type BodyTransform = (body: unknown, context: RelayContext) => unknown;
+type BodyTransform = (body: unknown, context: RelayContext) => unknown;
 
 /** One rule: a path, the methods it answers, and the differences to apply. */
 export interface RouteRule {

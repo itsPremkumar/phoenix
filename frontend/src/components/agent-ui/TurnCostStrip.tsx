@@ -105,8 +105,28 @@ export function TurnCostStrip(props: {
   // Read once, on first open. Cached afterwards: re-reading on every render
   // would be a request per keystroke of the transcript scroll.
   useEffect(() => {
-    if (open && !usage && !loading && !error) void load();
-  }, [open, usage, loading, error, load]);
+    if (!open || usage || loading || error) return undefined;
+    const threadId = props.threadId;
+    const runId = props.runId;
+    if (!threadId || !runId || String(threadId).startsWith("local-")) return undefined;
+    let live = true;
+    fetchRunUsage(threadId, runId).then(
+      (next) => {
+        if (live) setUsage(next);
+      },
+      (e: unknown) => {
+        if (!live) return;
+        setUsage(null);
+        // The raw error is kept, not its paraphrase: the number of rows it
+        // produces is zero in both cases, so only the status tells the two
+        // apart, and the status is read off the stored object.
+        setError(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, usage, loading, error, props.threadId, props.runId]);
 
   if (!props.runId) return null;
 

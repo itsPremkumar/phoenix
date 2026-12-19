@@ -73,7 +73,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
   const [loaded, setLoaded] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<ExpandedState | null>(null);
-  const [streamFallback, setStreamFallback] = useState<string | null>(null);
+  const [streamFallback, setStreamFallback] = useState<{ swarmId: string | null; reason: string } | null>(null);
   const [_streamEndedTick, setStreamEndedTick] = useState(0);
   const [recovery, setRecovery] = useState<SwarmRecoveryBanner | null>(null);
   const loadingRef = useRef(false);
@@ -85,53 +85,77 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
 
   // When pinned to a single swarm (composer dispatch), read that swarm's
   // detail directly instead of the full list.
+  const readList = useCallback(async () => {
+    if (swarmId) {
+      const detail = await swarmDetails(swarmId);
+      const status = String(pick(detail, ["status", "state"], ""));
+      const objective = String(pick(detail, ["objective", "goal"], ""));
+      const mode = String(pick(detail, ["mode"], ""));
+      const maxConcurrency = typeof detail.max_concurrency === "number" ? detail.max_concurrency : undefined;
+      const progress = (detail.progress ?? undefined) as Record<string, number> | undefined;
+      const row: SwarmRunRow = {
+        id: swarmId,
+        objective,
+        status,
+        paused: status === "paused",
+        notStarted: status === "planning",
+        progressLabel: swarmProgressLabel(swarmProgress(progress)),
+        topology: mode,
+        requestedConcurrency:
+          typeof maxConcurrency === "number" && maxConcurrency > 0
+            ? `ceiling ${maxConcurrency}`
+            : "auto-sized",
+      };
+      return { rows: [row], recovery: null as SwarmRecoveryBanner | null };
+    }
+    const swarms = await listSwarms();
+    return { rows: swarmRunRows(swarms), recovery: swarmRecoveryBanner(swarms) };
+  }, [swarmId]);
+
+  const applyList = useCallback((read: { rows: SwarmRunRow[]; recovery: SwarmRecoveryBanner | null }) => {
+    setRows(read.rows);
+    setRecovery(read.recovery);
+    setReadError(null);
+  }, []);
+
+  const failList = useCallback((e: unknown) => {
+    // Keep the previous rows visible: a failed refresh must not read as
+    // "nothing is running".
+    setReadError(e instanceof Error ? e.message : String(e));
+  }, []);
+
   const loadList = useCallback(async () => {
-    if (!active) return;
-    if (loadingRef.current) return;
+    if (!active || loadingRef.current) return;
     loadingRef.current = true;
     try {
-      if (swarmId) {
-        const detail = await swarmDetails(swarmId);
-        const status = String(pick(detail, ["status", "state"], ""));
-        const objective = String(pick(detail, ["objective", "goal"], ""));
-        const mode = String(pick(detail, ["mode"], ""));
-        const maxConcurrency = typeof detail.max_concurrency === "number" ? detail.max_concurrency : undefined;
-        const progress = (detail.progress ?? undefined) as Record<string, number> | undefined;
-        const row: SwarmRunRow = {
-          id: swarmId,
-          objective,
-          status,
-          paused: status === "paused",
-          notStarted: status === "planning",
-          progressLabel: swarmProgressLabel(swarmProgress(progress)),
-          topology: mode,
-          requestedConcurrency:
-            typeof maxConcurrency === "number" && maxConcurrency > 0
-              ? `ceiling ${maxConcurrency}`
-              : "auto-sized",
-        };
-        setRows([row]);
-        setRecovery(null);
-      } else {
-        const swarms = await listSwarms();
-        setRows(swarmRunRows(swarms));
-        setRecovery(swarmRecoveryBanner(swarms));
-      }
-      setReadError(null);
+      applyList(await readList());
     } catch (e) {
-      // Keep the previous rows visible: a failed refresh must not read as
-      // "nothing is running".
-      setReadError(e instanceof Error ? e.message : String(e));
+      failList(e);
     } finally {
       loadingRef.current = false;
       setLoaded(true);
     }
-  }, [active, swarmId]);
+  }, [active, readList, applyList, failList]);
 
   useEffect(() => {
-    if (!active) return;
-    void loadList();
-  }, [active, loadList]);
+    if (!active) return undefined;
+    let live = true;
+    readList().then(
+      (read) => {
+        if (!live) return;
+        applyList(read);
+        setLoaded(true);
+      },
+      (e: unknown) => {
+        if (!live) return;
+        failList(e);
+        setLoaded(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [active, readList, applyList, failList]);
 
   // Bursts collapse into one re-read: one event batch can carry a dozen
   // frames, and each one would otherwise trigger its own detail read.
@@ -156,7 +180,6 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
   const streaming = Boolean(swarmId) && !rows.some((r) => isTerminalSwarmStatus(r.status));
   useEffect(() => {
     if (!swarmId || !streaming) return;
-    setStreamFallback(null);
     const handle = subscribeSwarmEvents(swarmId, {
       onEvent: scheduleRefresh,
       onEnd: () => {
@@ -167,23 +190,31 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
         void loadList().finally(() => setStreamEndedTick((t) => t + 1));
       },
       onError: (reason) => {
-        setStreamFallback(reason);
+        setStreamFallback({ swarmId: swarmId ?? null, reason });
       },
     });
     return () => handle.close();
   }, [swarmId, streaming, loadList, scheduleRefresh]);
+
+  // A fallback reason belongs to the swarm whose stream failed; pinning
+  // another swarm must not inherit it, which is derived here instead of being
+  // cleared by the subscription effect.
+  const streamFallbackReason =
+    streamFallback !== null && streamFallback.swarmId === (swarmId ?? null)
+      ? streamFallback.reason
+      : null;
 
   useEffect(() => {
     if (!active || !refreshable) return;
     // While the pinned swarm's event stream is healthy it IS the refresh
     // clock. The sweep runs only as a disclosed fallback once the stream has
     // failed (or in list mode, where there is no single swarm to stream).
-    if (swarmId && streaming && !streamFallback) return;
+    if (swarmId && streaming && !streamFallbackReason) return;
     const timer = window.setInterval(() => {
       void loadList();
     }, 3_000);
     return () => window.clearInterval(timer);
-  }, [active, refreshable, loadList, swarmId, streaming, streamFallback]);
+  }, [active, refreshable, loadList, swarmId, streaming, streamFallbackReason]);
 
   const openId = expandedId;
   useEffect(() => {
@@ -258,8 +289,8 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
   // A degraded stream is disclosed where the rows are, not buried: the reader
   // must know the board is on the 3s sweep, and why.
   const streamNote =
-    swarmId && streaming && streamFallback
-      ? `The live event stream for this swarm failed (${streamFallback}) — refreshing every 3 seconds instead.`
+    swarmId && streaming && streamFallbackReason
+      ? `The live event stream for this swarm failed (${streamFallbackReason}) — refreshing every 3 seconds instead.`
       : null;
   // A planning swarm was admitted but never started: it is non-terminal, so it
   // stays on the board, but the header must not count it as running.

@@ -31,7 +31,7 @@ export interface VisibleTools {
   tool_search: string;
 }
 
-export interface SearchHit {
+interface SearchHit {
   message_id: string;
   thread_id: string;
   role: string;
@@ -41,7 +41,7 @@ export interface SearchHit {
   truncated: boolean;
 }
 
-export interface SearchSessionRow {
+interface SearchSessionRow {
   thread_id: string;
   title: string | null;
   message_count: number;
@@ -56,7 +56,7 @@ export interface SearchResults {
   scanned: number;
 }
 
-export interface LearningNode {
+interface LearningNode {
   id: string;
   label: string;
   kind: string;
@@ -65,7 +65,7 @@ export interface LearningNode {
   agent_created: boolean;
 }
 
-export interface LearningEdge {
+interface LearningEdge {
   from: string;
   to: string;
   relation: string;

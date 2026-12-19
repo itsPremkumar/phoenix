@@ -11,7 +11,7 @@ import { phoenixBaseUrl as configuredPhoenixBaseUrl } from "./endpoints";
 import { REQUEST_ID_HEADER } from "./http-headers";
 
 /** The Phoenix runtime's default listener, from the shared endpoint config. */
-export const DEFAULT_PHOENIX_BASE_URL = configuredPhoenixBaseUrl();
+const DEFAULT_PHOENIX_BASE_URL = configuredPhoenixBaseUrl();
 
 /** Read server-side configuration only; VITE_* must never carry credentials. */
 function readEnv(key: string): string | undefined {

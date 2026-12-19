@@ -11,28 +11,16 @@
 
 import {
   AlertTriangle,
-  BookOpen,
-  Bot,
   CheckCircle2,
   CircleDashed,
   CircleSlash,
-  FlaskConical,
-  Globe,
   HelpCircle,
-  Image as ImageIcon,
-  ListChecks,
-  Monitor,
   OctagonAlert,
-  Plug,
-  Search,
-  ShieldAlert,
-  Wrench,
   XCircle,
   type LucideIcon,
 } from "lucide-react";
 import type { ToolStatusState } from "./tool-status";
 import type { ApexChipTone } from "./apex";
-import type { ToolKind } from "./agent-ui";
 
 /** The Tailwind accent tones used by cards, chips and dots. */
 import type { Tone } from "./tone";
@@ -164,19 +152,3 @@ export const APEX_STATE_TONE: Record<ApexChipTone, string> = {
 };
 
 /** Tool kind (capability) → the icon drawn on its card. */
-export const TOOL_KIND_ICONS: Record<ToolKind, LucideIcon> = {
-  terminal: CircleDashed,
-  "file-write": ListChecks,
-  "file-edit": ListChecks,
-  search: Search,
-  research: FlaskConical,
-  browser: Globe,
-  read: BookOpen,
-  computer: Monitor,
-  media: ImageIcon,
-  web: Globe,
-  mcp: Plug,
-  agent: Bot,
-  approval: ShieldAlert,
-  generic: Wrench,
-};

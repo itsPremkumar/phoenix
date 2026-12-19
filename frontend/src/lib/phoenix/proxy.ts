@@ -38,7 +38,7 @@ const NOT_IMPLEMENTED_DETAIL =
   "local Phoenix server and the server does not serve this route.";
 
 /** Build the backend that talks to the Phoenix runtime. */
-export function createBackend(requestHeaders: Headers, signal?: AbortSignal): RelayBackend {
+function createBackend(requestHeaders: Headers, signal?: AbortSignal): RelayBackend {
   const token = phoenixApiToken();
   return {
     async send(path: string, init: RelayRequest): Promise<Response> {

@@ -1,15 +1,10 @@
-import { DENSITY_STORAGE_KEY as PROTOCOL_DENSITY_STORAGE_KEY, THEME_STORAGE_KEY as PROTOCOL_THEME_STORAGE_KEY } from "@/lib/generated/protocol";
-
 export type ThemeMode = "light" | "dark" | "system";
-
-export const THEME_STORAGE_KEY = PROTOCOL_THEME_STORAGE_KEY;
-export const DENSITY_STORAGE_KEY = PROTOCOL_DENSITY_STORAGE_KEY;
 
 export function isThemeMode(value: unknown): value is ThemeMode {
   return value === "light" || value === "dark" || value === "system";
 }
 
-export function resolveThemeMode(mode: ThemeMode, prefersDark: boolean): "light" | "dark" {
+function resolveThemeMode(mode: ThemeMode, prefersDark: boolean): "light" | "dark" {
   return mode === "system" ? (prefersDark ? "dark" : "light") : mode;
 }
 

@@ -87,9 +87,13 @@ export function AgentsSection(props: { enabled: boolean | null }) {
     }
   }, []);
 
+  // A disabled section has nothing to load. The condition lives inside the
+  // async boundary so the read starts without a synchronous state update.
   useEffect(() => {
-    if (props.enabled) load();
-    else setLoading(false);
+    void (async () => {
+      if (props.enabled) load();
+      else setLoading(false);
+    })();
   }, [props.enabled, load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);

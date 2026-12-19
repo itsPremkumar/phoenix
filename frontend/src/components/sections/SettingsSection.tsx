@@ -551,7 +551,10 @@ export function SettingsSection({
   };
 
   useEffect(() => {
-    void loadData();
+    // External reads: the loader updates state only after the API answers.
+    void (async () => {
+      await loadData();
+    })();
   }, [loadData]);
 
   const gatewayProbe = probes.find((p) => p.key === "gateway");

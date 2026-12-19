@@ -25,6 +25,7 @@ import { AlertTriangle, Check, Loader2, RefreshCw, Search } from "lucide-react";
 
 import { Btn, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import {
   fetchPluginsSettings,
   mergeNames,
@@ -55,21 +56,28 @@ export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const land = useCallback((read: AsyncRead<PluginsSettings>) => {
+    if (read.state === "ok") setPhase({ kind: "ready", settings: read.value });
+    else if (read.state === "error") setPhase({ kind: "error", reason: read.reason });
+  }, []);
+
+  // Action-driven re-read: the loading resets belong to the event that asks
+  // for them, not to the mount effect (whose initial state is already loading).
+  const reload = useCallback(async () => {
     setPhase({ kind: "loading" });
     setActionError(null);
     setNotice(null);
     setDraft(null);
-    try {
-      setPhase({ kind: "ready", settings: await fetchPluginsSettings(name) });
-    } catch (err) {
-      setPhase({ kind: "error", reason: errMsg(err) });
-    }
-  }, [name]);
+    await settleRead(() => fetchPluginsSettings(name), () => false, land);
+  }, [name, land]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let live = true;
+    void settleRead(() => fetchPluginsSettings(name), () => !live, land);
+    return () => {
+      live = false;
+    };
+  }, [name, land]);
 
   const query = search.trim().toLowerCase();
 
@@ -97,7 +105,7 @@ export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
             <span className="font-mono text-xs">{phase.reason}</span>
           </span>
         </p>
-        <Btn variant="ghost" className="mt-3" onClick={() => void load()}>
+        <Btn variant="ghost" className="mt-3" onClick={() => void reload()}>
           <RefreshCw className="size-3" /> Retry
         </Btn>
       </section>
@@ -140,7 +148,7 @@ export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
             Plugins this bot may use. A plugin the Gateway did not report is never assumed enabled.
           </p>
         </div>
-        <Btn variant="ghost" onClick={() => void load()} disabled={saving}>
+        <Btn variant="ghost" onClick={() => void reload()} disabled={saving}>
           <RefreshCw className="size-3" /> Refresh
         </Btn>
       </header>

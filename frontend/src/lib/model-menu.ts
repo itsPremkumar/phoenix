@@ -92,7 +92,7 @@ export function groupModels(models: AIModel[]): ModelGroups {
  * unfiltered view shows a bounded prefix and says so, and the search box
  * is the way to reach the rest — never a silent cut.
  */
-export const MODEL_MENU_RENDER_CAP = 150;
+const MODEL_MENU_RENDER_CAP = 150;
 
 export interface ModelMenuFilterResult {
   models: AIModel[];
@@ -152,10 +152,10 @@ export interface KeyProviderOption {
 }
 
 /** Path of the catalog endpoint. Kept here so the only fetch is in this module. */
-export const QUOTA_CLAIMS_PATH = "/api/models/providers/quota-claims";
+const QUOTA_CLAIMS_PATH = "/api/models/providers/quota-claims";
 
 /** One provider row as the catalog endpoint sends it. */
-export interface QuotaClaimProvider {
+interface QuotaClaimProvider {
   id: string;
   label: string;
   claim?: string;
@@ -164,7 +164,7 @@ export interface QuotaClaimProvider {
 }
 
 /** The full response of `GET /api/models/providers/quota-claims`. */
-export interface QuotaClaimsResponse {
+interface QuotaClaimsResponse {
   providers?: QuotaClaimProvider[];
   tierLabels?: Record<string, string>;
   apex?: {
@@ -252,10 +252,6 @@ const claimsListeners = new Set<() => void>();
  * without changing the import sites of `QUICK_KEY_PROVIDERS` /
  * `KEY_PROVIDER_TIER_LABELS`. Returns an unsubscribe function.
  */
-export function subscribeQuotaClaims(listener: () => void): () => void {
-  claimsListeners.add(listener);
-  return () => claimsListeners.delete(listener);
-}
 
 /**
  * Load the catalog once. A missing endpoint, a non-2xx answer or malformed
@@ -359,7 +355,7 @@ export function findProviderForModel(providers: FreeProviderHealth[], model: AIM
   return null;
 }
 
-export type ProviderHealthKey = "healthy" | "failing" | "not_probed";
+type ProviderHealthKey = "healthy" | "failing" | "not_probed";
 
 export interface ProviderHealthChip {
   key: ProviderHealthKey;
@@ -389,7 +385,7 @@ export function healthyChip(providers: FreeProviderHealth[], model: AIModel): Pr
   return { key: "not_probed", label: "provider not probed", dotClass: HEALTH_DOT.not_probed };
 }
 
-export interface ProbeSummary {
+interface ProbeSummary {
   healthy: number;
   failing: number;
   notProbed: number;

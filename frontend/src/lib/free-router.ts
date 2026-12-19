@@ -7,7 +7,7 @@
 
 import { get, send } from "./http";
 
-export interface FreeRouterProvider {
+interface FreeRouterProvider {
   name: string;
   healthy: boolean | null;
   eligible: boolean;
@@ -51,33 +51,6 @@ export async function syncFreeCatalog(): Promise<FreeSyncResult> {
   return send<FreeSyncResult>(`/models/free/sync`, "POST", {}, 180000);
 }
 
-export interface FreeChatMessage {
-  role: "system" | "user" | "assistant";
-  content: string;
-}
 
-export interface FreeChatResult {
-  text: string;
-  provider: string;
-  model: string;
-  latency_ms: number;
-  attempts: Array<{ provider: string; model: string; error: string }>;
-}
 
 /** `POST /models/free/chat` — routed chat with honest per-attempt marks. */
-export async function freeChat(
-  messages: FreeChatMessage[],
-  opts?: { model?: string; provider?: string; max_tokens?: number },
-): Promise<FreeChatResult> {
-  return send<FreeChatResult>(
-    `/models/free/chat`,
-    "POST",
-    {
-      model: opts?.model ?? "auto",
-      provider: opts?.provider ?? null,
-      messages,
-      max_tokens: opts?.max_tokens ?? null,
-    },
-    120000,
-  );
-}

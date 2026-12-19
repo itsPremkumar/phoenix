@@ -42,7 +42,7 @@ import {
   projectRooms,
   projectSkillUnion,
   type ProjectCompanyRef,
-  type ProjectPanel,
+  type InspectorTab,
   type ProjectRoomsView,
   type ProjectSkill,
 } from "@/lib/project-hub";
@@ -101,9 +101,6 @@ import {
  *  - A `null` optional list renders as an explicit "not reported by the server",
  *    which is a different claim from "there are none".
  */
-
-/** A tab in the inspector. Each is one cluster of related reads. */
-export type InspectorTab = ProjectPanel;
 
 /**
  * The inspector's panels, from the one shared registry.
@@ -592,9 +589,17 @@ function CompanyPanel(props: {
   const [unreadable, setUnreadable] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  // A different project is a different read; adjust the state during render
+  // (React's derived-state pattern) so the old answer is never committed
+  // under the new project's header.
+  const [loadedProjectId, setLoadedProjectId] = useState(props.projectId);
+  if (props.projectId !== loadedProjectId) {
+    setLoadedProjectId(props.projectId);
+    setState("loading");
+  }
+
   useEffect(() => {
     let alive = true;
-    setState("loading");
     projectCompanyIndex()
       .then((index) => {
         if (!alive) return;
@@ -679,15 +684,24 @@ function SkillsPanel(props: { crew: InspectorSection<CrewView> }) {
   const [skills, setSkills] = useState<ProjectSkill[]>([]);
   const [unreadable, setUnreadable] = useState<string[]>([]);
 
-  useEffect(() => {
-    if (!names) {
+  // The roster is the identity of this union: one name more or less is a
+  // different set of profiles to read. Adjust the state during render
+  // (React's derived-state pattern) instead of from the read effect.
+  const [loadedNames, setLoadedNames] = useState<string | null>(null);
+  if (names !== loadedNames) {
+    setLoadedNames(names);
+    if (names) {
+      setState("loading");
+    } else {
       setState("idle");
       setSkills([]);
       setUnreadable([]);
-      return;
     }
+  }
+
+  useEffect(() => {
+    if (!names) return;
     let alive = true;
-    setState("loading");
     projectSkillUnion(names.split("|"))
       .then((result) => {
         if (!alive) return;
@@ -702,8 +716,6 @@ function SkillsPanel(props: { crew: InspectorSection<CrewView> }) {
     return () => {
       alive = false;
     };
-    // The roster is the identity of this union: one name more or less is a
-    // different set of profiles to read.
   }, [names]);
 
   return (
@@ -777,9 +789,14 @@ function BoardPanel(props: {
   const [cards, setCards] = useState<Card[]>([]);
   const [serverBoardError, setServerBoardError] = useState<string | null>(null);
 
+  const [loadedProjectId, setLoadedProjectId] = useState(props.projectId);
+  if (props.projectId !== loadedProjectId) {
+    setLoadedProjectId(props.projectId);
+    setState("loading");
+  }
+
   useEffect(() => {
     let alive = true;
-    setState("loading");
     loadProjectBoard(props.projectId)
       .then((result) => {
         if (!alive) return;
@@ -2106,9 +2123,20 @@ export function ProjectInspectorSection(props: {
     setTab(props.initialTab ?? "overview");
   }
 
-  useEffect(() => {
+  // A new read (project or role changed) shows the loading state again;
+  // adjusting during render keeps it out of the read effect itself.
+  const readKey = JSON.stringify([props.projectId, botRole]);
+  const [loadedReadKey, setLoadedReadKey] = useState(readKey);
+  if (readKey !== loadedReadKey) {
+    setLoadedReadKey(readKey);
     setLoading(true);
-    void load();
+  }
+
+  useEffect(() => {
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const selectTab = (id: string) => {

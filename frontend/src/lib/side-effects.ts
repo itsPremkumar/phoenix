@@ -49,12 +49,10 @@ export const SIDE_EFFECT_LEVELS = ["read_only", "low_risk", "moderate", "high_ri
 export const RECONCILE_VERDICTS = ["confirmed_success", "confirmed_failure", "undetermined"] as const;
 
 export type SideEffectStatus = (typeof SIDE_EFFECT_STATUSES)[number];
-export type SideEffectLevel = (typeof SIDE_EFFECT_LEVELS)[number];
-export type ReconcileVerdict = (typeof RECONCILE_VERDICTS)[number];
 
 /** The server's list bounds (`Query(ge=1, le=500)`, default 50). */
 export const SIDE_EFFECT_LIMIT_DEFAULT = 50;
-export const SIDE_EFFECT_LIMIT_MAX = 500;
+const SIDE_EFFECT_LIMIT_MAX = 500;
 
 /**
  * The headline counts. `by_status` / `by_level` are `null` when the Gateway

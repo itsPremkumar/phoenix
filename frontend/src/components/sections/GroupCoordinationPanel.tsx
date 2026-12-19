@@ -98,8 +98,7 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
   // A discovery attempt is in flight. Drives the Retry control's in-flight
   // lock so a double click cannot open two ladders.
   const [roomsDiscovering, setRoomsDiscovering] = useState(false);
-  // Bumped by the manual Retry; a new key tears down the running ladder and
-  // starts a fresh one from its first delay.
+  // Bumped by the manual Retry; the watcher below restarts the running ladder.
   const [roomDiscovery, setRoomDiscovery] = useState(0);
   const [snapshot, setSnapshot] = useState<RoomCoordination | null>(null);
   const [loading, setLoading] = useState(false);
@@ -148,18 +147,20 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
     let cancelled = false;
     let timer: number | undefined;
     let attempt = 0;
+    let generation = 0;
 
     const discover = () => {
+      const current = ++generation;
       if (!cancelled) setRoomsDiscovering(true);
       fetchGroupTree()
         .then((nodes) => {
-          if (cancelled) return;
+          if (cancelled || current !== generation) return;
           setRooms(nodes.map((n) => n.name).sort());
           setRoomsError(null);
           setRoomsDiscovering(false);
         })
         .catch((err) => {
-          if (cancelled) return;
+          if (cancelled || current !== generation) return;
           setRoomsError(errMsg(err));
           // A failed read never had a list to keep. Leaving rows from a
           // previous attempt would offer a picker built on an answer that
@@ -172,11 +173,26 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
         });
     };
 
+    // The manual Retry restarts the ladder from its first delay and drops any
+    // answer the superseded attempt still had in flight.
+    restartDiscoveryRef.current = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      attempt = 0;
+      discover();
+    };
+
     discover();
     return () => {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
+  }, []);
+
+  // The Retry controls bump `roomDiscovery`; the ladder is restarted through
+  // its own handle so a retry does not have to re-create the discovery effect.
+  useEffect(() => {
+    if (roomDiscovery === 0) return;
+    restartDiscoveryRef.current();
   }, [roomDiscovery]);
 
   // Land on a real room rather than an empty panel. The first visit used to
@@ -201,6 +217,9 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
   // beside a fresh "read 6s ago".
   const roomRef = useRef(props.room);
   const loadingRef = useRef(false);
+  // The running room-discovery ladder's own restart, installed by the effect
+  // below; the Retry controls call it so a retry needs no effect dependency.
+  const restartDiscoveryRef = useRef<() => void>(() => {});
 
   /**
    * Read the room.
@@ -259,17 +278,24 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
   // panel just left.
   useEffect(() => {
     roomRef.current = props.room;
-    // Changing rooms invalidates whatever is on screen. A snapshot left over
-    // from the previous room would read as this room's roster, and
-    // `lastReadAt` would describe a room we are no longer watching.
+  }, [props.room]);
+
+  // Changing rooms invalidates whatever is on screen: a leftover snapshot
+  // would read as this room's roster and date a room we no longer watch.
+  const [loadedRoom, setLoadedRoom] = useState(props.room);
+  if (props.room !== loadedRoom) {
+    setLoadedRoom(props.room);
     setSnapshot(null);
     setLastReadAt(null);
     setPollError(null);
     setError(null);
-  }, [props.room]);
+  }
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   // The live re-read.

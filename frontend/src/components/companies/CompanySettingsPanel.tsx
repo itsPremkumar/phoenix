@@ -5,6 +5,7 @@ import { Field, inputCls } from "@/components/ui";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import type { Overview, TickRecord } from "@/lib/company";
 import * as api from "@/lib/company";
+import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 
 import { reasonOf } from "./company-reasons";
 import {
@@ -157,18 +158,25 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
   const [err, setErr] = useState<string | null>(null);
   const companyId = data.company.company_id;
 
-  const loadTicks = useCallback(async () => {
+  const landTicks = useCallback((read: AsyncRead<TickRecord[]>) => {
+    if (read.state === "ok") setTicks(read.value);
+    else if (read.state === "error") setTickErr(read.reason);
+  }, []);
+
+  // Action-driven re-read: clearing the previous failure belongs to the event
+  // that asks for a fresh read, not to the mount effect.
+  const reloadTicks = useCallback(async () => {
     setTickErr(null);
-    try {
-      setTicks(await api.listTicks(companyId, 25));
-    } catch (failure) {
-      setTickErr(reasonOf(failure));
-    }
-  }, [companyId]);
+    await settleRead(() => api.listTicks(companyId, 25), () => false, landTicks);
+  }, [companyId, landTicks]);
 
   useEffect(() => {
-    void loadTicks();
-  }, [loadTicks]);
+    let live = true;
+    void settleRead(() => api.listTicks(companyId, 25), () => !live, landTicks);
+    return () => {
+      live = false;
+    };
+  }, [companyId, landTicks]);
 
   const toggle = async () => {
     setBusy(true);
@@ -188,7 +196,7 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
     setErr(null);
     try {
       await api.runTick(companyId);
-      await loadTicks();
+      await reloadTicks();
       await onReload();
     } catch (failure) {
       setErr(reasonOf(failure));
@@ -260,7 +268,7 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
         what="the tick ledger"
         loading={ticks === null && !tickErr}
         error={tickErr}
-        onRetry={() => void loadTicks()}
+        onRetry={() => void reloadTicks()}
         empty={
           ticks && ticks.length === 0 ? (
             <p className="text-xs text-agent-ink-tertiary">

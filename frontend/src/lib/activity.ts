@@ -5,7 +5,7 @@ import type { ToolCall, ToolCallStatus } from "../types/chat";
  * reported. Nothing here predicts or guesses: a phase is a description of the
  * newest state the Gateway sent, never an expectation of the next one.
  */
-export type ActivityPhase = "waiting" | "thinking" | "tools" | "writing";
+type ActivityPhase = "waiting" | "thinking" | "tools" | "writing";
 
 export interface ActivityState {
   phase: ActivityPhase;

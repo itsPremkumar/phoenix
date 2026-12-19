@@ -24,8 +24,8 @@
 import { get, send, pick, failureText as sharedFailureText } from "./http";
 
 /** The gateway's window for every capped Sentinel read. */
-export const MAX_ANALYTICS_LIMIT = 200;
-export const DEFAULT_ANALYTICS_LIMIT = 50;
+const MAX_ANALYTICS_LIMIT = 200;
+const DEFAULT_ANALYTICS_LIMIT = 50;
 
 export type Tone = "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
 
@@ -81,7 +81,7 @@ function recordBody(raw: Record<string, unknown>): Record<string, unknown> {
 
 /* ── Analytics ───────────────────────────────────────────────────────────── */
 
-export interface SentinelEscalationCounts {
+interface SentinelEscalationCounts {
   total: number;
   open: number;
   acknowledged: number;
@@ -124,7 +124,7 @@ export async function getSentinelAnalytics(): Promise<SentinelAnalytics> {
 
 /* ── Fault kinds ─────────────────────────────────────────────────────────── */
 
-export interface SentinelKindEntry {
+interface SentinelKindEntry {
   kind: string;
   /** The server's own sentence for what this kind means; null when it sent none. */
   detail: string | null;
@@ -279,7 +279,7 @@ export async function runSentinelPass(autoHeal = false): Promise<SentinelPassRep
 
 /* ── Signals ────────────────────────────────────────────────────────────── */
 
-export interface SentinelSignal {
+interface SentinelSignal {
   id: string;
   state: string | null;
   kind: string | null;
@@ -333,7 +333,7 @@ export async function acknowledgeSentinelEscalation(escalationId: string): Promi
 }
 
 /** The server's own bound for a resolution note (`RESOLUTION_NOTE_MAX_CHARS`). */
-export const MAX_RESOLUTION_NOTE_CHARS = 2000;
+const MAX_RESOLUTION_NOTE_CHARS = 2000;
 
 /**
  * POST /sentinel/escalations/{id}/resolve — record the human decision.

@@ -43,18 +43,8 @@ export async function validateWorkspacePath(path: string): Promise<FsValidateRes
 }
 
 /** Read one bounded text file. */
-export async function readWorkspaceFile(path: string, maxBytes = 256 * 1024): Promise<string> {
-  const query = new URLSearchParams();
-  query.set("path", path.trim());
-  query.set("max_bytes", String(maxBytes));
-  const data = await get<{ content?: unknown }>(`/workspace/fs/read?${query.toString()}`);
-  return typeof data.content === "string" ? data.content : "";
-}
 
 /** Write one text file (refused server-side in read_only installations). */
-export async function writeWorkspaceFile(path: string, content: string): Promise<void> {
-  await send(`/workspace/fs/write`, "PUT", { path: path.trim(), content });
-}
 
 /** Create a folder inside an allowed root. */
 export async function createWorkspaceDir(path: string): Promise<void> {

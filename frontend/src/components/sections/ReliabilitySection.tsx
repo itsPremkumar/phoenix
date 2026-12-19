@@ -130,8 +130,12 @@ export function ReliabilitySection() {
   }, []);
 
   useEffect(() => {
-    void load(true);
-    const id = window.setInterval(() => void load(false), POLL_MS);
+    // External read: `loading` starts true, so the mount read needs no
+    // synchronous setLoading; the effect only starts the first fetch and poll.
+    void (async () => {
+      await load();
+    })();
+    const id = window.setInterval(() => void load(), POLL_MS);
     return () => window.clearInterval(id);
   }, [load]);
 

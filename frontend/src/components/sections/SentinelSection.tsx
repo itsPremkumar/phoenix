@@ -203,7 +203,9 @@ function AnalyticsPanel(_props: { refreshKey: number }) {
   }, []);
 
   useEffect(() => {
-    void load();
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const highSeverity = analytics
@@ -345,7 +347,9 @@ function KindRegistryPanel(_props: { refreshKey: number }) {
   }, []);
 
   useEffect(() => {
-    void load();
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   return (
@@ -417,7 +421,9 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
   }, []);
 
   useEffect(() => {
-    void load();
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const decide = async (escalation: SentinelEscalation, verb: "acknowledge" | "resolve") => {
@@ -681,7 +687,9 @@ function HistoryPanel(_props: { refreshKey: number }) {
   }, []);
 
   useEffect(() => {
-    void load();
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   return (

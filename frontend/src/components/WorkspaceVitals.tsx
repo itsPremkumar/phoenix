@@ -376,12 +376,25 @@ export function WorkspaceVitals({
   }, [rechecking, refresh]);
 
   useEffect(() => {
-    void refresh();
+    let live = true;
+    load().then(
+      (next) => {
+        if (!live) return;
+        setVitals(next);
+        setLoading(false);
+      },
+      () => {
+        if (live) setLoading(false);
+      },
+    );
     // Auto-refresh the strip (host RAM included) while the tab is visible.
     const id = window.setInterval(() => {
       if (!document.hidden) void refresh();
     }, 10000);
-    return () => window.clearInterval(id);
+    return () => {
+      live = false;
+      window.clearInterval(id);
+    };
   }, [refresh]);
 
   if (loading && !vitals) {

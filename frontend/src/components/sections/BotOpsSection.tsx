@@ -188,7 +188,10 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
   }, [loadChart, loadHealth, loadKill, loadEvents]);
 
   useEffect(() => {
-    void loadAll();
+    // External reads: the loaders update state only after the API answers.
+    void (async () => {
+      await loadAll();
+    })();
     const onRefresh = () => {
       void loadAll({ refresh: true });
       onRefreshBots();

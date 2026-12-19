@@ -2,7 +2,7 @@
 // file, using the app's own compiled Tailwind CSS, so a change can be SEEN
 // rather than argued about.
 //
-//   node src/lib/ui-legibility-shots.mjs <outDir>
+//   node scripts/ui-legibility-shots.mjs <outDir>
 //
 // It is not a test and starts no server. It server-renders `VitalsStrip` — the
 // real component — at the viewport width where the labels used to be hidden,
@@ -17,12 +17,12 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const require = createRequire(import.meta.url);
 const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
-// This file lives in `src/lib/`; the frontend root is two levels up.
-const frontend = resolve(here("."), "..", "..");
+// This file lives in `scripts/`; the frontend root is one level up.
+const frontend = resolve(here("."), "..");
 const outDir = resolve(process.argv[2] || join(frontend, ".ui-legibility"));
 mkdirSync(outDir, { recursive: true });
 

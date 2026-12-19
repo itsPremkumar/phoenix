@@ -370,7 +370,10 @@ export function ModsSection() {
   }, [auditLimit, auditEvent, auditMod, auditOutcome, holdDecision, holdLimit]);
 
   useEffect(() => {
-    void load();
+    // External reads: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const runCommand = useCallback(async (command: ModCommand) => {

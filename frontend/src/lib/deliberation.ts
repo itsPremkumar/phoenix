@@ -29,7 +29,3 @@ export async function runCouncil(
 }
 
 /** Quick single-pass review without launching a full council. */
-export async function evaluateQuestion(prompt: string): Promise<string> {
-  const d = await send<Record<string, unknown>>("/deliberation/evaluate", "POST", { prompt });
-  return JSON.stringify(d, null, 2).slice(0, 4000);
-}

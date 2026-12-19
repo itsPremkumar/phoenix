@@ -43,18 +43,12 @@ export function LoadIndicator({
   const height = size === "sm" ? "h-2" : "h-2.5";
   return (
     <div className="flex items-center gap-2">
+      {/* The painted bar is decoration: the native <progress> beside it is the
+          meter, so its value, range and name are the platform's own rather
+          than a hand-rolled role with three aria-value attributes. */}
       <div
         className={`${height} w-full rounded-full bg-muted overflow-hidden`}
-        role="progressbar"
-        aria-label={
-          percent === null
-            ? `${label}: not reported`
-            : `${label} ${percent.toFixed(1)} percent`
-        }
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent === null ? undefined : Math.round(percent)}
-        aria-valuetext={spoken}
+        aria-hidden="true"
       >
         <div
           className={`h-full rounded-full transition-all ${loadToneClass(tone)}`}
@@ -66,6 +60,17 @@ export function LoadIndicator({
           }}
         />
       </div>
+      <progress
+        className="sr-only"
+        value={percent === null ? undefined : Math.round(percent)}
+        max={100}
+        aria-label={
+          percent === null
+            ? `${label}: not reported`
+            : `${label} ${percent.toFixed(1)} percent`
+        }
+        aria-valuetext={spoken}
+      />
       {showValue && (
         <span className="w-14 shrink-0 text-right text-xs font-medium tabular-nums">
           {percent === null ? "not reported" : `${percent.toFixed(1)}%`}

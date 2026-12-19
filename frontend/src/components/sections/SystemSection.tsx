@@ -135,7 +135,10 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
   }, [refreshProbes, refreshCommands, refreshServers]);
 
   useEffect(() => {
-    refreshAll();
+    // External reads: the refreshers update state only after the API answers.
+    void (async () => {
+      refreshAll();
+    })();
   }, [refreshAll]);
 
   useEffect(() => {

@@ -221,7 +221,10 @@ function A2APanel(_props: { refreshKey: number }) {
   }, [skillFilter]);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const registerCard = async () => {
@@ -716,7 +719,10 @@ function DeliveriesPanel(_props: { refreshKey: number }) {
   }, [taskId, unresolvedOnly]);
 
   useEffect(() => {
-    void loadBlueprints();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await loadBlueprints();
+    })();
   }, [loadBlueprints]);
 
   // Typing a task id is not a request to read it on every keystroke: wait for
@@ -1057,7 +1063,10 @@ function MoaPanel(_props: { refreshKey: number }) {
   }, []);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const candidateModels = modelsInput

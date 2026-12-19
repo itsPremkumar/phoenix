@@ -82,7 +82,7 @@ export async function getArenaConfig(): Promise<ArenaCeiling> {
 }
 
 /** One competitor profile, as the Gateway describes it. */
-export interface ArenaProfile {
+interface ArenaProfile {
   name: string;
   agents: number | null;
   wave: number | null;
@@ -90,7 +90,7 @@ export interface ArenaProfile {
 }
 
 /** One Arena mode, as the Gateway describes it. */
-export interface ArenaModeInfo {
+interface ArenaModeInfo {
   mode: string;
   description: string | null;
   /**

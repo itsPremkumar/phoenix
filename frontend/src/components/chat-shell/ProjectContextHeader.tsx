@@ -17,7 +17,12 @@ import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import type { Project } from "@/lib/projects";
 import { botDetailUrl, type WorkspaceView } from "@/lib/workspace-view";
-import { botPresence, conversationTitle, projectStatusText } from "@/lib/chat-shell";
+import {
+  botPresence,
+  conversationTitle,
+  dedupeBots,
+  projectStatusText,
+} from "@/lib/chat-shell";
 import { BotGlyph, LeadGlyph, PresenceLine, PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
@@ -81,6 +86,9 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
     ? botPresence(bot)
     : { state: "unrecorded" as const, label: `${DEFAULT_AGENT_NAME} auto-routes`, raw: null };
   const title = conversationTitle(thread);
+  // The roster is assembled from more than one source and can carry the same
+  // bot twice; two rows for one bot both claim the selection.
+  const rosterBots = dedupeBots(bots);
 
   const projectThreads = project
     ? threads.filter((t) => t.projectId === project.id)
@@ -92,7 +100,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
       <div className="px-4 pt-3 pb-2 flex items-center justify-between gap-4 flex-wrap">
         {/* Active Agent Info with Bot Dropdown */}
         <BotDropdownMenu
-          bots={bots}
+          bots={rosterBots}
           activeBot={bot}
           onSelectBot={onSelectBot}
           onNewConversation={() => onNewConversation(project?.id ?? null)}
@@ -145,6 +153,14 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
               </div>
               <p className="text-[11px] text-muted-foreground truncate">
                 {bot?.role || (bot ? "Autonomous Specialist" : "Orchestrator & Lead Planner")}
+                {" · "}
+                {/* The pinned bot is only identifiable with its model: two
+                    bots can share a display name, and an absent model is
+                    named rather than left as a blank that reads as a failed
+                    read. */}
+                <span data-pinned-model={bot?.model ? bot.model : "not-reported"}>
+                  {bot?.model ? bot.model : "model not reported"}
+                </span>
               </p>
             </div>
           </div>

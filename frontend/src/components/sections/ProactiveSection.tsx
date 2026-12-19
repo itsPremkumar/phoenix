@@ -238,7 +238,10 @@ export function ProactiveSection() {
   }, [refresh, status]);
 
   useEffect(() => {
-    void load();
+    // External reads: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
     const timer = window.setInterval(() => void load(), 30_000);
     return () => window.clearInterval(timer);
   }, [load]);

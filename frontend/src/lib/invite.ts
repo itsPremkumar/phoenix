@@ -19,7 +19,7 @@
 //    check are server verdicts; a client-side guess would let the UI promise a
 //    connection the Gateway then refuses.
 
-export const INVITE_VERSION = "1";
+const INVITE_VERSION = "1";
 export const INVITE_PREFIX = "alpha://connect";
 export const CLOCK_SKEW_TOLERANCE_SECONDS = 300;
 

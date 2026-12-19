@@ -1,7 +1,7 @@
 import { get, send, asList, pick, ApiError } from "./http";
 
 /** Per-model token split persisted on a run (absent when never reported). */
-export interface RunModelUsage {
+interface RunModelUsage {
   input_tokens: number | null;
   output_tokens: number | null;
   total_tokens: number | null;
@@ -125,11 +125,11 @@ export interface RunEvent {
 }
 
 /** Page size for one run-events request. The server accepts 1..1000. */
-export const RUN_EVENT_PAGE_LIMIT = 500;
+const RUN_EVENT_PAGE_LIMIT = 500;
 /** Hard cap on one cursor walk, so a huge run cannot pull an unbounded stream. */
-export const RUN_EVENT_MAX_EVENTS = 4000;
+const RUN_EVENT_MAX_EVENTS = 4000;
 /** Page cap for the same walk; exceeding either reports `complete: false`. */
-export const RUN_EVENT_MAX_PAGES = 8;
+const RUN_EVENT_MAX_PAGES = 8;
 
 export interface RunEventsQuery {
   /** Forward cursor: the store returns the first page with `seq > afterSeq`. */
@@ -242,7 +242,7 @@ export const RUN_ISSUE_EVENT_TYPES: readonly string[] = [
 ];
 
 /** Terminal subagent statuses that are failures rather than clean finishes. */
-export const RUN_FAILED_SUBAGENT_STATUSES: readonly string[] = ["failed", "timed_out"];
+const RUN_FAILED_SUBAGENT_STATUSES: readonly string[] = ["failed", "timed_out"];
 
 export type RunEventSeverity = "error" | "warn" | "info";
 
@@ -314,7 +314,7 @@ export function summarizeRunEvent(event: RunEvent, maxChars = 240): string {
 // Per-run token usage / cost
 // ---------------------------------------------------------------------------
 
-export interface RunUsageModelRow {
+interface RunUsageModelRow {
   model: string | null;
   input_tokens: number | null;
   output_tokens: number | null;
@@ -328,7 +328,7 @@ export interface RunUsageModelRow {
  * is a delegated execution's cumulative usage snapshot (subagents run outside
  * the parent journal's callback boundary, so they are reported per execution).
  */
-export interface RunUsageCallRow {
+interface RunUsageCallRow {
   seq: number | null;
   call_index: number | null;
   source: "llm_response" | "subagent";
@@ -345,7 +345,7 @@ export interface RunUsageCallRow {
   created_at: string | null;
 }
 
-export type RunUsageModelSource = "per_model" | "run_totals" | "unavailable";
+type RunUsageModelSource = "per_model" | "run_totals" | "unavailable";
 
 export interface RunUsage {
   run_id: string;
@@ -469,13 +469,13 @@ export function formatCost(cost: number | null, currency: string | null): string
   return `${currency ? `${currency} ` : ""}${cost.toFixed(2)}`;
 }
 
-export interface WorkspaceChange {
+interface WorkspaceChange {
   path: string;
   kind: string;
   diff?: string | null;
 }
 
-export interface WorkspaceChangeReport {
+interface WorkspaceChangeReport {
   /**
    * The Gateway's own change count (`{run_id, changes: <number>}`), or `null`
    * when it sent no number. It is a count of recorded change events, not the

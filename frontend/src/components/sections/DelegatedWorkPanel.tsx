@@ -94,10 +94,20 @@ export function DelegatedWorkPanel({ threadId }: { threadId: string | null }) {
     }
   }, [threadId]);
 
-  useEffect(() => {
+  // A different thread invalidates the list immediately: reset during render
+  // (React's adjust-state-on-prop-change pattern) rather than in the effect.
+  const [loadedThreadId, setLoadedThreadId] = useState(threadId);
+  if (threadId !== loadedThreadId) {
+    setLoadedThreadId(threadId);
     setItems(null);
     setError(null);
-    void load();
+  }
+
+  useEffect(() => {
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const hasActive = items?.some((item) => isActiveDelegation(item.status)) ?? false;

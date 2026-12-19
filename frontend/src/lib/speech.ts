@@ -16,7 +16,7 @@
 
 export const MAX_SPEECH_SEGMENT_CHARS = 240;
 export const MAX_SPEECH_QUEUE_TASKS = 128;
-export const DEFAULT_MIN_CLAUSE_CHARS = 48;
+const DEFAULT_MIN_CLAUSE_CHARS = 48;
 
 export interface SpeechSegmenterOptions {
   maxChars?: number;
@@ -54,7 +54,7 @@ function looksLikeTable(line: string): boolean {
 }
 
 /** Remove presentation/markup noise while preserving natural link labels. */
-export function cleanSpeechMarkdown(value: string): string {
+function cleanSpeechMarkdown(value: string): string {
   let text = value;
   text = text.replace(/```[\s\S]*?```/g, " ");
   text = text.replace(/~~~[\s\S]*?~~~/g, " ");
@@ -287,7 +287,7 @@ export function segmentSpeechText(text: string, options: SpeechSegmenterOptions 
   return [...segmenter.push(text), ...segmenter.flush()];
 }
 
-export type SpeechPlayer = (text: string, signal: AbortSignal) => Promise<void>;
+type SpeechPlayer = (text: string, signal: AbortSignal) => Promise<void>;
 
 export interface SpeechEnqueueOptions {
   player: SpeechPlayer;
@@ -319,7 +319,7 @@ export function isSpeechCancellation(error: unknown): boolean {
   return error instanceof SpeechCancelledError || (typeof DOMException !== "undefined" && error instanceof DOMException && error.name === "AbortError") || (typeof error === "object" && error !== null && "name" in error && (error as { name?: unknown }).name === "AbortError");
 }
 
-export interface SpeechQueueOptions {
+interface SpeechQueueOptions {
   /** Stop and discard pending work after a player failure. Defaults to true. */
   stopOnError?: boolean;
 }
@@ -461,9 +461,6 @@ export class SpeechQueue {
 // One queue per page/module. Callers still inject the actual local player.
 const speechQueue = new SpeechQueue();
 
-export function getSpeechQueue(): SpeechQueue {
-  return speechQueue;
-}
 
 export function enqueueSpeech(text: string, options: SpeechEnqueueOptions): Promise<void> {
   return speechQueue.enqueue(text, options);

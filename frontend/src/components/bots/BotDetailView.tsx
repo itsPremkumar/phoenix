@@ -215,7 +215,7 @@ function joinedParts(parts: Array<string | null | undefined>): string | null {
 }
 
 /** Memory ownership: variant and key together, or nothing (never half a claim). */function memoryOwnership(memory: BotMemory | null): string | null {
-  if (!memory || !memory.declared || !memory.key) return null;
+  if (!memory?.declared || !memory.key) return null;
   return `${memory.declared} → ${memory.key}${memory.source ? ` (${memory.source})` : ""}`;
 }
 
@@ -292,7 +292,6 @@ function TabPanel({
       role="tabpanel"
       id={tabPanelId(tab)}
       aria-labelledby={tabId(tab)}
-      tabIndex={0}
       hidden={active !== tab}
       className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas"
     >
@@ -306,6 +305,12 @@ function TabPanel({
 }
 
 export function BotDetailView({ name }: { name: string }) {
+  // One instance per handle: a route change to another bot starts from fresh
+  // state instead of painting the previous bot's reads while the new ones land.
+  return <BotDetailContent key={name} name={name} />;
+}
+
+function BotDetailContent({ name }: { name: string }) {
   const [bundle, setBundle] = useState<BotDetailBundle | null>(null);
   const [loading, setLoading] = useState(true);
   // The existence read's 404: the handle names no bot. While this is set the
@@ -352,8 +357,6 @@ export function BotDetailView({ name }: { name: string }) {
   const load = useCallback(async (alive: () => boolean = () => true) => {
     const token = ++generation.current;
     const fresh = () => alive() && generation.current === token;
-    setLoading(true);
-    setKanban({ state: "loading" });
     void fetchKanbanTasks()
       .then((tasks) => {
         if (!fresh()) return;
@@ -377,18 +380,27 @@ export function BotDetailView({ name }: { name: string }) {
     setLoading(false);
   }, [name]);
 
+  // Actions re-read through this: resetting the loading state is an
+  // event-caused update, not something the mount effect needs - its initial
+  // state is already `loading`.
+  const reload = useCallback(async () => {
+    setLoading(true);
+    setKanban({ state: "loading" });
+    await load();
+  }, [load]);
+
   const runSmoke = useCallback(async () => {
     setSmokeError(null);
     setSmokeBusy(true);
     try {
       await runBotSmoke(name);
-      await load();
+      await reload();
     } catch (err) {
       setSmokeError(errText(err));
     } finally {
       setSmokeBusy(false);
     }
-  }, [name, load]);
+  }, [name, reload]);
 
   const runDelete = useCallback(async () => {
     setDeleteError(null);
@@ -401,7 +413,9 @@ export function BotDetailView({ name }: { name: string }) {
       navigate(workspaceViewUrl("bots"));
     } catch (err) {
       setDeleteError(errText(err));
-      setConfirmingDelete(false);
+      // Rethrow: the ConfirmDialog stays open, shows the reason and keeps its
+      // pending state honest instead of closing as if the delete had run.
+      throw err;
     } finally {
       setDeleteBusy(false);
     }
@@ -420,14 +434,15 @@ export function BotDetailView({ name }: { name: string }) {
       );
       setConfirmingArchive(false);
       window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
-      await load();
+      await reload();
     } catch (err) {
       setArchiveError(errText(err));
-      setConfirmingArchive(false);
+      // Rethrow so the ConfirmDialog stays open with the server's reason.
+      throw err;
     } finally {
       setArchiveBusy(false);
     }
-  }, [name, load]);
+  }, [name, reload]);
 
   useEffect(() => {
     let alive = true;
@@ -562,7 +577,7 @@ export function BotDetailView({ name }: { name: string }) {
       onOpenChat={() => navigate(workspaceViewUrl("chat"))}
       onEdit={() => setEditing(true)}
       onRunSmoke={() => void runSmoke()}
-      onRefresh={() => void load()}
+      onRefresh={() => void reload()}
       onRequestDelete={() => setConfirmingDelete(true)}
       onConfirmDelete={() => void runDelete()}
       onCancelDelete={() => setConfirmingDelete(false)}
@@ -1014,7 +1029,7 @@ export function BotDetailView({ name }: { name: string }) {
           {/* Routines */}
           <div className="lg:col-span-2">
             <Section title={SECTION_TITLES.routines} state={bundle?.routines ?? { state: "loading" }}>
-              {(routines) => <BotRoutinesPanel name={name} routines={routines} onChanged={load} />}
+              {(routines) => <BotRoutinesPanel name={name} routines={routines} onChanged={reload} />}
             </Section>
           </div>
 
@@ -1508,7 +1523,7 @@ export function BotDetailView({ name }: { name: string }) {
                   <CapabilityScopePanel
                     name={name}
                     state={bundle?.capabilities ?? { state: "loading" }}
-                    onSaved={load}
+                    onSaved={reload}
                   />
                 </div>
               )}
@@ -1527,18 +1542,18 @@ export function BotDetailView({ name }: { name: string }) {
 
       {/* ---- Memory ---- */}
       <TabPanel tab="memory" active={activeTab}>
-        <BotMemoryTab name={name} state={bundle?.memory ?? { state: "loading" }} onChanged={load} />
+        <BotMemoryTab name={name} state={bundle?.memory ?? { state: "loading" }} onChanged={reload} />
       </TabPanel>
 
       {/* ---- Skills ---- */}
       <TabPanel tab="skills" active={activeTab}>
-        <BotSkillsTab profile={profile ?? { state: "loading" }} state={bundle?.skills ?? { state: "loading" }} onRetry={load} />
+        <BotSkillsTab profile={profile ?? { state: "loading" }} state={bundle?.skills ?? { state: "loading" }} onRetry={reload} />
       </TabPanel>
 
       {/* ---- Learning ---- */}
       <TabPanel tab="learning" active={activeTab}>
         <AgentHubCard title={SECTION_TITLES.evolution}>
-          <BotEvolutionPanel name={name} onChanged={load} />
+          <BotEvolutionPanel name={name} onChanged={reload} />
         </AgentHubCard>
       </TabPanel>
 
@@ -1652,7 +1667,7 @@ export function BotDetailView({ name }: { name: string }) {
           <BotDetailPanel
             bot={bot}
             onSaved={() => {
-              void load();
+              void reload();
             }}
           />
         </Modal>

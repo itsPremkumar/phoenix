@@ -46,7 +46,7 @@ import {
 } from "@/lib/invite";
 import * as qr from "@/lib/qr-encode";
 import type { QrMatrix } from "@/lib/qr-encode";
-import { canDecodeQr } from "@/lib/qr-decode";
+import { canDecodeQr } from "@/lib/qr-decode-support";
 import { isQrScanFrameDue } from "@/lib/qr-scan-loop";
 import { useCopyButton } from "@/lib/use-copy-button";
 import { errMsg } from "@/lib/http";
@@ -144,7 +144,11 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
   // rather than on every render. A full invite and an address-only string are two
   // separate reads because they are two different secrets.
   useEffect(() => {
-    if (enabled) void load(true);
+    if (!enabled) return;
+    // External read: minting updates state only after the Gateway answers.
+    void (async () => {
+      await load(true);
+    })();
   }, [enabled, load]);
 
   /**
@@ -156,7 +160,9 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
    * produce. The Gateway builds this form (no pairing code, no invite number),
    * so the client never handles a stripped secret.
    */
-  const copyAddressOnly = useCallback(async () => {
+  // A plain event handler: it is clicked, never memoized into a child, so it
+  // needs no useCallback identity (and no dependency list to maintain).
+  const copyAddressOnly = async () => {
     setAddressBusy(true);
     try {
       const address = await buildInvite({ includeSecret: false });
@@ -167,7 +173,7 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
     } finally {
       setAddressBusy(false);
     }
-  }, [addressCopy.copy]);
+  };
 
   // `load` stays stable, but `matrix` must still be the same hook on every
   // render: it sits above the disabled early return so `enabled` flipping from
@@ -683,7 +689,9 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
         }
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
         if (cancelled) {
-          stream.getTracks().forEach((track) => track.stop());
+          stream.getTracks().forEach((track) => {
+            track.stop();
+          });
           return;
         }
         const video = videoRef.current;
@@ -698,10 +706,12 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
         if (!canvas || !context) {
           setStarting(false);
           setError("This browser could not provide a canvas for camera scanning. Use “Choose a screenshot” instead.");
-          stream?.getTracks().forEach((track) => track.stop());
+          stream?.getTracks().forEach((track) => {
+            track.stop();
+          });
           return;
         }
-        const tick = () => {
+        const tick = async () => {
           if (cancelled) return;
           const now = performance.now();
           if (
@@ -715,9 +725,12 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
             }
             context.drawImage(video, 0, 0, canvas.width, canvas.height);
             try {
-              const text = decodeQrFromImageData(context.getImageData(0, 0, canvas.width, canvas.height));
+              const text = await decodeQrFromImageData(context.getImageData(0, 0, canvas.width, canvas.height));
+              if (cancelled) return;
               if (text) {
-                stream?.getTracks().forEach((track) => track.stop());
+                stream?.getTracks().forEach((track) => {
+                  track.stop();
+                });
                 onDecodedRef.current(text);
                 return;
               }
@@ -729,7 +742,9 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
         };
         frame = window.requestAnimationFrame(tick);
       } catch (cause) {
-        stream?.getTracks().forEach((track) => track.stop());
+        stream?.getTracks().forEach((track) => {
+          track.stop();
+        });
         const name = cause instanceof DOMException ? cause.name : "";
         setError(
           name === "NotAllowedError"
@@ -749,7 +764,9 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
       if (frame) window.cancelAnimationFrame(frame);
       // Releasing the track on unmount is the difference between closing the
       // dialog and leaving a hardware indicator light on for the rest of the day.
-      stream?.getTracks().forEach((track) => track.stop());
+      stream?.getTracks().forEach((track) => {
+        track.stop();
+      });
     };
   }, []);
 

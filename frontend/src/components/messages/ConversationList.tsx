@@ -16,7 +16,7 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
-import { GroupTreeSidebar, NewSubgroupForm } from "@/components/sections/GroupTreeSidebar";
+import { GroupTreeSidebar, NewSubgroupForm } from "@/components/groups/GroupTreeSidebar";
 import { Btn, EmptyState, ErrorBox, Field, SkeletonList, inputCls } from "@/components/ui";
 import { createGroup as createCompanyGroup } from "@/lib/company";
 import { createRoom, createRoomFromTemplate, moveGroup } from "@/lib/comm";

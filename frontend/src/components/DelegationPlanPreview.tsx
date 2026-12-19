@@ -34,11 +34,9 @@ type Props = {
   childBudget?: number | null;
 };
 
-type State =
-  | { kind: "idle" }
-  | { kind: "loading" }
-  | { kind: "failed"; reason: string }
-  | { kind: "loaded"; plan: ExecutionPlan };
+type SettledState =
+  | { kind: "loaded"; plan: ExecutionPlan; forDraft: string }
+  | { kind: "failed"; reason: string; forDraft: string };
 
 /** Below this the draft cannot carry a delegation signal worth a request. */
 const MIN_DRAFT_CHARS = 12;
@@ -46,7 +44,7 @@ const MIN_DRAFT_CHARS = 12;
 const SETTLE_MS = 600;
 
 export function DelegationPlanPreview({ draft, delegationEnabled, arena, council, workflow, childBudget }: Props) {
-  const [state, setState] = useState<State>({ kind: "idle" });
+  const [settled, setSettled] = useState<SettledState | null>(null);
 
   const trimmed = draft.trim();
   const eligible = delegationEnabled && trimmed.length >= MIN_DRAFT_CHARS;
@@ -54,15 +52,18 @@ export function DelegationPlanPreview({ draft, delegationEnabled, arena, council
   // A generation ref so a slow earlier response cannot overwrite a newer one.
   const generation = useRef(0);
 
+  // A settled answer is kept with the draft it describes, so "loading" and
+  // "idle" are derived during render instead of written from the effect.
+  const state =
+    !eligible
+      ? ({ kind: "idle" } as const)
+      : settled !== null && settled.forDraft === trimmed
+        ? settled
+        : ({ kind: "loading" } as const);
+
   useEffect(() => {
-    if (!eligible) {
-      // Deliberately `idle` and not `failed`: an operator who has not opted into
-      // delegation has nothing to be told.
-      setState({ kind: "idle" });
-      return;
-    }
+    if (!eligible) return;
     const mine = ++generation.current;
-    setState({ kind: "loading" });
     const timer = setTimeout(() => {
       void previewExecutionPlan({
         prompt: trimmed,
@@ -73,11 +74,15 @@ export function DelegationPlanPreview({ draft, delegationEnabled, arena, council
         ...(typeof childBudget === "number" ? { childBudget } : {}),
       })
         .then((plan) => {
-          if (generation.current === mine) setState({ kind: "loaded", plan });
+          if (generation.current === mine) setSettled({ kind: "loaded", plan, forDraft: trimmed });
         })
         .catch((error: unknown) => {
           if (generation.current !== mine) return;
-          setState({ kind: "failed", reason: error instanceof Error ? error.message : String(error) });
+          setSettled({
+            kind: "failed",
+            reason: error instanceof Error ? error.message : String(error),
+            forDraft: trimmed,
+          });
         });
     }, SETTLE_MS);
     return () => clearTimeout(timer);

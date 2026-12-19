@@ -68,7 +68,7 @@ export type ExecutionPlan = {
   spawned: Measured;
 };
 
-export type ScenarioCatalogue = {
+type ScenarioCatalogue = {
   scenarios: Scenario[];
   /** Whether an unresolved plan is advisory by default. Read it; do not assume. */
   shadowDefault: boolean;
@@ -102,7 +102,7 @@ export const STUB_PLAN_DISCLOSURE = "the plan route ignores the prompt, capabili
  * exactly as informative as the answer is - no invented scenario, no empty
  * strip - and to disclose the stub itself in `degradations`.
  */
-export function toPlan(row: unknown): ExecutionPlan {
+function toPlan(row: unknown): ExecutionPlan {
   const r = (row && typeof row === "object" ? row : {}) as Record<string, unknown>;
   const planned = Math.max(0, Math.floor(_num(r.planned)));
   const roles = Array.isArray(r.roles)

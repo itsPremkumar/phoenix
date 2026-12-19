@@ -31,21 +31,21 @@ import { optNum } from "./api-envelope";
 // (the import-free presentation model). This module re-exports it so both
 // surfaces speak the same words. The import is type-only and is erased at
 // build time, so this module's runtime dependency set is unchanged.
-import type { ActivityState, ActivityTone, ClaimState } from "./group-coordination-model";
+import type { ActivityTone } from "./group-coordination-model";
 
-export type { ActivityState, ActivityTone, ClaimState };
+export type { ActivityTone };
 
 /** How an agent's activity came to be attributed to this room. */
 export type Attribution = "explicit" | "roster_match" | "unattributed";
 
-export interface RunFact {
+interface RunFact {
   run_id: string | null;
   status: string | null;
   stop_reason: string | null;
   error: string | null;
 }
 
-export interface ActivityEvidence {
+interface ActivityEvidence {
   source: string | null;
   /** Stable machine word, so a test asserts the derivation not the prose. */
   reason: string | null;
@@ -72,7 +72,7 @@ export interface AgentActivity {
   evidence: ActivityEvidence | null;
 }
 
-export interface WorkClaim {
+interface WorkClaim {
   claim_id: string;
   holder: string;
   kind: string;
@@ -200,7 +200,7 @@ export function sortByUrgency(agents: AgentActivity[]): AgentActivity[] {
   });
 }
 
-export function toRunFact(raw: unknown): RunFact | null {
+function toRunFact(raw: unknown): RunFact | null {
   const r = asRecord(raw);
   if (!Object.keys(r).length) return null;
   return {
@@ -211,7 +211,7 @@ export function toRunFact(raw: unknown): RunFact | null {
   };
 }
 
-export function toActivityEvidence(raw: unknown): ActivityEvidence | null {
+function toActivityEvidence(raw: unknown): ActivityEvidence | null {
   const r = asRecord(raw);
   if (!Object.keys(r).length) return null;
   return {
@@ -259,7 +259,7 @@ export function toWorkClaim(raw: unknown): WorkClaim {
   };
 }
 
-export function toSoftConflict(raw: unknown): SoftConflict {
+function toSoftConflict(raw: unknown): SoftConflict {
   const r = asRecord(raw);
   const states = asRecord(r.states);
   const mapped: Record<string, string> = {};

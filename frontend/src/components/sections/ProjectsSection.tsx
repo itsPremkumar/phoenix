@@ -4,7 +4,7 @@ import { useNoticeTimer } from "@/lib/use-notice";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { FolderPicker } from "./FolderPicker";
+import { FolderPicker } from "@/components/common/FolderPicker";
 import { createWorkspaceDir, listWorkspaceDir, validateWorkspacePath } from "@/lib/workspace-fs";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import {
@@ -83,10 +83,9 @@ import {
   Share2,
   MessageSquarePlus,
 } from "lucide-react";
-import { ProjectCrewPanel } from "@/components/sections/ProjectCrewPanel";
+import { ProjectCrewPanel } from "@/components/projects/ProjectCrewPanel";
 import { ProjectOverviewPanel } from "@/components/sections/ProjectOverviewPanel";
 import { ProjectInspectorSection } from "@/components/sections/ProjectInspectorSection";
-import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
 import Link from "@/components/Link";
 import {
   ensureProjectRoom,
@@ -99,6 +98,7 @@ import {
   selectProjectPanel,
   toggleProjectPanels,
   type ProjectCompanyRef,
+  type InspectorTab,
   type ProjectPanelsState,
   type ProjectRoomsView,
 } from "@/lib/project-hub";
@@ -426,14 +426,21 @@ export function ProjectsSection(props: {
    * an unnamed tab falls back to `?project=&panel=` when it belongs to this
    * project - that is what makes the deep link land on the section.
    */
-  const openInspector = (projectId: string, tab?: InspectorTab) => {
+  const resolveInspectorPanel = useCallback((projectId: string, tab?: InspectorTab): InspectorTab => {
     const fromUrl =
       typeof window === "undefined" ? PROJECT_PANELS_COLLAPSED : projectPanelsFromUrl(window.location.search);
-    const panel = tab ?? (fromUrl.projectId === projectId ? fromUrl.panel : "overview");
-    setProjectPanels((current) => selectProjectPanel(current, projectId, panel));
-    setOpen(projectId);
-    reflectProjectPanel(panel);
-  };
+    return tab ?? (fromUrl.projectId === projectId ? fromUrl.panel : "overview");
+  }, []);
+
+  const openInspector = useCallback(
+    (projectId: string, tab?: InspectorTab) => {
+      const panel = resolveInspectorPanel(projectId, tab);
+      setProjectPanels((current) => selectProjectPanel(current, projectId, panel));
+      setOpen(projectId);
+      reflectProjectPanel(panel);
+    },
+    [resolveInspectorPanel, reflectProjectPanel],
+  );
 
   /** Collapse the stack and drop the panel from the URL (the project stays). */
   const collapseInspector = () => {
@@ -754,11 +761,17 @@ export function ProjectsSection(props: {
   }, []);
 
   useEffect(() => {
-    void refreshCreateCompanies();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await refreshCreateCompanies();
+    })();
   }, [refreshCreateCompanies]);
 
   useEffect(() => {
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
     const onRefresh = () => {
       if (!editingRef.current && !creatingProjectRef.current) void load({ background: true });
     };
@@ -788,8 +801,10 @@ export function ProjectsSection(props: {
     // The tab travels with the request so a caller that named one (the
     // sidebar's Knowledge row) lands on it, and everything else — "View more",
     // a company row, the board's filter — still opens on the Overview.
-    openInspector(request.projectId, request.tab);
-    onOpenProjectRequestHandled?.();
+    void (async () => {
+      openInspector(request.projectId, request.tab);
+      onOpenProjectRequestHandled?.();
+    })();
   }, [openProjectRequest, onOpenProjectRequestHandled, openInspector]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
@@ -1126,7 +1141,7 @@ export function ProjectsSection(props: {
   };
 
   /** One-click repair: let the server assign the project's default workspace. */
-  const useDefaultProjectFolder = async (project: Project) => {
+  const setDefaultProjectFolder = async (project: Project) => {
     if (folderSaving) return;
     setFolderSaving(project.id);
     try {
@@ -2068,7 +2083,7 @@ export function ProjectsSection(props: {
                                     </Btn>
                                     <Btn
                                       variant="ghost"
-                                      onClick={() => void useDefaultProjectFolder(p)}
+                                      onClick={() => void setDefaultProjectFolder(p)}
                                       disabled={folderSaving === p.id}
                                       title="Create the default folder under your workspace root"
                                     >

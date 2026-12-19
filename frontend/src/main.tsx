@@ -7,6 +7,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import { BrowserSessionGate } from "./components/BrowserSessionGate";
 import { installDebugLog } from "./lib/debug-log";
 import { phoenixFetch } from "./lib/phoenix/client";
+import { shouldRegisterServiceWorker } from "./lib/pwa";
 import "./styles/globals.css";
 import "./components/lion-pet/lion-pet.css";
 
@@ -19,6 +20,18 @@ import "./components/lion-pet/lion-pet.css";
 // when the page is opened with `?debug`, so it is loaded on demand instead
 // of shipping its UI to every visitor.
 installDebugLog();
+
+// The PWA service worker is browser-only: the Tauri desktop webview injects
+// __TAURI_INTERNALS__, has no real HTTP origin to cache, and a stale worker
+// can pin old assets. vite.config.ts disables the injected registerSW.js, so
+// this is the only registration path; the import is guarded as well so the
+// desktop webview never loads the registration module.
+if (shouldRegisterServiceWorker(globalThis)) {
+  void import("virtual:pwa-register").then(({ registerSW }) => {
+    registerSW({ immediate: true });
+  });
+}
+
 const DebugPanel = lazy(() =>
   import("./components/DebugPanel").then((module) => ({ default: module.DebugPanel })),
 );

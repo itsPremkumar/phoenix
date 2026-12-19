@@ -73,6 +73,3 @@ export function botFaceDataUrl(name: string, seedOffset = 0, variant: BotFaceVar
 }
 
 /** The face variant a bot's work state implies. */
-export function botFaceVariantFor(working: boolean): BotFaceVariant {
-  return working ? "working" : "idle";
-}

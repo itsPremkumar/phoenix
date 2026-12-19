@@ -30,7 +30,7 @@ import {
   MachineGroup,
   StatusDot as AgentStatusDot,
 } from "@/components/agents/shared";
-import type { AgentRosterItem, AgentStatus } from "@/components/agents/shared";
+import type { AgentRosterItem, AgentStatus } from "@/types/agents";
 import {
   AttentionList,
   DataTablePage,
@@ -187,12 +187,26 @@ const RADII = [
  * indirections, rather than a second copy of the value in TypeScript.
  */
 function useCssVariable(name: string): string {
-  const [value, setValue] = React.useState("");
-  React.useEffect(() => {
-    if (typeof document === "undefined") return;
-    setValue(getComputedStyle(document.documentElement).getPropertyValue(name).trim());
-  }, [name]);
-  return value;
+  // The value lives in the document's CSSOM, not in React: read it as an
+  // external store so a theme switch re-reads instead of the swatch keeping a
+  // stale copy captured on mount.
+  const subscribe = React.useCallback((onChange: () => void) => {
+    if (typeof document === "undefined") return () => {};
+    const observer = new MutationObserver(onChange);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme"],
+    });
+    return () => observer.disconnect();
+  }, []);
+  const getSnapshot = React.useCallback(
+    () =>
+      typeof document === "undefined"
+        ? ""
+        : getComputedStyle(document.documentElement).getPropertyValue(name).trim(),
+    [name],
+  );
+  return React.useSyncExternalStore(subscribe, getSnapshot, () => "");
 }
 
 function TokenSwatch({ token }: { token: TokenEntry }): React.ReactElement {
@@ -740,7 +754,7 @@ function AgentPrimitivesSection(): React.ReactElement {
     <Section
       id="agent-primitives"
       title="Agent primitives"
-      description="The roster vocabulary from components/agents/shared, including the unreported states it exists for."
+      description="The roster vocabulary from types/agents, including the unreported states it exists for."
     >
       <Demo title="AgentAvatar" note="Sizes sm, md and lg; the accent ring is stable per name.">
         <div className="flex flex-wrap items-center gap-3">

@@ -2,7 +2,7 @@ import type { JSX, ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "./StatusDot";
-import type { AgentStatus } from "./types";
+import type { AgentStatus } from "@/types/agents";
 
 /**
  * A collapsible group of agents that share one machine.

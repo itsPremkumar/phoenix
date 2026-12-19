@@ -388,7 +388,10 @@ export function ProjectOverviewPanel(props: {
 
   useEffect(() => {
     // Re-read when the project changes; an explicit Refresh re-runs it too.
-    void load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   // A tab is a real domain, so a string from PageTabs is narrowed rather than

@@ -2,7 +2,7 @@
 
 import { req } from "@/lib/http";
 
-export interface CapabilityContract {
+interface CapabilityContract {
   contract_id: string;
   role_id: string;
   title: string;
@@ -14,7 +14,7 @@ export interface CapabilityContract {
   active: boolean;
 }
 
-export interface OrgNode {
+interface OrgNode {
   node_id: string;
   bot_name: string;
   title: string;
@@ -26,7 +26,7 @@ export interface OrgNode {
   status: string;
 }
 
-export interface DepartmentHierarchy {
+interface DepartmentHierarchy {
   dept_id: string;
   name: string;
   department_type: string;
@@ -41,7 +41,7 @@ export interface DepartmentHierarchy {
 }
 
 /** One chief in the roster the Gateway actually serves. */
-export interface EnterpriseChief {
+interface EnterpriseChief {
   chief: string;
   reports_to: string | null;
   may_act_alone: boolean;
@@ -64,7 +64,7 @@ export interface EnterpriseHierarchyChart {
   roles?: OrgNode[];
 }
 
-export interface RFCReview {
+interface RFCReview {
   review_id: string;
   reviewer_bot: string;
   department: string;
@@ -74,7 +74,7 @@ export interface RFCReview {
   created_at: number;
 }
 
-export interface DebateArgument {
+interface DebateArgument {
   argument_id: string;
   speaker_bot: string;
   department: string;
@@ -152,7 +152,7 @@ export interface ReleaseCandidate {
   created_at: number;
 }
 
-export interface DAGTask {
+interface DAGTask {
   task_id: string;
   title: string;
   assigned_bot: string;
@@ -223,45 +223,8 @@ export async function createEnterpriseRFC(payload: {
   });
 }
 
-export async function submitRFCReview(
-  rfcId: string,
-  payload: {
-    reviewer_bot: string;
-    department: string;
-    verdict: string;
-    argument: string;
-    epistemic_confidence: number;
-  }
-): Promise<RFCReview> {
-  return req<RFCReview>(`/enterprise/rfcs/${rfcId}/review`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
 
-export async function submitDebateArgument(
-  rfcId: string,
-  payload: {
-    speaker_bot: string;
-    department: string;
-    stance: string;
-    claim: string;
-    evidence: string;
-  }
-): Promise<DebateArgument> {
-  return req<DebateArgument>(`/enterprise/rfcs/${rfcId}/debate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
 
-export async function evaluateRFCGating(rfcId: string): Promise<{ gating_passed: boolean; consensus_score: number; reason: string }> {
-  return req<{ gating_passed: boolean; consensus_score: number; reason: string }>(`/enterprise/rfcs/${rfcId}/gate`, {
-    method: "POST",
-  });
-}
 
 export async function fetchEnterpriseTreasury(): Promise<TreasuryTelemetry> {
   return req<TreasuryTelemetry>("/enterprise/treasury");
@@ -303,11 +266,6 @@ export async function signCouncilRelease(releaseId: string, role: string, botNam
   });
 }
 
-export async function promoteCouncilRelease(releaseId: string): Promise<ReleaseCandidate> {
-  return req<ReleaseCandidate>(`/enterprise/council/releases/${releaseId}/promote`, {
-    method: "POST",
-  });
-}
 
 export async function triggerEnterpriseHeartbeat(): Promise<{ cycle: number; system_latency_p95_ms: number | null; telemetry: EnterpriseTelemetry }> {
   return req<{ cycle: number; system_latency_p95_ms: number | null; telemetry: EnterpriseTelemetry }>("/enterprise/heartbeat", {

@@ -30,6 +30,7 @@ import { AlertTriangle, Check, Eye, Plus, RefreshCw, Trash2, X } from "lucide-re
 
 import { Btn, Field, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import {
   type BotModelConfigView,
   clearBotModelConfig,
@@ -252,27 +253,37 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
   // toggle wins over that default; see `settings-disclosure.ts`.
   const [disclosure, setDisclosure] = useState(initialDisclosure());
 
-  const load = useCallback(async () => {
+  const land = useCallback((read: AsyncRead<BotModelConfigView>) => {
+    if (read.state === "ok") {
+      const view = read.value;
+      const saved = configToDraft(view.config);
+      setState({ draft: saved, saved, view });
+      setDisclosure(initialDisclosure(!draftsEqual(saved, emptyDraft())));
+      setPhase({ kind: "ready" });
+    } else if (read.state === "error") {
+      setState(null);
+      setPhase({ kind: "error", reason: read.reason });
+    }
+  }, []);
+
+  // Action-driven re-read: the loading resets belong to the event that asks
+  // for them, not to the mount effect (whose initial state is already loading).
+  const reload = useCallback(async () => {
     setPhase({ kind: "loading" });
     setActionError(null);
     setIssues([]);
     setPreview(null);
     setConfirmClear(false);
-    try {
-      const view = await fetchBotModelConfig(name);
-      const saved = configToDraft(view.config);
-      setState({ draft: saved, saved, view });
-      setDisclosure(initialDisclosure(!draftsEqual(saved, emptyDraft())));
-      setPhase({ kind: "ready" });
-    } catch (err) {
-      setState(null);
-      setPhase({ kind: "error", reason: errMsg(err) });
-    }
-  }, [name]);
+    await settleRead(() => fetchBotModelConfig(name), () => false, land);
+  }, [name, land]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let live = true;
+    void settleRead(() => fetchBotModelConfig(name), () => !live, land);
+    return () => {
+      live = false;
+    };
+  }, [name, land]);
 
   const setDraft = useCallback((update: (draft: ModelConfigDraft) => ModelConfigDraft) => {
     setState((current) => (current ? { ...current, draft: update(current.draft) } : current));
@@ -332,7 +343,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
   const doClear = () =>
     runAction("clear", async () => {
       await clearBotModelConfig(name);
-      await load();
+      await reload();
     });
 
   if (phase.kind === "loading") {
@@ -359,7 +370,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
             <span className="font-mono text-xs">{phase.reason}</span>
           </span>
         </p>
-        <Btn variant="ghost" className="mt-3" onClick={() => void load()}>
+        <Btn variant="ghost" className="mt-3" onClick={() => void reload()}>
           <RefreshCw className="size-3" /> Retry
         </Btn>
       </section>
@@ -404,7 +415,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
           >
             {expanded ? "Hide" : "Open"}
           </button>
-          <Btn variant="ghost" onClick={() => void load()} title="Re-read from the Gateway">
+          <Btn variant="ghost" onClick={() => void reload()} title="Re-read from the Gateway">
             <RefreshCw className="size-3" /> Refresh
           </Btn>
         </div>

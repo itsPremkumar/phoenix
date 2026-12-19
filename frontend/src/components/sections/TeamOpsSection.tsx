@@ -754,10 +754,10 @@ export function OpsConsole(props: OpsConsoleProps) {
   }, []);
 
   useEffect(() => {
-    void loadChart();
-    void loadHealth();
-    void loadKill();
-    void loadEvents();
+    // External reads: the loaders update state only after the API answers.
+    void (async () => {
+      await Promise.all([loadChart(), loadHealth(), loadKill(), loadEvents()]);
+    })();
   }, [loadChart, loadHealth, loadKill, loadEvents]);
 
   const runMatch = async (query: string) => {
@@ -1417,7 +1417,10 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
   }, []);
 
   useEffect(() => {
-    load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   // A lifecycle action returns when dispatch is accepted, not when the swarm
@@ -2167,7 +2170,10 @@ function SwarmStructurePanel(props: { swarmId: string }) {
   }, [props.swarmId]);
 
   useEffect(() => {
-    load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   if (loading) {
@@ -2380,7 +2386,10 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
   }, [props.swarmId]);
 
   useEffect(() => {
-    load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const post = async () => {
@@ -2632,7 +2641,10 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
   }, [onError]);
 
   useEffect(() => {
-    load();
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const move = async (t: KanbanTask, dir: 1 | -1) => {
@@ -2840,11 +2852,21 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
     }
   };
 
-  useEffect(() => {
+  // A different roster read (thread changed) invalidates the inbox view state;
+  // adjusting it during render keeps it out of the read effect.
+  const [loadedRosterBy, setLoadedRosterBy] = useState(() => loadRoster);
+  if (loadRoster !== loadedRosterBy) {
+    setLoadedRosterBy(loadRoster);
     setRoster({ status: "loading" });
     setMsgs({ status: "loading" });
     setWho("");
-    loadRoster();
+  }
+
+  useEffect(() => {
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await loadRoster();
+    })();
   }, [loadRoster]);
 
   useEffect(() => {

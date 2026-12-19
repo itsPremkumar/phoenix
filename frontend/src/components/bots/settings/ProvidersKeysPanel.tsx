@@ -40,6 +40,7 @@ import {
   type ProviderSettingsDraft,
 } from "@/lib/bot-access-settings";
 import { errMsg } from "@/lib/http";
+import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import { workspaceViewUrl } from "@/lib/workspace-view";
 
 type Phase = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ready" };
@@ -162,28 +163,45 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const generation = useRef(0);
 
-  const load = useCallback(async () => {
-    const token = ++generation.current;
-    setPhase({ kind: "loading" });
-    setActionError(null);
-    setNotice(null);
-    try {
-      const next = await fetchBotProviderSettings(name);
-      if (generation.current !== token) return;
+  const land = useCallback((read: AsyncRead<ProviderSettings>) => {
+    if (read.state === "ok") {
+      const next = read.value;
       setSettings(next);
       const base = providerSettingsDraft(next);
       setSaved(base);
       setDraft(base);
       setPhase({ kind: "ready" });
-    } catch (err) {
-      if (generation.current !== token) return;
-      setPhase({ kind: "error", reason: errMsg(err) });
+    } else if (read.state === "error") {
+      setPhase({ kind: "error", reason: read.reason });
     }
-  }, [name]);
+  }, []);
+
+  // Action-driven re-read: the loading resets belong to the event that asks
+  // for them, not to the mount effect (whose initial state is already loading).
+  const reload = useCallback(async () => {
+    const token = ++generation.current;
+    setPhase({ kind: "loading" });
+    setActionError(null);
+    setNotice(null);
+    await settleRead(
+      () => fetchBotProviderSettings(name),
+      () => generation.current !== token,
+      land,
+    );
+  }, [name, land]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let live = true;
+    const token = ++generation.current;
+    void settleRead(
+      () => fetchBotProviderSettings(name),
+      () => !live || generation.current !== token,
+      land,
+    );
+    return () => {
+      live = false;
+    };
+  }, [name, land]);
 
   const dirty = saved !== null && draft !== null && !providerSettingsEqual(saved, draft);
 
@@ -230,7 +248,7 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
           <AlertTriangle className="size-3.5" /> Could not load this bot&apos;s providers.
         </p>
         <p className="mt-1 font-mono text-xs text-muted-foreground">{phase.reason}</p>
-        <Btn variant="ghost" className="mt-2" onClick={() => void load()}>
+        <Btn variant="ghost" className="mt-2" onClick={() => void reload()}>
           Try again
         </Btn>
       </div>

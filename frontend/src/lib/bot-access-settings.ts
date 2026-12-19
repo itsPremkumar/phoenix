@@ -303,7 +303,7 @@ export interface SafetySettingsPayload {
   guardrails?: Record<string, unknown>;
 }
 
-export function guardrailText(value: unknown): string {
+function guardrailText(value: unknown): string {
   if (typeof value === "string") return value;
   if (value === undefined) return "";
   if (value === null) return "null";
@@ -320,7 +320,7 @@ export function guardrailText(value: unknown): string {
  * Read an edited value back. JSON scalars/containers are honoured; anything
  * else stays the literal string the operator typed.
  */
-export function parseGuardrailValue(text: string): unknown {
+function parseGuardrailValue(text: string): unknown {
   const trimmed = text.trim();
   if (trimmed === "true") return true;
   if (trimmed === "false") return false;

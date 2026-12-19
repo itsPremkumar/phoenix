@@ -14,7 +14,6 @@
  */
 
 export const SWARM_MODE_STORAGE_KEY = "alpha_swarm_mode";
-export const SWARM_MODE_DEFAULT = "off" as const;
 
 export type SwarmModePreference = {
   enabled: boolean;
@@ -84,7 +83,7 @@ function reportWriteFailure(detail: SwarmWriteFailure): void {
   window.dispatchEvent(new CustomEvent(SWARM_PREFERENCE_WRITE_FAILED_EVENT, { detail }));
 }
 
-export async function hydrateSwarmPreference(): Promise<string | null> {
+async function hydrateSwarmPreference(): Promise<string | null> {
   swarmHydrated = true;
   const result = await readServerPreference<SwarmModePreference>(SWARM_PREF_NS);
   // Keep the current value when the read failed: "not measured" is not "off".
@@ -154,7 +153,7 @@ export function defaultStorage(): StorageLike | null {
  * Shared with the write-failure path, which reports what the store still held
  * after a rejected write; a second hand-copied parser would let the two drift.
  */
-export function parseSwarmPreference(raw: string | null | undefined): SwarmModePreference | null {
+function parseSwarmPreference(raw: string | null | undefined): SwarmModePreference | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<SwarmModePreference>;

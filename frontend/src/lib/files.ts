@@ -56,14 +56,6 @@ export async function deleteUpload(threadId: string, filename: string): Promise<
   await send(`/threads/${encodeURIComponent(threadId)}/uploads/${encodeURIComponent(filename)}`, "DELETE");
 }
 
-export async function uploadLimits(threadId: string): Promise<Record<string, unknown> | null> {
-  // Thread-scoped limits endpoint — requires a real thread id.
-  try {
-    return await get<Record<string, unknown>>(`/threads/${encodeURIComponent(threadId)}/uploads/limits`);
-  } catch {
-    return null;
-  }
-}
 
 function artifactPath(threadId: string, path: string): string {
   const clean = path.replace(/^\/+/, "");
@@ -90,11 +82,3 @@ export async function previewArtifact(threadId: string, path: string): Promise<s
   return await blob.text().catch(() => { throw new ApiClientError("response"); });
 }
 
-export async function saveArtifact(threadId: string, path: string, content: string, sha256: string): Promise<void> {
-  const clean = path.replace(/^\/+/, "");
-  await send(
-    `/threads/${encodeURIComponent(threadId)}/artifacts/${clean.split("/").map(encodeURIComponent).join("/")}`,
-    "PUT",
-    { content, expected_sha256: sha256 }
-  );
-}

@@ -192,6 +192,8 @@ export function KanbanSection(props: {
   const [_streamRetry, setStreamRetry] = useState(0);
   /** Previous stream status: a drop after "online" starts a new measurement. */
   const streamStatusRef = useRef<"connecting" | "online" | "offline">("offline");
+  /** The board scope the current measured attempt belongs to. */
+  const streamAttemptRef = useRef<string | null>(null);
   /** Swimlane grouping: none | assignee | project. */
   const [groupBy, setGroupBy] = useState<"none" | "assignee" | "project">("none");
   /** Bulk selection (stable card identities) for multi-move. */
@@ -399,15 +401,16 @@ export function KanbanSection(props: {
         }
       }, wait);
     };
-    // Measure this attempt from its start: the pill counts from here until
-    // the channel opens, and the Retry control (a dep) starts a fresh one.
-    setStreamStartedAt(Date.now());
-    setStreamClock(Date.now());
     streamStatusRef.current = "offline";
     const close = subscribeBoardEvents(boardScope, reloadSoon, (status) => {
-      // A confirmed stream that drops starts a new attempt; the first
-      // connect must keep counting across the helper's own retry backoff.
-      if (status === "connecting" && streamStatusRef.current === "online") {
+      // The first report for this board - or a confirmed stream that dropped -
+      // starts a new measured attempt. Retries across the helper's backoff
+      // keep counting the same attempt.
+      if (
+        status === "connecting" &&
+        (streamAttemptRef.current !== boardScope || streamStatusRef.current === "online")
+      ) {
+        streamAttemptRef.current = boardScope;
         setStreamStartedAt(Date.now());
         setStreamClock(Date.now());
       }
@@ -437,21 +440,33 @@ export function KanbanSection(props: {
    * back to the Board tab would silently snap the filter to a project the
    * operator had already navigated away from.
    */
-  useEffect(() => {
-    const request = props.openProjectRequest;
-    if (!request) return;
-    setProjectFilter(request.projectId);
-    props.onOpenProjectRequestHandled?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.openProjectRequest, props.onOpenProjectRequestHandled]);
+  // A board request from another surface is an event: apply it during render
+  // (React's derived-state pattern) and acknowledge it after commit, where
+  // calling the parent's setter is legal.
+  const { onOpenProjectRequestHandled, onOpenAssigneeRequestHandled } = props;
+  const openProjectRequest = props.openProjectRequest;
+  const [handledProjectRequest, setHandledProjectRequest] = useState<number | null>(null);
+  if (openProjectRequest && handledProjectRequest !== openProjectRequest.nonce) {
+    setHandledProjectRequest(openProjectRequest.nonce);
+    setProjectFilter(openProjectRequest.projectId);
+  }
 
   useEffect(() => {
-    const request = props.openAssigneeRequest;
-    if (!request) return;
-    setBotFilter(request.bot);
-    props.onOpenAssigneeRequestHandled?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.openAssigneeRequest, props.onOpenAssigneeRequestHandled]);
+    if (handledProjectRequest === null) return;
+    onOpenProjectRequestHandled?.();
+  }, [handledProjectRequest, onOpenProjectRequestHandled]);
+
+  const openAssigneeRequest = props.openAssigneeRequest;
+  const [handledAssigneeRequest, setHandledAssigneeRequest] = useState<number | null>(null);
+  if (openAssigneeRequest && handledAssigneeRequest !== openAssigneeRequest.nonce) {
+    setHandledAssigneeRequest(openAssigneeRequest.nonce);
+    setBotFilter(openAssigneeRequest.bot);
+  }
+
+  useEffect(() => {
+    if (handledAssigneeRequest === null) return;
+    onOpenAssigneeRequestHandled?.();
+  }, [handledAssigneeRequest, onOpenAssigneeRequestHandled]);
 
   const botName = (name: string | null) =>
     !name
@@ -563,8 +578,7 @@ export function KanbanSection(props: {
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardScope, boardChips.map]);
+  }, [boardScope, boardChips]);
 
   /**
    * Write one local card and apply it to the board in place.
