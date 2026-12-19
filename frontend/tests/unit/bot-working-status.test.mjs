@@ -222,6 +222,58 @@ test("row mapping keeps nulls null and drops non-objects", () => {
   assert.equal(normalized.stalled_workers[0].active_task_id, "run_1");
 });
 
+test("stalled worker names from the wire survive as rows the strip can list", () => {
+  // The Gateway's `FleetHealthOverview.stalled_workers` is a list of bot-name
+  // strings (phoenix-bot domain/health.rs), not health rows. Mapping each
+  // string through the row reader dropped every entry, so the strip's
+  // "stalled: <names>" line never rendered and the null-list notice never
+  // fired either (the list looked like an empty one).
+  const normalized = status.normalizeHealthOverview({
+    stalled_workers: ["coder", "QA_Lead"],
+  });
+  assert.deepEqual(
+    normalized.stalled_workers.map((w) => w.bot_name),
+    ["coder", "QA_Lead"],
+    "the names the Gateway sent are the names the strip renders",
+  );
+  for (const worker of normalized.stalled_workers) {
+    assert.equal(worker.active_task_id, null, "a name proves nothing about a task");
+    assert.equal(worker.liveness, null);
+    assert.equal(worker.seconds_since_heartbeat, null);
+    assert.equal(worker.lease_expired, null);
+  }
+});
+
+test("a mixed or blank stalled worker list keeps only real entries", () => {
+  const normalized = status.normalizeHealthOverview({
+    stalled_workers: [
+      "coder",
+      { bot_name: "qa", liveness: "stalled", active_task_id: "run_1" },
+      "",
+      "   ",
+      null,
+      7,
+    ],
+  });
+  assert.deepEqual(
+    normalized.stalled_workers.map((w) => w.bot_name),
+    ["coder", "qa"],
+    "blank and non-object entries are not names",
+  );
+  assert.equal(normalized.stalled_workers[1].active_task_id, "run_1");
+});
+
+test("an omitted stalled worker list stays null, never an empty list", () => {
+  const normalized = status.normalizeHealthOverview({
+    summary: { stalled: 2 },
+  });
+  assert.equal(
+    normalized.stalled_workers,
+    null,
+    "the strip only says 'names not reported' for a null list",
+  );
+});
+
 /* ── 3. The verdict table ────────────────────────────────────────────────── */
 
 const row = (over = {}) => ({

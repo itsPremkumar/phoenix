@@ -241,3 +241,33 @@ test("with no rows the strip still renders the server summary and its own score 
     "a counter with no rows behind it is never invented as 0",
   );
 });
+
+/* ── 5. Stalled worker names ────────────────────────────────────────────── */
+
+test("the strip lists the stalled names the Gateway sent as strings", () => {
+  // The wire sends `stalled_workers: ["coder"]` (bot-name strings), so this
+  // renders the normalized overview, not a hand-built row list.
+  const normalized = status.normalizeHealthOverview({
+    summary: { total: 2, stalled: 1 },
+    bots: [
+      row({
+        bot_name: "coder",
+        liveness: "stalled",
+        lease_expired: true,
+        seconds_since_heartbeat: 30,
+      }),
+    ],
+    stalled_workers: ["coder"],
+  });
+  const markup = renderStrip({ state: "ok", overview: normalized });
+  assert.match(markup, /stalled: coder/, "the names are the point of the line");
+  assert.doesNotMatch(markup, /stalled worker names not reported/);
+});
+
+test("an omitted stalled list is disclosed when the stalled count is not zero", () => {
+  const normalized = status.normalizeHealthOverview({
+    summary: { total: 1, stalled: 1 },
+  });
+  const markup = renderStrip({ state: "ok", overview: normalized });
+  assert.match(markup, /stalled worker names not reported/);
+});

@@ -87,8 +87,15 @@ export interface FleetHealthOverview {
   summary: FleetHealthSummary;
   fleet_health_score: number | null;
   bots: BotHealthRow[];
-  /** The rows the engine flagged as stalled — the recovery queue. */
-  /** `null` when the Gateway omitted the detail list; `[]` means it reported none. */
+  /**
+   * The workers the engine flagged as stalled — the recovery queue.
+   *
+   * The wire sends bot-name *strings* here (`Vec<String>` in the bot plugin),
+   * unlike `bots` which is rows. They are mapped to rows carrying the name and
+   * nothing else known, so a consumer that reads `bot_name` renders the names
+   * instead of silently dropping every entry. `null` when the Gateway omitted
+   * the detail list; `[]` means it reported none.
+   */
   stalled_workers: BotHealthRow[] | null;
 }
 
@@ -117,6 +124,34 @@ export function normalizeHealthRow(raw: unknown): BotHealthRow | null {
     heartbeat_parse_error: optBool(r.heartbeat_parse_error),
     lease_expired: optBool(r.lease_expired),
   };
+}
+
+/**
+ * Map one `stalled_workers` entry.
+ *
+ * The Gateway sends bot-name strings, so a string becomes a row that proves
+ * only its name: every other field is `null` because nothing else is known
+ * about that worker from this list. A row-shaped entry (what older payloads
+ * and the client's own tests send) still goes through the row reader, and an
+ * entry that is neither is not a worker at all.
+ */
+export function normalizeStalledWorker(raw: unknown): BotHealthRow | null {
+  if (typeof raw === "string") {
+    const name = raw.trim();
+    if (!name) return null;
+    return {
+      bot_name: name,
+      status: null,
+      liveness: null,
+      is_responsive: null,
+      active_task_id: null,
+      last_heartbeat: null,
+      seconds_since_heartbeat: null,
+      heartbeat_parse_error: null,
+      lease_expired: null,
+    };
+  }
+  return normalizeHealthRow(raw);
 }
 
 /**
@@ -152,7 +187,7 @@ export function normalizeHealthOverview(
     bots: rows,
     stalled_workers: Array.isArray(raw.stalled_workers)
       ? raw.stalled_workers
-          .map(normalizeHealthRow)
+          .map(normalizeStalledWorker)
           .filter((r): r is BotHealthRow => r !== null)
       : null,
   };

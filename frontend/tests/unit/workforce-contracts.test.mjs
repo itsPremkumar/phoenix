@@ -152,6 +152,31 @@ test("the curator panel labels the pass as a real tier write, not a dry run", ()
   assert.match(curator, /promoted \$\{/, "the pass renders the server's promoted count");
 });
 
+/* ── GET /api/skills/tiers ───────────────────────────────────────────────── */
+
+test("fetchSkillTiers reads the route's {data} envelope", async () => {
+  http.setResponses([
+    {
+      data: [
+        { skill_name: "research", tier: "loadable" },
+        { skill_name: "writing", tier: "probation" },
+      ],
+    },
+  ]);
+  const rows = await workforce.fetchSkillTiers();
+  assert.equal(http.calls[0].path, "/skills/tiers");
+  assert.equal(http.calls[0].method, "GET");
+  assert.deepEqual(rows, [
+    { skill_name: "research", tier: "loadable" },
+    { skill_name: "writing", tier: "probation" },
+  ]);
+});
+
+test("a missing tiers envelope is an empty list, not an invented row", async () => {
+  http.setResponses([{}]);
+  assert.deepEqual(await workforce.fetchSkillTiers(), []);
+});
+
 /* ── GET /api/skills/usage ───────────────────────────────────────────────── */
 
 test("fetchSkillUsage reads the {data} envelope and the real row keys", async () => {

@@ -296,8 +296,10 @@ export async function runCurator(): Promise<CuratorCounts> {
 }
 
 export async function fetchSkillTiers(): Promise<Array<Record<string, unknown>>> {
-  const d = await get<{ tiers: Array<Record<string, unknown>> }>(`/skills/tiers`);
-  return d.tiers || [];
+  // The Rust route answers {data: [...]} (evolution/skills.rs list_tiers);
+  // no code path sends a `tiers` key.
+  const d = await get<Record<string, unknown>>(`/skills/tiers`);
+  return asList(d, ["data"]);
 }
 
 export async function fetchBlueprints(): Promise<Array<Record<string, unknown>>> {
