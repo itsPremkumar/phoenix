@@ -3,7 +3,16 @@ use phoenix_core::Result;
 use serde_json::{json, Value};
 
 use crate::manager::{ChannelAdapter, ChannelError, ChannelHealth, ChannelTarget};
+use crate::relay::transport_detail;
 use crate::{DeliveryReceipt, InboundMessage, OutboundMessage};
+
+fn transport_error(channel: &str, error: reqwest::Error) -> ChannelError {
+    ChannelError::Unreachable(channel.to_string(), transport_detail(error))
+}
+
+fn body_error(channel: &str, error: reqwest::Error) -> ChannelError {
+    ChannelError::Other(format!("{channel}: {}", transport_detail(error)))
+}
 
 pub struct DiscordAdapter {
     client: reqwest::Client,
@@ -34,7 +43,7 @@ impl DiscordAdapter {
             .header("authorization", format!("Bot {}", self.token))
             .send()
             .await
-            .map_err(|error| ChannelError::Unreachable("discord".into(), error.to_string()))?;
+            .map_err(|error| transport_error("discord", error))?;
         if !response.status().is_success() {
             return Err(ChannelError::Refused {
                 channel: "discord".into(),
@@ -44,7 +53,7 @@ impl DiscordAdapter {
         let payload: Value = response
             .json()
             .await
-            .map_err(|error| ChannelError::Other(format!("discord: {error}")))?;
+            .map_err(|error| body_error("discord", error))?;
         Ok(payload.as_array().cloned().unwrap_or_default())
     }
 }
@@ -158,7 +167,7 @@ impl ChannelAdapter for DiscordAdapter {
             .json(&payload)
             .send()
             .await
-            .map_err(|error| ChannelError::Unreachable("discord".into(), error.to_string()))?;
+            .map_err(|error| transport_error("discord", error))?;
         if !response.status().is_success() {
             return Err(ChannelError::Refused {
                 channel: "discord".into(),
@@ -168,7 +177,7 @@ impl ChannelAdapter for DiscordAdapter {
         let body: Value = response
             .json()
             .await
-            .map_err(|error| ChannelError::Other(format!("discord: {error}")))?;
+            .map_err(|error| body_error("discord", error))?;
         Ok(DeliveryReceipt {
             message_id: body
                 .get("id")
@@ -211,7 +220,7 @@ impl SlackAdapter {
             .query(&[("channel", channel_id), ("limit", "20")])
             .send()
             .await
-            .map_err(|error| ChannelError::Unreachable("slack".into(), error.to_string()))?;
+            .map_err(|error| transport_error("slack", error))?;
         if !response.status().is_success() {
             return Err(ChannelError::Refused {
                 channel: "slack".into(),
@@ -221,7 +230,7 @@ impl SlackAdapter {
         let body: Value = response
             .json()
             .await
-            .map_err(|error| ChannelError::Other(format!("slack: {error}")))?;
+            .map_err(|error| body_error("slack", error))?;
         if body.get("ok").and_then(Value::as_bool) != Some(true) {
             return Err(ChannelError::Refused {
                 channel: "slack".into(),
@@ -352,7 +361,7 @@ impl ChannelAdapter for SlackAdapter {
             .json(&payload)
             .send()
             .await
-            .map_err(|error| ChannelError::Unreachable("slack".into(), error.to_string()))?;
+            .map_err(|error| transport_error("slack", error))?;
         if !response.status().is_success() {
             return Err(ChannelError::Refused {
                 channel: "slack".into(),
@@ -362,7 +371,7 @@ impl ChannelAdapter for SlackAdapter {
         let body: Value = response
             .json()
             .await
-            .map_err(|error| ChannelError::Other(format!("slack: {error}")))?;
+            .map_err(|error| body_error("slack", error))?;
         if body.get("ok").and_then(Value::as_bool) != Some(true) {
             return Err(ChannelError::Refused {
                 channel: "slack".into(),
@@ -403,5 +412,37 @@ mod tests {
         let adapter = SlackAdapter::new("", vec!["C1".into()]);
         let health = futures_block_on(adapter.health());
         assert!(matches!(health, ChannelHealth::Unavailable { .. }));
+    }
+
+    #[test]
+    fn a_transport_error_keeps_the_host_but_not_the_url_credential() {
+        let error = futures_block_on(
+            reqwest::Client::new()
+                .get("http://127.0.0.1:9/hook/sk-test-123?token=sk-test-123")
+                .send(),
+        )
+        .expect_err("a closed port must fail");
+        let message = transport_error("discord", error).to_string();
+        assert!(!message.contains("sk-test-123"), "{message}");
+        assert!(
+            message.contains("127.0.0.1"),
+            "the host stays diagnosable: {message}"
+        );
+    }
+
+    #[test]
+    fn a_body_error_keeps_the_host_but_not_the_url_credential() {
+        let error = futures_block_on(
+            reqwest::Client::new()
+                .get("http://127.0.0.1:9/hook/sk-test-123?token=sk-test-123")
+                .send(),
+        )
+        .expect_err("a closed port must fail");
+        let message = body_error("slack", error).to_string();
+        assert!(!message.contains("sk-test-123"), "{message}");
+        assert!(
+            message.contains("127.0.0.1"),
+            "the host stays diagnosable: {message}"
+        );
     }
 }

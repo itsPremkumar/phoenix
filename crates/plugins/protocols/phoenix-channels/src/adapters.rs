@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 
 use crate::manager::{ChannelAdapter, ChannelError, ChannelHealth, ChannelTarget};
+use crate::relay::transport_detail;
 use crate::{DeliveryReceipt, InboundMessage, OutboundMessage};
 
 pub const SIGNATURE_HEADER: &str = "x-phoenix-signature";
@@ -112,7 +113,7 @@ impl ChannelAdapter for WebhookAdapter {
                 if error.is_timeout() {
                     ChannelError::Timeout(self.id.clone())
                 } else {
-                    ChannelError::Unreachable(self.id.clone(), error.to_string())
+                    ChannelError::Unreachable(self.id.clone(), transport_detail(error))
                 }
             })?;
         if !response.status().is_success() {
@@ -230,5 +231,27 @@ mod tests {
         let adapter = WebhookAdapter::new("hook", "  ", None);
         let health = futures_block_on(adapter.health());
         assert!(matches!(health, ChannelHealth::Unavailable { .. }));
+    }
+
+    #[test]
+    fn a_callback_transport_error_keeps_the_host_but_not_the_url_credential() {
+        let adapter = WebhookAdapter::new(
+            "hook",
+            "secret",
+            Some("http://127.0.0.1:9/hook/sk-test-123?token=sk-test-123".to_string()),
+        );
+        let error = futures_block_on(adapter.deliver(
+            &ChannelTarget::new("hook", "chat-1"),
+            &OutboundMessage::Text {
+                text: "hi".to_string(),
+            },
+        ))
+        .expect_err("a closed port must fail");
+        let message = error.to_string();
+        assert!(!message.contains("sk-test-123"), "{message}");
+        assert!(
+            message.contains("127.0.0.1"),
+            "the host stays diagnosable: {message}"
+        );
     }
 }
