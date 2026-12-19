@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 import { stampOr } from "@/lib/time";
 import {
   Badge,
@@ -99,7 +100,6 @@ function UtilitiesPanel({
       role="tabpanel"
       hidden={!active}
       aria-label={panelLabel(id)}
-      tabIndex={0}
       className="space-y-4 focus-visible:outline-none"
     >
       {entry ? <p className="text-xs text-agent-ink-secondary">{entry.blurb}</p> : null}

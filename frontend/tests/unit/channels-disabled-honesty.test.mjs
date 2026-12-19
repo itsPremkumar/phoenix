@@ -55,7 +55,7 @@ export function pick(obj, keys, fallback) {
 `;
 const httpUrl = toDataUrl(httpStub);
 
-let code = transpile(read("../../src/lib/channels.ts")).replace(/from\s+"\.\/http"/, `from "${httpUrl}"`);
+const code = transpile(read("../../src/lib/channels.ts")).replace(/from\s+"\.\/http"/, `from "${httpUrl}"`);
 const { channelStatus, listProviders } = await import(toDataUrl(code));
 
 /* ══ 1. The master switch is no longer discarded ════════════════════════ */

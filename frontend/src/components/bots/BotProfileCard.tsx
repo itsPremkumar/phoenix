@@ -1,8 +1,7 @@
 "use client";
 
-import React from "react";
 import Link from "@/components/Link";
-import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
+import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import {
   absoluteStamp,
   isRecent,

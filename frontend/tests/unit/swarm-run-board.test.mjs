@@ -283,6 +283,8 @@ export async function act(render, props = {}) {
 export default { createElement };
 `);
 
+const jsxRuntimeStubUrl = makeStubUrl(`export * from "${resolveUrl("react/jsx-runtime")}";`);
+
 const swarmEventsStubUrl = makeStubUrl(`
 export const subscriptions = [];
 export function subscribeSwarmEvents(swarmId, handlers) {
@@ -325,9 +327,12 @@ const componentUrl = (stubs) => {
     if (!matched) throw new Error(`SwarmRunBoard no longer imports ${specifier}`);
   }
   const code = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React },
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  return `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
+  // The automatic JSX runtime import is emitted by the transpiler, not written
+  // in the source, so it is rewired on the output rather than through `stubs`.
+  const linked = code.replace(/from\s*["']react\/jsx-runtime["']/g, `from "${jsxRuntimeStubUrl}"`);
+  return `data:text/javascript;base64,${Buffer.from(linked).toString("base64")}`;
 };
 
 const boardUrl = componentUrl({

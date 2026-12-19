@@ -16,7 +16,6 @@
  * an empty list renders nothing at all.
  */
 
-import React from "react";
 import {
   Bot,
   CheckCircle2,

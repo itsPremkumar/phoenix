@@ -109,8 +109,8 @@ test("every inserted token is the canonical spelling the server parses", () => {
   const rows = m.buildMentionRows({ agents: ROSTER, allowSwitch: true });
   for (const row of rows) {
     assert.ok(
-      /^@bot:[A-Za-z0-9_.\-]+$/.test(row.token) ||
-        /^@role:[A-Za-z0-9_.\-]+$/.test(row.token) ||
+      /^@bot:[A-Za-z0-9_.-]+$/.test(row.token) ||
+        /^@role:[A-Za-z0-9_.-]+$/.test(row.token) ||
         row.token === "@everyone",
       `row ${row.id} inserts a token outside the server grammar: ${row.token}`,
     );
@@ -325,7 +325,7 @@ test("the status strip is warranted by a token count, so no-tag and dead-tag dif
 
 test("the client's token charset matches the server's", () => {
   // `alpha.channels.mentions._MENTION_RE` allows [A-Za-z0-9_.-] only.
-  const server = /@(bot|role|everyone):([A-Za-z0-9_.\-]+)|@([A-Za-z0-9_.\-]+)/g;
+  const server = /@(bot|role|everyone):([A-Za-z0-9_.-]+)|@([A-Za-z0-9_.-]+)/g;
   const probes = ["alice", "rev-1", "rev_1", "a.b", "a b", "a/b", "a:b", "a@b", "a+b", "héllo", "a#b"];
   for (const probe of probes) {
     const text = `@${probe}`;

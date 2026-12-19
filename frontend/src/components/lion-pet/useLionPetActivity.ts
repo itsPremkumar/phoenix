@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LionPetState } from "./lion-pet-model";
+import type { LionPetState } from "./lion-pet-model";
 
 const DEFAULT_MESSAGES: Record<LionPetState, string> = {
   idle: "The desk is quiet. I'm here when you need me.",

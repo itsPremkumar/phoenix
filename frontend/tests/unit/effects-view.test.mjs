@@ -20,7 +20,7 @@ import test from "node:test";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
-const navTabs = read("../../src/components/NavTabs.tsx");
+const _navTabs = read("../../src/components/NavTabs.tsx");
 const viewIds = read("../../src/lib/workspace-view.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/EffectsSection.tsx");

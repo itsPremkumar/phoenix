@@ -21,11 +21,8 @@ import {
   fetchMetaLineage, compileNextGenBlueprint, benchmarkBlueprint,
   fetchPerpetualStatus, startPerpetualDaemon, stopPerpetualDaemon, triggerPerpetualHeartbeat,
   triggerPerpetualDiscovery, triggerPerpetualConsolidation, createPerpetualGoal, reportedList,
-  type PresenceMember, type ProjectStateSnapshot, type WarRoomSnapshot,
-  type WarRoomCheckpoint, type WarRoomLeaderboardEntry, type WarRoomCanaryResult,
-  type WarRoomAVOLineage, type WarRoomEpistemicClaim, type WarRoomRSIStatus, type WarRoomTrajectoryTrace,
-  type GoalAnalysisResult, type SelfConfigProfile, type AgentBlueprint, type BenchmarkScorecard,
-  type MetaLineageData, type PerpetualStatusData, type AutonomousTaskItem,
+  type PresenceMember, type ProjectStateSnapshot,
+  type GoalAnalysisResult,
 } from "@/lib/workforce";
 import {
   RefreshCw, Send, Activity, ShieldAlert,
@@ -862,7 +859,7 @@ function WarRoomTab(props: {
 
   // Feature 2: Recursive Agent Meta-Compiler
   const metaLineage = useAsync(() => (selectedProject ? fetchMetaLineage(selectedProject) : Promise.resolve(null)), [selectedProject, props.refreshToken]);
-  const [optimTarget, setOptimTarget] = useState("performance_and_reasoning");
+  const [optimTarget] = useState("performance_and_reasoning");
   const [compilingGen, setCompilingGen] = useState(false);
   const [benchmarkingBp, setBenchmarkingBp] = useState<string | null>(null);
 
@@ -1348,7 +1345,7 @@ function WarRoomTab(props: {
           </Panel>
 
           {/* 5. Living Specification & ADR Viewer */}
-          {livingSpec && livingSpec.sections && Object.keys(livingSpec.sections).length > 0 && (
+          {livingSpec?.sections && Object.keys(livingSpec.sections).length > 0 && (
             <Panel
               title={`Living Specification: ${livingSpec.title || "Architecture & System Spec"}`}
               hint="Continually updated project architecture document maintained autonomously by specialist bots"

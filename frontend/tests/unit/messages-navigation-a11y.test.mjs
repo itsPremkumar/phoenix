@@ -38,7 +38,7 @@ const moduleSource = (name) =>
   MODULES.find(([file]) => file === name)?.[1] ?? "";
 
 const SECTION = read("../../src/components/sections/MessagesSection.tsx");
-const WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");
+const _WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");
 
 const KEYMAP = moduleSource("keymap.ts");
 const LAYOUT = moduleSource("layout.ts");
@@ -537,7 +537,7 @@ const RAW_PALETTE =
  * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`, `value!()`.
  * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
  */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s\[]|$)/;
+const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/;
 
 function forbiddenFindings(source) {
   const body = stripComments(source);

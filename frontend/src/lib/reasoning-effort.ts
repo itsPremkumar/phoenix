@@ -163,7 +163,7 @@ export function reconcileEffortForModel(selection: EffortChoice, model: Pick<AIM
  */
 export function effortOptions(
   model: Pick<AIModel, "reasoning_efforts" | "default_reasoning_effort"> | null | undefined,
-  ladder: readonly string[] = FALLBACK_LADDER,
+  _ladder: readonly string[] = FALLBACK_LADDER,
   labels: Readonly<Record<string, string>> = FALLBACK_LABELS,
 ): EffortOption[] {
   const supported = modelEffortLadder(model);
@@ -193,7 +193,7 @@ export function effortOptions(
 /** The label to show on the closed picker trigger. */
 export function effortLabel(
   selection: EffortChoice,
-  model: Pick<AIModel, "reasoning_efforts" | "default_reasoning_effort"> | null | undefined,
+  _model: Pick<AIModel, "reasoning_efforts" | "default_reasoning_effort"> | null | undefined,
   labels: Readonly<Record<string, string>> = FALLBACK_LABELS,
 ): string {
   if (selection === DEFAULT_EFFORT) return "Default";

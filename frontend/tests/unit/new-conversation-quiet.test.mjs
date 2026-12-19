@@ -205,7 +205,7 @@ function forbiddenFindings(source) {
     ["any cast", body.match(/\bas\s+any\b|\bas\s+unknown\s+as\b/g) ?? []],
     [
       "non-null assertion",
-      [...body.matchAll(/[A-Za-z0-9_)\]]!(?=[.;,)(\s\[]|$)/g)].map((m) => m[0]),
+      [...body.matchAll(/[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/g)].map((m) => m[0]),
     ],
   ];
   return findings.filter(([, hits]) => hits.length > 0).map(([label, hits]) => `${label}: ${hits.join(", ")}`);

@@ -1,7 +1,8 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import { channelStatus, restartChannel, listProviders, listConnections, connectProvider, disconnectConnection, activateChannel, saveChannelRuntimeConfig, larkStatus, type ChannelProviderCatalog, type ChannelProvider } from "@/lib/channels";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
@@ -79,7 +80,7 @@ export function ChannelsSection() {
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 

@@ -55,7 +55,7 @@ function client(responder) {
   const http = {
     __esModule: true,
     ApiError: FakeApiError,
-    errMsg: (e) => (e && e.message) || "failed",
+    errMsg: (e) => (e?.message) || "failed",
     get: async (path) => {
       calls.push(`GET ${path}`);
       return responder(path, undefined);
@@ -116,7 +116,7 @@ function rejectsWith(promise, fragment) {
       throw new Error("Expected the call to reject");
     },
     (e) => {
-      assert.match(String(e && e.message), fragment);
+      assert.match(String(e?.message), fragment);
     },
   );
 }

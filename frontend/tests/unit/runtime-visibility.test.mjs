@@ -113,8 +113,8 @@ const visibleText = (markup) =>
 
 //: The class `Badge` maps tone="green" to (components/ui.tsx).
 const GREEN = /text-emerald-700/;
-const AMBER = /text-amber-600/;
-const NEUTRAL = /bg-muted text-muted-foreground/;
+const _AMBER = /text-amber-600/;
+const _NEUTRAL = /bg-muted text-muted-foreground/;
 
 /* ── Fixtures: the exact payloads the live Gateway returned ────────────────── */
 

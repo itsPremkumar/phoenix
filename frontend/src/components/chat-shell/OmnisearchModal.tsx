@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
-import { Search, X, Bot, Folder, MessageSquare, Plus, Settings, ArrowRight, Code2 } from "lucide-react";
+import { useState, useEffect, useMemo, useRef } from "react";
+import { Search, X, Folder, MessageSquare, Plus, Settings, ArrowRight, Code2 } from "lucide-react";
 import type { BotProfile } from "@/types/bots";
 import { botDisplayName } from "@/types/bots";
 import type { Project } from "@/lib/projects";
@@ -125,8 +125,8 @@ export function OmnisearchModal({
     return bots.filter(
       (b) =>
         b.name.toLowerCase().includes(q) ||
-        (b.display_name && b.display_name.toLowerCase().includes(q)) ||
-        (b.role && b.role.toLowerCase().includes(q)),
+        (b.display_name?.toLowerCase().includes(q)) ||
+        (b.role?.toLowerCase().includes(q)),
     );
   }, [bots, q]);
 
@@ -134,7 +134,7 @@ export function OmnisearchModal({
     if (!q) return projects.slice(0, 5);
     return projects.filter(
       (p) =>
-        (p.name && p.name.toLowerCase().includes(q)) ||
+        (p.name?.toLowerCase().includes(q)) ||
         p.id.toLowerCase().includes(q),
     );
   }, [projects, q]);

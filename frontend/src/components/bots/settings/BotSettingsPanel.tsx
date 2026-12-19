@@ -21,7 +21,7 @@ import type { ReactNode } from "react";
 
 import {
   BOT_SETTING_SECTIONS,
-  BotSettingSection,
+  type BotSettingSection,
   fetchBotSettings,
 } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";

@@ -294,7 +294,7 @@ export function ComposerFooter({
                         onAttach={handleAttach}
                         uploading={uploading}
                         onPasteFiles={(files) => handleAttach(files)}
-                        onDictate={(text) =>
+                        onDictate={() =>
                           flash("Dictation inserted — review and send.")
                         }
                         onVoiceTranscript={handleVoiceTranscript}

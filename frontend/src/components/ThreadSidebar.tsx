@@ -21,9 +21,9 @@ import {
   ChevronRight,
   ChevronDown,
 } from "lucide-react";
-import { Thread } from "@/types/chat";
-import { BotProfile } from "@/types/bots";
-import { WorkspaceView } from "@/lib/workspace-view";
+import type { Thread } from "@/types/chat";
+import type { BotProfile } from "@/types/bots";
+import type { WorkspaceView } from "@/lib/workspace-view";
 import {
   searchThreads,
   deleteThread,
@@ -37,7 +37,7 @@ import {
   upsertLocalThread,
   historyArchiveStats,
   clearLocalStore,
-  SearchHit,
+  type SearchHit,
 } from "@/lib/history-store";
 import {
   browserStorage,
@@ -45,10 +45,10 @@ import {
   togglePinnedThread,
   writePinnedThreads,
 } from "@/lib/chat-experience";
-import { listProjects, Project } from "@/lib/projects";
+import { listProjects, type Project } from "@/lib/projects";
 import { errMsg } from "@/lib/http";
 import { branding } from "@/lib/branding";
-import { BrandLogo, BrandMark } from "@/components/BrandLogo";
+import { BrandMark } from "@/components/BrandLogo";
 import { ChatShell } from "@/components/chat-shell/ChatShell";
 import {
   ThreadRowActionsContext,
@@ -291,11 +291,11 @@ export function ThreadSidebar({
       .then(setProjects)
       .catch((err) => setError(errMsg(err)));
     void refreshStorage();
-  }, []);
+  }, [refreshStorage]);
 
   useEffect(() => {
     void refreshStorage();
-  }, [threads]);
+  }, [refreshStorage]);
 
   useEffect(() => {
     if (search.trim().length < 2) {
@@ -395,7 +395,6 @@ export function ThreadSidebar({
             {renaming?.id === t.thread_id ? (
               <input
                 value={renaming.title}
-                autoFocus
                 onChange={(e) =>
                   setRenaming({ id: t.thread_id, title: e.target.value })
                 }
@@ -502,7 +501,7 @@ export function ThreadSidebar({
   };
 
   const doRename = async () => {
-    if (!renaming || !renaming.title.trim()) return;
+    if (!renaming?.title.trim()) return;
     const target = threads.find((t) => t.thread_id === renaming.id);
     try {
       await renameConversationTitle(renaming.id, renaming.title.trim());
@@ -812,8 +811,7 @@ export function ThreadSidebar({
                     )}
                   </div>
                 ) : (
-                  <>
-                    {serverHits !== null
+                  serverHits !== null
                       ? serverHits.slice(0, 15).map((h, i) => {
                           const id = String(h.thread_id ?? h.id ?? i);
                           const title = String(
@@ -889,8 +887,7 @@ export function ThreadSidebar({
                               )}
                             </div>
                           );
-                        })}
-                  </>
+                        })
                 )}
                 {messageHits.length > 0 && (
                   <>

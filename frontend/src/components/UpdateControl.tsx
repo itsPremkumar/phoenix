@@ -1,9 +1,10 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  EvolutionUpdateState,
+  type EvolutionUpdateState,
   getEvolutionUpdateState,
   checkForEvolutionUpdate,
   requestEvolutionUpdate,

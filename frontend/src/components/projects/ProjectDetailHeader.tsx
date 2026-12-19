@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { Building2, Hash } from "lucide-react";
 import { Badge } from "@/components/ui";
 import { projectStatusText, projectStatusTone } from "@/lib/chat-shell";

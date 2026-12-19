@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createArenaRun, listArenaRuns, startArenaRun, type ArenaRun } from "@/lib/arena";
 import { get, send, errMsg } from "@/lib/http";
 import { Badge, Btn, EmptyState, ErrorBox, Field, inputCls } from "@/components/ui";

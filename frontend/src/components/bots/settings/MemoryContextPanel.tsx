@@ -14,7 +14,7 @@ import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 
 import { Btn, Field, inputCls } from "@/components/ui";
-import { BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
+import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
 import { useSectionEditor } from "./section-editor";

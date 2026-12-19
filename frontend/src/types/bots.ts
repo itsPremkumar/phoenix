@@ -175,7 +175,7 @@ export function botDisplayName(bot: BotRosterIdentity): string {
  */
 export function botRosterLabel(bot: BotRosterIdentity, colliding: ReadonlySet<string> | null): string {
   const label = botDisplayName(bot);
-  if (!colliding || !colliding.has(label)) return label;
+  if (!colliding?.has(label)) return label;
   const id = (bot.name ?? "").trim();
   // A colliding label with no id to fall back on stays as the server sent it;
   // appending nothing is better than appending an empty qualifier.

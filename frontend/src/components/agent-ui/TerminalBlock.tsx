@@ -12,10 +12,10 @@
  * agent-UI card follows.
  */
 
-import React from "react";
 import { CircleDashed, CheckCircle2, XCircle, Terminal } from "lucide-react";
 import type { ToolCall } from "@/types/chat";
 import { extractCommand, parseExitCode, stripExitMarker } from "@/lib/agent-ui";
+import { keyedList } from "@/lib/stable-keys";
 import { CopyButton } from "./shared";
 
 interface TerminalBlockProps {
@@ -115,8 +115,8 @@ export function TerminalBlock({
           className="max-h-56 overflow-auto px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-300"
           data-terminal-output
         >
-          {lines.map((line, i) => (
-            <div key={i} className="whitespace-pre-wrap break-words">
+          {keyedList(lines, (line) => line).map(({ item: line, key }) => (
+            <div key={key} className="whitespace-pre-wrap break-words">
               {line}
             </div>
           ))}

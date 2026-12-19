@@ -7,7 +7,8 @@
 // panels share. The body is the section's original code moved verbatim, so
 // behavior is unchanged.
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   listRooms,
   getRoom,
@@ -40,9 +41,9 @@ import {
   MESSAGE_KINDS,
   DM_MESSAGE_KINDS,
   OPERATOR,
-  ChatMsg,
-  DmThread,
-  MemberPresence,
+  type ChatMsg,
+  type DmThread,
+  type MemberPresence,
   type RoomActivity,
   type Breadcrumb,
   type RoomRoster,
@@ -70,7 +71,7 @@ import {
 import { mentionSections } from "@/lib/mention-palette";
 import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
 import { useAsyncRead } from "@/lib/use-async-read";
-import { runCouncil, CouncilStrategy } from "@/lib/deliberation";
+import { runCouncil, type CouncilStrategy } from "@/lib/deliberation";
 import { clockTime, dayLabel as sharedDayLabel } from "@/lib/time";
 import {
   isInboundToUser,
@@ -325,7 +326,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     question: string,
     options: string[],
   ): Promise<RoomPoll> => {
-    if (!sel || sel.kind !== "group") {
+    if (sel?.kind !== "group") {
       throw new Error("Polls live in group rooms.");
     }
     const draft = validatePollDraft(question, options);
@@ -364,14 +365,14 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     "This poll is still updating. Try again in a moment.";
 
   const voteRoomPoll = async (pollId: string, choice: number): Promise<void> => {
-    if (!sel || sel.kind !== "group") return;
+    if (sel?.kind !== "group") return;
     const result = await pollActions.vote(sel.name, pollId, choice, OPERATOR);
     if (!result.ran) throw new Error(POLL_BUSY_REASON);
     if (result.poll) applyPollUpdate(result.poll);
   };
 
   const closeRoomPoll = async (pollId: string): Promise<void> => {
-    if (!sel || sel.kind !== "group") return;
+    if (sel?.kind !== "group") return;
     const result = await pollActions.close(sel.name, pollId, OPERATOR);
     if (!result.ran) throw new Error(POLL_BUSY_REASON);
     if (result.poll) applyPollUpdate(result.poll);
@@ -685,7 +686,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     setRoomRead(null);
     setRoomReadError(null);
     load();
-  }, [props.threadId]);
+  }, [load]);
 
   /**
    * The composer's type list is surface-specific.
@@ -702,7 +703,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     if (!(vocab as readonly string[]).includes(kind)) {
       setKind(sel?.kind === "dm" ? "message" : "discussion");
     }
-  }, [sel?.kind]);
+  }, [sel?.kind, kind]);
 
   useEffect(() => {
     if (live) timer.current = window.setInterval(() => load(true), 10000);
@@ -714,7 +715,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       if (timer.current) window.clearInterval(timer.current);
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
     };
-  }, [live, props.threadId]);
+  }, [live, load]);
 
   // Activity rides the existing 10s poll rather than starting its own timer:
   // one cadence, one place, and no second interval to leak on unmount. A crash
@@ -779,7 +780,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     if (!request) return;
     void openRoom(request.name);
     props.onOpenRoomRequestHandled?.();
-  }, [props.openRoomRequest]);
+  }, [props.openRoomRequest, props.onOpenRoomRequestHandled, openRoom]);
 
   /**
    * Live room delivery: messages, edits, reactions, membership, typing and
@@ -790,7 +791,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    */
   useEffect(() => {
     const current = sel;
-    if (!current || current.kind !== "group") {
+    if (current?.kind !== "group") {
       pollsRoom.current = null;
       setPolls([]);
       setPollsError(null);
@@ -862,7 +863,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       setRoomLive(false);
       setRoomStreamStatus("offline");
     };
-  }, [sel]);
+  }, [sel, loadPolls, openRoom]);
 
   // Templates for the new-group dialog: fetched once, quietly.
   useEffect(() => {
@@ -907,7 +908,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * decision history is a queryable message log rather than prose.
    */
   const answerCard = async (card: ChatMsg, verdict: "accept" | "decline" | "approve" | "reject") => {
-    if (!sel || sel.kind !== "group") return;
+    if (sel?.kind !== "group") return;
     const verdictKind =
       card.kind === "review"
         ? verdict === "approve"
@@ -928,7 +929,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
 
   /** Ping typing while the operator composes in a group room (1.2s cadence). */
   const pingTyping = (text: string) => {
-    if (!sel || sel.kind !== "group") return;
+    if (sel?.kind !== "group") return;
     setDraft(text);
     if (!text.trim()) return;
     if (typingPing.current) window.clearTimeout(typingPing.current);
@@ -1030,7 +1031,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     if (!sel && firstRoom) {
       void openRoom(firstRoom.name);
     }
-  }, [rooms]);
+  }, [rooms, sel, loadPresence, openRoom]);
 
   const onCreateSubgroup = async (
     parentName: string,
@@ -1156,11 +1157,11 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   // and the durable server receipt move together, and only while the newest
   // message is actually on screen: a visible tab parked at the bottom.
   useEffect(() => {
-    if (!sel || sel.kind !== "group" || !lastMsgId) return;
+    if (sel?.kind !== "group" || !lastMsgId) return;
     if (!pageVisible || !atBottom) return;
     markSeen(`group:${sel.name}`, roomMsgs[sel.name]);
     void markRoomMessageRead(sel.name, lastMsgId).catch(() => undefined);
-  }, [sel, lastMsgId, pageVisible, atBottom]);
+  }, [sel, lastMsgId, pageVisible, atBottom, roomMsgs]);
 
   /**
    * Where each room sits: its project, that project's company, and its
@@ -1199,7 +1200,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       // messages yet" for it — a claim about the room — and carry no time, so
       // the whole list was blank and unsortable. It now says the history has
       // not been read yet, which is what is actually true.
-      const read = Object.prototype.hasOwnProperty.call(roomMsgs, r.name);
+      const read = Object.hasOwn(roomMsgs, r.name);
       const msgs = read ? roomMsgs[r.name] : null;
       const safeMsgs = Array.isArray(msgs) ? msgs : [];
       const last = safeMsgs.length > 0 ? safeMsgs[safeMsgs.length - 1] : null;
@@ -1292,7 +1293,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     for (const c of allConvs) map[c.id] = attentionOf(inboxItem(c), OPERATOR);
     return map;
     // `inboxItem` reads these; `allConvs` already carries the room scope.
-  }, [allConvs, roomMsgs, dms, membersByRoom, activityByRoom]);
+  }, [allConvs, inboxItem]);
 
   /**
    * Every message the workspace has actually loaded, in one searchable shape.
@@ -1419,7 +1420,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const searchUnreadRooms = useMemo(
     () =>
       rooms
-        .filter((r) => !Object.prototype.hasOwnProperty.call(roomMsgs, r.name))
+        .filter((r) => !Object.hasOwn(roomMsgs, r.name))
         .map((r) => r.name),
     [rooms, roomMsgs],
   );
@@ -1515,7 +1516,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     }
     return counts;
     // `matchesFilter` closes over roomMsgs/dms, which are allConvs' own deps.
-  }, [allConvs, query, roomMsgs, dms, attentionByConv]);
+  }, [allConvs, query, matchesFilter]);
 
   /**
    * What each chip of the top filter bar would show.
@@ -1551,15 +1552,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     }
     return { where, focus };
   }, [
-    allConvs,
-    filter,
-    scope,
-    query,
-    attentionByConv,
-    roomMsgs,
-    dms,
-    membersByRoom,
-    activityByRoom,
+    allConvs, 
+    filter, 
+    scope, 
+    query, matchesFilter, inboxItem
   ]);
 
   /** What each scope chip would show under the active filter and search. */
@@ -1572,14 +1568,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     }
     return counts;
   }, [
-    allConvs,
-    filter,
-    query,
-    attentionByConv,
-    roomMsgs,
-    dms,
-    membersByRoom,
-    activityByRoom,
+    allConvs, 
+    filter, 
+    query, matchesFilter, inboxItem
   ]);
 
   /** What each filter chip would show under the active scope and search. */
@@ -1597,13 +1588,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     }
     return counts;
   }, [
-    allConvs,
-    scope,
-    query,
-    roomMsgs,
-    dms,
-    membersByRoom,
-    activityByRoom,
+    allConvs, 
+    scope, 
+    query, matchesQuery, inboxItem
   ]);
 
   /** The inbox chip matching the active legacy filter, when one does. */
@@ -1635,7 +1622,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     // is what makes switching conversation jump to that room's newest message,
     // which is right even if the operator was parked up in the previous one's
     // history.
-  }, [sel, activeMsgs.length]);
+  }, []);
 
   const activeTitle = sel
     ? sel.kind === "group"
@@ -1788,7 +1775,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         capabilities: Array.isArray(b.capabilities) ? b.capabilities : [],
       }));
     return [peerAgent, ...otherAgents];
-  }, [sel, membersByRoom, roster, membersError]);
+  }, [sel, membersByRoom, roster]);
 
   /**
    * The unread badge beside the "Messages" heading.
@@ -1911,7 +1898,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   // keystroke.
   useEffect(() => {
     setMentionIndex(0);
-  }, [mentionTrigger]);
+  }, []);
 
   /**
    * What the tag strip renders, and which authority it came from.

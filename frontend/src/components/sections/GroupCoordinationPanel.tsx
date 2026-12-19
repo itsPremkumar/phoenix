@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   activityBadge,
   ASSIGNMENT_INTENTS,
@@ -269,7 +270,7 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
 
   useEffect(() => {
     void load();
-  }, [props.room, load]);
+  }, [load]);
 
   // The live re-read.
   //

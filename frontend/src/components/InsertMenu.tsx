@@ -32,7 +32,8 @@
  *   up both doing everything.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Code2, FileText, ImageIcon, Paperclip } from "lucide-react";
 import { useFloatingMenu } from "@/lib/use-floating-menu";

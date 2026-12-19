@@ -24,7 +24,8 @@
  * shortcuts, not the feature.
  */
 
-import React, { useState } from "react";
+import type React from "react";
+import { useState } from "react";
 import { Badge, Btn, Field, inputCls, Modal, Notice } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { fetchBotTemplates, forgeBot, type BotForgeResult } from "@/lib/bots";
@@ -165,7 +166,6 @@ export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; o
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. quill"
-              autoFocus
               required
             />
           </Field>

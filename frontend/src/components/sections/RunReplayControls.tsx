@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   RUN_ISSUE_EVENT_TYPES,
-  RunEvent,
+  type RunEvent,
   fetchRunEventsPage,
   isRunIssueEvent,
   runEventSeverity,

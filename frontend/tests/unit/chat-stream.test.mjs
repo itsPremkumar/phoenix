@@ -261,7 +261,7 @@ test("a heartbeat comment is liveness without ever becoming a frame", async () =
   let activity = 0;
   const updates = [];
   const result = await consumeChatStream(
-    response(": heartbeat\n\n: heartbeat\n\n" + frame("end", "9", null)),
+    response(`: heartbeat\n\n: heartbeat\n\n${frame("end", "9", null)}`),
     {
       threadId: "thread-1",
       signal: new AbortController().signal,

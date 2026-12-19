@@ -409,7 +409,7 @@ test("replanWorkflowRun posts the required reason and maps the ext request envel
 
 test("replanWorkflowRun always sends a non-empty reason", async () => {
   let seen = null;
-  setHttpHandler((path, method, payload) => {
+  setHttpHandler((_path, _method, payload) => {
     seen = payload;
     return { request_id: "replan_2", run_id: "r1", state: "requested" };
   });

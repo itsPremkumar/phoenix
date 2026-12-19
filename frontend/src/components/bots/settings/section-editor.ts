@@ -24,9 +24,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { errMsg } from "@/lib/http";
 import type { AsyncRead } from "@/lib/use-async-read";
 import {
-  BotSettingEntry,
-  BotSettingSection,
-  SectionValueMap,
+  type BotSettingEntry,
+  type BotSettingSection,
+  type SectionValueMap,
   saveBotSetting,
 } from "@/lib/bot-settings";
 
@@ -105,7 +105,7 @@ export function useSectionEditor<S extends BotSettingSection>(
     setConfirmed(null);
     setSaveError(null);
     setSaved(false);
-  }, [name, section, read]);
+  }, []);
 
   const draft: Partial<SectionValueMap[S]> = draftState ?? entry?.value ?? {};
 

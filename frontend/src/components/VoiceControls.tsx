@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AudioLines, Loader2, Mic, MicOff, Radio, RotateCcw, Square, Volume2, VolumeX } from "lucide-react";
 import {
   VoiceSession,
@@ -191,7 +191,7 @@ export function VoiceControls({
       setConversationMuted(false);
       if (conversationIntentRef.current) publishConversationState(false);
     }
-  }, [conversationScopeKey, publishConversationState]);
+  }, [conversationScopeKey, publishConversationState, conversationTurnActive]);
 
   // ChatView increments this only after the response and its speech have
   // completed. Never resume merely because a run ended with an error/stop.
@@ -214,7 +214,7 @@ export function VoiceControls({
   const processing = state === "processing";
   const speaking = state === "speaking";
   const reportRows = report && Array.isArray(report.rows) ? report.rows : [];
-  const voiceBlock = report && report.voice && typeof report.voice === "object" ? report.voice : null;
+  const voiceBlock = report?.voice && typeof report.voice === "object" ? report.voice : null;
   const voiceEnabled = report ? voiceBlock?.enabled === true : true;
   const sttAvailable = reportRows.some((row) => row.capability === "stt" && row.status === "available");
   const ttsAvailable = reportRows.some((row) => row.capability === "tts" && row.status === "available");

@@ -410,7 +410,7 @@ test("a local-only stage is refused with a reason instead of being posted and 50
 
   for (const local of ["testing", "approval"]) {
     let sent = null;
-    setHttpHandler((p, m, payload) => {
+    setHttpHandler((_p, _m, payload) => {
       sent = payload;
     });
     await assert.rejects(
@@ -423,7 +423,7 @@ test("a local-only stage is refused with a reason instead of being posted and 50
 
   // A real stage does go on the wire, in the server's own spelling.
   const posted = [];
-  setHttpHandler((p, m, payload) => {
+  setHttpHandler((_p, _m, payload) => {
     posted.push(payload);
   });
   for (const s of ["todo", "in_progress", "review", "done"]) {
@@ -909,7 +909,7 @@ const loadSection = async (file) => {
 
 const { createElement: h } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
-const TeamOps = await loadSection("TeamOpsSection.tsx");
+const _TeamOps = await loadSection("TeamOpsSection.tsx");
 
 /**
  * `AgentsSection`, loaded against the same stubs.
@@ -1120,7 +1120,7 @@ test("an unrecognised swarm status is not given the full verb set", async () => 
 
 test("every Team Ops read is inside an allSettled or its own try, so no list is silently empty", () => {
   const body = codeOnly(teamopsSrc).match(
-    /const load = async \(\) => \{[\s\S]*?\n  \};/,
+    /const load = async \(\) => \{[\s\S]*?\n {2}\};/,
   )[0];
   assert.ok(body, "TeamOpsSection must still have load()");
   for (const call of [
@@ -1358,7 +1358,7 @@ test("KanbanSection locks a card move and reverts only its own move", () => {
   );
   assert.match(
     code,
-    /c\.progress === null \? "—" : `\$\{c\.progress\}%`/,
+    /editing\?\.progress === null \? "—" : `\$\{editing\.progress\}%`/,
     "the editor must show an unrecorded progress as unknown, not as 0%",
   );
 });

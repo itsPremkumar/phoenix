@@ -2,7 +2,7 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 import { stampOr } from "@/lib/time";
 
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   listWorkshopProposals, distillSkillDraft, publishSkillDraft, proposeSkillEvolution,
   evaluateSkillEvolution, promoteSkillEvolution, rollbackSkillEvolution,
@@ -204,7 +204,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
 
   useEffect(() => {
     load();
-  }, [props.refreshKey, load]);
+  }, [load]);
 
   const runAction = async (id: string, label: string, fn: () => Promise<unknown>) => {
     setBusyId(id);
@@ -631,7 +631,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
 
   useEffect(() => {
     load();
-  }, [props.refreshKey, load]);
+  }, [load]);
 
   const onCheck = async () => {
     setChecking(true);
@@ -946,7 +946,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
 
   useEffect(() => {
     load();
-  }, [props.refreshKey, load]);
+  }, [load]);
 
   const onEvaluate = async () => {
     setEvalBusy(true);
@@ -1217,7 +1217,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
 
   useEffect(() => {
     load();
-  }, [props.refreshKey, load]);
+  }, [load]);
 
   const onRun = async (name: string) => {
     setRunning(name);

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Clock3, Edit3, PauseCircle, Target, X } from "lucide-react";
 import { stampOr } from "@/lib/time";
 import type { ThreadGoal } from "@/lib/threads-ext";
@@ -109,7 +109,7 @@ export function ConversationGoalPanel({
     };
     // Setter identities are stable; the dialog lifecycle is keyed only by its open state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editing]);
+  }, [open, onEditingChange, onDetailsOpenChange]);
 
   if (!threadId) return null;
 

@@ -32,7 +32,7 @@ export interface FsValidateResult {
 /** One level of a directory inside the allowed workspace roots. */
 export async function listWorkspaceDir(path?: string, max = 500): Promise<FsListResult> {
   const query = new URLSearchParams();
-  if (path && path.trim()) query.set("path", path.trim());
+  if (path?.trim()) query.set("path", path.trim());
   query.set("max", String(max));
   return get<FsListResult>(`/workspace/fs/list?${query.toString()}`);
 }

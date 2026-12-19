@@ -1,6 +1,5 @@
 "use client";
 
-import React from "react";
 
 import phoenixLogo from "@/assets/images/phoenix.png";
 import { branding } from "@/lib/branding";

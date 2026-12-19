@@ -132,7 +132,7 @@ export function AgentHubHeader({
       menuListRef.current?.querySelector<HTMLElement>("[data-menu-confirm]") ??
       menuListRef.current?.querySelector<HTMLElement>("button:not([disabled])");
     target?.focus();
-  }, [menuOpen, confirmingArchive, confirmingDelete]);
+  }, [menuOpen]);
 
   const close = () => {
     setMenuOpen(false);

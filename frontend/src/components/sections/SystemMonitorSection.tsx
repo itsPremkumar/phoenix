@@ -1,15 +1,15 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Cpu, Globe, HardDrive, MemoryStick, MonitorSmartphone, RefreshCw, TriangleAlert } from "lucide-react";
 import { Badge, EmptyState, ErrorBox, SkeletonList, StatCard } from "@/components/ui";
 import { LoadIndicator } from "@/components/common/LoadIndicator";
 import { errMsg } from "@/lib/http";
 import { formatGiB, formatUptime, loadTone, loadToneClass } from "@/lib/vitals-format";
 import {
-  SystemAlert,
-  SystemProcessesResponse,
-  SystemVitals,
+  type SystemAlert,
+  type SystemProcessesResponse,
+  type SystemVitals,
   fetchSystemAlerts,
   fetchSystemHistory,
   fetchSystemProcesses,

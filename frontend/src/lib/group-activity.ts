@@ -172,7 +172,7 @@ export function activityTone(activity: string): ActivityTone {
 
 /** `true` only for a word this build recognises. */
 export function isKnownActivity(activity: string): boolean {
-  return Object.prototype.hasOwnProperty.call(TONES, activity);
+  return  Object.hasOwn(TONES, activity);
 }
 
 /**

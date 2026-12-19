@@ -127,10 +127,10 @@ export async function updateNotificationPreferences(
   // sending a flat patch was rejected with HTTP 422.
   const preferences: Record<string, Record<string, unknown>> = {};
   if (typeof patch.enabled === "boolean") {
-    preferences["all"] = { enabled: patch.enabled, channel: "inapp" };
+    preferences.all = { enabled: patch.enabled, channel: "inapp" };
   }
   if (typeof patch.sound_enabled === "boolean") {
-    preferences["sound"] = { enabled: patch.sound_enabled, channel: "inapp" };
+    preferences.sound = { enabled: patch.sound_enabled, channel: "inapp" };
   }
   if (patch.types) {
     for (const [kind, enabled] of Object.entries(patch.types)) {
@@ -205,9 +205,13 @@ export function playNotificationSound(priority = "normal"): boolean {
           : { base: 659.3, gain: 0.12, notes: [659.3, 880] };
 
   const now = context.currentTime;
+  // Capture the narrowed audio context: inside the callback below TS no longer
+  // applies the `if (!context)` narrowing, and the unsafe lint fix turned the
+  // (load-bearing) assertions into optional chaining that returns undefined.
+  const audio = context;
   profile.notes.forEach((frequency, index) => {
-    const oscillator = context!.createOscillator();
-    const gain = context!.createGain();
+    const oscillator = audio.createOscillator();
+    const gain = audio.createGain();
     oscillator.type = "sine";
     oscillator.frequency.value = frequency;
     const start = now + index * 0.12;
@@ -219,7 +223,7 @@ export function playNotificationSound(priority = "normal"): boolean {
     gain.gain.exponentialRampToValueAtTime(profile.gain, start + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, end);
     oscillator.connect(gain);
-    gain.connect(context!.destination);
+    gain.connect(audio.destination);
     oscillator.start(start);
     oscillator.stop(end + 0.01);
   });

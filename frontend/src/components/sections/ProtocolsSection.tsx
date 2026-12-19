@@ -18,7 +18,8 @@
 //   * Inbox reads default to mark_as_read=false so viewing never consumes messages.
 //   * Failures surface the gateway's detail (the shared API client carries it); an
 //     unavailable subsystem renders its real error, never an empty success.
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   listA2ACards,
   registerA2ACard,
@@ -135,7 +136,6 @@ function TabPanel({
       role="tabpanel"
       hidden={!active}
       aria-label={tabLabel(id)}
-      tabIndex={0}
       className="space-y-4 focus-visible:outline-none"
     >
       {children}
@@ -194,7 +194,7 @@ export function ProtocolsSection() {
 
 /* ══ A2A ═══════════════════════════════════════════════════════════ */
 
-function A2APanel(props: { refreshKey: number }) {
+function A2APanel(_props: { refreshKey: number }) {
   const [cards, setCards] = useState<A2ACapabilityCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -222,7 +222,7 @@ function A2APanel(props: { refreshKey: number }) {
 
   useEffect(() => {
     void load();
-  }, [load, props.refreshKey]);
+  }, [load]);
 
   const registerCard = async () => {
     setBusy(true);
@@ -406,7 +406,7 @@ function A2APanel(props: { refreshKey: number }) {
 
 /* ══ Agent messages ════════════════════════════════════════════════ */
 
-function MessagesPanel(props: { refreshKey: number }) {
+function MessagesPanel(_props: { refreshKey: number }) {
   const [threadId, setThreadId] = useState("");
   const [roster, setRoster] = useState<{ agents: RosterAgent[]; count: number } | null>(null);
   const [rosterLoading, setRosterLoading] = useState(false);
@@ -456,7 +456,7 @@ function MessagesPanel(props: { refreshKey: number }) {
       void loadRoster();
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [loadRoster, props.refreshKey]);
+  }, [loadRoster]);
 
   const register = async () => {
     setBusy(true);
@@ -641,7 +641,7 @@ function MessagesPanel(props: { refreshKey: number }) {
 
 /* ══ Deliveries / blueprints / incidents ═══════════════════════════ */
 
-function DeliveriesPanel(props: { refreshKey: number }) {
+function DeliveriesPanel(_props: { refreshKey: number }) {
   const [taskId, setTaskId] = useState("");
   const [deliveries, setDeliveries] = useState<{ deliveries: DeliveryRecord[]; count: number } | null>(null);
   const [deliveriesLoading, setDeliveriesLoading] = useState(false);
@@ -717,7 +717,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
 
   useEffect(() => {
     void loadBlueprints();
-  }, [loadBlueprints, props.refreshKey]);
+  }, [loadBlueprints]);
 
   // Typing a task id is not a request to read it on every keystroke: wait for
   // a pause, and drop any answer a later id superseded. The Load button and
@@ -727,7 +727,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
       void readTask();
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [readTask, props.refreshKey]);
+  }, [readTask]);
 
   /** Re-read every delivery-plane read, as the single baseline `load` did. */
   const reload = useCallback(async () => {
@@ -1034,7 +1034,7 @@ function evidenceTone(kind: string): Tone {
   return "gray";
 }
 
-function MoaPanel(props: { refreshKey: number }) {
+function MoaPanel(_props: { refreshKey: number }) {
   const [status, setStatus] = useState<MoaStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1058,7 +1058,7 @@ function MoaPanel(props: { refreshKey: number }) {
 
   useEffect(() => {
     void load();
-  }, [load, props.refreshKey]);
+  }, [load]);
 
   const candidateModels = modelsInput
     .split(",")

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import { ShieldAlert, Check, X, Terminal } from "lucide-react";
-import { HumanApproval } from "@/types/chat";
+import type { HumanApproval } from "@/types/chat";
 
 interface HumanApprovalCardProps {
   approval: HumanApproval;

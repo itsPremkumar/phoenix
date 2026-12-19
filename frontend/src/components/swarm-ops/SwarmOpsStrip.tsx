@@ -8,7 +8,7 @@
  * three different facts and are shown as three different facts.
  */
 
-import React, { useState } from "react";
+import { useState } from "react";
 import { Play, Scale, LifeBuoy } from "lucide-react";
 
 import {

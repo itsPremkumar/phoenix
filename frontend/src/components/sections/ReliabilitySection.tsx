@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Badge, Btn, EmptyState, Notice, SkeletonList, StatCard } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { fetchReliability, matrixHeadline, verdictTone, type ReliabilityMatrix } from "@/lib/reliability";

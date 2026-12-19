@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, BellOff, Check, Monitor, ShieldCheck, Sparkles, Users, Volume2, X, Send } from "lucide-react";
 
 import { Btn, ErrorBox } from "@/components/ui";
@@ -144,9 +144,9 @@ export function NotificationsBell(props: {
       return;
     }
 
-    const fresh = list.filter((n) => !seen.current!.has(n.notification_id));
+    const fresh = list.filter((n) => !seen.current?.has(n.notification_id));
     if (fresh.length === 0) return;
-    for (const notification of fresh) seen.current!.add(notification.notification_id);
+    for (const notification of fresh) seen.current?.add(notification.notification_id);
 
     const current = prefsRef.current;
     let sounded = false;
@@ -196,7 +196,7 @@ export function NotificationsBell(props: {
     }, POLL_MS);
     return () => window.clearInterval(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadUnread, loadPrefs, loadList]);
 
   // Toast expiry: the stack is newest-first, so one tick retires the oldest —
   // the same order each toast's own timer would have used.

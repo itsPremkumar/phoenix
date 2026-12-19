@@ -376,5 +376,5 @@ export function useActivationKeys(
 ): (e: React.KeyboardEvent) => void {
   const cb = useRef(onActivate);
   cb.current = onActivate;
-  return useCallback((e: React.KeyboardEvent) => activationKeys(() => cb.current(), options)(e), [options?.passiveArrow]);
+  return useCallback((e: React.KeyboardEvent) => activationKeys(() => cb.current(), options)(e), [options?.passiveArrow, options]);
 }

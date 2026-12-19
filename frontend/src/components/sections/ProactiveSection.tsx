@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { stampOr } from "@/lib/time";
 import {
   StatCard,
@@ -173,7 +174,7 @@ export function ProactiveSection() {
   const [engineConfig, setEngineConfig] = useState<ProactiveEngineConfig | null>(null);
   const [superagentOverview, setSuperagentOverview] = useState<SuperagentOverview | null>(null);
   const [tickSummary, setTickSummary] = useState("Investigate recurring CI build failure on main");
-  const [tickDetail, setTickDetail] = useState("Detected 3 consecutive CI failures on main; dispatch autonomous diagnosis ticket.");
+  const [tickDetail] = useState("Detected 3 consecutive CI failures on main; dispatch autonomous diagnosis ticket.");
   const [tickKind, setTickKind] = useState<ProactiveSignalKind>("automation_failed");
   const [tickStrength, setTickStrength] = useState<"explicit" | "inferred">("explicit");
 

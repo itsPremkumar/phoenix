@@ -41,7 +41,7 @@ const transpile = (source, extra = {}) =>
 /* ── Recorded transport ────────────────────────────────────────────────── */
 
 const calls = [];
-let responses = {};
+const responses = {};
 
 /*
  * The stub reads its state off `globalThis` rather than closing over module

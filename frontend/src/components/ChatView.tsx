@@ -1,12 +1,11 @@
 "use client";
 
-import React, {
+import {
   useState,
   useEffect,
   useMemo,
   useRef,
   useCallback,
-  lazy,
   Suspense,
 } from "react";
 // `next/dynamic`, not `React.lazy`: a lazy section cannot be server-rendered, so the
@@ -51,7 +50,7 @@ import { TaskList } from "@/components/TaskList";
 import type { SubagentTask } from "@/lib/sse-reducer";
 import { emptyTodoPlan, type TodoPlan } from "@/lib/sse-reducer";
 import { currentTurn, deriveActivity, silenceNotice } from "@/lib/activity";
-import { Composer } from "@/components/Composer";
+
 import { useSwarmPreferenceSync } from "@/components/SwarmModeControl";
 import { AppRail, CommandPaletteHost } from "@/components/shell";
 import { WorkspaceVitals } from "@/components/WorkspaceVitals";
@@ -60,9 +59,9 @@ import {
   workspaceViewUrlFor,
   type WorkspaceView,
 } from "@/lib/workspace-view";
-import { ChatMessage, Thread, AIModel } from "@/types/chat";
+import type { ChatMessage, Thread, AIModel } from "@/types/chat";
 import type { ToolCall } from "@/types/chat";
-import { BotProfile } from "@/types/bots";
+import type { BotProfile } from "@/types/bots";
 import {
   fetchThreadsResult,
   createThread,
@@ -84,19 +83,19 @@ import { newIdempotencyKey, sendIdempotent } from "@/lib/idempotency";
 import type { StreamMessage } from "@/lib/sse-reducer";
 import {
   chatRequestErrorMessage,
-  ChatRequestFailure,
+  type ChatRequestFailure,
 } from "@/lib/chat-request-error";
 import { chatSupportId } from "@/lib/chat-support-id";
 import { confirmApprovalPause } from "@/lib/utilities";
 import { branding } from "@/lib/branding";
-import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+
 import { initialSelectedModel } from "@/lib/model-menu";
 import { freeCatalogHeadline } from "@/lib/freeCatalogView";
 import { currentOperatorIdentity, subscribeOperatorName } from "@/lib/operator";
 import { LION_PET_ENABLED, LionPet, useLionPetActivity } from "@/components/lion-pet";
-import { fetchBots, fetchBotsResult, touchBot } from "@/lib/bots";
+import { fetchBotsResult, touchBot } from "@/lib/bots";
 import type { MentionAgent } from "@/lib/agent-mentions";
-import { fetchFeatures, fetchOpsStatus, FeatureFlags } from "@/lib/workspace";
+import { fetchFeatures, fetchOpsStatus, type FeatureFlags } from "@/lib/workspace";
 import {
   listThreadRuns,
   cancelRun,
@@ -116,7 +115,7 @@ import {
   suggestFollowUps,
   polishDraft,
 } from "@/lib/assist";
-import { listCommands, executeCommand, SlashCommand } from "@/lib/commands";
+import { listCommands, executeCommand, type SlashCommand } from "@/lib/commands";
 import { readAutoplayEnabled, autoplaySpeak, speak } from "@/lib/voice";
 import {
   SpeechSegmenter,
@@ -134,8 +133,6 @@ import {
   updateLocalMessage,
   removeLocalThread,
   setThreadMeta,
-  searchLocalMessages,
-  storageInfo,
   exportStoreJson,
   importStoreJson,
   type ThreadMeta,
@@ -147,22 +144,16 @@ import {
   clearGoal,
   compactThread,
   fetchTokenUsage,
-  TokenUsage,
+  type TokenUsage,
   type ThreadGoal,
   moveThread,
   deleteThread,
 } from "@/lib/threads-ext";
-import { ensureProjectFolder, listProjects, projectWorkspaceFolder, Project } from "@/lib/projects";
-import type {
-  CompanyWorkspaceDestination,
-  CompanyWorkspaceOpenRequest,
-} from "@/lib/workspace-api";
+import { ensureProjectFolder, listProjects, projectWorkspaceFolder, type Project } from "@/lib/projects";
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
 import { fetchFreeCatalog, type FreeProviderHealth } from "@/lib/freeModels";
 import { freeCatalogTone, type FreeCatalogTone } from "@/lib/freeCatalogTone";
-import { FreeCatalogMenu } from "@/components/FreeCatalogMenu";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { ActiveBotPicker } from "@/components/bots/ActiveBotPicker";
 import {
   ChatShellEmptyState,
   WorkspaceTopBar,
@@ -201,7 +192,6 @@ import { errMsg, pick, send } from "@/lib/http";
 import {
   Shrink,
   ClipboardList,
-  Settings,
   Search,
   Copy,
   Check,
@@ -411,7 +401,7 @@ export default function ChatView({
         ? current
         : [...current, { id: selectedModel, name: selectedModel, provider: "" }],
     );
-  }, [selectedModel, models]);
+  }, [selectedModel]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [requestError, setRequestError] = useState<{
@@ -836,7 +826,7 @@ export default function ChatView({
   // does: reading `window` during the first render is what caused the SSR
   // mismatch documented there.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(applyUrlTargets, []);
+  useEffect(applyUrlTargets, [openRoomDetail, openBoardAssignee, openProjectDetails, openCompany, openProjectBoard]);
   // Back/Forward now walk the section URLs `setView` writes. Re-derive both the
   // section and its deep-link target from the restored URL instead of leaving
   // the previous section on screen under the new address.
@@ -862,7 +852,7 @@ export default function ChatView({
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [applyView, applyUrlTargets]);
   const voiceViewRef = useRef(view);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     "general" | "models" | "connectivity" | "appearance" | "diagnostics"
@@ -1031,7 +1021,7 @@ export default function ChatView({
     setWorkspaceOpen(false);
     setWorkspaceAutoOpened(false);
     setInspectorOpen(matchesWideInspectorLayout());
-  }, [activeThreadId]);
+  }, []);
   useEffect(() => {
     if (workspaceContent.total > 0 && !workspaceDismissed && !workspaceOpen) {
       setInspectorOpen(false);
@@ -2211,7 +2201,7 @@ export default function ChatView({
       if (historyLoadGenerationRef.current === generation) setSuggestions([]);
     }
     void loadMessages();
-  }, [activeThreadId, historyReloadToken, threadReads]);
+  }, [activeThreadId, historyReloadToken, threadReads, persistLocalHistory, isLoading, flash]);
 
   /**
    * A run admitted before this page loaded keeps executing on the server, but
@@ -2281,7 +2271,7 @@ export default function ChatView({
         settledRunsRef.current.add(watched);
         const settled = runs.find((run) => run.run_id === watched);
         const status = settled?.status.toLowerCase() ?? "";
-        if (settled && settled.error && (status === "failed" || status === "cancelled")) {
+        if (settled?.error && (status === "failed" || status === "cancelled")) {
           const lastUser = messagesRef.current
             .filter((message) => message.role === "user")
             .at(-1);
@@ -2317,7 +2307,7 @@ export default function ChatView({
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [activeThreadId, isLoading, historyReloadToken, threadReads]);
+  }, [activeThreadId, isLoading, threadReads]);
 
   // The Gateway attaches the latest completion verdict to the persisted goal
   // when a run ends. Refresh that state once per run so the goal bar reports
@@ -2366,7 +2356,7 @@ export default function ChatView({
       if (!cancelled) setGoalReadError(errMsg(error));
     });
     return () => { cancelled = true; };
-  }, [activeThreadId, isLoading, threadReads]);
+  }, [activeThreadId, isLoading, threadReads, persistLocalHistory]);
 
   // Restore this conversation's specialist bot once bots are known.
   useEffect(() => {
@@ -2396,7 +2386,7 @@ export default function ChatView({
   useEffect(() => {
     stickToBottomRef.current = true;
     jumpScrollRef.current = true;
-  }, [activeThreadId]);
+  }, []);
   useEffect(() => {
     if (!stickToBottomRef.current) return;
     const reduce =
@@ -2406,7 +2396,7 @@ export default function ChatView({
       reduce || jumpScrollRef.current ? "auto" : "smooth";
     messagesEndRef.current?.scrollIntoView({ behavior });
     jumpScrollRef.current = false;
-  }, [messages, isLoading, view]);
+  }, []);
   const handleTranscriptScroll = () => {
     const el = transcriptRef.current;
     if (!el) return;
@@ -2503,7 +2493,7 @@ export default function ChatView({
   // Keep the index inside the list as the query or transcript changes.
   useEffect(() => {
     setSearchIndex(0);
-  }, [searchQuery, messages.length, searchOpen]);
+  }, []);
 
   const closeSearch = () => {
     setSearchOpen(false);
@@ -2794,7 +2784,7 @@ export default function ChatView({
       flash(`This chat now runs on ${target.display_name || target.name}.`);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [bots, flash],
+    [bots, flash, rememberBot],
   );
 
   /** Core send: streams one answer, attaches its run id, stores everything locally. */
@@ -2952,13 +2942,13 @@ export default function ChatView({
     // Automatically detect and trigger slash command lifecycle at the right time
     // — but never for a replay: the original turn already ran its command, and
     // re-detecting here would fire it a second time for a regenerated prompt.
-    let detection = undefined;
+    let detection: ChatMessage["autonomousDetection"];
     if (!replay) {
       try {
         const d = await autoTriggerCommand(content, undefined, true, {
           thread_id: tid,
         });
-        if (d && d.matched) {
+        if (d?.matched) {
           detection = d;
         }
       } catch (e) {
@@ -3110,7 +3100,7 @@ export default function ChatView({
         abortRef.current = null;
         runLock.current = false;
         return true;
-      } catch (e) {
+      } catch (_e) {
         await showRequestFailure({ kind: "network" });
         setIsLoading(false);
         setStreamReconnect(null);
@@ -4607,7 +4597,6 @@ export default function ChatView({
                       className="flex-1 overflow-y-auto px-4 py-6"
                       ref={transcriptRef}
                       onScroll={handleTranscriptScroll}
-                      tabIndex={0}
                       role="log"
                       aria-live="polite"
                       aria-relevant="additions"

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { batchItems, listBatches, type Batch, type BatchItem } from "@/lib/batches";
 
 const ACTIVE_BATCH_STATES = new Set(["queued", "running", "cancelling"]);

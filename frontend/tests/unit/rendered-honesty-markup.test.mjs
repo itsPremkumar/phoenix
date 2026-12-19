@@ -231,7 +231,7 @@ const channelsUrl = stub(
 const channelsMod = await import(channelsUrl);
 
 const httpMod = await import(httpStubUrl);
-const teamopsMod = await import(teamopsStubUrl);
+const _teamopsMod = await import(teamopsStubUrl);
 const seed = (payload) => httpMod.__set(payload);
 
 const { ChannelsSection } = await loadComponent("../../src/components/sections/ChannelsSection.tsx", {
@@ -252,7 +252,7 @@ test.after(removeStubs);
 const renderKillCard = async (kill) => {
   const view = killSwitchView(kill);
   const Badge = ({ tone, children }) => createElement("span", { "data-tone": tone ?? "default" }, children);
-  const Btn = ({ children }) => createElement("button", null, children);
+  const _Btn = ({ children }) => createElement("button", null, children);
   return renderToStaticMarkup(
     createElement(
       "div",

@@ -5,7 +5,8 @@
 // while this view describes independently installed Alpha peers and delivery
 // receipts across the free local-first network.
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   Check,

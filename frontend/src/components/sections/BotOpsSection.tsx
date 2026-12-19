@@ -1,14 +1,15 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useEffect, useState } from "react";
+import type React from "react";
+import { useEffect, useState } from "react";
 import { orgChart, fleetHealth, killSwitchState, setKillSwitch, pauseBot, resumeBot, handoffTask, matchBots, orgEvents, type KillSwitchState } from "@/lib/teamops";
-import { BotProfile } from "@/types/bots";
+import type { BotProfile } from "@/types/bots";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
-import { OctagonAlert, Play, Pause, ArrowRightLeft, Search, RefreshCw } from "lucide-react";
+import { OctagonAlert, Play, Pause, RefreshCw } from "lucide-react";
 
 /**
  * The emergency-stop card's wording and colour, as a pure function.
@@ -93,7 +94,6 @@ function OpsTabPanel(props: { id: OpsTab; active: boolean; children: React.React
       role="tabpanel"
       aria-label={TAB_LABELS[props.id]}
       hidden={!props.active}
-      tabIndex={0}
       className="space-y-3 focus-visible:outline-none"
     >
       {props.children}
@@ -202,7 +202,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
       window.clearInterval(timer);
     };
-  }, []);
+  }, [props.onRefreshBots, loadAll]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 

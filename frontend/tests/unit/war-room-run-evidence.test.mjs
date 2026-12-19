@@ -207,7 +207,7 @@ export function ConfirmDialog() { return null; }
 `
 );
 
-const componentRef = emit(
+const _componentRef = emit(
   "WarRoomRunsSection",
   compile("../../src/components/sections/WarRoomRunsSection.tsx", {
     jsx: true,

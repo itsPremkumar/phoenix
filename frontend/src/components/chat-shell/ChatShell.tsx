@@ -1,10 +1,9 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { BotProfile, botDisplayName } from "@/types/bots";
+import { type BotProfile, botDisplayName } from "@/types/bots";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
-import { Project } from "@/lib/projects";
-import { WorkspaceView } from "@/lib/workspace-view";
+import type { Project } from "@/lib/projects";
+import type { WorkspaceView } from "@/lib/workspace-view";
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
 import { threadTitle } from "@/lib/threads-ext";
 import { BotWorkspaceRail } from "./BotWorkspaceRail";

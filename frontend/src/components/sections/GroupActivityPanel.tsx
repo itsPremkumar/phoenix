@@ -68,15 +68,6 @@ function stateText(activity: string): string {
   return isKnownActivity(activity) ? activity : `${activity} (not a state this build knows)`;
 }
 
-function elapsedLabel(since: number | null, now: number): string | null {
-  if (since === null) return null;
-  const seconds = Math.max(0, Math.round((now - since) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
-  return `${Math.round(minutes / 60)}h`;
-}
-
 function ConflictRow({ conflict }: { conflict: SoftConflict }) {
   return (
     <li className="flex items-start gap-1.5 text-[11px]">

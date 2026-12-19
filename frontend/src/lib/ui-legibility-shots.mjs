@@ -15,7 +15,7 @@
 // is the authoritative record and this is its visual companion.
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
@@ -42,7 +42,7 @@ const tr = (s) =>
 const cssIn = join(outDir, "shots.in.css");
 writeFileSync(
   cssIn,
-  `@tailwind base;\n@tailwind components;\n@tailwind utilities;\n` + read("src/styles/globals.css"),
+  `@tailwind base;\n@tailwind components;\n@tailwind utilities;\n${read("src/styles/globals.css")}`,
 );
 // Resolve through Node's public package resolution rather than depending on a
 // package manager's private node_modules layout.

@@ -307,7 +307,7 @@ test("no frontend source file leaves a curly double quote unpaired", () => {
     const key = relative(SRC, file);
     const exempt = UNPAIRED_QUOTE_ALLOWED.get(key);
     for (const hit of unbalancedQuoteLines(file)) {
-      if (exempt && exempt(hit.line)) continue;
+      if (exempt?.(hit.line)) continue;
       offenders.push(
         `${key}:${hit.lineNo}  U+201C x${hit.open}, U+201D x${hit.close}  ${JSON.stringify(hit.line.trim().slice(0, 100))}`,
       );
@@ -341,7 +341,7 @@ test("the kanban card footer renders no value rather than a stray quote", () => 
   // used to render a literal U+201D straight into the card footer.
   const src = readFileSync(join(SRC, "components", "sections", "KanbanSection.tsx"), "utf8");
 
-  const footer = src.match(/Created \{c\.createdAt \? new Date\(c\.createdAt\)\.toLocaleString\(\) : (.*?)\}/);
+  const footer = src.match(/Created\{" "\}\s*\{editing\?\.createdAt\s*\? new Date\(editing\.createdAt\)\.toLocaleString\(\)\s*: (.*?)\}/);
   assert.ok(footer, "the card footer must still render the created timestamp");
   assert.equal(
     footer[1].trim(),

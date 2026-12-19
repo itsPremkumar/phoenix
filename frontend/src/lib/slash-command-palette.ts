@@ -334,7 +334,7 @@ export function buildCommandHierarchy(commands: readonly PaletteCommand[]): Fami
 export function filterCommandsWithFamilies(
   allCommands: readonly FamilyCommand[],
   prefix: string,
-  expandedFamilies: Set<string>,
+  _expandedFamilies: Set<string>,
   navigationPath: string[]
 ): FamilyCommand[] {
   if (!prefix.startsWith("/")) return [];
@@ -346,7 +346,7 @@ export function filterCommandsWithFamilies(
       (cmd) => cmd.parentPath === currentFamily
     );
     const matched = subcommands.filter((cmd) => 
-      cmd.command.startsWith(prefix.slice(1) + " ")
+      cmd.command.startsWith(`${prefix.slice(1)} `)
     );
     return matched.sort((a, b) => a.command.localeCompare(b.command));
   }
@@ -425,7 +425,7 @@ export function getNavigationDisplay(navigationPath: string[]): string {
  */
 export function isLeafCommand(
   command: FamilyCommand,
-  allCommands: readonly FamilyCommand[]
+  _allCommands: readonly FamilyCommand[]
 ): boolean {
   return !command.isFamily;
 }

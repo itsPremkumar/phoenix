@@ -319,9 +319,9 @@ export async function getRunHistory(runId: string): Promise<RunHistory> {
         event_id: String(pick(e, ["event_id", "id"], "")),
         event_type: String(pick(e, ["event_type", "kind"], "")),
         timestamp: String(pick(e, ["timestamp", "created_at"], "")),
-        idempotency_key: e["idempotency_key"] == null ? null : String(e["idempotency_key"]),
-        node_id: e["node_id"] == null ? (e["node"] == null ? null : String(e["node"])) : String(e["node_id"]),
-        reason: e["reason"] == null ? (e["message"] == null ? null : String(e["message"])) : String(e["reason"]),
+        idempotency_key: e.idempotency_key == null ? null : String(e.idempotency_key),
+        node_id: e.node_id == null ? (e.node == null ? null : String(e.node)) : String(e.node_id),
+        reason: e.reason == null ? (e.message == null ? null : String(e.message)) : String(e.reason),
       };
     }),
   };
@@ -405,9 +405,9 @@ export async function simulateWorkflow(opts: {
     status: String(pick(d, ["status"], "")),
     waves: Number(pick(d, ["waves"], 0)),
     nodes_visited: asList(d, ["nodes_visited"]).map(String),
-    node_outcomes: (d["node_outcomes"] ?? {}) as Record<string, string>,
+    node_outcomes: (d.node_outcomes ?? {}) as Record<string, string>,
     state_keys: asList(d, ["state_keys"]).map(String),
-    simulated: d["simulated"] === true,
+    simulated: d.simulated === true,
     execution_label: String(pick(d, ["execution_label"], "")),
     notes: asList(d, ["notes"]).map(String),
   };
@@ -531,7 +531,7 @@ export function getExecutorReadiness(executors: ExecutorListing | null): Executo
 /** GET /workflows/system/executors → which node executors are actually bound. */
 export async function listWorkflowExecutors(): Promise<ExecutorListing> {
   const d = await get<Record<string, unknown>>("/workflows/system/executors");
-  const rawPolicy = d["domain_binding_policy"];
+  const rawPolicy = d.domain_binding_policy;
   const policy =
     rawPolicy && typeof rawPolicy === "object" && !Array.isArray(rawPolicy)
       ? (rawPolicy as Record<string, unknown>)
@@ -542,13 +542,13 @@ export async function listWorkflowExecutors(): Promise<ExecutorListing> {
     count: Number(pick(d, ["count"], asList(d, ["bound", "data"]).length)),
     domain_executors: asList(d, ["domain_executors"]).map(String),
     domain_bound: asList(d, ["domain_bound"]).map(String),
-    domain_bindings_complete: typeof d["domain_bindings_complete"] === "boolean" ? d["domain_bindings_complete"] : null,
+    domain_bindings_complete: typeof d.domain_bindings_complete === "boolean" ? d.domain_bindings_complete : null,
     public_dynamic_default_executor:
-      typeof d["public_dynamic_default_executor"] === "string" ? d["public_dynamic_default_executor"] : null,
+      typeof d.public_dynamic_default_executor === "string" ? d.public_dynamic_default_executor : null,
     domain_binding_policy: policy
       ? {
           mode: String(pick(policy, ["mode"], "")),
-          configurable: typeof policy["configurable"] === "boolean" ? policy["configurable"] : null,
+          configurable: typeof policy.configurable === "boolean" ? policy.configurable : null,
           reason: String(pick(policy, ["reason"], "")),
         }
       : null,

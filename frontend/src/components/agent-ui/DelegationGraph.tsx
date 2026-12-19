@@ -18,7 +18,6 @@
  * Only a run with real nesting renders this; the flat `SubagentList` remains
  * the surface for ordinary delegation.
  */
-import React from "react";
 import {
   CheckCircle2,
   CircleDashed,

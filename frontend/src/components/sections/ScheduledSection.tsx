@@ -1,9 +1,10 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useEffect, useState } from "react";
+import type React from "react";
+import { useEffect, useState } from "react";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
-import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, triggerTask, deleteTask, taskRuns, previewCron, describeSchedule, ScheduledTask } from "@/lib/scheduled";
+import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, triggerTask, deleteTask, taskRuns, previewCron, describeSchedule, type ScheduledTask } from "@/lib/scheduled";
 import { browserTimezone } from "@/lib/time";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
@@ -117,7 +118,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 

@@ -368,7 +368,7 @@ export function useFloatingMenu(
     }
     panelNode.addEventListener("keydown", handleRovingKeyDown);
     return () => panelNode.removeEventListener("keydown", handleRovingKeyDown);
-  }, [options.open, panel, panelRef]);
+  }, [options.open, panelRef]);
 
   // Measure on open and whenever the caller says the content changed height.
   useIsomorphicLayoutEffect(() => {

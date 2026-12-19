@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import {
   Bot,
   CheckSquare,
@@ -18,21 +18,12 @@ import {
 import type { ToolCall, ToolCallStatus } from "@/types/chat";
 
 /**
- * Every state a tool call can be shown in.
- *
- * `"not-reported"` (no result arrived yet) and `"unknown"` (a result arrived
- * but nobody could resolve a verdict) are deliberately separate states: the
- * first is "we do not know yet", the second is "we looked and it is unknown".
- * Neither is ever drawn as success.
+ * Every state a tool call can be shown in - defined in `lib/tool-status.ts`
+ * (a lib module may not import a component) and re-exported here so existing
+ * consumers keep their import path. See that module for the state semantics.
  */
-export type ToolStatusState =
-  | "success"
-  | "error"
-  | "failed"
-  | "partial"
-  | "running"
-  | "unknown"
-  | "not-reported";
+import type { ToolStatusState } from "@/lib/tool-status";
+export type { ToolStatusState };
 
 export type ToolStatusView = {
   /** Resolved state; drives the icon, colour, wording and data attribute. */

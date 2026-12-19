@@ -111,7 +111,7 @@ test("every TeamOps read inside load() sits in a try whose catch discloses the r
   // rejection instead.
   const src = readFileSync(join(FRONTEND, "src", "components", "sections", "TeamOpsSection.tsx"), "utf8");
 
-  const load = src.match(/const load = async \(\) => \{[\s\S]*?\n  \};/);
+  const load = src.match(/const load = async \(\) => \{[\s\S]*?\n {2}\};/);
   assert.ok(load, "TeamOpsSection must still have its load() function");
   const body = load[0];
 

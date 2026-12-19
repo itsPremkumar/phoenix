@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import type React from "react";
+import { useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 

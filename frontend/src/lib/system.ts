@@ -215,7 +215,7 @@ export async function probeAll(): Promise<Probe[]> {
         // Config switched the whole subsystem off: this is a real, actionable
         // "not available", so it must fail its own row (ok:false) and say why.
         // It must NOT blame missing models, because none were ever the problem.
-        if (!report.voice || report.voice.enabled !== true) {
+        if (report.voice?.enabled !== true) {
           throw new Error("voice.enabled=false — switched off by configuration");
         }
         const t3 = (cap: string) =>

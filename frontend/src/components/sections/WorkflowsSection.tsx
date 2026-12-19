@@ -38,7 +38,6 @@ import {
 import type {
   WorkflowListItem,
   WorkflowDefinition,
-  WorkflowRunListItem,
   WorkflowRun,
   DynamicPerceiveResult,
   DynamicExecuteResult,
@@ -459,7 +458,7 @@ function WorkflowsPanel(props: {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.refreshKey]);
+  }, [load]);
 
   const loadRun = async (runId: string) => {
     setActiveRunId(runId);
@@ -781,7 +780,7 @@ function WorkflowsPanel(props: {
                    Measured as `unlabelled_inputs: INPUT[text]` on this view. */
                 aria-label="Dynamic workflow name"
                 placeholder="Name for the workflow this route persists…"
-                className={inputCls + " flex-1 min-w-[260px]"}
+                className={`${inputCls} flex-1 min-w-[260px]`}
               />
               <Btn
                 variant="ghost"
@@ -1598,7 +1597,7 @@ function GoalsPanel(props: {
     loadContracts();
     loadMissions();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.refreshKey]);
+  }, [loadMissions, loadContracts]);
 
   const act = async (fn: () => Promise<void>) => {
     setActionError(null);
@@ -2165,7 +2164,7 @@ function OpsPanel(props: {
     loadCheckpoints();
     loadJobs();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.refreshKey, jobStatus]);
+  }, [loadJobs, loadCheckpoints]);
 
   const act = async (fn: () => Promise<void>) => {
     setActionError(null);

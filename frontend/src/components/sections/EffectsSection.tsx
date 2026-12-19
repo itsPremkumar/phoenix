@@ -1,15 +1,16 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   RECONCILE_VERDICTS,
   SIDE_EFFECT_LEVELS,
   SIDE_EFFECT_STATUSES,
-  ReconcileResult,
+  type ReconcileResult,
   SIDE_EFFECT_LIMIT_DEFAULT,
-  SideEffectEntry,
-  SideEffectList,
-  SideEffectSummary,
+  type SideEffectEntry,
+  type SideEffectList,
+  type SideEffectSummary,
   fetchSideEffect,
   fetchSideEffectList,
   fetchSideEffectSummary,

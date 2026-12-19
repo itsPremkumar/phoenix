@@ -135,7 +135,7 @@ async function archiveServerHistory(threads: Thread[]): Promise<string[]> {
     );
     for (const { thread, history, alreadyArchived } of results) {
       if (alreadyArchived) continue;
-      if (!history || !history.ok) {
+      if (!history?.ok) {
         // Keep the thread visible with whatever local copy exists.
         notes.push(`${threadLabel(thread)}: ${history?.error ?? "archive marker unavailable"}`);
         continue;

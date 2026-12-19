@@ -13,7 +13,7 @@
  * strip renders nothing for it.
  */
 
-import React from "react";
+import type React from "react";
 import { Files, Terminal, Search, BookOpen, Globe, Bot } from "lucide-react";
 import { summarizeTurnWork } from "@/lib/agent-ui";
 import type { ToolCall } from "@/types/chat";
@@ -27,8 +27,19 @@ export function TurnSummaryStrip({ toolCalls }: TurnSummaryStripProps) {
   const work = summarizeTurnWork(toolCalls);
 
   const parts: React.ReactNode[] = [];
+  const pushPart = (key: string, node: React.ReactNode) => {
+    if (parts.length > 0) {
+      parts.push(
+        <span key={`sep-${key}`} className="text-muted-foreground/40" aria-hidden="true">
+          ·
+        </span>,
+      );
+    }
+    parts.push(node);
+  };
   if (work.files > 0) {
-    parts.push(
+    pushPart(
+      "files",
       <span key="files" className="inline-flex items-center gap-1">
         <Files className="size-3" aria-hidden="true" />
         {work.files} file operation{work.files === 1 ? "" : "s"}
@@ -43,7 +54,8 @@ export function TurnSummaryStrip({ toolCalls }: TurnSummaryStripProps) {
     );
   }
   if (work.commands > 0) {
-    parts.push(
+    pushPart(
+      "commands",
       <span key="commands" className="inline-flex items-center gap-1">
         <Terminal className="size-3" aria-hidden="true" />
         {work.commands} command{work.commands === 1 ? "" : "s"}
@@ -51,7 +63,8 @@ export function TurnSummaryStrip({ toolCalls }: TurnSummaryStripProps) {
     );
   }
   if (work.searches > 0) {
-    parts.push(
+    pushPart(
+      "searches",
       <span key="searches" className="inline-flex items-center gap-1">
         <Search className="size-3" aria-hidden="true" />
         {work.searches} search{work.searches === 1 ? "" : "es"}
@@ -59,7 +72,8 @@ export function TurnSummaryStrip({ toolCalls }: TurnSummaryStripProps) {
     );
   }
   if (work.reads > 0) {
-    parts.push(
+    pushPart(
+      "reads",
       <span key="reads" className="inline-flex items-center gap-1">
         <BookOpen className="size-3" aria-hidden="true" />
         {work.reads} read{work.reads === 1 ? "" : "s"}
@@ -67,7 +81,8 @@ export function TurnSummaryStrip({ toolCalls }: TurnSummaryStripProps) {
     );
   }
   if (work.browser > 0) {
-    parts.push(
+    pushPart(
+      "browser",
       <span key="browser" className="inline-flex items-center gap-1">
         <Globe className="size-3" aria-hidden="true" />
         {work.browser} page{work.browser === 1 ? "" : "s"}
@@ -75,7 +90,8 @@ export function TurnSummaryStrip({ toolCalls }: TurnSummaryStripProps) {
     );
   }
   if (work.agents > 0) {
-    parts.push(
+    pushPart(
+      "agents",
       <span key="agents" className="inline-flex items-center gap-1">
         <Bot className="size-3" aria-hidden="true" />
         {work.agents} agent{work.agents === 1 ? "" : "s"}
@@ -83,7 +99,8 @@ export function TurnSummaryStrip({ toolCalls }: TurnSummaryStripProps) {
     );
   }
   if (work.other > 0) {
-    parts.push(
+    pushPart(
+      "other",
       <span key="other">
         {work.other} other tool{work.other === 1 ? "" : "s"}
       </span>,
@@ -96,16 +113,7 @@ export function TurnSummaryStrip({ toolCalls }: TurnSummaryStripProps) {
       className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-1 text-[11px] text-muted-foreground"
       data-turn-summary
     >
-      {parts.map((part, i) => (
-        <React.Fragment key={i}>
-          {i > 0 && (
-            <span className="text-muted-foreground/40" aria-hidden="true">
-              ·
-            </span>
-          )}
-          {part}
-        </React.Fragment>
-      ))}
+      {parts}
     </div>
   );
 }

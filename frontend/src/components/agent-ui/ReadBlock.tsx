@@ -11,7 +11,7 @@
  * the content the run reported, in a bounded scroll region.
  */
 
-import React, { useState } from "react";
+import { useState } from "react";
 import {
   BookOpen,
   ChevronDown,

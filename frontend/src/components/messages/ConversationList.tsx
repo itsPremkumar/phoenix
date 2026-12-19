@@ -92,7 +92,6 @@ export function ConversationList({
     dms,
     dmsError,
     error,
-    events,
     exitSearch,
     filter,
     fmtTime,
@@ -104,10 +103,8 @@ export function ConversationList({
     groupsTab,
     inboxBuckets,
     inboxFilter,
-    inboxFilterCounts,
     listIsSheet,
     listSheetOpen,
-    live,
     load,
     loading,
     membersByRoom,
@@ -126,13 +123,11 @@ export function ConversationList({
     roomMsgs,
     rooms,
     roomsError,
-    roster,
     rosterError,
     scope,
     scopedConvs,
     search,
     sel,
-    send,
     setCollapsed,
     setCreateTemplate,
     setCreatingRoom,
@@ -235,7 +230,7 @@ export function ConversationList({
       <button
         type="button"
         onClick={() => setSubgroupFor(sel?.kind === "group" ? sel.name : null)}
-        disabled={!sel || sel.kind !== "group"}
+        disabled={sel?.kind !== "group"}
         title={
           sel?.kind === "group"
             ? `Add a group inside ${sel.name}`

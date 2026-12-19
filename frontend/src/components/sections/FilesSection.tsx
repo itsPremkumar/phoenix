@@ -7,7 +7,7 @@ import {
   deleteUpload,
   artifactUrl,
   previewArtifact,
-  UploadedFile,
+  type UploadedFile,
 } from "@/lib/files";
 import {
   EmptyState,

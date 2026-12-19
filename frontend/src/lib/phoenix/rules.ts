@@ -35,7 +35,6 @@ import {
   threadList,
   threadTokenUsage,
   toMessageRow,
-  toThreadRow,
   toolList,
 } from "./transform";
 

@@ -378,7 +378,7 @@ export function isLionPetAction(value: unknown): value is LionPetAction {
 }
 
 export function isLionSkinId(value: unknown): value is LionSkinId {
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(LION_PET_SKINS, value);
+  return typeof value === "string" && Object.hasOwn(LION_PET_SKINS, value);
 }
 
 export function getLionSkin(value: unknown): LionSkin {

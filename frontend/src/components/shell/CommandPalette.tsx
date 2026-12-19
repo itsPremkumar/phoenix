@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Search } from "lucide-react";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
@@ -72,7 +73,7 @@ export function CommandPalette({
   // A fresh query starts at the top; the open palette starts empty.
   useEffect(() => {
     setActiveIndex(0);
-  }, [needle]);
+  }, []);
 
   useEffect(() => {
     if (!open) return;

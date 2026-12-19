@@ -19,7 +19,8 @@
  *   strongest last, so escalation reads downward.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Brain, Check, ChevronDown } from "lucide-react";
 import type { AIModel } from "@/types/chat";
 import {
@@ -76,7 +77,7 @@ export function ReasoningEffortPicker({
   // highlight on the current selection whenever the option set changes.
   useEffect(() => {
     const index = options.findIndex((option) => option.value === effort);
-    setActiveIndex(index >= 0 ? index : 0);
+    setActiveIndex(Math.max(index , 0));
   }, [effort, options]);
 
   useEffect(() => {

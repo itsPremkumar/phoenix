@@ -1,0 +1,5 @@
+{
+  "$schema": "./frontend/node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "oxc", "unicorn", "react", "jsx-a11y", "import", "typescript"],
+  "ignorePatterns": ["dist", "node_modules", "test-results"]
+}

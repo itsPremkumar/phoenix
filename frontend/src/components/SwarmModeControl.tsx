@@ -1,10 +1,7 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  Layers,
-  Loader2,
-  Network,
   Power,
   Settings2,
 } from "lucide-react";
@@ -14,7 +11,6 @@ import {
   readStoredSwarmPreference,
   reconcileSwarmMode,
   storeSwarmPreference,
-  type SwarmModePreference,
 } from "@/lib/swarm-preference";
 import { chatModesByGroup } from "@/lib/chat-modes";
 

@@ -4,30 +4,30 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   inspectProject,
   inspectionSections,
-  InspectorSection,
-  ProjectInspection,
-  ApprovalRequest,
-  AVOLineage,
-  CrewView,
-  EpistemicClaim,
-  ProjectConstitution,
-  ProjectContext,
-  ProjectRecord,
-  WorkspaceCheckpoint,
-  HandoffRecord,
-  KillSwitch,
-  LocksView,
-  MetaLineage,
-  PerpetualStatus,
-  ProjectConversation,
-  ProjectDecision,
-  ProjectEvent,
-  ProjectMemory,
-  ProjectStateDigest,
-  ResourceLock,
-  SelfConfigStatus,
-  TrajectoryTrace,
-  WarRoomAggregate,
+  type InspectorSection,
+  type ProjectInspection,
+  type ApprovalRequest,
+  type AVOLineage,
+  type CrewView,
+  type EpistemicClaim,
+  type ProjectConstitution,
+  type ProjectContext,
+  type ProjectRecord,
+  type WorkspaceCheckpoint,
+  type HandoffRecord,
+  type KillSwitch,
+  type LocksView,
+  type MetaLineage,
+  type PerpetualStatus,
+  type ProjectConversation,
+  type ProjectDecision,
+  type ProjectEvent,
+  type ProjectMemory,
+  type ProjectStateDigest,
+  type ResourceLock,
+  type SelfConfigStatus,
+  type TrajectoryTrace,
+  type WarRoomAggregate,
 } from "@/lib/project-inspector";
 import { errMsg } from "@/lib/http";
 import { useAsyncRead } from "@/lib/use-async-read";
@@ -41,12 +41,12 @@ import {
   projectCompanyIndex,
   projectRooms,
   projectSkillUnion,
-  ProjectCompanyRef,
-  ProjectPanel,
-  ProjectRoomsView,
-  ProjectSkill,
+  type ProjectCompanyRef,
+  type ProjectPanel,
+  type ProjectRoomsView,
+  type ProjectSkill,
 } from "@/lib/project-hub";
-import { Card } from "@/lib/kanban-board";
+import type { Card } from "@/lib/kanban-board";
 import Link from "@/components/Link";
 import {
   Activity,
@@ -810,7 +810,7 @@ function BoardPanel(props: {
         error={state === "failed" ? `The board could not be read: ${serverBoardError ?? "the server gave no reason"}` : null}
         skeleton={<p className="text-[11px] text-muted-foreground">Reading this project&rsquo;s board…</p>}
       >
-        <>
+        
           {serverBoardError ? (
             <p className="text-[11px] text-agent-status-attention">
               The server&rsquo;s board did not answer ({serverBoardError}), so the cards below are this browser&rsquo;s
@@ -858,7 +858,7 @@ function BoardPanel(props: {
               </Btn>
             </div>
           ) : null}
-        </>
+        
       </StateBoundary>
     </Panel>
   );
@@ -1205,7 +1205,7 @@ function ContractsPanel(props: { war: WarRoomAggregate | null }) {
 }
 
 function LivingSpecPanel(props: { war: WarRoomAggregate | null }) {
-  if (!props.war || !props.war.living_spec) return null;
+  if (!props.war?.living_spec) return null;
   const spec = props.war.living_spec;
   return (
     <Panel title="Living specification" icon={<FileText className="size-3.5 text-primary" />} note={spec.updated_at ? undefined : "The server did not report when the spec last changed."}>
@@ -1474,7 +1474,7 @@ function ApprovalsPanel(props: { section: InspectorSection<ApprovalRequest[]> })
 }
 
 function StandupPanel(props: { war: WarRoomAggregate | null }) {
-  if (!props.war || !props.war.standup) return null;
+  if (!props.war?.standup) return null;
   const standup = props.war.standup;
   return (
     <Panel title="Async standup" icon={<TrendingUp className="size-3.5 text-primary" />} note="The server's own briefing: who is active, what is finished, and what is stuck.">
@@ -1527,7 +1527,7 @@ function StandupPanel(props: { war: WarRoomAggregate | null }) {
 }
 
 function CostPanel(props: { war: WarRoomAggregate | null }) {
-  if (!props.war || !props.war.cost_summary) return null;
+  if (!props.war?.cost_summary) return null;
   const cost = props.war.cost_summary;
   const bots = Object.keys(cost.bot_breakdown);
   return (
@@ -1782,7 +1782,7 @@ function EpistemicsPanel(props: { claims: EpistemicClaim[] }) {
 }
 
 function RSIPanel(props: { war: WarRoomAggregate | null }) {
-  if (!props.war || !props.war.rsi_status) return null;
+  if (!props.war?.rsi_status) return null;
   const rsi = props.war.rsi_status;
   const configs = Object.keys(rsi.active_configurations);
   return (
@@ -2100,7 +2100,7 @@ export function ProjectInspectorSection(props: {
   // moving the operator off the tab they are editing on.
   useEffect(() => {
     setTab(props.initialTab ?? "overview");
-  }, [props.projectId, props.initialTab]);
+  }, [props.initialTab]);
 
   useEffect(() => {
     setLoading(true);

@@ -2,7 +2,8 @@
 
 import { endpoints, lmStudioBaseUrl, ollamaBaseUrl, vllmBaseUrl } from "@/lib/phoenix/endpoints";
 
-import React, { useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Cpu,
@@ -19,23 +20,23 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
-import { AIModel } from "@/types/chat";
+import type { AIModel } from "@/types/chat";
 import {
   fetchAvailableModels,
   fetchProvidersCatalog,
   configureProviderCredentials,
   probeFreeModels,
-  LLMProviderCatalogItem,
+  type LLMProviderCatalogItem,
   BUILTIN_FREE_MODELS,
 } from "@/lib/api";
 import {
   fetchOpsVersion,
   fetchFeatures,
-  FeatureFlags,
+  type FeatureFlags,
   fetchEvolutionIdentity,
-  EvolutionIdentity,
+  type EvolutionIdentity,
 } from "@/lib/workspace";
-import { probeAll, Probe } from "@/lib/system";
+import { probeAll, type Probe } from "@/lib/system";
 import { applyDensity, applyThemeMode, isThemeMode } from "@/lib/theme";
 import {
   readServerPreference,
@@ -68,7 +69,7 @@ const capabilitiesOf = (model: AIModel) => modelCapabilities(model, null);
 
 /** The declared effort ladder for a model entry, normalized. */
 const effortLadderOf = (model: AIModel): string[] => modelEffortLadder(model);
-import { fetchIntegrationHealth, IntegrationHealth } from "@/lib/integration";
+import { fetchIntegrationHealth, type IntegrationHealth } from "@/lib/integration";
 import {
   Badge,
   Btn,
@@ -544,7 +545,7 @@ export function SettingsSection({
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
   const gatewayProbe = probes.find((p) => p.key === "gateway");
   const isOnline = Boolean(gatewayProbe?.ok);
@@ -614,7 +615,7 @@ export function SettingsSection({
       !q ||
       m.id.toLowerCase().includes(q) ||
       m.name.toLowerCase().includes(q) ||
-      (m.provider && m.provider.toLowerCase().includes(q));
+      (m.provider?.toLowerCase().includes(q));
     if (!matchesSearch) return false;
     if (modelFilter === "keyless") {
       return m.is_free === true && (m.free_status === "no_key_free" || m.quota_type === "keyless_free" || m.quota_type === "keyless" || m.id.startsWith("free:") || m.id === "alpha-free");

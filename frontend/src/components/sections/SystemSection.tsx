@@ -1,10 +1,11 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { probeAll, Probe } from "@/lib/system";
-import { listCommands, searchCommands, commandCategories, executeCommand, SlashCommand } from "@/lib/commands";
-import { fetchMcpConfig, setMcpServerEnabled, addMcpServer, deleteMcpServer, resetMcpCache, McpServer } from "@/lib/mcp";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { probeAll, type Probe } from "@/lib/system";
+import { listCommands, searchCommands, commandCategories, executeCommand, type SlashCommand } from "@/lib/commands";
+import { fetchMcpConfig, setMcpServerEnabled, addMcpServer, deleteMcpServer, resetMcpCache, type McpServer } from "@/lib/mcp";
 import { evaluatePlan, dispatchPlan, navigateBrowser } from "@/lib/plan";
 import { EmptyState, ErrorBox, NOT_REPORTED, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";

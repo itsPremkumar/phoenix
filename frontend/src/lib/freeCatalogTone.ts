@@ -9,7 +9,13 @@
  * exact drift this derivation exists to prevent.
  */
 
-import { FREE_CATALOG_TONE_DOT } from "./ui-catalog";
+/** Free-catalog health tone → status-dot colour (muted means unmeasured). */
+export const FREE_TONE_DOT: Record<FreeCatalogTone, string> = {
+  good: "bg-emerald-500",
+  partial: "bg-amber-500",
+  bad: "bg-red-500",
+  unknown: "bg-muted-foreground/40",
+};
 
 /**
  * `unknown` is a real state, not a default to be optimised away: the server
@@ -18,9 +24,6 @@ import { FREE_CATALOG_TONE_DOT } from "./ui-catalog";
  * optimistic success for something the server did not confirm.
  */
 export type FreeCatalogTone = "good" | "partial" | "bad" | "unknown";
-
-/** Dot colour per tone. Muted for `unknown` so it never reads as healthy. */
-export const FREE_TONE_DOT: Record<FreeCatalogTone, string> = FREE_CATALOG_TONE_DOT;
 
 /**
  * Derive the catalog tone from the server's per-provider `healthy` flags.

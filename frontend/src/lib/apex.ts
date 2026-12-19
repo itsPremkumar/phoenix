@@ -432,7 +432,7 @@ function mapContract(v: unknown): ApexContract {
 }
 
 function budgetNum(source: Rec, key: string): number | null | undefined {
-  if (!Object.prototype.hasOwnProperty.call(source, key)) return undefined;
+  if (!Object.hasOwn(source, key)) return undefined;
   const value = source[key];
   if (value === null) return null;
   return typeof value === "number" && Number.isFinite(value)

@@ -13,7 +13,7 @@
  * never re-derives it.
  */
 
-import React, { useState } from "react";
+import { useState } from "react";
 import {
   Bot,
   BookOpen,

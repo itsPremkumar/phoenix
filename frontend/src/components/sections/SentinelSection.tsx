@@ -31,7 +31,8 @@ import { useNoticeTimer } from "@/lib/use-notice";
 //     server's own sentence under it.
 //  4. **A ledger record is read as a record.** Id, state and body come from
 //     `{ id, state, body }`, never from a flat shape the route stopped sending.
-import React, { useCallback, useEffect, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   acknowledgeSentinelEscalation,
   analyticsHealthView,
@@ -112,7 +113,6 @@ function SentinelTabPanel({
       role="tabpanel"
       hidden={!active}
       aria-label={TAB_LABELS[id]}
-      tabIndex={0}
       className="space-y-4 focus-visible:outline-none"
     >
       {children}
@@ -179,7 +179,7 @@ export function SentinelSection() {
 
 /* ══ Aggregate readings ═════════════════════════════════════════════════ */
 
-function AnalyticsPanel(props: { refreshKey: number }) {
+function AnalyticsPanel(_props: { refreshKey: number }) {
   const [analytics, setAnalytics] = useState<SentinelAnalytics | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -199,7 +199,7 @@ function AnalyticsPanel(props: { refreshKey: number }) {
 
   useEffect(() => {
     void load();
-  }, [load, props.refreshKey]);
+  }, [load]);
 
   const highSeverity = analytics
     ? (analytics.by_severity.high ?? 0) + (analytics.by_severity.critical ?? 0)
@@ -326,7 +326,7 @@ function KindCountTable(props: { entries: Array<{ kind: string; occurrences: num
 
 /* ══ The declared fault kinds ═══════════════════════════════════════════ */
 
-function KindRegistryPanel(props: { refreshKey: number }) {
+function KindRegistryPanel(_props: { refreshKey: number }) {
   const [kinds, setKinds] = useState<SentinelKinds | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -341,7 +341,7 @@ function KindRegistryPanel(props: { refreshKey: number }) {
 
   useEffect(() => {
     void load();
-  }, [load, props.refreshKey]);
+  }, [load]);
 
   return (
     <SettingsCard
@@ -413,7 +413,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
 
   useEffect(() => {
     void load();
-  }, [load, props.refreshKey]);
+  }, [load]);
 
   const decide = async (escalation: SentinelEscalation, verb: "acknowledge" | "resolve") => {
     let note = "";
@@ -662,7 +662,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
 
 /* ══ Pass history ══════════════════════════════════════════════════════ */
 
-function HistoryPanel(props: { refreshKey: number }) {
+function HistoryPanel(_props: { refreshKey: number }) {
   const [reports, setReports] = useState<SentinelReports | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -677,7 +677,7 @@ function HistoryPanel(props: { refreshKey: number }) {
 
   useEffect(() => {
     void load();
-  }, [load, props.refreshKey]);
+  }, [load]);
 
   return (
     <SettingsCard

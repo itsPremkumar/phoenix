@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, ScrollText } from "lucide-react";
 import { Badge, Btn, EmptyState, ErrorBox, SkeletonList, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";

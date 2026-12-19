@@ -246,7 +246,7 @@ test("Subsystem readiness renders 'not reported', not 'not ready'", () => {
   assert.match(src, /p\.ok === null \? "bg-muted-foreground"/);
   assert.doesNotMatch(
     src,
-    /Badge tone=\{p\.ok \? "green" : "red"\}\>\{p\.ok \? "ready" : "not ready"\}/,
+    /Badge tone=\{p\.ok \? "green" : "red"\}>\{p\.ok \? "ready" : "not ready"\}/,
     "a two-way badge would draw an unmeasured subsystem as a red verdict",
   );
 });

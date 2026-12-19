@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath, } from "node:url";
 import test from "node:test";
 import ts from "typescript";
 import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
@@ -23,8 +23,8 @@ import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
  *     here rather than at runtime.
  */
 
-const require = createRequire(import.meta.url);
-const here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
+const _require = createRequire(import.meta.url);
+const _here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 const read = (relative) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");
 const toDataUrl = (code) =>
@@ -41,7 +41,7 @@ const transpile = (source, extra = {}) =>
 /* ── Recorded transport ────────────────────────────────────────────────── */
 
 const calls = [];
-let responses = {};
+const responses = {};
 
 /*
  * The stub reads its state off `globalThis` rather than closing over module

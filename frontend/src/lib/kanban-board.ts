@@ -1,4 +1,4 @@
-import { listKanbanTasks, moveKanbanTask, durableCardId, KanbanTask as ServerTask } from "./kanban";
+import { moveKanbanTask, durableCardId, type KanbanTask as ServerTask } from "./kanban";
 
 const KANBAN_PREF_NS = "ui.kanban_cards";
 
@@ -88,7 +88,6 @@ export interface Card {
   serverVersion?: string | null;
 }
 
-const KEY = "alpha.kanban.v1";
 const MAX_CARDS = 300;
 
 function uid(): string {

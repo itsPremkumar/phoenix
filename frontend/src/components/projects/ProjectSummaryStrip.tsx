@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { formatCount } from "./project-presentation";
 
 /** The four measured facts the strip may state, each `null` when unread. */

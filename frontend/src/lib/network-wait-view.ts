@@ -16,6 +16,8 @@ import type { ThreadNetworkWait, ThreadNetworkWaits } from "./network-wait";
 export type NetworkWaitKind = "waiting" | "resumed" | "gave_up" | "unavailable";
 
 export interface NetworkWaitBubble {
+  /** Stable identity of the wait this bubble describes; unique per timeline. */
+  id: string;
   /** Which of the four states this bubble is showing. */
   kind: NetworkWaitKind;
   /** `Connectivity lost` / `Back online` / `Waiting stopped` / `Network status`. */
@@ -103,10 +105,10 @@ function isOpen(wait: ThreadNetworkWait): boolean {
 export function networkWaitBubble(wait: ThreadNetworkWait, opts: { unbounded: boolean | null; nowMs: number }): NetworkWaitBubble {
   const { unbounded, nowMs } = opts;
   const lostAt = formatClock(wait.first_waited_at);
-  const stamp = lostAt ?? STAMP_UNREADABLE;
 
   if (isOpen(wait)) {
     return {
+      id: wait.wait_id,
       kind: "waiting",
       title: "Connectivity lost",
       detail: unbounded === true
@@ -128,6 +130,7 @@ export function networkWaitBubble(wait: ThreadNetworkWait, opts: { unbounded: bo
 
   if (wait.state === "gave_up") {
     return {
+      id: wait.wait_id,
       kind: "gave_up",
       title: "Waiting stopped",
       detail:
@@ -153,6 +156,7 @@ export function networkWaitBubble(wait: ThreadNetworkWait, opts: { unbounded: bo
   const waited = settledDuration(wait);
   const resumeNote = wait.resumed_from_run_id ? "Picking up where I left off." : "The wait ended; the run was not relaunched.";
   return {
+    id: wait.wait_id,
     kind: "resumed",
     title: "Back online",
     detail: `The internet came back at ${endedAt ?? STAMP_UNREADABLE}${
@@ -212,6 +216,7 @@ export function networkWaitTimeline(
   if (data === null) {
     return [
       {
+        id: "unavailable",
         kind: "unavailable",
         title: "Network status unavailable",
         detail: readFailed
@@ -231,6 +236,7 @@ export function networkWaitTimeline(
   if (!data.reported) {
     return [
       {
+        id: "unavailable",
         kind: "unavailable",
         title: "Network status unavailable",
         // The server's own reason. `detail` is the explanatory sentence it sent

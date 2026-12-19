@@ -110,7 +110,7 @@ test("the description beside the name is the element allowed to truncate", () =>
 });
 
 test("new project conversations keep scope on the draft instead of moving the old thread", () => {
-  const newChat = chatView.match(/const handleNewChat = \(projectId: string \| null = null\) => \{([\s\S]*?)\n  \};/);
+  const newChat = chatView.match(/const handleNewChat = \(projectId: string \| null = null\) => \{([\s\S]*?)\n {2}\};/);
   assert.ok(newChat, "new-chat handler accepts the project scope explicitly");
   assert.match(newChat[1], /setPendingProjectId\(projectId\)/);
   assert.match(newChat[1], /setActiveThreadId\(null\)/);

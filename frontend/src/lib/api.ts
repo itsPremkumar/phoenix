@@ -1,4 +1,4 @@
-import { ChatMessage, Thread, AIModel, SlashCommandInfo, SlashCommandResult, AutonomousDetection, TodoItem } from "@/types/chat";
+import type { ChatMessage, Thread, AIModel, SlashCommandInfo, SlashCommandResult, AutonomousDetection, TodoItem } from "@/types/chat";
 
 /** Mirrors `sse-reducer.TODO_STATUSES` and the backend projection. */
 const TODO_STATUSES: ReadonlySet<string> = new Set(["pending", "in_progress", "completed", "cancelled"]);
@@ -405,7 +405,7 @@ function messageFromRow(message: any, index: number, toolResults?: Map<string, T
         role,
         content: text,
         thinking: inner.additional_kwargs?.thinking || "",
-        ...(storedTodos && storedTodos.length ? { todos: storedTodos } : {}),
+        ...(storedTodos?.length ? { todos: storedTodos } : {}),
         toolCalls: [
           ...((inner.tool_calls || []) as any[]).map((toolCall: any) => ({
             id: toolCall.id,
@@ -443,7 +443,7 @@ function messageFromRow(message: any, index: number, toolResults?: Map<string, T
       role: message.type === "human" || message.role === "user" ? "user" : "assistant",
       content: typeof message.content === "string" ? message.content : JSON.stringify(message.content),
       thinking: message.additional_kwargs?.thinking || "",
-      ...(legacyTodos && legacyTodos.length ? { todos: legacyTodos } : {}),
+      ...(legacyTodos?.length ? { todos: legacyTodos } : {}),
       toolCalls: (message.tool_calls || []).map((toolCall: any) => ({
         id: toolCall.id,
         name: toolCall.name,

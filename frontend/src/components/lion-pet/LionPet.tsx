@@ -25,10 +25,10 @@ import {
   LION_PET_INTERACTIONS,
   LION_PET_SKINS,
   LION_PET_STORAGE_KEY,
-  LionPetAction,
-  LionPetSettings,
-  LionPetState,
-  LionSkinId,
+  type LionPetAction,
+  type LionPetSettings,
+  type LionPetState,
+  type LionSkinId,
   getLionSkin,
   findLionPetKeepOuts,
   isLionPetAction,
@@ -724,7 +724,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
       cancelled = true;
       if (autoTimerRef.current) clearTimeout(autoTimerRef.current);
     };
-  }, [hydrated, settings.autonomousActions, settings.desktopOverlay, state, triggerAction]);
+  }, [hydrated, settings.autonomousActions, state, triggerAction]);
 
   const petLion = useCallback(() => {
     if (dragging) return;

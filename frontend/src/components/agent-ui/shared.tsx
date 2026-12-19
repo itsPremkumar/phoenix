@@ -11,7 +11,7 @@
  * a denied permission surfaces a worded remedy, never a silent no-op.
  */
 
-import React, { useState } from "react";
+import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { TONE_TEXT, TONE_BG, TONE_BORDER } from "@/lib/ui-catalog";
 

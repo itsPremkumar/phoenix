@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
+import { useEffect, useRef, useState } from "react";
+import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { totalRuns, uniqueDepartments } from "@/lib/bots";
-import { ChevronDown, Bot, Search, Check, Sparkles } from "lucide-react";
+import { ChevronDown, Search, Check, Sparkles } from "lucide-react";
 
 interface ActiveBotPickerProps {
   bots: BotProfile[];

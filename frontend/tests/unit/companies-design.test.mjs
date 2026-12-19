@@ -167,7 +167,7 @@ test("an unknown count renders 'not reported', never 0", () => {
   // The summary strip hands unknown figures to the renderer as null.
   assert.match(section, /active_headcount\s*\?\?\s*null/);
   assert.match(section, /project_count\s*\?\?\s*null/);
-  assert.match(section, /data\.work\.reachable\s*\?\s*data\.work\.total_items\s*\?\?\s*null\s*:\s*null/);
+  assert.match(section, /data\?\.work\.reachable\s*\?\s*data\.work\.total_items\s*\?\?\s*null\s*:\s*null/);
 });
 
 /* ── 5. Archive is confirmed ─────────────────────────────────────────────── */

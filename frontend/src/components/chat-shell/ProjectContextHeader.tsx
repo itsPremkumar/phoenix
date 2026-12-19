@@ -1,27 +1,23 @@
 "use client";
 
-import React from "react";
 import {
   ChevronRight,
   ChevronDown,
-  Folder,
   FolderOpen,
   MessageSquare,
   Plus,
-  Repeat,
   Code2,
   FileText,
   ListTodo,
   Brain,
   PanelRight,
-  MoreHorizontal,
   SlidersHorizontal,
 } from "lucide-react";
-import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
+import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
-import { Project } from "@/lib/projects";
-import { botDetailUrl, WorkspaceView } from "@/lib/workspace-view";
-import { botPresence, contextSentence, conversationTitle, projectStatusText } from "@/lib/chat-shell";
+import type { Project } from "@/lib/projects";
+import { botDetailUrl, type WorkspaceView } from "@/lib/workspace-view";
+import { botPresence, conversationTitle, projectStatusText } from "@/lib/chat-shell";
 import { BotGlyph, LeadGlyph, PresenceLine, PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
@@ -68,7 +64,6 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
     thread,
     threads = [],
     projects,
-    projectThreadCount,
     onSwitchProject,
     onSelectBot,
     onSelectThread,
@@ -86,11 +81,6 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
     ? botPresence(bot)
     : { state: "unrecorded" as const, label: `${DEFAULT_AGENT_NAME} auto-routes`, raw: null };
   const title = conversationTitle(thread);
-  const sentence = contextSentence({
-    botName: bot ? botDisplayName(bot) : null,
-    projectName: project?.name ?? null,
-    conversationTitle: title,
-  });
 
   const projectThreads = project
     ? threads.filter((t) => t.projectId === project.id)

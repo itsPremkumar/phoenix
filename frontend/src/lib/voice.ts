@@ -186,7 +186,7 @@ export async function speak(text: string, options: SpeakOptions = {}): Promise<v
   if (options.signal?.aborted) throw abortError();
   // Called before synthesis so a direct speaker-button click still qualifies as
   // user activation. Later automatic turns reuse this already-running context.
-  const context = await ensureSpeakerContext();
+  await ensureSpeakerContext();
   const { blob } = await synthesizeSpeech(speech, options.signal ? { signal: options.signal } : {});
   if (options.signal?.aborted) throw abortError();
   const playbackContext = await ensureSpeakerContext();
@@ -670,7 +670,7 @@ export class VoiceSession {
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);
-    } catch (err) {
+    } catch (_err) {
       this.dispatch({ type: "ws_closed", reason: "Voice WebSocket could not be created" });
       return;
     }
@@ -1233,7 +1233,7 @@ export class VoiceSession {
         return;
       }
       try {
-        this.ws!.send(raw);
+        this.ws?.send(raw);
       } catch {
         const failed = this.ws;
         this.ws = null;

@@ -1,7 +1,8 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useEffect, useState } from "react";
+import type React from "react";
+import { useEffect, useState } from "react";
 import {
   fetchMemory,
   addFact,
@@ -25,18 +26,18 @@ import {
   deleteProceduralSkill,
   triggerConsolidation,
   triggerBeliefReconciliation,
-  MemoryFact,
-  MemoryStatus,
-  CognitiveOverview,
-  RecallResult,
-  WorkingMemoryItem,
-  SemanticEdgeItem,
-  SemanticNodeItem,
-  ProceduralSkillItem,
-  ProspectiveMemoryItem,
-  ConsolidationResult,
-  ReconciliationResult,
-  SemanticConflictEvidence,
+  type MemoryFact,
+  type MemoryStatus,
+  type CognitiveOverview,
+  type RecallResult,
+  type WorkingMemoryItem,
+  type SemanticEdgeItem,
+  type SemanticNodeItem,
+  type ProceduralSkillItem,
+  type ProspectiveMemoryItem,
+  type ConsolidationResult,
+  type ReconciliationResult,
+  type SemanticConflictEvidence,
   fetchSubstrateRecords,
   fetchSubstrateDetail,
   rememberSubstrateRecord,
@@ -57,15 +58,15 @@ import {
   exportSubstrateBundle,
   importSubstrateBundle,
   runSubstrateBenchmark,
-  LifecycleWatermark,
-  SubstrateRecord,
-  SubstrateDetail,
-  SubstrateRecallHit,
-  SubstrateBlackboardEntry,
-  ParametricRegistryItem,
-  SubstrateBundle,
-  SubstrateImportReport,
-  StrategyBenchmarkReport,
+  type LifecycleWatermark,
+  type SubstrateRecord,
+  type SubstrateDetail,
+  type SubstrateRecallHit,
+  type SubstrateBlackboardEntry,
+  type ParametricRegistryItem,
+  type SubstrateBundle,
+  type SubstrateImportReport,
+  type StrategyBenchmarkReport,
 } from "@/lib/memory";
 import {
   StatCard,
@@ -877,7 +878,7 @@ export function MemorySection() {
     void loadSubstrateAuxiliary();
     const timer = window.setInterval(() => void loadSubstrate(), 5000);
     return () => window.clearInterval(timer);
-  }, [tab, substratePillar, substrateCategory, bbSection, watermarkWorkspace]);
+  }, [tab, loadSubstrate, loadSubstrateAuxiliary]);
 
   const loadProspective = async () => {
     try {
@@ -939,7 +940,7 @@ export function MemorySection() {
 
   useEffect(() => {
     loadAll();
-  }, []);
+  }, [loadAll]);
 
   const onRunRecall = async () => {
     if (!recallQuery.trim()) return;

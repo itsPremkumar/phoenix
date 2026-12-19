@@ -12,7 +12,7 @@
  * click, and the reported observation expanded below.
  */
 
-import React, { useState } from "react";
+import { useState } from "react";
 import {
   ChevronDown,
   CircleDashed,

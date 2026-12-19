@@ -10,7 +10,7 @@ function moduleUrl(relative) {
   // resolve them against the app's real module root rather than the test dir.
   const file = new URL(`../../src/lib/${relative}`, import.meta.url);
   let source = readFileSync(file, "utf8");
-  source = source.replace(/from "(\.[^\"]+)"/g, (_, dependency) => {
+  source = source.replace(/from "(\.[^"]+)"/g, (_, dependency) => {
     const resolved = new URL(`${dependency}.ts`, file);
     const path = resolved.href.slice(new URL("../../src/lib/", import.meta.url).href.length);
     return `from "${moduleUrl(path)}"`;

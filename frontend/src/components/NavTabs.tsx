@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { PANEL_WIDTH } from "@/lib/workspace-menu-geometry";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
@@ -124,7 +124,7 @@ export function NavTabs(props: {
   // that now names a different view.
   useEffect(() => {
     closeDropdown();
-  }, [props.view, closeDropdown]);
+  }, [closeDropdown]);
 
   // Opening the panel focuses the finder, so the operator can type immediately
   // rather than reaching for the mouse and hunting through 25 rows.

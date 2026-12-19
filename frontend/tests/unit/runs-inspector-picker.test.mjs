@@ -26,7 +26,7 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
 
-const require = createRequire(import.meta.url);
+const _require = createRequire(import.meta.url);
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 /**

@@ -30,23 +30,13 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import type { ToolStatusState } from "../components/ToolPill";
-import type { FreeCatalogTone } from "./freeCatalogTone";
+import type { ToolStatusState } from "./tool-status";
 import type { ApexChipTone } from "./apex";
 import type { ToolKind } from "./agent-ui";
 
 /** The Tailwind accent tones used by cards, chips and dots. */
-export type Tone =
-  | "sky"
-  | "emerald"
-  | "violet"
-  | "amber"
-  | "orange"
-  | "cyan"
-  | "blue"
-  | "fuchsia"
-  | "rose"
-  | "muted";
+import type { Tone } from "./tone";
+export type { Tone };
 
 /** Tone → text colour (icon + label accent). */
 export const TONE_TEXT: Record<Tone, string> = {
@@ -153,14 +143,6 @@ export const TOOL_STATUS_ICONS: Record<ToolStatusState, LucideIcon> = {
   running: CircleDashed,
   unknown: HelpCircle,
   "not-reported": CircleSlash,
-};
-
-/** Free-catalog health tone → status-dot colour (muted means unmeasured). */
-export const FREE_CATALOG_TONE_DOT: Record<FreeCatalogTone, string> = {
-  good: "bg-emerald-500",
-  partial: "bg-amber-500",
-  bad: "bg-red-500",
-  unknown: "bg-muted-foreground/40",
 };
 
 /** APEX chip tone → status-dot colour. */

@@ -54,7 +54,7 @@ const filtersCode = (await read("../../src/lib/bot-roster-filters.ts"))
   .replace(/from\s+"\.\/bot-working-status"/, `from "${dataUrl(workingCode)}"`);
 
 const filters = await import(dataUrl(filtersCode));
-const working = await import(dataUrl(workingCode));
+const _working = await import(dataUrl(workingCode));
 
 const {
   DEFAULT_BOT_FILTERS,

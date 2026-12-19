@@ -16,7 +16,7 @@ import {
   ShieldCheck,
   FileDown,
 } from "lucide-react";
-import { ChatMessage } from "@/types/chat";
+import type { ChatMessage } from "@/types/chat";
 import { branding } from "@/lib/branding";
 import { absoluteStamp, clockTime } from "@/lib/time";
 import { TaskList } from "./TaskList";
@@ -194,7 +194,7 @@ export const MessageItem = React.memo(function MessageItem({
   };
 
   // Cancel only this message's queued/current task when its card unmounts.
-  useEffect(() => () => stopSpeech(), []);
+  useEffect(() => () => stopSpeech(), [stopSpeech]);
 
   const copyToClipboard = () => {
     navigator.clipboard.writeText(displayContent);
@@ -398,7 +398,7 @@ export const MessageItem = React.memo(function MessageItem({
         </div>
 
         {/* Autonomous Slash Command Lifecycle Badge */}
-        {message.autonomousDetection && message.autonomousDetection.matched && (
+        {message.autonomousDetection?.matched && (
           <div className="rounded-lg border border-primary/30 bg-primary/5 p-2 text-xs space-y-1 my-1">
             <div className="flex items-center gap-2">
               <span className="flex items-center gap-1 font-mono font-semibold text-primary">

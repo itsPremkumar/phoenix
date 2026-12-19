@@ -11,9 +11,9 @@ import {
   pushStatus,
   boardStats,
   COLUMNS,
-  Card,
-  CardStatus,
-  Priority,
+  type Card,
+  type CardStatus,
+  type Priority,
 } from "@/lib/kanban-board";
 import {
   listPluginKanbanCards,
@@ -26,7 +26,6 @@ import {
   stopCardWork,
   logCardTime,
   setCardDependencies,
-  setCardEstimate,
   getBoardWip,
   boardMetricsHistory,
   subscribeBoardEvents,
@@ -46,7 +45,7 @@ import {
 } from "@/lib/kanban";
 import { kanbanCardsToCsv } from "@/lib/kanban-export";
 import { EntityLink } from "@/components/common/EntityLink";
-import { listCompanies, CompanySummary } from "@/lib/company";
+import { listCompanies, type CompanySummary } from "@/lib/company";
 import { listProjects } from "@/lib/projects";
 import { uniqueFilterLabels } from "@/lib/kanban-filter-options";
 import {
@@ -79,8 +78,6 @@ import {
   RefreshCw,
   CalendarClock,
   User,
-  Flag,
-  X,
   ChevronLeft,
   ChevronRight,
   Trash2,
@@ -187,7 +184,7 @@ export function KanbanSection(props: {
   /** Once-a-second clock so the pill can state how long it has been trying. */
   const [streamClock, setStreamClock] = useState(0);
   /** Bumped by the pill's Retry control to start a fresh subscription. */
-  const [streamRetry, setStreamRetry] = useState(0);
+  const [_streamRetry, setStreamRetry] = useState(0);
   /** Previous stream status: a drop after "online" starts a new measurement. */
   const streamStatusRef = useRef<"connecting" | "online" | "offline">("offline");
   /** Swimlane grouping: none | assignee | project. */
@@ -195,7 +192,7 @@ export function KanbanSection(props: {
   /** Bulk selection (stable card identities) for multi-move. */
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   /** Flow history for the active board (latest last). */
-  const [flowHistory, setFlowHistory] = useState<KanbanMetricsSnapshot[]>([]);
+  const [, setFlowHistory] = useState<KanbanMetricsSnapshot[]>([]);
   /** Boards overview: card counts per known scope. */
   const [boardCounts, setBoardCounts] = useState<Record<string, number>>({});
   /** Minutes typed into the editor's log-time box. */
@@ -368,7 +365,7 @@ export function KanbanSection(props: {
       window.clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardScope]);
+  }, [boardScope, load]);
 
   // Live board events: a move, edit, or time entry anywhere on this board
   // re-reads immediately (throttled), so two viewers never disagree for more
@@ -409,7 +406,7 @@ export function KanbanSection(props: {
       setStreamStatus("offline");
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardScope, streamRetry]);
+  }, [boardScope, load]);
 
   // Keep the handshake measurement moving while the stream is not open. The
   // board itself never waits on this: it renders and polls regardless.
@@ -433,7 +430,7 @@ export function KanbanSection(props: {
     setProjectFilter(request.projectId);
     props.onOpenProjectRequestHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.openProjectRequest]);
+  }, [props.openProjectRequest, props.onOpenProjectRequestHandled]);
 
   useEffect(() => {
     const request = props.openAssigneeRequest;
@@ -441,7 +438,7 @@ export function KanbanSection(props: {
     setBotFilter(request.bot);
     props.onOpenAssigneeRequestHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.openAssigneeRequest]);
+  }, [props.openAssigneeRequest, props.onOpenAssigneeRequestHandled]);
 
   const botName = (name: string | null) =>
     !name
@@ -475,7 +472,7 @@ export function KanbanSection(props: {
         return false;
       return true;
     });
-  }, [cards, search, botFilter, projectFilter, companyFilter, priorityFilter, companies]);
+  }, [cards, search, botFilter, projectFilter, companyFilter, priorityFilter, cardCompany]);
 
   const stats = useMemo(() => boardStats(filtered), [filtered]);
 
@@ -517,21 +514,6 @@ export function KanbanSection(props: {
    * board carrying several projects or agents stays readable. `none` is the
    * flat board.
    */
-  const lanes = useMemo(() => {
-    if (groupBy === "none") return null;
-    const map = new Map<string, Card[]>();
-    for (const c of filtered) {
-      const key =
-        groupBy === "assignee"
-          ? c.agent || "unassigned"
-          : c.projectName || (c.projectId ? `project ${c.projectId}` : "no project");
-      const bucket = map.get(key) ?? [];
-      bucket.push(c);
-      map.set(key, bucket);
-    }
-    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [filtered, groupBy]);
-
   /** Every board this operator can reach, with its live card count. */
   const boardChips = useMemo(() => {
     const chips = [{ id: "default", label: "Default" }];
@@ -571,7 +553,7 @@ export function KanbanSection(props: {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardChips.length, boardScope]);
+  }, [boardScope, boardChips.map]);
 
   /**
    * Write one local card and apply it to the board in place.
@@ -2384,7 +2366,7 @@ export function KanbanSection(props: {
                     <span className="text-xs text-muted-foreground">
                       every{" "}
                       {Math.round(
-                        Number(def.trigger["every_seconds"] ?? 0) / 3600,
+                        Number(def.trigger.every_seconds ?? 0) / 3600,
                       )}
                       h
                     </span>
@@ -2450,254 +2432,5 @@ function stageOptionsFor(card: Card | null): typeof COLUMNS {
   ];
   return COLUMNS.filter(
     (column) => companyStages.includes(column.id) || column.id === card.status,
-  );
-}
-
-function CardEditor(props: {
-  card: Card;
-  bots: BoardBot[];
-  projects: BoardProject[];
-  onClose: () => void;
-  onSave: (c: Card) => void;
-  onDelete: (id: string) => void;
-}) {
-  const [c, setC] = useState<Card>(props.card);
-  const set = (patch: Partial<Card>) => setC((prev) => ({ ...prev, ...patch }));
-  const list = (v: string) =>
-    v
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-  return (
-    <Modal title="Edit task" onClose={props.onClose}>
-      <div className="absolute inset-0 bg-black/50" onClick={props.onClose} />
-      <div className="relative w-full max-w-2xl max-h-[88vh] bg-card border border-border rounded-2xl elev-3 flex flex-col overflow-hidden">
-        <div className="p-4 border-b border-border/60 flex items-center gap-2">
-          <p className="text-sm font-bold flex-1">Task details</p>
-          {c.serverId && <Badge tone="blue">synced with server</Badge>}
-          <button
-            type="button"
-            onClick={props.onClose}
-            className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground"
-            aria-label="Close"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          <Field label="Title">
-            <input
-              value={c.title}
-              onChange={(e) => set({ title: e.target.value })}
-              placeholder="What needs doing?"
-              autoFocus
-              className={`${inputCls} font-semibold`}
-            />
-          </Field>
-          <Field label="Description">
-            <textarea
-              value={c.description}
-              onChange={(e) => set({ description: e.target.value })}
-              rows={3}
-              placeholder="Details, acceptance criteria…"
-              className={inputCls}
-            />
-          </Field>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <Field label="Stage">
-              <select
-                value={c.status}
-                onChange={(e) =>
-                  set({ status: e.target.value as Card["status"] })
-                }
-                className={inputCls}
-              >
-                {COLUMNS.map((col) => (
-                  <option key={col.id} value={col.id}>
-                    {col.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Priority">
-              <select
-                value={c.priority}
-                onChange={(e) =>
-                  set({ priority: e.target.value as Card["priority"] })
-                }
-                className={inputCls}
-              >
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
-              </select>
-            </Field>
-            <Field label="Agent">
-              <select
-                value={c.agent || ""}
-                onChange={(e) => set({ agent: e.target.value || null })}
-                className={inputCls}
-              >
-                <option value="">Unassigned</option>
-                {props.bots.map((b) => (
-                  <option key={b.name} value={b.name}>
-                    {b.display_name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Project">
-              <select
-                value={c.projectId || ""}
-                onChange={(e) => {
-                  const p = props.projects.find((x) => x.id === e.target.value);
-                  set({
-                    projectId: e.target.value || null,
-                    projectName: p ? p.name : "",
-                  });
-                }}
-                className={inputCls}
-              >
-                <option value="">No project</option>
-                {props.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <Field
-              label="Progress (%)"
-              hint="Percent complete, stored on the card (the server keeps it too)."
-            >
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  // The slider needs a position, so an unrecorded card shows
-                  // the slider at 0 — but the field stays `null` until it is
-                  // moved, so "0%" is never stored or claimed as a reading.
-                  value={c.progress ?? 0}
-                  onChange={(e) => set({ progress: Number(e.target.value) })}
-                  className="flex-1"
-                  aria-label="Progress percent"
-                />
-                <span className="text-xs font-mono w-10 text-right">
-                  {c.progress === null ? "—" : `${c.progress}%`}
-                </span>
-              </div>
-            </Field>
-            <Field label="Deadline">
-              <input
-                type="date"
-                value={c.deadline}
-                onChange={(e) => set({ deadline: e.target.value })}
-                className={inputCls}
-              />
-            </Field>
-          </div>
-          {c.status === "blocked" && (
-            <Field label="What's blocking it? (required)">
-              <input
-                value={c.blockedReason}
-                onChange={(e) => set({ blockedReason: e.target.value })}
-                placeholder="Waiting on API keys…"
-                className={`${inputCls} border-agent-status-attention/50`}
-              />
-            </Field>
-          )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <Field label="Depends on (one per line)">
-              <textarea
-                value={c.dependencies.join("\n")}
-                onChange={(e) => set({ dependencies: list(e.target.value) })}
-                rows={2}
-                placeholder="CARD-123&#10;API design"
-                className={`${inputCls} font-mono text-xs`}
-              />
-            </Field>
-            <Field label="Files (one per line)">
-              <textarea
-                value={c.files.join("\n")}
-                onChange={(e) => set({ files: list(e.target.value) })}
-                rows={2}
-                placeholder="outputs/report.pdf&#10;backend/auth.py"
-                className={`${inputCls} font-mono text-xs`}
-              />
-            </Field>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <Field label="Evidence of completion">
-              <textarea
-                value={c.evidence}
-                onChange={(e) => set({ evidence: e.target.value })}
-                rows={2}
-                placeholder="commit abc123, test report…"
-                className={inputCls}
-              />
-            </Field>
-            <Field label="Tests">
-              <textarea
-                value={c.tests}
-                onChange={(e) => set({ tests: e.target.value })}
-                rows={2}
-                placeholder="pytest -q → 42 passed"
-                className={inputCls}
-              />
-            </Field>
-          </div>
-          {c.history.length > 0 && (
-            <div>
-              <p className="text-xs font-semibold mb-1.5 inline-flex items-center gap-1">
-                <Flag className="size-3" /> History
-              </p>
-              <div className="space-y-1 max-h-32 overflow-y-auto">
-                {[...c.history]
-                  .reverse()
-                  .slice(0, 20)
-                  .map((h, i) => (
-                    <p key={i} className="text-xs text-muted-foreground">
-                      <span className="font-mono">
-                        {h.at
-                          ? new Date(h.at).toLocaleString()
-                          : "time not recorded"}
-                      </span>
-                      {" — "}
-                      {h.text}
-                    </p>
-                  ))}
-              </div>
-            </div>
-          )}
-          <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
-            <User className="size-3" aria-hidden="true" />
-            {/* The source shape here is pinned by src/lib/text-encoding.test.mjs
-                (an owner-maintained mojibake guard for exactly this line), so
-                the `""` fallback is kept. It is now effectively dead: the real
-                fabrication was upstream, where `serverToCard` stamped a server
-                card with `new Date()`, and that is fixed in lib/kanban-board.ts
-                — a server card now carries the server's own `created_at`. */}
-            Created {c.createdAt ? new Date(c.createdAt).toLocaleString() : ""}
-            {c.serverId &&
-              " · mirrored from the server board, which owns this card's stage"}
-          </p>
-        </div>
-        <div className="p-3 border-t border-border/60 flex gap-2">
-          <Btn onClick={() => props.onSave(c)}>Save task</Btn>
-          <Btn variant="ghost" onClick={props.onClose}>
-            Cancel
-          </Btn>
-          <span className="flex-1" />
-          <Btn variant="danger" onClick={() => props.onDelete(c.id)}>
-            <Trash2 className="size-3.5" /> Delete
-          </Btn>
-        </div>
-      </div>
-    </Modal>
   );
 }

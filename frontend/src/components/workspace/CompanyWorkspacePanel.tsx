@@ -583,7 +583,6 @@ export function CompanyWorkspacePanel({
                     value={companyName}
                     onChange={(event) => setCompanyName(event.target.value)}
                     placeholder="Company name"
-                    autoFocus
                     className={inputCls}
                   />
                 </Field>

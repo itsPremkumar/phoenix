@@ -345,7 +345,7 @@ export function CompanySection(props: {
     { label: "Projects", value: data?.metrics.project_count ?? null },
     {
       label: "Board tasks",
-      value: data && data.work.reachable ? data.work.total_items ?? null : null,
+      value: data?.work.reachable ? data.work.total_items ?? null : null,
     },
   ];
 

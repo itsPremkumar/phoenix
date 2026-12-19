@@ -15,7 +15,7 @@
 //   completed run is not a verified run.
 // - A dry run is drawn as a dry run. The simulation panel always shows the
 //   server's `execution_label`, so a projection can never be mistaken for work.
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   GitBranch,

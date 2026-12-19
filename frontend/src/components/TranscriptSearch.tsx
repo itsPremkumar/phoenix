@@ -11,7 +11,7 @@
  * result says "no matches", never a bare zero.
  */
 
-import React, { useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import type { TranscriptMatch } from "@/lib/transcript-search";
 import { matchFieldLabel } from "@/lib/transcript-search";

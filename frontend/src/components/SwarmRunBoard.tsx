@@ -33,7 +33,7 @@
  *   reuses the Team Ops structue/telemetry projections verbatim.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Layers3, ListChecks, Network, Users } from "lucide-react";
 import { listSwarms, swarmDetails, swarmMetrics, hasRefreshableSwarms, isTerminalSwarmStatus, swarmProgress, swarmProgressLabel } from "@/lib/teamops";
 import { subscribeSwarmEvents } from "@/lib/swarm-events";
@@ -74,7 +74,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<ExpandedState | null>(null);
   const [streamFallback, setStreamFallback] = useState<string | null>(null);
-  const [streamEndedTick, setStreamEndedTick] = useState(0);
+  const [_streamEndedTick, setStreamEndedTick] = useState(0);
   const [recovery, setRecovery] = useState<SwarmRecoveryBanner | null>(null);
   const loadingRef = useRef(false);
   const refreshTimer = useRef<number | null>(null);
@@ -171,7 +171,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
       },
     });
     return () => handle.close();
-  }, [swarmId, streaming, streamEndedTick, loadList, scheduleRefresh]);
+  }, [swarmId, streaming, loadList, scheduleRefresh]);
 
   useEffect(() => {
     if (!active || !refreshable) return;
@@ -224,7 +224,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
     return () => {
       cancelled = true;
     };
-  }, [openId, rows]);
+  }, [openId]);
 
   if (!active) return null;
   if (!loaded) return null;
@@ -343,7 +343,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
                 {expanded?.metricError && (
                   <p className="text-[11px] text-red-500">This swarm&apos;s measured telemetry could not be read ({expanded.metricError}).</p>
                 )}
-                {expanded && expanded.detail.taskReadNote && !expanded.structureError && (
+                {expanded?.detail.taskReadNote && !expanded.structureError && (
                   <p className="text-[11px] text-muted-foreground">{expanded.detail.taskReadNote}</p>
                 )}
                 {expanded && expanded.detail.tasks.length > 0 && (

@@ -3,8 +3,8 @@
  * Generates sitemap.xml for SEO
  */
 
-import fs from 'fs';
-import path from 'path';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const BASE_URL = 'https://phoenix.itsPremkumar.com';
 
@@ -31,7 +31,7 @@ const routes = [
 ];
 
 function generateSitemap() {
-  const today = new Date().toISOString().split('T')[0];
+  const _today = new Date().toISOString().split('T')[0];
   
   const urls = routes.map(route => {
     const lastmod = new Date().toISOString().split('T')[0];

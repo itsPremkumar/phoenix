@@ -20,7 +20,7 @@ import test from "node:test";
 const requireFromHere = createRequire(import.meta.url);
 const ts = requireFromHere("typescript");
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const _read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
 const MODULES = readdirSync(MESSAGES_DIR)
@@ -505,7 +505,7 @@ const RAW_PALETTE =
  * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`, `value!()`.
  * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
  */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s\[]|$)/;
+const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/;
 
 /**
  * Every banned construct in `source`, by label.

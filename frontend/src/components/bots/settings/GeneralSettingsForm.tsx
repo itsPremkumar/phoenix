@@ -11,7 +11,7 @@
  * default this build chose.
  */
 
-import { BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
+import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 import type { BotProfile } from "@/types/bots";
 

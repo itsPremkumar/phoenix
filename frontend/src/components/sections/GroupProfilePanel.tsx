@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link2, Pencil, Plus, RefreshCw, Target, Trash2, UserRound, CheckCircle2, Circle, Copy } from "lucide-react";
 
 import { Badge, Btn, ErrorBox, Field, inputCls } from "@/components/ui";

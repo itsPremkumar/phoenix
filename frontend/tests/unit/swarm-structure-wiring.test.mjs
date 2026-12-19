@@ -30,7 +30,7 @@ const teamops = read("../../src/lib/teamops.ts");
 const view = read("../../src/lib/swarm-structure-view.ts");
 
 /** Collapse whitespace so a prettier reflow cannot fail a wiring pin. */
-const flat = (s) => s.replace(/\s+/g, " ");
+const _flat = (s) => s.replace(/\s+/g, " ");
 
 // ---------------------------------------------------------------------------
 // The routes

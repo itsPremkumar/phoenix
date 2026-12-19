@@ -62,8 +62,8 @@ export function DebugPanel() {
       {entries.length === 0 ? (
         <p style={{ margin: 0, color: "#999" }}>No debug entries yet.</p>
       ) : (
-        entries.map((entry, index) => (
-          <div key={`${entry.timestamp}-${index}`} style={{ padding: "0.1rem 0" }}>
+        entries.map((entry) => (
+          <div key={entry.id} style={{ padding: "0.1rem 0" }}>
             <span style={{ color: "#888" }}>{new Date(entry.timestamp).toLocaleTimeString()}</span>{" "}
             <span
               style={{

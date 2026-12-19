@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   Database,
@@ -30,25 +31,25 @@ import {
   NullDisclosure,
 } from "@/components/ui";
 import { errMsg } from "@/lib/http";
-import { Probe, probeAll } from "@/lib/system";
+import { type Probe, probeAll } from "@/lib/system";
 import {
-  Connectivity,
+  type Connectivity,
   connectivityView,
   fetchConnectivity,
   recheckConnectivity,
 } from "@/lib/network";
 import {
-  SystemProcessesResponse,
-  SystemNetworkInterfacesResponse,
-  SystemVitals,
+  type SystemProcessesResponse,
+  type SystemNetworkInterfacesResponse,
+  type SystemVitals,
   fetchNetworkInterfaces,
   fetchSystemHistory,
   fetchSystemProcesses,
   fetchSystemVitals,
-  SystemHistoryPoint,
+  type SystemHistoryPoint,
 } from "@/lib/systemMonitor";
 import { formatUptime, loadToneClass } from "@/lib/vitals-format";
-import { ConsoleStats, fetchConsoleStats, fetchOpsVersion } from "@/lib/workspace";
+import { type ConsoleStats, fetchConsoleStats, fetchOpsVersion } from "@/lib/workspace";
 
 /* -------------------------------------------------------------------------- *
  * Formatting helpers. Each one states its own absence in words, because the
@@ -406,7 +407,6 @@ function TabPanel({ id, active, children }: { id: VitalsTab; active: boolean; ch
       role="tabpanel"
       hidden={!active}
       aria-label={tabLabel(id)}
-      tabIndex={0}
       className="space-y-4 focus-visible:outline-none"
     >
       {children}
@@ -422,7 +422,7 @@ function TabPanel({ id, active, children }: { id: VitalsTab; active: boolean; ch
 /** The sentence a failed read states: the read's name plus the server's reason. */
 function readFailure(what: string, reason: string | null): string {
   const detail =
-    reason && reason.trim()
+    reason?.trim()
       ? reason
       : "The Gateway gave no reason, so nothing here is measured — not even emptiness.";
   return `Could not read ${what}. ${detail}`;
@@ -499,7 +499,7 @@ function VitalsBody({
     { id: "host", label: tabLabel("host") },
     { id: "load", label: tabLabel("load") },
     { id: "network", label: tabLabel("network"), count: connectivity ? connectivity.targets.length : null },
-    { id: "processes", label: tabLabel("processes"), count: processes && processes.processes ? processes.processes.length : null },
+    { id: "processes", label: tabLabel("processes"), count: processes?.processes ? processes.processes.length : null },
     { id: "subsystems", label: tabLabel("subsystems"), count: data.probesFailed ? null : data.probes.length },
     { id: "workspace", label: tabLabel("workspace") },
   ];

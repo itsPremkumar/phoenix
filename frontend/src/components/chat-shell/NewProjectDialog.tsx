@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Building2, Loader2 } from "lucide-react";
 import { createProject, type Project } from "@/lib/projects";
 import { listCompanies, type CompanySummary } from "@/lib/company";
@@ -106,7 +106,6 @@ export function NewProjectDialog(props: {
         <Field label="Project name" hint={trimmed.length > 128 ? "The Gateway accepts at most 128 characters." : "Required. Between 1 and 128 characters."}>
           <input
             value={name}
-            autoFocus
             onChange={(event) => setName(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") void submit();

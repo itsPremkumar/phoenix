@@ -29,7 +29,7 @@ const MODULES = readdirSync(MESSAGES_DIR)
   .map((file) => [file, readFileSync(new URL(file, MESSAGES_DIR), "utf8")]);
 const moduleSource = (name) =>
   MODULES.find(([file]) => file === name)?.[1] ?? "";
-const WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");
+const _WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");
 const SEARCH = moduleSource("search.ts");
 const PANEL = moduleSource("SearchResults.tsx");
 const HOOK = moduleSource("useMessagesWorkspace.ts");
@@ -159,7 +159,7 @@ test("a hit carries the matched excerpt, not the whole message", () => {
 
 test("selecting a message or room hit opens it and leaves the mode", () => {
   const messageHandler =
-    PANEL.match(/const openMessage = \(hit: MessageHit\) => \{([\s\S]*?)\n  \};/)?.[1] ??
+    PANEL.match(/const openMessage = \(hit: MessageHit\) => \{([\s\S]*?)\n {2}\};/)?.[1] ??
     "";
   assert.match(messageHandler, /requestJump\(target, hit\.id\)/);
   assert.match(messageHandler, /void openRoom\(target\.name\)/);
@@ -169,7 +169,7 @@ test("selecting a message or room hit opens it and leaves the mode", () => {
   assert.match(messageHandler, /exitSearch\(\);/);
 
   const roomHandler =
-    PANEL.match(/const openRoomHit = \(hit: RoomHit\) => \{([\s\S]*?)\n  \};/)?.[1] ??
+    PANEL.match(/const openRoomHit = \(hit: RoomHit\) => \{([\s\S]*?)\n {2}\};/)?.[1] ??
     "";
   assert.match(roomHandler, /void openRoom\(hit\.name\)/);
   assert.match(roomHandler, /exitSearch\(\);/);
@@ -287,7 +287,7 @@ test("search failures name the source that failed", () => {
 
 test("a message hit carries its id into the open conversation", () => {
   const handler =
-    PANEL.match(/const openMessage = \(hit: MessageHit\) => \{([\s\S]*?)\n  \};/)?.[1] ??
+    PANEL.match(/const openMessage = \(hit: MessageHit\) => \{([\s\S]*?)\n {2}\};/)?.[1] ??
     "";
   assert.match(handler, /requestJump\(target, hit\.id\)/);
   assert.match(
@@ -360,7 +360,7 @@ const RAW_PALETTE =
  * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`, `value!()`.
  * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
  */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s\[]|$)/;
+const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/;
 
 function forbiddenFindings(source) {
   const body = stripComments(source);

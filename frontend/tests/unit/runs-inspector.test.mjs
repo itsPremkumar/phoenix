@@ -193,7 +193,7 @@ const timelineRef = emit(
 // specifier reaches Node unresolved and dies as package `@/lib` before any
 // assertion runs — a harness gap, not a defect in the section.
 const contextWindowRef = emit("context-window", compile("../../src/lib/context-window.ts", { specifiers: { "./http": httpRef } }));
-const componentRef = emit(
+const _componentRef = emit(
   "RunInspectorSection",
   compile("../../src/components/sections/RunInspectorSection.tsx", {
     jsx: true,
@@ -1644,7 +1644,7 @@ export default { createElement };
 `
 );
 
-const hookedComponentRef = emit(
+const _hookedComponentRef = emit(
   "RunInspectorSectionHooks",
   compile("../../src/components/sections/RunInspectorSection.tsx", {
     jsx: true,

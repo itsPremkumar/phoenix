@@ -2,12 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import {
-  EnterpriseHierarchyChart,
-  EnterpriseRFC,
-  TreasuryTelemetry,
-  DAGSprint,
-  ReleaseCandidate,
-  EnterpriseTelemetry,
+  type EnterpriseHierarchyChart,
+  type EnterpriseRFC,
+  type TreasuryTelemetry,
+  type DAGSprint,
+  type ReleaseCandidate,
+  type EnterpriseTelemetry,
   fetchEnterpriseHierarchy,
   fetchEnterpriseRFCs,
   fetchEnterpriseTreasury,
@@ -20,9 +20,6 @@ import {
   signCouncilRelease,
   resetTreasuryCircuitBreaker,
   createEnterpriseRFC,
-  submitRFCReview,
-  submitDebateArgument,
-  evaluateRFCGating,
 } from "@/lib/enterprise";
 import { EmptyState, ErrorBox, Notice, StatCard, Btn, Badge, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, StateBoundary } from "@/components/patterns";
@@ -183,7 +180,7 @@ export function WarRoomSection() {
 
   useEffect(() => {
     loadAll();
-  }, []);
+  }, [loadAll]);
 
   const handleHeartbeat = async () => {
     setActionLoading(true);
@@ -264,7 +261,7 @@ export function WarRoomSection() {
         title,
         author_bot: "bot-cto",
         department: "architecture",
-        summary: proposal.slice(0, 100) + "...",
+        summary: `${proposal.slice(0, 100)}...`,
         proposal_content: proposal,
         affected_departments: ["engineering", "architecture", "security"],
       });

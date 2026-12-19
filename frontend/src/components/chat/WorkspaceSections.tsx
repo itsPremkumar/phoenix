@@ -9,7 +9,8 @@
  * owning any of their state.
  */
 
-import React, { Suspense } from "react";
+import type React from "react";
+import { Suspense } from "react";
 import dynamic from "@/lib/dynamic";
 import {
   VIEW_REGISTRY,
@@ -19,7 +20,7 @@ import {
 import { SkeletonList } from "@/components/ui";
 import type { BotProfile } from "@/types/bots";
 import type { AIModel, Thread } from "@/types/chat";
-import type { Project } from "@/lib/projects";
+
 import type { FeatureFlags } from "@/lib/workspace";
 import { DEFAULT_EFFORT, reconcileEffortForModel, type EffortChoice } from "@/lib/reasoning-effort";
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
@@ -185,7 +186,6 @@ export function WorkspaceSections({
   roomOpenRequest,
   setRoomOpenRequest,
   openProjectDetails,
-  handleViewChange,
   projectBoardRequest,
   setProjectBoardRequest,
   boardAssigneeRequest,

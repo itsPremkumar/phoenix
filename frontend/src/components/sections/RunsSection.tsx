@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
-import { listThreadRuns, cancelRun, formatTokenCount, RunInfo } from "@/lib/runs";
+import type React from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { listThreadRuns, cancelRun, formatTokenCount, type RunInfo } from "@/lib/runs";
 import {
   fetchRunMessageCount,
   fetchWorkspaceChangesForRun,
@@ -370,7 +371,7 @@ export function RunsSection(props: { threadId: string | null }) {
     setCancelling(null);
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.threadId]);
+  }, [load]);
 
   const inspect = async (run: RunInfo) => {
     if (!props.threadId) return;

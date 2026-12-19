@@ -25,7 +25,7 @@ const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf
 /* ── Recorded transport ────────────────────────────────────────────────── */
 
 const calls = [];
-let responses = {};
+const responses = {};
 
 /*
  * The stub reads its state off `globalThis` rather than closing over module

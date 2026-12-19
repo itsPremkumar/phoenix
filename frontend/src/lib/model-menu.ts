@@ -214,7 +214,8 @@ function claimToOption(claim: QuotaClaimProvider): KeyProviderOption | null {
 
 /** Replace the exported containers in place; no server data, no rows. */
 function applyQuotaClaims(raw: QuotaClaimsResponse | null): void {
-  const servedProviders = Array.isArray(raw?.providers) ? raw!.providers! : [];
+  const served = raw?.providers;
+  const servedProviders = Array.isArray(served) ? served : [];
   const options: KeyProviderOption[] = [];
   for (const entry of servedProviders) {
     const option = claimToOption(entry);
@@ -299,7 +300,7 @@ export function keyProviderTiers(providers: KeyProviderOption[]): KeyProviderTie
  * glyph would be a claim the server never made. This is the same tri-state
  * resolver the Settings cards use, so the two surfaces cannot disagree.
  */
-export function modelMarks(m: AIModel, caps: { vision: boolean | null; tools: boolean | null; reasoningEffort: boolean | null }): string {
+export function modelMarks(_m: AIModel, caps: { vision: boolean | null; tools: boolean | null; reasoningEffort: boolean | null }): string {
   const marks: string[] = [];
   if (caps.vision === true) marks.push("👁");
   if (caps.tools === true) marks.push("🔧");

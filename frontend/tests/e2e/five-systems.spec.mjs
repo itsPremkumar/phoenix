@@ -9,7 +9,6 @@
 // the writes is the SurrealDB datastore the fixture owns.
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 function fixture() {
   const path = process.env.PHOENIX_E2E_FIXTURE_PATH;

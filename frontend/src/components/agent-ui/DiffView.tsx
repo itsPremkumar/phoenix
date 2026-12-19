@@ -12,8 +12,8 @@
  * first hunk header get a blank gutter, never guessed numbers.
  */
 
-import React from "react";
 import type { ParsedDiff } from "@/lib/agent-ui";
+import { keyedList } from "@/lib/stable-keys";
 
 interface DiffViewProps {
   diff: ParsedDiff;
@@ -32,11 +32,13 @@ export function DiffView({ diff, maxHeightClass = "max-h-64" }: DiffViewProps) {
       className={`${maxHeightClass} overflow-auto px-3 py-2 font-mono text-[11px] leading-relaxed`}
       data-diff-view
     >
-      {diff.lines.map((line, i) => {
+      {keyedList(diff.lines, (line) =>
+        line.type === "hunk" ? `hunk:${line.text}` : `${line.type}:${line.oldNo ?? ""}:${line.newNo ?? ""}`,
+      ).map(({ item: line, key }) => {
         if (line.type === "hunk") {
           return (
             <div
-              key={i}
+              key={key}
               className="whitespace-pre-wrap break-words text-muted-foreground/70"
               data-diff-gutter="hunk"
             >
@@ -51,7 +53,7 @@ export function DiffView({ diff, maxHeightClass = "max-h-64" }: DiffViewProps) {
               ? "bg-red-500/10 text-red-600 dark:text-red-400"
               : "text-foreground/70";
         return (
-          <div key={i} className={`whitespace-pre-wrap break-words ${rowTone}`}>
+          <div key={key} className={`whitespace-pre-wrap break-words ${rowTone}`}>
             <span
               className="mr-2 inline-block w-14 shrink-0 select-none text-right align-top text-[11px] text-muted-foreground/50"
               aria-hidden="true"

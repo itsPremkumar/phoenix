@@ -285,7 +285,7 @@ export function createCapabilityClient(options: CapabilityClientOptions = {}): C
         headers: { "Content-Type": "application/json" },
         // The reason is optional; the server's own default names this panel
         // when the operator states none.
-        body: JSON.stringify(reason && reason.trim() ? { capabilities, reason: reason.trim() } : { capabilities }),
+        body: JSON.stringify(reason?.trim() ? { capabilities, reason: reason.trim() } : { capabilities }),
       }),
   };
 }

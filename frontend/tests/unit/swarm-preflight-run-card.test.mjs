@@ -50,12 +50,14 @@ const between = (source, start, end) => {
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const lucideUrl = new URL("../../node_modules/lucide-react/dist/esm/lucide-react.js", import.meta.url).href;
-// The shipped components use the classic JSX transform, so their React import
-// is a default binding that must expose createElement.
+// The shipped components use the automatic JSX transform (tsconfig
+// `jsx: react-jsx`), so their JSX compiles to `react/jsx-runtime` calls. The
+// React stub remains only for components that import hooks from "react".
 const reactStubUrl = stubUrl(`
 import * as React from "${resolveUrl("react")}";
 export default React;
 `);
+const jsxRuntimeStubUrl = stubUrl(`export * from "${resolveUrl("react/jsx-runtime")}";`);
 
 /** Transpile the real component, rewiring only its imports. */
 const loadComponent = async (relative, stubs) => {
@@ -73,10 +75,13 @@ const loadComponent = async (relative, stubs) => {
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.ESNext,
-      jsx: ts.JsxEmit.React,
+      jsx: ts.JsxEmit.ReactJSX,
     },
   }).outputText;
-  return import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+  // The automatic JSX runtime import is emitted by the transpiler, not written
+  // in the source, so it is rewired on the output rather than through `stubs`.
+  const linked = code.replace(/from\s*["']react\/jsx-runtime["']/g, `from "${jsxRuntimeStubUrl}"`);
+  return import(`data:text/javascript;base64,${Buffer.from(linked).toString("base64")}`);
 };
 
 const renderComponent = async (relative, name, props, stubs) => {
@@ -87,7 +92,6 @@ const renderComponent = async (relative, name, props, stubs) => {
 };
 
 const preflightStubs = {
-  react: reactStubUrl,
   "lucide-react": lucideUrl,
   "@/lib/chat-modes": moduleUrl("chat-modes"),
 };
@@ -276,7 +280,7 @@ function forbiddenFindings(source) {
     ["any cast", body.match(/\bas\s+any\b|\bas\s+unknown\s+as\b/g) ?? []],
     [
       "non-null assertion",
-      [...body.matchAll(/[A-Za-z0-9_)\]]!(?=[.;,)(\s\[]|$)/g)].map((m) => m[0]),
+      [...body.matchAll(/[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/g)].map((m) => m[0]),
     ],
   ];
   return findings.filter(([, hits]) => hits.length > 0).map(([label, hits]) => `${label}: ${hits.join(", ")}`);

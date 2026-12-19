@@ -1,11 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  Activity,
   ExternalLink,
   FileText,
-  Gavel,
   ListChecks,
   MessagesSquare,
   RefreshCw,
@@ -16,9 +15,7 @@ import {
   FolderPlus,
   Folder,
   ChevronDown,
-  Clock,
   Code2,
-  Bot,
 } from "lucide-react";
 import {
   projectThreads,
@@ -26,19 +23,17 @@ import {
   type ProjectThread,
 } from "@/lib/projects";
 import {
-  projectQuickActions,
   projectStatusText,
   projectConversationRows,
   conversationListClaim,
-  type QuickAction,
   type ProjectConversationRow,
   UNAVAILABLE_SOURCES,
 } from "@/lib/chat-shell";
-import { ProjectOverviewPanel } from "@/components/sections/ProjectOverviewPanel";
+
 import { ProjectCrewPanel } from "@/components/sections/ProjectCrewPanel";
-import { WorkspaceView } from "@/lib/workspace-view";
+import type { WorkspaceView } from "@/lib/workspace-view";
 import { get } from "@/lib/http";
-import { Badge, Btn, SkeletonList } from "@/components/ui";
+import { Btn, SkeletonList } from "@/components/ui";
 import { nextInspectorTabIndex } from "@/components/chat/ChatInspector";
 import {
   CountTile,
@@ -108,8 +103,6 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
   // last and overwrite the newer project's rows.
   const [threadsRead, setThreadsRead] = useState<ThreadsRead | null>(null);
   const threadsSeq = useRef(0);
-  const [quickResult, setQuickResult] = useState<{ route: string; ok: boolean; text: string } | null>(null);
-  const [quickBusy, setQuickBusy] = useState<string | null>(null);
 
   const loadThreads = useCallback(async () => {
     const token = ++threadsSeq.current;
@@ -154,10 +147,6 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
   const threadsError = threadsForProject?.error ?? null;
   const loadingThreads = Boolean(projectId) && (threadsForProject?.loading ?? true);
 
-  useEffect(() => {
-    setQuickResult(null);
-  }, [projectId]);
-
   const rows: ProjectConversationRow[] = threads ? projectConversationRows(threads) : [];
   // One decision for both lists in this panel. The conversation read can be
   // in flight, failed, empty or populated, and each is a different claim; the
@@ -168,25 +157,6 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
     error: threadsError,
     count: rows.length,
   });
-  const phase: string | null = null;
-
-  const runQuickAction = async (action: QuickAction) => {
-    if (!action.enabled) return;
-    setQuickBusy(action.id);
-    setQuickResult(null);
-    try {
-      const body = action.method === "GET" ? await get<unknown>(pathOf(action)) : null;
-      setQuickResult({ route: action.route, ok: true, text: render(body) });
-    } catch (error) {
-      setQuickResult({
-        route: action.route,
-        ok: false,
-        text: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      setQuickBusy(null);
-    }
-  };
 
   const tabs: Array<[typeof tab, string, React.ReactNode, string | number | null]> = [
     ["overview", "Overview", <ShieldCheck className="size-3.5" key="i" />, null],
@@ -718,19 +688,4 @@ function TasksSection(props: { projectId: string; onOpenView: (view: WorkspaceVi
   );
 }
 
-function pathOf(action: QuickAction): string {
-  const marker = "/api/projects/";
-  const start = action.route.indexOf(marker);
-  if (start < 0) return action.route.replace("/api", "");
-  return action.route.slice(start + "/api".length);
-}
 
-function render(body: unknown): string {
-  if (body === null) return "null (empty body)";
-  if (typeof body === "string") return body;
-  try {
-    return JSON.stringify(body, null, 2);
-  } catch {
-    return String(body);
-  }
-}

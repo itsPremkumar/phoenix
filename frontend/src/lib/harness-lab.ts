@@ -883,7 +883,7 @@ export function mapActivationReceipt(raw: unknown): HarnessActivationReceipt {
   const previous = optStr(r.previous);
   const changed = optBool(r.changed);
   return {
-    activated: active === null ? null : changed === false ? false : true,
+    activated: active === null ? null : changed !== false,
     bundle_id: active,
     previous_bundle_id: previous,
     note:

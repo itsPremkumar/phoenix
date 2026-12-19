@@ -288,7 +288,7 @@ test("provider key rows expose ref/status/added_at and never a key value", () =>
 });
 
 test("adding a key never echoes the secret, even when the server does", async () => {
-  respond((path, method, payload) => ({ ref: "key-9", status: "active", key: payload.key }));
+  respond((_path, _method, payload) => ({ ref: "key-9", status: "active", key: payload.key }));
   const receipt = await mod.addProviderKey("openai", "sk-live-1234567890");
   assert.deepEqual(receipt, { ref: "key-9", status: "active" });
   assert.doesNotMatch(JSON.stringify(receipt), /sk-live/);
@@ -298,7 +298,7 @@ test("adding a key never echoes the secret, even when the server does", async ()
 });
 
 test("provider ids and key refs are URL-encoded on every route", async () => {
-  respond((path, method) => (method === "GET" ? { keys: [] } : { removed: true }));
+  respond((_path, method) => (method === "GET" ? { keys: [] } : { removed: true }));
   await mod.listProviderKeys("a/b");
   assert.equal(calls[0].path, "/admin/providers/a%2Fb/keys");
   await mod.deleteProviderKey("a/b", "key/1");

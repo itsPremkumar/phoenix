@@ -1,8 +1,9 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { listAgents, createAgent, updateAgent, deleteAgent, fetchUserProfile, saveUserProfile, CustomAgent } from "@/lib/agents";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
+import { listAgents, createAgent, updateAgent, deleteAgent, fetchUserProfile, saveUserProfile, type CustomAgent } from "@/lib/agents";
 import { EmptyState, ErrorBox, Notice, Btn, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";

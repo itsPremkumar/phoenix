@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import type React from "react";
+import { useMemo, useState } from "react";
 import { AlertTriangle, Flag, Waypoints } from "lucide-react";
 import { Badge, ErrorBox, Panel } from "@/components/ui";
 import { absoluteStamp, clockTime } from "@/lib/time";

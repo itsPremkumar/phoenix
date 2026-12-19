@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Boxes,
@@ -22,7 +23,6 @@ import { errMsg } from "@/lib/http";
 import { applyRunFilter, parseRunInspectorHash, runInspectorHash, runPermalink } from "@/lib/runs-inspector-picker";
 import { absoluteStamp, clockTime } from "@/lib/time";
 import {
-  UNKNOWN_VALUE,
   artifactsFrom,
   delegationsForRun,
   deliveryFrom,
@@ -38,14 +38,12 @@ import {
   fetchThreadTokenUsage,
   fetchWorkspaceChangesForRun,
   finalAnswer,
-  formatCount,
   formatPercentage,
   isActive,
   isTerminalDelegation,
   isTerminalSuccess,
   runFailureFrom,
   servingModelsFrom,
-  terminalStatusLabel,
   toolCallsFrom,
   transcriptPrompts,
   type ArtifactArchiveManifest,
@@ -947,7 +945,7 @@ export function TokenPanel(props: { record: RunRecord; usage: ThreadTokenUsage |
   // `formatTokenCount` abbreviates ("52.9k"), so every tile names the exact
   // figure in its tooltip: an abbreviated number with no unit beside it is the
   // one header stat an operator cannot check against a bill.
-  const tokens = (value: number | null, what: string) =>
+  const tokens = (value: number | null, _what: string) =>
     value === null ? null : formatTokenCount(value);
   return (
     <Panel title="Tokens and model" icon={<Coins className="size-4 text-primary" />}>
@@ -1720,7 +1718,7 @@ function writeLinkedRun(threadId: string, runId: string): void {
 export function RunInspectorSection(props: { threadId: string | null; runId?: string | null; showPicker?: boolean }) {
   const showPicker = props.showPicker ?? true;
   const [state, setState] = useState<RunInspectorState>({ ...EMPTY_STATE, showPicker });
-  const [reloadKey, setReloadKey] = useState(0);
+  const [_reloadKey, setReloadKey] = useState(0);
   // A slow read for a run the user already left must not repaint the new one.
   // The list and the detail reads own separate generations: each result is
   // applied only against the token its own effect captured, so a list fetch
@@ -1734,7 +1732,7 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
   const loadingOlder = useRef(false);
 
   useEffect(() => {
-    setState((prev) => ({ ...EMPTY_STATE, showPicker, threadId: props.threadId ?? "" }));
+    setState(() => ({ ...EMPTY_STATE, showPicker, threadId: props.threadId ?? "" }));
     if (!props.threadId) return;
     const threadId = props.threadId;
     const token = ++listGeneration.current;
@@ -1783,7 +1781,7 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     // selection. `reloadKey` stays a dependency although the body never reads
     // it: it is the explicit reload trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.threadId, props.runId, reloadKey]);
+  }, [props.threadId, props.runId, showPicker]);
 
   const runId = state.selectedRunId;
   useEffect(() => {
@@ -1844,7 +1842,7 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.threadId, runId, reloadKey, state.threadId]);
+  }, [props.threadId, runId, state.threadId]);
 
   const onSelect = useCallback(
     (next: string) => {

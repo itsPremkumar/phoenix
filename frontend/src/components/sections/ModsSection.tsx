@@ -1,21 +1,22 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AUDIT_LIMIT_DEFAULT,
   HOLD_DECISIONS,
   HOLD_REASON_MAX_LENGTH,
   HOLDS_LIMIT_DEFAULT,
-  AuditEntry,
-  AuditPage,
-  HoldList,
-  HoldRecord,
-  ImpactPreview,
-  ModCommand,
-  ModCommandList,
-  ModCommandResult,
-  ModDescription,
-  ModFleet,
+  type AuditEntry,
+  type AuditPage,
+  type HoldList,
+  type HoldRecord,
+  type ImpactPreview,
+  type ModCommand,
+  type ModCommandList,
+  type ModCommandResult,
+  type ModDescription,
+  type ModFleet,
   decideHold,
   failureText,
   fetchModAudit,
@@ -281,7 +282,7 @@ const TAB_IDS: ModsTab[] = ["chain", "commands", "impact", "audit", "holds"];
  */
 function ModsTabPanel({ id, active, children }: { id: ModsTab; active: boolean; children: React.ReactNode }) {
   return (
-    <div role="tabpanel" aria-label={TAB_LABELS[id]} hidden={!active} tabIndex={0} className="space-y-4 focus-visible:outline-none">
+    <div role="tabpanel" aria-label={TAB_LABELS[id]} hidden={!active} className="space-y-4 focus-visible:outline-none">
       {children}
     </div>
   );

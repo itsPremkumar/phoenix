@@ -108,7 +108,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     input?.focus();
     input?.setSelectionRange(focusCaret, focusCaret);
     setFocusCaret(null);
-  }, [focusCaret, draft]);
+  }, [focusCaret, composerRef.current]);
 
   // An open composer menu owns Escape and a click outside closes it. Escape is
   // stopped here so the workspace dispatcher cannot also clear the draft.
@@ -618,7 +618,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                       const subject = window.prompt(
                         "Escalation subject — what needs the operator?",
                       );
-                      if (!subject || !subject.trim()) return;
+                      if (!subject?.trim()) return;
                       void escalateRoom(sel.name, subject.trim(), OPERATOR)
                         .then(() => setError(null))
                         .catch((e) => setError(errMsg(e)));

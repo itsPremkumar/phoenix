@@ -47,7 +47,6 @@ export interface OverviewSnapshot {
 }
 
 function countOf(body: unknown, keys: string[]): number | null {
-  const list = asList(body, keys);
   // asList returns [] both for "server said empty" and for "unreadable shape".
   // Callers pass the raw body too: an object with none of the keys is treated
   // as unmeasured (null) rather than zero.

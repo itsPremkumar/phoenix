@@ -50,7 +50,12 @@ pub(crate) fn attach<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
     directory: &Path,
 ) -> Router<S> {
-    let files = ServeDir::new(directory);
+    // The frontend build emits `.br`/`.gz` siblings next to each asset;
+    // tower-http negotiates them on `Accept-Encoding` and falls back to the
+    // raw file when the client offers no supported encoding.
+    let files = ServeDir::new(directory)
+        .precompressed_br()
+        .precompressed_gzip();
     let index = ServeFile::new(directory.join("index.html"));
     router.fallback_service(tower::service_fn(move |request: Request| {
         let files = files.clone();
@@ -152,6 +157,19 @@ mod tests {
             "console.log('verified');",
         )
         .unwrap();
+        // The build emits precompressed siblings next to each asset. The server
+        // does not validate compressed bytes, so sentinels make the negotiated
+        // variant unambiguous in assertions.
+        std::fs::write(
+            directory.path().join("assets/app-a1b2c3d4e5.js.br"),
+            b"br-body",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join("assets/app-a1b2c3d4e5.js.gz"),
+            b"gz-body",
+        )
+        .unwrap();
         std::fs::write(directory.path().join("brand.svg"), "<svg/>").unwrap();
         std::fs::write(
             directory.path().join("assets/app-fixture.js"),
@@ -197,6 +215,50 @@ mod tests {
             response.headers()[header::CACHE_CONTROL],
             "public, max-age=31536000, immutable"
         );
+    }
+
+    #[tokio::test]
+    async fn precompressed_assets_are_negotiated_and_keep_the_hashed_cache_contract() {
+        let (app, _directory) = application();
+        // (accept-encoding, expected body, expected content-encoding)
+        let cases: [(Option<&str>, &str, Option<&str>); 3] = [
+            (Some("br"), "br-body", Some("br")),
+            (Some("gzip"), "gz-body", Some("gzip")),
+            (None, "console.log('verified');", None),
+        ];
+        for (accept_encoding, expected_body, expected_encoding) in cases {
+            let mut request = Request::get("/assets/app-a1b2c3d4e5.js");
+            if let Some(encoding) = accept_encoding {
+                request = request.header(header::ACCEPT_ENCODING, encoding);
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{accept_encoding:?}");
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "public, max-age=31536000, immutable",
+                "{accept_encoding:?}"
+            );
+            match expected_encoding {
+                Some(encoding) => assert_eq!(
+                    response.headers()[header::CONTENT_ENCODING],
+                    encoding,
+                    "{accept_encoding:?}"
+                ),
+                None => assert!(
+                    !response.headers().contains_key(header::CONTENT_ENCODING),
+                    "no content-encoding without accept-encoding"
+                ),
+            }
+            assert_eq!(
+                to_bytes(response.into_body(), 4096).await.unwrap(),
+                expected_body,
+                "{accept_encoding:?}"
+            );
+        }
     }
 
     #[tokio::test]

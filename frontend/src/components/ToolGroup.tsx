@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Wrench } from "lucide-react";
 import type { ToolCall } from "@/types/chat";
 import type { ToolTiming } from "@/lib/activity";

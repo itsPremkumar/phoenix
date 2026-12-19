@@ -107,7 +107,7 @@ export function sourceMeta(source: string): {
 }
 
 export function isKnownSource(source: string): boolean {
-  return Object.prototype.hasOwnProperty.call(SOURCE_META, source);
+  return  Object.hasOwn(SOURCE_META, source);
 }
 
 /** What the panel calls this definition, and where that name came from. */

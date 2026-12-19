@@ -1,13 +1,13 @@
 "use client";
 
-import React, {
+import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { BotProfile, collidingBotLabels, botRosterLabel } from "@/types/bots";
+import { type BotProfile, collidingBotLabels, botRosterLabel } from "@/types/bots";
 import {
   uniqueDepartments,
   computeFleetHealth,
@@ -196,7 +196,7 @@ export function BotGallery({
   // rides with it instead of going stale over the same cards.
   useEffect(() => {
     reloadWorkingSources();
-  }, [reloadWorkingSources, bots]);
+  }, [reloadWorkingSources]);
 
   /**
    * One working status per bot, derived once and shared by the cards, the
@@ -286,7 +286,7 @@ export function BotGallery({
         setPreviews(next);
       })
       .catch(() => undefined);
-  }, [bots.length]);
+  }, []);
 
   useEffect(() => {
     void readServerPreference<{ hidden?: string[]; sections?: Record<string, string> }>("bots.gallery").then((result) => {
@@ -820,7 +820,6 @@ export function BotGallery({
                           {newSectionFor === bot.name && (
                             <span className="inline-flex items-center gap-1">
                               <input
-                                autoFocus
                                 value={newSectionName}
                                 onChange={(e) => setNewSectionName(e.target.value)}
                                 onKeyDown={(e) => {

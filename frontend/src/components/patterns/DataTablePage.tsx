@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "../primitives/Button";
 
@@ -96,7 +96,6 @@ export function DataTablePage<T>({
                 <tr
                   key={`skeleton-${rowIndex}`}
                   data-slot="data-table-skeleton"
-                  aria-hidden="true"
                   className="border-b border-agent-line-subtle last:border-0"
                 >
                   {columns.map((column) => (

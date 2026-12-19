@@ -83,11 +83,6 @@ export interface SentinelSignals {
   count: number;
 }
 
-/** A positive finite number (timestamps use epoch 0 for "never"). */
-function numOrNull(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
-}
-
 /** A finite non-negative count: a reported 0 is a measurement and survives. */
 function countOrNull(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;

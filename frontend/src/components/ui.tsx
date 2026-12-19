@@ -548,7 +548,8 @@ export function SelectableGroup(props: {
     );
     if (radios.length === 0) return;
     event.preventDefault();
-    const current = radios.findIndex((radio) => radio === event.target);
+    const target = event.target;
+    const current = radios.findIndex((radio) => radio === target);
     const next = nextRadioIndex(event.key, current, radios.length);
     const node = next === null ? undefined : radios[next];
     if (!node) return;
@@ -603,7 +604,6 @@ export function Modal(props: {
   useFocusTrap(panelRef, true, props.onClose);
   useScrollLock(true);
 
-  const hasBg = props.className && /bg-/.test(props.className);
   const hasMaxW = props.className && /max-w-/.test(props.className);
   const hasBorder = props.className && /border/.test(props.className);
 
@@ -775,7 +775,7 @@ export function UnavailableNotice(props: {
       {/* A failed read is never rendered as an empty list: an empty list means
           the server said there is nothing, and this means the opposite. */}
       <p className="text-muted-foreground">
-        {props.reason && props.reason.trim()
+        {props.reason?.trim()
           ? props.reason
           : "The Gateway gave no reason, so nothing here is measured — not even emptiness."}
       </p>
@@ -932,7 +932,7 @@ export function nextSubTabId(
   };
 
   const found = tabs.findIndex((tab) => tab.id === activeId);
-  const from = found < 0 ? 0 : found;
+  const from = Math.max(found , 0);
   switch (key) {
     case "ArrowRight":
       return findEnabled(from + 1, 1);

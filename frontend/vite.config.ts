@@ -9,6 +9,7 @@ import { recordFrontendArtifact, requireFreshVerificationDirectory } from "../sc
 import { inspectRepository } from "../scripts/inventory/production-inventory.mjs";
 import { branding } from "./src/lib/branding";
 import { documentBranding } from "./scripts/document-branding.mjs";
+import { precompressDirectory } from "./scripts/precompress.mjs";
 
 export default defineConfig(({ command, mode }) => {
   const frontend = fileURLToPath(new URL(".", import.meta.url));
@@ -35,6 +36,19 @@ export default defineConfig(({ command, mode }) => {
         throw new Error("Verification inputs changed during the frontend build; choose a fresh artifact id and rebuild");
       }
       recordFrontendArtifact(root, dist, fingerprint);
+    },
+  });
+  plugins.push({
+    // First-load transfer is ~3.4 MB of raw JS/CSS/HTML; gzip brings that to
+    // ~1 MB and Brotli to ~0.7 MB. The gateway serves these siblings through
+    // ServeDir::precompressed_br()/precompressed_gzip(), so they must be
+    // regenerated on every build: `vite build --watch` would otherwise leave a
+    // stale .br/.gz beside a fresh asset and the backend would serve stale
+    // bytes. writeBundle runs before the verification receipt's closeBundle.
+    name: "phoenix-precompress-assets",
+    apply: "build",
+    writeBundle(options) {
+      precompressDirectory(options.dir ?? path.resolve(frontend, outDir));
     },
   });
   return {

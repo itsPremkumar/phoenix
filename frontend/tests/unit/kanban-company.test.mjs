@@ -44,7 +44,7 @@ const httpUrl = moduleUrl(`
 
 // The SSE lifecycle is inert in this suite; this suite never subscribes.
 const sseChannelUrl = moduleUrl("export function subscribeSseChannel() { return () => {}; }");
-let source = readFileSync(new URL("../../src/lib/kanban.ts", import.meta.url), "utf8")
+const source = readFileSync(new URL("../../src/lib/kanban.ts", import.meta.url), "utf8")
   .replaceAll('from "./http"', `from "${httpUrl}"`)
   .replaceAll('from "./sse-channel"', `from "${sseChannelUrl}"`)
   .replaceAll('import("./company")', `import("${companyUrl}")`);
@@ -54,7 +54,7 @@ const js = ts.transpileModule(source, {
 const kanban = await import(moduleUrl(js));
 const company = await import(companyUrl);
 const http = await import(httpUrl);
-let boardSource = readFileSync(new URL("../../src/lib/kanban-board.ts", import.meta.url), "utf8")
+const boardSource = readFileSync(new URL("../../src/lib/kanban-board.ts", import.meta.url), "utf8")
   .replaceAll('from "./kanban"', `from "${moduleUrl(js)}"`)
   .replaceAll('import("./company")', `import("${companyUrl}")`);
 const board = await import(moduleUrl(ts.transpileModule(boardSource, {

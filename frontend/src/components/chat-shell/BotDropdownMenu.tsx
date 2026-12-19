@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import type React from "react";
+import { useRef, useState } from "react";
 import {
   Bot,
   ChevronDown,
@@ -9,19 +10,11 @@ import {
   FolderPlus,
   MessageSquare,
   Plus,
-  Search,
   Settings,
-  ShieldCheck,
-  CheckCircle2,
-  Palette,
-  Megaphone,
-  BarChart3,
-  Sparkles,
-  ExternalLink,
 } from "lucide-react";
-import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
+import { type BotProfile, botDisplayName} from "@/types/bots";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
-import { botPresence, PresenceView } from "@/lib/chat-shell";
+import { botPresence, type PresenceView } from "@/lib/chat-shell";
 import { PresenceDot } from "./Honest";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 import type { WorkspaceView } from "@/lib/workspace-view";

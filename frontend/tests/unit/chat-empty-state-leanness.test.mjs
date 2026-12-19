@@ -73,7 +73,7 @@ test("the landing shows the greeting and nothing else", () => {
     "ANONYMOUS_LABEL",
     "contextSentence",
   ]) {
-    assert.ok(!land.includes(gone), gone + " must be gone from the landing");
+    assert.ok(!land.includes(gone), `${gone} must be gone from the landing`);
   }
 });
 
@@ -84,7 +84,7 @@ test("the starter cards are gone", () => {
     "Review the project",
     "Ask a question",
   ]) {
-    assert.ok(!land.includes(card), 'the "' + card + '" starter card must be gone');
+    assert.ok(!land.includes(card), `the "${card}" starter card must be gone`);
   }
   // The props stay accepted so the caller keeps compiling, but nothing renders.
   assert.match(land, /onPickStarter\?/);

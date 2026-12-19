@@ -98,18 +98,45 @@ test("swarm actions and message helpers use encoded swarm ids and bounded routes
     return undefined;
   });
   await teamops.swarmAction("swm/a", "run-async");
+  // A second argument must never reach the wire: `swarm_messages` parses only
+  // `limit`, so topic/task_id/since_sequence were silently ignored and the
+  // unfiltered window was rendered as if it had been filtered.
   await teamops.swarmMessages("swm/a", "results");
+  await teamops.swarmMessages("swm/a", { topic: "status", taskId: "task-1", sinceSequence: 7, limit: 256 });
   const posted = await teamops.publishSwarmMessage("swm/a", { from: "b1", content: "note", topic: "results" });
   assert.deepEqual(calls.map((call) => [call.method, call.path]), [
     ["POST", "/swarms/swm%2Fa/run-async"],
-    ["GET", "/swarms/swm%2Fa/messages?topic=results"],
+    ["GET", "/swarms/swm%2Fa/messages"],
+    ["GET", "/swarms/swm%2Fa/messages"],
     ["POST", "/swarms/swm%2Fa/messages"],
   ]);
   // `SwarmMessageRequest` reads `from` + `message` and denies unknown fields;
   // the old {topic, sender, kind, content, task_id} body never deserialized.
-  assert.deepEqual(calls[2].payload, { from: "b1", message: "note", topic: "results" });
+  assert.deepEqual(calls[3].payload, { from: "b1", message: "note", topic: "results" });
   assert.equal(posted.id, "m1");
   assert.equal(posted.fromBot, "b1");
+});
+
+test("the blackboard client carries no filter the server does not implement", () => {
+  // The route parses only `limit`; a filter the server ignores makes the
+  // returned window look filtered when it is not.
+  for (const token of ["SwarmMessageQuery", "swarmMessageQuery", 'params.set("topic"', 'params.set("task_id"', 'params.set("since_sequence"']) {
+    assert.ok(!source.includes(token), `${token} must be gone from teamops.ts`);
+  }
+});
+
+test("the blackboard window copy states the server's real default and ceiling", () => {
+  const workforce = readFileSync(new URL("../../../crates/hosts/phoenix-api-company-workforce/src/workforce.rs", import.meta.url), "utf8");
+  const serverDefault = workforce.match(/SWARM_MESSAGES_DEFAULT_LIMIT: usize = (\d+)/);
+  const serverMax = workforce.match(/MAX_QUERY_LIMIT: usize = (\d+)/);
+  assert.ok(serverDefault, "workforce.rs must name the blackboard default window");
+  assert.ok(serverMax, "workforce.rs must name the query ceiling");
+  assert.equal(teamops.SWARM_MESSAGE_WINDOW, Number(serverDefault[1]), "the client copy must state the server's default window");
+  assert.ok(teamops.SWARM_MESSAGE_WINDOW <= Number(serverMax[1]), "the default window can never exceed the server's clamp");
+  assert.match(workforce, /resolved_limit\(query\.limit, SWARM_MESSAGES_DEFAULT_LIMIT\)/, "the route must read the named default, not a second literal");
+  const component = readFileSync(new URL("../../src/components/sections/TeamOpsSection.tsx", import.meta.url), "utf8");
+  assert.match(component, /newest \{SWARM_MESSAGE_WINDOW\} messages/);
+  assert.doesNotMatch(component, /newest 50/);
 });
 
 test("blackboard rows map the route's real fields, not the old invented ones", async () => {

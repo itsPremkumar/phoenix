@@ -43,7 +43,7 @@ function httpStub(get) {
   return {
     __esModule: true,
     ApiError: FakeApiError,
-    errMsg: (e) => (e && e.message) || "failed",
+    errMsg: (e) => (e?.message) || "failed",
     get,
     send: async () => ({}),
     asList: (body, keys) => {

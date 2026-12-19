@@ -244,7 +244,7 @@ export async function decideApproval(
 ): Promise<PendingApproval> {
   const response: unknown = await send(`/approvals/${encodeURIComponent(id)}/decision`, "POST", {
     allow,
-    note: note && note.trim() ? note.trim() : null,
+    note: note?.trim() ? note.trim() : null,
     scope,
   });
   const row = approvalFromResponse(response);

@@ -47,7 +47,7 @@ test("a blank message is refused rather than queued as an empty chip", () => {
 });
 
 test("the same id never enters the queue twice", () => {
-  let state = q.enqueueQueuedSend(q.emptyQueuedSends(), message("1", "hello"));
+  const state = q.enqueueQueuedSend(q.emptyQueuedSends(), message("1", "hello"));
   const again = q.enqueueQueuedSend(state, message("1", "hello again"));
   assert.equal(again, state, "a duplicate insert is a no-op, not a second chip");
   assert.equal(again.pending.length, 1);
@@ -145,7 +145,7 @@ test("ChatView dispatches on settle through the take helper", () => {
 
 test("the composer's Enter key reaches the host while a run is active", () => {
   const composer = read("../../src/components/Composer.tsx");
-  const enter = composer.match(/if \(e\.key === "Enter" && !e\.shiftKey\) \{[\s\S]*?\n    \}/);
+  const enter = composer.match(/if \(e\.key === "Enter" && !e\.shiftKey\) \{[\s\S]*?\n {4}\}/);
   assert.ok(enter, "the Enter branch exists");
   assert.doesNotMatch(
     enter[0],

@@ -26,7 +26,7 @@ const read = (url) => readFileSync(new URL(url, import.meta.url), "utf8");
 
 test("ChatView reports unexpected initialization failures and clears loading states", () => {
   const src = read("../../src/components/ChatView.tsx");
-  const match = src.match(/void init\(\)\.catch\(\(error\) => \{([\s\S]*?)\n    \}\);/);
+  const match = src.match(/void init\(\)\.catch\(\(error\) => \{([\s\S]*?)\n {4}\}\);/);
   assert.ok(match, "the async initialization promise must have a rejection handler");
   assert.match(match[1], /flash\(`Workspace initialization failed\.\s*\$\{errMsg\(error\)\}`\)/);
   assert.match(match[1], /setBotsLoading\(false\)/);

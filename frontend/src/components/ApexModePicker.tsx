@@ -42,7 +42,7 @@
  * a cosmetic preference.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Rocket } from "lucide-react";
 import {

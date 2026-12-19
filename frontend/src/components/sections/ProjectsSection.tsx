@@ -1,7 +1,8 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { FolderPicker } from "./FolderPicker";
 import { createWorkspaceDir, listWorkspaceDir, validateWorkspacePath } from "@/lib/workspace-fs";
@@ -24,17 +25,17 @@ import {
   updateCollaboration,
   getProjectTemplate,
   PROJECT_TEMPLATES,
-  Project,
-  ProjectAgentInput,
-  ProjectMember,
-  ProjectThread,
+  type Project,
+  type ProjectAgentInput,
+  type ProjectMember,
+  type ProjectThread,
   projectWorkspaceFolder,
 } from "@/lib/projects";
 import { createThread } from "@/lib/api";
 import { postToRoom } from "@/lib/comm";
 import { moveThread } from "@/lib/threads-ext";
 import { listCompanies, type CompanySummary } from "@/lib/company";
-import { Thread } from "@/types/chat";
+import type { Thread } from "@/types/chat";
 import {
   EmptyState,
   ErrorBox,
@@ -97,11 +98,11 @@ import {
   projectPanelUrl,
   selectProjectPanel,
   toggleProjectPanels,
-  ProjectCompanyRef,
+  type ProjectCompanyRef,
   type ProjectPanelsState,
   type ProjectRoomsView,
 } from "@/lib/project-hub";
-import { projectStatusText, projectStatusTone } from "@/lib/chat-shell";
+import { projectStatusText} from "@/lib/chat-shell";
 import { botDetailUrl, boardViewUrl, companyViewUrl, projectViewUrl, roomViewUrl } from "@/lib/workspace-view";
 import { ProjectCard } from "@/components/projects/ProjectCard";
 import { ProjectDetailHeader } from "@/components/projects/ProjectDetailHeader";
@@ -621,7 +622,7 @@ export function ProjectsSection(props: {
     const counts = { crew: 0, solo: 0, empty: 0, unknown: 0 };
     for (const project of projects) counts[shapeOf(project.id)] += 1;
     return counts;
-  }, [projects, membersByProject, teamLoading, teamErrors]);
+  }, [projects, shapeOf]);
 
   /**
    * Read one project's roster.

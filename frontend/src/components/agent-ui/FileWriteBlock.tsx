@@ -12,7 +12,7 @@
  * like a silent no-op.
  */
 
-import React, { useState } from "react";
+import { useState } from "react";
 import {
   ChevronDown,
   FileCode2,

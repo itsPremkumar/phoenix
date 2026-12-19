@@ -329,7 +329,7 @@ export async function fetchBotWork(): Promise<ReadResult<BotWorkReport>> {
  * `reported` flag, which is why that flag has to survive the mapper.
  */
 export function workRunsFor(report: BotWorkReport | null, botName: string): BotWorkRun[] {
-  if (!report || !report.reported) return [];
+  if (!report?.reported) return [];
   return report.active_runs_by_bot[botName.trim().toLowerCase()] ?? [];
 }
 

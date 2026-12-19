@@ -1,7 +1,8 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   listSubagentCatalog,
   fetchLiveSubagentsStrict,
@@ -13,8 +14,8 @@ import {
   batchStatusTone,
   batchItemStatusTone,
   catalogRowKey,
-  SubagentDef,
-  LiveSubagent,
+  type SubagentDef,
+  type LiveSubagent,
 } from "@/lib/subagents";
 import {
   catalogCounts,
@@ -37,8 +38,8 @@ import {
   resumeBatch,
   cancelBatch,
   retryBatchItem,
-  Batch,
-  BatchItem,
+  type Batch,
+  type BatchItem,
 } from "@/lib/batches";
 import {
   EmptyState,
@@ -103,7 +104,6 @@ function SubagentsTabPanel({
       role="tabpanel"
       hidden={!active}
       aria-label={TAB_LABELS[id]}
-      tabIndex={0}
       className="space-y-4 focus-visible:outline-none"
     >
       {children}
@@ -488,10 +488,6 @@ function CatalogPanel(props: {
    * `source::name` made two same-named rows select each other.
    */
   const [selected, setSelected] = useState<string>("");
-  const catalogKey = useMemo(
-    () => `${counts.total}:${catalog.map((c) => catalogRowKey(c)).join("|")}`,
-    [counts.total, catalog],
-  );
   const selectedDef = useMemo(
     () =>
       catalog.find((c) => catalogRowKey(c) === selected) ?? catalog[0] ?? null,
@@ -509,7 +505,7 @@ function CatalogPanel(props: {
         ? cur
         : catalogRowKey(first),
     );
-  }, [catalogKey, catalog]);
+  }, [catalog]);
 
   const [query, setQuery] = useState("");
   const visibleGroups = useMemo(() => {

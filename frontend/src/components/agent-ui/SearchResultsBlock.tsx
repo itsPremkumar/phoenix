@@ -18,12 +18,11 @@
  * printed over a failed parse.
  */
 
-import React, { useState } from "react";
+import { useState } from "react";
 import {
   ChevronDown,
   CircleDashed,
   ExternalLink,
-  Globe,
   Search,
 } from "lucide-react";
 import type { ToolCall } from "@/types/chat";
@@ -33,6 +32,7 @@ import {
   extractQuery,
   parseSearchResults,
 } from "@/lib/agent-ui";
+import { keyedList } from "@/lib/stable-keys";
 import { CopyButton } from "./shared";
 
 interface SearchResultsBlockProps {
@@ -141,13 +141,13 @@ export function SearchResultsBlock({
         <div className="border-t border-border/50 p-1.5">
           {results.length > 0 ? (
             <ol className="space-y-1">
-              {results.map((result, i) => {
+              {keyedList(results, (result) => result.url || result.title).map(({ item: result, key }) => {
                 const domain = result.source || domainOf(result.url);
                 const initial = (domain || result.title || "?")
                   .slice(0, 1)
                   .toUpperCase();
                 return (
-                  <li key={i}>
+                  <li key={key}>
                     {result.url ? (
                       <a
                         href={result.url}

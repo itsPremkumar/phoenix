@@ -183,7 +183,7 @@ const railSource = readFileSync(
 const rail = flat(railSource);
 
 test("the rail scopes projects by membership, not by loaded conversations", () => {
-  assert.match(rail, /import \{ Project, listBotProjects, scopeProjectsToBot \} from "@\/lib\/projects"/);
+  assert.match(rail, /import \{ type Project, listBotProjects, scopeProjectsToBot \} from "@\/lib\/projects"/);
   assert.match(rail, /scopeProjectsToBot\(projects, botName, membershipForBot\)/);
   // The old filter admitted a project the bot had merely chatted in.
   assert.doesNotMatch(

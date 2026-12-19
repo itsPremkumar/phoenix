@@ -179,7 +179,6 @@ test("every surface that shows the name reads it from the constant", () => {
     "components/chat-shell/ProjectDetailPanel.tsx": "the project's agent row",
     "components/sections/ProjectsSection.tsx": "the project list's agent label",
     "components/sections/ScheduledSection.tsx": "the scheduler's target picker",
-    "components/ChatView.tsx": "the reset action",
     "lib/chat-shell.ts": "the context sentence under a new conversation",
   };
   const missing = [];

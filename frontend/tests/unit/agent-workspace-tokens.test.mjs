@@ -23,8 +23,8 @@ test("agent status and accent tokens are defined", () => {
 });
 
 test("tailwind exposes the agent token groups", () => {
-  for (const group of ["surface", "ink", "line", "status", "accent"]) {
-    assert.match(tailwind, new RegExp(`agent:\\s*{`), "agent color group");
+  for (const _group of ["surface", "ink", "line", "status", "accent"]) {
+    assert.match(tailwind, /agent:\s*{/, "agent color group");
   }
   assert.match(tailwind, /canvas:\s*"hsl\(var\(--agent-surface-canvas\)\)"/);
   assert.match(tailwind, /online:\s*"hsl\(var\(--agent-status-online\)\)"/);

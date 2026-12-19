@@ -1,10 +1,9 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import type React from "react";
+import { useMemo, useState } from "react";
 import { AlertTriangle, Check, Loader2, Lock, Plus, Save, Trash2 } from "lucide-react";
 import {
-  BOT_FIELDS,
-  botFieldSpec,
   changedBotFields,
   collapsedBotFields,
   hasChanges,

@@ -16,7 +16,7 @@
  * install that nothing measured.
  */
 
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   VoiceControls,
   type VoiceControlsProps,

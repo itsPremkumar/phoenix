@@ -7,11 +7,11 @@ import {
   streamMessages,
   streamTasks,
   streamTodos,
-  StreamMessage,
-  SubagentTask,
-  ReplayGapEvent,
-  SseErrorDetail,
-  TodoPlan,
+  type StreamMessage,
+  type SubagentTask,
+  type ReplayGapEvent,
+  type SseErrorDetail,
+  type TodoPlan,
 } from "./sse-reducer";
 
 /**

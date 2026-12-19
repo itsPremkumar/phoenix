@@ -200,7 +200,7 @@ test("only live states can take subgroups", () => {
   const byName = Object.fromEntries(entries[0].children.map((c) => [c.node.name, c]));
   assert.equal(tree.acceptsSubgroups(byName["parked-room"]), true);
   assert.equal(tree.acceptsSubgroups(byName["draft-room"]), false);
-  assert.equal(tree.acceptsSubgroups(byName["gone"]), false);
+  assert.equal(tree.acceptsSubgroups(byName.gone), false);
   assert.equal(tree.acceptsSubgroups(null), false);
 });
 

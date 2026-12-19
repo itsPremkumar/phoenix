@@ -51,7 +51,7 @@ test("the plan route sends only the count it reads", async () => {
 });
 
 test("an explicit count is the one thing forwarded to the route", async () => {
-  setHandler((path, method, payload) => {
+  setHandler((_path, _method, payload) => {
     assert.deepEqual(payload, { count: 5 });
     return { planned: 5, spawned: false, roles: [] };
   });

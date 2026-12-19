@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ChevronDown,
   Coins,
@@ -8,10 +8,10 @@ import {
   FileOutput,
   Wrench,
 } from "lucide-react";
-import { RunUsage, fetchRunUsage, formatCost, formatTokenCount } from "@/lib/runs";
+import { type RunUsage, fetchRunUsage, formatCost, formatTokenCount } from "@/lib/runs";
+import { keyedList } from "@/lib/stable-keys";
 import {
   Badge,
-  Btn,
   LoadingRows,
   MeasuredNumber,
   UnavailableNotice,
@@ -257,9 +257,11 @@ export function TurnCostStrip(props: {
                 ) : (
                   <>
                     <div className="space-y-1 max-h-60 overflow-y-auto">
-                      {usage.calls.slice(0, MAX_CALL_ROWS).map((row, i) => (
+                      {keyedList(usage.calls.slice(0, MAX_CALL_ROWS), (row) =>
+                        `${row.seq ?? "?"}:${row.source}:${row.caller ?? ""}:${row.model ?? ""}`,
+                      ).map(({ item: row, key }) => (
                         <div
-                          key={`${row.seq ?? "?"}-${row.source}-${i}`}
+                          key={key}
                           className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap"
                         >
                           <span className="font-mono text-[11px] text-muted-foreground w-8 shrink-0">

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   Blocks,
@@ -20,12 +21,12 @@ import {
 
 import { Badge } from "@/components/ui";
 import { LoadIndicator } from "@/components/common/LoadIndicator";
-import { Probe, probeAll } from "@/lib/system";
-import { Connectivity, connectivityView, fetchConnectivity, recheckConnectivity } from "@/lib/network";
+import { type Probe, probeAll } from "@/lib/system";
+import { type Connectivity, connectivityView, fetchConnectivity, recheckConnectivity } from "@/lib/network";
 import { errMsg } from "@/lib/http";
 import { formatGiB } from "@/lib/vitals-format";
-import { ConsoleStats, fetchConsoleStats, fetchOpsVersion } from "@/lib/workspace";
-import { SystemVitals, fetchSystemVitals } from "@/lib/systemMonitor";
+import { type ConsoleStats, fetchConsoleStats, fetchOpsVersion } from "@/lib/workspace";
+import { type SystemVitals, fetchSystemVitals } from "@/lib/systemMonitor";
 
 /**
  * Live vitals for the whole workspace, sourced from the Gateway.

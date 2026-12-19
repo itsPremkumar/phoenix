@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { BrandLogo } from "./BrandLogo";
 import { Btn, ErrorBox, Field, inputCls } from "./ui";
 import { fetchBrowserSession, signInBrowser, signOutBrowser, type BrowserSession, type BrowserSessionState } from "@/lib/auth-session";
@@ -23,7 +24,7 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
   const [signingOut, setSigningOut] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [retry, setRetry] = useState(0);
+  const [_retry, setRetry] = useState(0);
   const [sessionExpired, setSessionExpired] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
   const reopeningRef = useRef(false);
@@ -74,7 +75,7 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
     } finally {
       reopeningRef.current = false;
     }
-  }, []);
+  }, [accept]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -91,7 +92,7 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "Cannot connect to the runtime.");
     });
     return () => { controller.abort(); controllerRef.current?.abort(); };
-  }, [retry]);
+  }, [accept]);
 
   // Hours-old tabs need the same verdict a fresh tab gets. Revalidate when the
   // tab becomes visible again, and when any request reports a 401.

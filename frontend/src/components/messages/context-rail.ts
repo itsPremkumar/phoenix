@@ -50,7 +50,7 @@ export function nextTabIndex(
   count: number,
 ): number | null {
   if (count <= 0) return null;
-  const here = index < 0 ? 0 : index;
+  const here = Math.max(index , 0);
   switch (key) {
     case "ArrowRight":
       return (here + 1) % count;

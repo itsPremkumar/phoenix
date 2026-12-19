@@ -250,7 +250,7 @@ test("getBotRoutine refuses an unreadable answer instead of inventing a routine"
 });
 
 test("updateBotRoutine PATCHes only the provided fields", async () => {
-  const { calls, http } = recordingHttp((path, method, payload) => ({
+  const { calls, http } = recordingHttp((_path, _method, payload) => ({
     name: "standup",
     steps: payload.steps ?? [],
     state: payload.state ?? "active",

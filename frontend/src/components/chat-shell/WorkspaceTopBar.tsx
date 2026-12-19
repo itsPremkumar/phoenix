@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
-import { Search, Settings, Check, User, ExternalLink, Compass, LogOut } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Search, Settings, ExternalLink, Compass, LogOut } from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
 import { NotificationsBell } from "@/components/sections/NotificationsBell";
 import { UpdateControl } from "@/components/UpdateControl";

@@ -114,7 +114,6 @@ function SupervisorTabPanel({
       role="tabpanel"
       hidden={!active}
       aria-label={TAB_LABELS[id]}
-      tabIndex={0}
       className="space-y-4 focus-visible:outline-none"
     >
       {children}
@@ -177,7 +176,7 @@ export function SupervisorSection() {
 
 /* ══ Sentinel status ═════════════════════════════════════════════ */
 
-function StatusPanel(props: { refreshKey: number }) {
+function StatusPanel(_props: { refreshKey: number }) {
   const [status, setStatus] = useState<SupervisorStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -196,7 +195,7 @@ function StatusPanel(props: { refreshKey: number }) {
 
   useEffect(() => {
     void load();
-  }, [load, props.refreshKey]);
+  }, [load]);
 
   return (
     <StateBoundary
@@ -305,7 +304,7 @@ function RunPanel(props: { onNotice: (m: string) => void; onRan: () => void }) {
 
 /* ══ Durable pass history ══════════════════════════════════════════ */
 
-function HistoryPanel(props: { refreshKey: number }) {
+function HistoryPanel(_props: { refreshKey: number }) {
   const [reports, setReports] = useState<SentinelReports | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
@@ -320,7 +319,7 @@ function HistoryPanel(props: { refreshKey: number }) {
 
   useEffect(() => {
     void loadHistory();
-  }, [loadHistory, props.refreshKey]);
+  }, [loadHistory]);
 
   return (
     <SettingsCard

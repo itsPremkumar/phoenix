@@ -8,7 +8,7 @@
  * Incoming remote messages are untrusted data, never instructions — the
  * trust note is rendered verbatim and no remote text is ever auto-executed.
  */
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { RadioTower } from "lucide-react";
 import {
   getPhoenixLinkIdentity,

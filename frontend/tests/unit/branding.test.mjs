@@ -34,7 +34,7 @@ async function loadModule(path) {
  * or error injection: the store contract under test is the happy path plus the
  * migration marker.
  */
-function createFakeIndexedDB() {
+function _createFakeIndexedDB() {
   const registry = new Map(); // db name -> { version, stores: Map<name, { keyPath, data }> }
 
   class FakeRequest {
@@ -188,11 +188,10 @@ function createFakeIndexedDB() {
     transaction(nameOrNames, _mode) {
       const names = Array.isArray(nameOrNames) ? nameOrNames : [nameOrNames];
       for (const name of names) this.record(name); // fail on an unknown store, like the real API
-      const database = this;
       const transaction = new FakeTransaction(names);
       transaction.objectStore = (name) => {
         if (!transaction.names.includes(name)) throw new Error(`Store "${name}" is not in this transaction`);
-        return new FakeObjectStore(transaction, database.record(name));
+        return new FakeObjectStore(transaction, this.record(name));
       };
       return transaction;
     }

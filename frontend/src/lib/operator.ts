@@ -76,7 +76,7 @@ export function operatorInitials(name: string | null): string {
   if (words.length === 0) return ANONYMOUS_INITIALS;
   const first = words[0]!;
   if (words.length === 1) return first.slice(0, 2).toUpperCase();
-  return `${first[0]!}${words[words.length - 1]![0]!}`.toUpperCase();
+  return `${first.slice(0, 1)}${(words.at(-1) ?? first).slice(0, 1)}`.toUpperCase();
 }
 
 /**

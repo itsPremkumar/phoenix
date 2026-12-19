@@ -266,7 +266,6 @@ export function sortBots(
           compareMeasuredDesc(totalRuns(a), totalRuns(b)) ||
           compareText(a.name, b.name),
       );
-    case "server":
     default:
       return out;
   }

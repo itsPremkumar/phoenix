@@ -66,7 +66,7 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
   React.useEffect(() => {
     setData(null);
     setError(null);
-  }, [threadId]);
+  }, []);
 
   const load = React.useCallback(async () => {
     if (!threadId || currentThreadRef.current !== threadId) return;
@@ -120,9 +120,9 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
 
   return (
     <div className="space-y-1.5 px-4 py-2 text-xs" data-network-waits={bubbles.length}>
-      {bubbles.map((bubble, index) => (
+      {bubbles.map((bubble) => (
         <div
-          key={index}
+          key={bubble.id}
           role="status"
           aria-live={bubble.kind === "waiting" ? "polite" : "off"}
           className={toneClass(bubble.tone)}

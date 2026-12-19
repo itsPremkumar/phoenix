@@ -13,7 +13,7 @@ import { Eye, PencilLine } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 
 import { Btn } from "@/components/ui";
-import { BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
+import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
 import { useSectionEditor } from "./section-editor";

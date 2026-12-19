@@ -1,7 +1,6 @@
 "use client";
 
-import React from "react";
-import { FleetHealth } from "@/types/bots";
+import type { FleetHealth } from "@/types/bots";
 import { Bot, CheckCircle2, PauseCircle, Star, ListChecks } from "lucide-react";
 
 export function FleetHealthBar({ health }: { health: FleetHealth }) {

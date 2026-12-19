@@ -1,4 +1,4 @@
-import { ChatMessage, Thread } from "@/types/chat";
+import type { ChatMessage, Thread } from "@/types/chat";
 import { HISTORY_STORAGE_KEY } from "@/lib/generated/protocol";
 
 /**
@@ -502,7 +502,7 @@ export async function setThreadMeta(threadId: string, patch: Partial<ThreadMeta>
 export async function archiveMarker(threadId: string): Promise<{ updatedAt: string | null; count: number } | null> {
   const store = await loadStore();
   const meta = store.meta[threadId];
-  if (!meta || !meta.archivedUpdatedAt) return null;
+  if (!meta?.archivedUpdatedAt) return null;
   return { updatedAt: meta.archivedUpdatedAt, count: meta.archivedCount ?? 0 };
 }
 

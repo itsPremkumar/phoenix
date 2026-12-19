@@ -1,7 +1,8 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   listGroups, createGroup, groupMessages, startGroupRun, listSwarms, createSwarm, hasRefreshableSwarms,
   swarmAction, swarmMessages, publishSwarmMessage, SWARM_MESSAGE_WINDOW,
@@ -21,9 +22,9 @@ import {
 import {
   listKanbanTasks, moveKanbanTask, KANBAN_COLUMNS, UNMAPPED_COLUMN_ID,
   kanbanStatusLabel, nextKanbanStatus, unmappedKanbanTasks,
-  KanbanTask, KanbanStatus,
+  type KanbanTask,
 } from "@/lib/kanban";
-import { fetchRoster, registerRosterAgent, sendAgentMessage, fetchInbox, RosterAgent, InboxMessage } from "@/lib/inbox";
+import { fetchRoster, registerRosterAgent, sendAgentMessage, fetchInbox, type RosterAgent, type InboxMessage } from "@/lib/inbox";
 import type { GroupRoom } from "@/lib/teamops";
 import { swarmProgressView } from "@/lib/teamops-progress";
 import { fetchRunTasks, type RunTasksProjection } from "@/lib/tasks";
@@ -757,7 +758,7 @@ export function OpsConsole(props: OpsConsoleProps) {
     void loadHealth();
     void loadKill();
     void loadEvents();
-  }, [loadChart, loadHealth, loadKill, loadEvents, props.refreshToken]);
+  }, [loadChart, loadHealth, loadKill, loadEvents]);
 
   const runMatch = async (query: string) => {
     const needle = query.trim();
@@ -1173,7 +1174,7 @@ export function OpsConsole(props: OpsConsoleProps) {
               skeleton={<SkeletonList rows={3} />}
               onRetry={loadChart}
             >
-              <>
+              
                 <div className="space-y-3">
                   {orgVisible.map((group) => (
                     <div key={group.department}>
@@ -1204,7 +1205,7 @@ export function OpsConsole(props: OpsConsoleProps) {
                   </Btn>
                 ) : null}
                 {chart !== null ? <DetailRows values={unprojectedFields(chart, ["data", "graph"])} /> : null}
-              </>
+              
             </StateBoundary>
           </OpsCard>
 
@@ -1416,7 +1417,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
 
   // A lifecycle action returns when dispatch is accepted, not when the swarm
   // finishes. Refresh only this list while any swarm is non-terminal so the
@@ -1626,13 +1627,13 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
       />
 
       {tab === "workers" ? (
-        <div role="tabpanel" aria-label="Workers" tabIndex={0} className="focus-visible:outline-none">
+        <div role="tabpanel" aria-label="Workers" className="focus-visible:outline-none">
           <OpsCard id="teamops-workers" title="Worker fleet" description="Heartbeat-backed inventory of the workers the Gateway reports." icon={<Bot className="size-4" />}>
             <WorkerFleetPanel fleet={workerFleet ?? null} error={readErrors.workers ?? null} onRefresh={load} />
           </OpsCard>
         </div>
       ) : tab === "groups" ? (
-        <div role="tabpanel" aria-label="Group chats" tabIndex={0} className="space-y-3 focus-visible:outline-none">
+        <div role="tabpanel" aria-label="Group chats" className="space-y-3 focus-visible:outline-none">
           <div className="rounded-2xl border border-border/60 bg-card p-4">
             <Field label="New group room" hint="Comma-separated member bot names, e.g. researcher, reviewer.">
               <div className="flex flex-col sm:flex-row gap-2">
@@ -1750,13 +1751,13 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
           </OpsCard>
         </div>
       ) : tab === "arena" ? (
-        <div role="tabpanel" aria-label="Arena" tabIndex={0} className="focus-visible:outline-none">
+        <div role="tabpanel" aria-label="Arena" className="focus-visible:outline-none">
           <OpsCard id="teamops-arena" title="Arena" description="Compare agent profiles by running one task through the arena." icon={<Swords className="size-4" />}>
             <ArenaPanel />
           </OpsCard>
         </div>
       ) : tab === "swarms" ? (
-        <div role="tabpanel" aria-label="Swarms" tabIndex={0} className="space-y-3 focus-visible:outline-none">
+        <div role="tabpanel" aria-label="Swarms" className="space-y-3 focus-visible:outline-none">
           <div className="rounded-2xl border border-border/60 bg-card p-4">
             <Field label="Create a swarm plan" hint="Create a bounded DAG, then run it explicitly when you are ready.">
               <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
@@ -1935,7 +1936,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
           </OpsCard>
         </div>
       ) : tab === "jobs" ? (
-        <div role="tabpanel" aria-label="Jobs" tabIndex={0} className="space-y-3 focus-visible:outline-none">
+        <div role="tabpanel" aria-label="Jobs" className="space-y-3 focus-visible:outline-none">
           {props.mcpTasksAvailable && (
             <div className="rounded-2xl border border-border/60 bg-card p-4">
               <p className="text-xs font-semibold mb-1.5">
@@ -2004,13 +2005,13 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
           </OpsCard>
         </div>
       ) : tab === "inbox" ? (
-        <div role="tabpanel" aria-label="Agent inbox" tabIndex={0} className="focus-visible:outline-none">
+        <div role="tabpanel" aria-label="Agent inbox" className="focus-visible:outline-none">
           <OpsCard id="teamops-inbox" title="Agent inbox" description="Register the agents in this chat and read or send their messages." icon={<Inbox className="size-4" />}>
             <InboxPanel threadId={props.threadId} onError={setError} />
           </OpsCard>
         </div>
       ) : tab === "company" ? (
-        <div role="tabpanel" aria-label="Company" tabIndex={0} className="space-y-3 focus-visible:outline-none">
+        <div role="tabpanel" aria-label="Company" className="space-y-3 focus-visible:outline-none">
           <KanbanBoard onError={setError} />
           <CompanyDigest digest={digest} />
           <div className="rounded-2xl border border-border/60 bg-card p-4">
@@ -2164,7 +2165,7 @@ function SwarmStructurePanel(props: { swarmId: string }) {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.swarmId]);
+  }, [load]);
 
   if (loading) {
     return (
@@ -2378,7 +2379,7 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.swarmId]);
+  }, [load]);
 
   const post = async () => {
     const text = draft.trim();
@@ -2403,13 +2404,13 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
     <div className="mt-2 pt-2 border-t border-border/50 space-y-2">
       <StateBoundary
         loading={loading}
-        error={loadError ? "Blackboard unavailable: " + loadError : null}
+        error={loadError ? `Blackboard unavailable: ${loadError}` : null}
         empty={messages.length === 0}
         emptyState={<p className="text-xs text-muted-foreground">No messages on this swarm blackboard yet.</p>}
         skeleton={<SkeletonList rows={2} />}
         onRetry={load}
       >
-        <>
+        
           <div className="space-y-1.5 max-h-56 overflow-y-auto">
             {messages.map((m, index) => (
               <div key={m.id || `${index}-${m.createdAt ?? ""}`} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
@@ -2427,9 +2428,9 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
           <p className="text-xs text-muted-foreground">
             The gateway serves the newest {SWARM_MESSAGE_WINDOW} messages; older entries are not shown.
           </p>
-        </>
+        
       </StateBoundary>
-      {postError && <ErrorBox message={"Could not post: " + postError} onRetry={post} />}
+      {postError && <ErrorBox message={`Could not post: ${postError}`} onRetry={post} />}
       {props.bots.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           No bot identity is available to post as: the route attributes every message to an existing bot
@@ -2442,7 +2443,7 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
             value={sender}
             onChange={(e) => setSender(e.target.value)}
             className={inputCls}
-            aria-label={"Bot to post as on swarm " + props.swarmId}
+            aria-label={`Bot to post as on swarm ${props.swarmId}`}
           >
             <option value="">choose a bot…</option>
             {props.bots.map((bot, index) => (
@@ -2460,7 +2461,7 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
           onKeyDown={(e) => e.key === "Enter" && post()}
           placeholder="Post to the blackboard…"
           className={inputCls}
-          aria-label={"Post to the blackboard of swarm " + props.swarmId}
+          aria-label={`Post to the blackboard of swarm ${props.swarmId}`}
         />
         <Btn onClick={post} disabled={posting || !draft.trim() || !sender}>
           <Send className="size-3.5" /> Post
@@ -2630,7 +2631,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
 
   const move = async (t: KanbanTask, dir: 1 | -1) => {
     if (busyCard) return;
@@ -2840,7 +2841,7 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
     setWho("");
     loadRoster();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.threadId]);
+  }, [loadRoster]);
 
   useEffect(() => {
     const threadId = props.threadId;
@@ -2860,7 +2861,7 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
     })();
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [who]);
+  }, [who, props.threadId, props.onError]);
 
   if (!props.threadId) {
     return <EmptyState title="Pick a chat first" hint="The agent inbox lives inside a conversation." />;

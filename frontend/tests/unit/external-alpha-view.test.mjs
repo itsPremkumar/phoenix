@@ -273,7 +273,7 @@ test("a new search clears the previous hits and only the newest answer may land"
     /searchGeneration\.current !== generation/,
     "a stale answer or failure must not write state",
   );
-  assert.match(section, /import React, \{[^}]*useRef[^}]*\} from "react"/);
+  assert.match(section, /import \{[^}]*useRef[^}]*\} from "react"/);
 });
 
 test("the index row shows the fields the route sends", () => {

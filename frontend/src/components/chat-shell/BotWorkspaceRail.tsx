@@ -10,40 +10,27 @@ import React, {
   useState,
 } from "react";
 import {
-  Building2,
   ChevronRight,
   ChevronDown,
   ChevronUp,
-  FileText,
   Folder,
   FolderOpen,
-  ListChecks,
   MessageSquare,
   MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
   Trash2,
-  Settings,
-  SquareStack,
   Star,
   Code2,
-  ShieldCheck,
-  CheckCircle2,
-  Palette,
-  Megaphone,
-  BarChart3,
-  Bot,
   Users,
   Sparkles,
-  Layers,
-  SlidersHorizontal,
 } from "lucide-react";
-import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
+import { type BotProfile, botDisplayName} from "@/types/bots";
 import Link from "@/components/Link";
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
-import { Project, listBotProjects, scopeProjectsToBot } from "@/lib/projects";
+import { type Project, listBotProjects, scopeProjectsToBot } from "@/lib/projects";
 import {
   botPresence,
   countLoadedProjectConversations,
@@ -51,7 +38,6 @@ import {
   groupConversations,
   pluralCount,
   presenceLabel,
-  projectStatusText,
   railRowFor,
   readProjectRailRows,
   type ProjectRailRow,
@@ -61,7 +47,7 @@ import { errMsg, send } from "@/lib/http";
 import { removeLocalThread, upsertLocalThread } from "@/lib/history-store";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { MeasuredCount, LeadGlyph, PresenceLine, PresenceDot } from "./Honest";
+import { PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
 import { NewProjectDialog } from "./NewProjectDialog";
@@ -212,7 +198,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     bot: string;
     message: string;
   } | null>(null);
-  const [membershipRefresh, setMembershipRefresh] = useState(0);
+  const [_membershipRefresh, setMembershipRefresh] = useState(0);
 
   const [rows, setRows] = useState<ProjectRailRow[] | null>(null);
   const [rowsError, setRowsError] = useState<string | null>(null);
@@ -276,13 +262,13 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     return () => {
       live = false;
     };
-  }, [botName, membershipRefresh, projects]);
+  }, [botName]);
 
   // A bot's space opens on that bot's projects. An "All Projects" choice made
   // for the previous bot must not carry over to the next selection.
   useEffect(() => {
     setProjectScope("bot");
-  }, [botName]);
+  }, []);
 
   const membershipForBot =
     botName && membership && membership.bot === botName
@@ -603,8 +589,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
         </div>
 
         {!standaloneCollapsed && (
-          <>
-            {standalone.length === 0 ? (
+          standalone.length === 0 ? (
               threadsError ? (
                 <ThreadListFailure
                   message={threadsError}
@@ -688,8 +673,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                   </button>
                 ) : null}
               </div>
-            )}
-          </>
+            )
         )}
       </section>
 
@@ -801,8 +785,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
         )}
 
         {!projectsCollapsed && (
-          <>
-            {displayedProjectRows.length === 0 ? (
+          displayedProjectRows.length === 0 ? (
               botName && projectScope === "bot" && membershipMessage ? (
                 <div
                   className="px-2 py-3 rounded-xl border border-dashed border-destructive/40 text-center space-y-1.5"
@@ -1177,8 +1160,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                   </button>
                 ) : null}
               </div>
-            )}
-          </>
+            )
         )}
       </section>
 
@@ -1253,7 +1235,7 @@ function ThreadRow(props: {
     // A fresh list read is authoritative: drop the local echo so the row
     // cannot keep showing a title the list no longer has.
     setLocalTitle(null);
-  }, [title]);
+  }, []);
 
   const closeMenu = useCallback(() => {
     setMenuOpen(false);
@@ -1426,7 +1408,6 @@ function ThreadRow(props: {
           <input
             id={renameInputId}
             value={draftTitle}
-            autoFocus
             onChange={(event) => setDraftTitle(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") {

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronsLeft, ChevronsRight, type LucideIcon } from "lucide-react";
 import {
   VIEW_REGISTRY,
@@ -93,7 +94,8 @@ export function AppRail({
     const items = [...railRef.current.querySelectorAll<HTMLButtonElement>("[data-rail-item]")];
     if (items.length === 0) return;
     event.preventDefault();
-    const current = items.findIndex((item) => item === document.activeElement);
+    const active = document.activeElement;
+    const current = items.findIndex((item) => item === active);
     const next =
       current === -1
         ? 0

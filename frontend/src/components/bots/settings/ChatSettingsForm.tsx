@@ -8,7 +8,7 @@
  * build; a select of made-up choices would be a lie about what it accepts.
  */
 
-import { BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
+import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
 import { useSectionEditor } from "./section-editor";

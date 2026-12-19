@@ -51,9 +51,10 @@ export function FolderPicker(props: {
 
   useEffect(() => {
     if (!props.open) return;
-    void navigate(props.startPath && props.startPath.trim() ? props.startPath : "");
+    const startPath = props.startPath?.trim() ? props.startPath : "";
+    void navigate(startPath);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.open]);
+  }, [props.open, props.startPath, navigate]);
 
   if (!props.open) return null;
 
@@ -100,7 +101,7 @@ export function FolderPicker(props: {
                 <li key={entry.name}>
                   <button
                     type="button"
-                    onClick={() => void navigate(current.endsWith("\\") || current.endsWith("/") ? current + entry.name : current + "\\" + entry.name)}
+                    onClick={() => void navigate(current.endsWith("\\") || current.endsWith("/") ? current + entry.name : `${current}\\${entry.name}`)}
                     className="w-full text-left text-xs px-2 py-1.5 rounded-lg hover:bg-muted/60 flex items-center gap-2 cursor-pointer"
                   >
                     <span aria-hidden="true">📁</span>

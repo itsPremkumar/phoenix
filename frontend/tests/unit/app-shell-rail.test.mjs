@@ -181,7 +181,7 @@ test("ChatView defaults the grouped shell on and keeps the classic fallback", ()
   assert.match(CHAT_SRC, /readServerPreference/);
   // Default-on: an unset preference turns the rail on; only an explicit
   // `enabled: false` (or a failed read) keeps the classic shell.
-  assert.match(CHAT_SRC, /result\.value\?\.\enabled !== false/);
+  assert.match(CHAT_SRC, /result\.value\?\.enabled !== false/);
   assert.match(CHAT_SRC, /<NavTabs\b/);
   assert.match(CHAT_SRC, /<AppRail\b/);
   assert.match(CHAT_SRC, /<CommandPaletteHost\b/);

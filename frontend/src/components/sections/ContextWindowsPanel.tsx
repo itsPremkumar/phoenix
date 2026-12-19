@@ -27,7 +27,7 @@
  * | `escalation_enabled: null` | *not reported* — no policy section at all, not "disabled" |
  * | an unrecognised `reason` string | rendered verbatim |
  */
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Badge, Btn, EmptyState, ErrorBox, Notice } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { fetchContextWindows, modelWindowView, windowSummaryText, type ContextWindows } from "@/lib/context-window";

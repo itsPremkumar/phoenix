@@ -136,7 +136,7 @@ const vitalsCode = transpile(read("../../src/components/WorkspaceVitals.tsx"), {
 // The fetching wrapper's four lib dependencies are replaced by inert stubs:
 // these tests drive the PURE half (`VitalsStrip`), so nothing should be
 // fetched, and a real fetch would make the suite depend on a running Gateway.
-const stub = (name) =>
+const stub = (_name) =>
   `data:text/javascript;charset=utf-8,${encodeURIComponent(`
     export const probeAll = async () => { throw new Error("stub: probeAll must not run in this test"); };
     export const fetchConsoleStats = async () => { throw new Error("stub: must not run"); };
@@ -336,7 +336,7 @@ function parseMetrics(markup) {
     // After the opening tag: the icon span, then the value span, then the
     // label span. The value span is the second child and carries `tabular-nums`.
     const afterTag = entry.slice(entry.indexOf(">") + 1);
-    const value = (afterTag.match(/tabular-nums[^>]*>([^<]*)</) || [, ""])[1];
+    const value = (afterTag.match(/tabular-nums[^>]*>([^<]*)</) || [undefined, ""])[1];
     out.push({ label, value });
   }
   return out;

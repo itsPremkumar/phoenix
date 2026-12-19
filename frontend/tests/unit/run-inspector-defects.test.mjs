@@ -238,7 +238,7 @@ export const RunReplayControls = marker("RunReplayControls");
 // assertion runs — a harness gap, not a defect in the section.
 const contextWindowRef = emit("context-window", compile("../../src/lib/context-window.ts", { specifiers: { "./http": httpRef } }));
 
-const componentRef = emit(
+const _componentRef = emit(
   "RunInspectorSection",
   compile("../../src/components/sections/RunInspectorSection.tsx", {
     jsx: true,
@@ -1026,7 +1026,7 @@ test("a per-model bucket with absent counts names which one, not a bare dash", (
  * list itself — the cards, the status tones, the stop control, the glance
  * tiles — is the real code under test.
  */
-const runsSectionRef = emit(
+const _runsSectionRef = emit(
   "RunsSection",
   compile("../../src/components/sections/RunsSection.tsx", {
     jsx: true,

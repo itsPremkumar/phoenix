@@ -555,11 +555,6 @@ function optPayload(v: unknown): Record<string, string> | null {
   return optStrMap(v);
 }
 
-function numOr(v: unknown, fallback: number): number {
-  const n = optNum(v);
-  return n === null ? fallback : n;
-}
-
 /** Map the engine posture. Pure; exported for tests. */
 export function mapHealth(raw: unknown): CompletionHealth {
   const h = rec(raw);

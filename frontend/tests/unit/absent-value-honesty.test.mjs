@@ -75,14 +75,14 @@ const stubHttp = (routes) => ({
   },
 });
 
-const sysmon = load("systemMonitor.ts", { "./http": stubHttp({}) });
+const _sysmon = load("systemMonitor.ts", { "./http": stubHttp({}) });
 const bots = load("bots.ts", { "./api-client": {}, "@/types/bots": {} });
-const overview = load("overview.ts", { "./http": stubHttp({}) });
-const notifications = load("notifications.ts", {
+const _overview = load("overview.ts", { "./http": stubHttp({}) });
+const _notifications = load("notifications.ts", {
   "@/lib/http": stubHttp({}),
   "./notifications-model": {},
 });
-const external = load("external-alpha.ts", { "./http": stubHttp({}) });
+const _external = load("external-alpha.ts", { "./http": stubHttp({}) });
 
 // ---------------------------------------------------------------------------
 // 1. systemMonitor + WorkspaceVitals: absent ram.percent is null, never 0

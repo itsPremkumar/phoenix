@@ -21,11 +21,11 @@
  */
 import { fetchBot } from "./bots";
 import { createRoom, getRoom } from "./comm";
-import { getCompany, listCompanies, ProjectLink } from "./company";
+import { getCompany, listCompanies, type ProjectLink } from "./company";
 import { fetchGroupProjectLink, linkGroupProject } from "./groups-profile";
 import { errMsg, get } from "./http";
 import { listKanbanTasks, listPluginKanbanCards } from "./kanban";
-import { Card, COLUMNS, hydrateKanbanCards, loadCards, mergeServerCards } from "./kanban-board";
+import { type Card, COLUMNS, hydrateKanbanCards, loadCards, mergeServerCards } from "./kanban-board";
 
 // ---------------------------------------------------------------- rooms
 
@@ -488,7 +488,7 @@ export function toggleProjectPanels(
 
 /** Select one panel, expanding its project's stack. */
 export function selectProjectPanel(
-  state: ProjectPanelsState,
+  _state: ProjectPanelsState,
   projectId: string,
   panel: ProjectPanel,
 ): ProjectPanelsState {

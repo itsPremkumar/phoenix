@@ -1,0 +1,29 @@
+# Fast local git hooks. Install once with: bunx lefthook install
+# (from frontend/, where lefthook is installed as a devDependency).
+
+pre-commit:
+  parallel: true
+  jobs:
+    - name: biome
+      # Run from frontend/ so frontend/biome.json is picked up. Lefthook rewrites
+      # {staged_files} relative to root (globs are always matched from the git root).
+      root: frontend
+      glob: "frontend/**/*.{ts,tsx}"
+      run: bunx biome check --write {staged_files}
+    - name: oxlint
+      root: frontend
+      glob: "frontend/**/*.{ts,tsx}"
+      run: bunx oxlint {staged_files}
+
+pre-push:
+  jobs:
+    - name: typecheck
+      root: frontend
+      run: bun run typecheck
+    - name: unit-tests
+      root: frontend
+      run: bun run test
+    - name: architecture
+      root: frontend
+      # Layering, cycles, dead exports and unused files (knip.json lives here).
+      run: bunx depcruise src --config ../.dependency-cruiser.cjs --output-type err; bunx knip

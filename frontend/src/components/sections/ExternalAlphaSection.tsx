@@ -21,7 +21,8 @@
 //  4. Bounded is not complete. `truncated` and `events_truncated` are rendered
 //     as warnings, not swallowed.
 //  5. A failed request is never an empty list.
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -367,7 +368,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   const [refreshing, setRefreshing] = useState(false);
   const [indexError, setIndexError] = useState<string | null>(null);
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [live, setLive] = useState(false);
   const [events, setEvents] = useState<PeerEvent[]>([]);

@@ -516,51 +516,30 @@ export async function swarmEvents(id: string): Promise<Array<Record<string, unkn
   return get<Array<Record<string, unknown>>>(`/swarms/${encodeURIComponent(id)}/events`);
 }
 
-/** Optional blackboard filter. Field names mirror the router's query parameters. */
-export interface SwarmMessageQuery {
-  topic?: string;
-  taskId?: string;
-  sinceSequence?: number;
-  limit?: number;
-}
-
 /**
- * How many messages one read returns when the caller asks for no explicit
- * window. Mirrors `get_swarm_messages`' `limit: int = 50` default, which the
- * router clamps to 1..256; the bus serves the NEWEST `limit` entries.
+ * How many messages one blackboard read returns: the server's own default
+ * window. `swarm_messages` (`workforce.rs`) reads an absent `?limit=` as
+ * `SWARM_MESSAGES_DEFAULT_LIMIT` (100) and clamps any explicit limit to
+ * `MAX_QUERY_LIMIT` (500). The server is the only authority; the copy in
+ * TeamOpsSection renders this number, and `teamops.test.mjs` pins it to the
+ * Rust constant so the claim and the route cannot drift apart.
  */
-export const SWARM_MESSAGE_WINDOW = 50;
-
-/** Serialise the blackboard filter. Empty filter → no query string at all. */
-function swarmMessageQuery(filter?: SwarmMessageQuery): string {
-  const params = new URLSearchParams();
-  if (filter?.topic) params.set("topic", filter.topic);
-  if (filter?.taskId) params.set("task_id", filter.taskId);
-  if (typeof filter?.sinceSequence === "number" && Number.isFinite(filter.sinceSequence)) {
-    params.set("since_sequence", String(Math.max(0, Math.trunc(filter.sinceSequence))));
-  }
-  if (typeof filter?.limit === "number" && Number.isFinite(filter.limit)) {
-    params.set("limit", String(Math.max(1, Math.min(256, Math.trunc(filter.limit)))));
-  }
-  const query = params.toString();
-  return query ? `?${query}` : "";
-}
+export const SWARM_MESSAGE_WINDOW = 100;
 
 /**
  * Read one swarm's blackboard (GET /api/swarms/{swarm_id}/messages).
  *
- * The route path is a COMPLETE path literal and the filter rides in a separate
- * query string: a query suffix glued onto the template made the path
- * unresolvable for the zero-unwired-features audit, which read the call as
- * `/api/swarms/<id>/messages${query}` and found no route for it. The emitted URL
- * is unchanged; only the two concerns are now separate.
+ * The path is a COMPLETE path literal with no query suffix. The route parses
+ * only `limit`, and no caller sets one, so the read is exactly the server's
+ * default window (`SWARM_MESSAGE_WINDOW`). Filters the route never parsed
+ * (`topic`, `task_id`, `since_sequence`) were removed rather than kept as
+ * decoration: they made an unfiltered window look filtered.
  *
  * Failure propagates — a dead or failing route must reject, never resolve to
  * `[]`, or the UI would render a broken blackboard as an empty one.
  */
-export async function swarmMessages(id: string, filter?: string | SwarmMessageQuery): Promise<SwarmMessage[]> {
-  const query = swarmMessageQuery(typeof filter === "string" ? { topic: filter } : filter);
-  const d = await get<unknown>(`/swarms/${encodeURIComponent(id)}/messages` + query);
+export async function swarmMessages(id: string): Promise<SwarmMessage[]> {
+  const d = await get<unknown>(`/swarms/${encodeURIComponent(id)}/messages`);
   return asList(d, ["data", "messages"]).map(mapSwarmMessage);
 }
 
@@ -678,7 +657,6 @@ export function jobStatusTone(status: string): "green" | "blue" | "red" | "amber
       return "amber";
     case "cancelled":
       return "gray";
-    case "queued":
     default:
       return "gray";
   }

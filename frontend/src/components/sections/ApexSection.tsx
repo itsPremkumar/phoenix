@@ -684,8 +684,7 @@ function SessionControlCard({
     const session = mode?.active_session;
     const reason = replanReason.trim();
     if (
-      !session ||
-      session.dispatch_state !== "failed" ||
+      session?.dispatch_state !== "failed" ||
       !session.run_id ||
       !reason ||
       !acknowledgePossibleSideEffects ||
@@ -717,8 +716,6 @@ function SessionControlCard({
   };
 
   const session = mode?.active_session ?? null;
-  const acceptanceCriteriaKey =
-    session?.acceptance_criteria.join("\u0000") ?? "";
   useEffect(() => {
     setAcceptanceDraft(
       Object.fromEntries(
@@ -728,7 +725,7 @@ function SessionControlCard({
         ]),
       ),
     );
-  }, [session?.session_id, acceptanceCriteriaKey]);
+  }, [session?.acceptance_criteria]);
 
   const submitAcceptance = async () => {
     if (!session || busy) return;
@@ -809,10 +806,9 @@ function SessionControlCard({
       current = false;
     };
   }, [
-    session?.dispatch_state,
-    session?.run_id,
-    session?.run_status,
-    session?.thread_id,
+    session?.dispatch_state, 
+    session?.run_id, 
+    session?.thread_id
   ]);
   const executionSummary = session ? apexExecutionSummary(session) : null;
   const pending = approvals?.available
@@ -1713,7 +1709,7 @@ export function ApexSection() {
 
   const blockingError = error && !status ? error : null;
   const sessionTotal =
-    status && status.sessions.available ? status.sessions.total : null;
+    status?.sessions.available ? status.sessions.total : null;
   const tabItems: PageTabItem[] = APEX_TAB_ORDER.map((id) => {
     const item: PageTabItem = { id, label: APEX_TAB_LABELS[id] };
     if (id === "history") item.count = sessionTotal;

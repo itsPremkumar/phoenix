@@ -51,7 +51,7 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
   // A fresh query starts at the top; the open palette starts empty.
   useEffect(() => {
     setActiveIndex(0);
-  }, [query]);
+  }, []);
 
   useEffect(() => {
     if (!switcherOpen) return;
@@ -68,7 +68,7 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
     document
       .getElementById(optionId(active))
       ?.scrollIntoView({ block: "nearest" });
-  }, [switcherOpen, active]);
+  }, [switcherOpen, active, optionId]);
 
   const choose = (entry: PaletteEntry) => {
     openConversation(entry.conv);

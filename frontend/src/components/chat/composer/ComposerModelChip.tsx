@@ -14,7 +14,7 @@
  * mounts the chip gets the same list, and there is one place to change it.
  */
 
-import React, { useMemo } from "react";
+import { useMemo } from "react";
 import { ModelMenu, type ModelMenuProps } from "@/components/ModelMenu";
 import { BUILTIN_FREE_MODELS } from "@/lib/api";
 import type { AIModel } from "@/types/chat";

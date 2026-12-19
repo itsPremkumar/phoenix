@@ -2,15 +2,15 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ContractView,
-  FinalReport,
-  GateView,
-  ReconciliationView,
+  type ContractView,
+  type FinalReport,
+  type GateView,
+  type ReconciliationView,
   SCOPE_STATUSES,
-  ScopeDetail,
-  ScopeList,
-  ScopeSummary,
-  TaskView,
+  type ScopeDetail,
+  type ScopeList,
+  type ScopeSummary,
+  type TaskView,
   approveGate,
   blockTask,
   cancelScope,

@@ -16,7 +16,6 @@
 // already named.
 "use client";
 
-import React from "react";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { landingGreeting, operatorIdentity } from "@/lib/operator";
 

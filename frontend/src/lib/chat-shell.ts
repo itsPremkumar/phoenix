@@ -20,7 +20,7 @@
  * class this module exists to prevent.
  */
 
-import { get } from "./http";
+
 import { DEFAULT_AGENT_NAME } from "./default-agent";
 import { absoluteStamp, isRecent, PRESENCE_WINDOW_SECONDS, relTime } from "./time";
 import { listProjectAgents, type Project, type ProjectThread } from "./projects";
@@ -368,7 +368,7 @@ export function groupConversations(threads: ReadonlyArray<Thread>, projects: Rea
       byProject.set(projectId, []);
       order.push(projectId);
     }
-    byProject.get(projectId)!.push(thread);
+    byProject.get(projectId)?.push(thread);
   }
 
   // Server order first, then any project id the server did not list.
@@ -454,7 +454,7 @@ export function projectConversationRows(
     const absolute = absoluteStamp(thread.updated_at || thread.created_at);
     return {
       threadId: thread.thread_id,
-      displayName: thread.display_name && thread.display_name.trim() ? thread.display_name : null,
+      displayName: thread.display_name?.trim() ? thread.display_name : null,
       updatedAt: thread.updated_at || thread.created_at || "",
       relative,
       absolute,
@@ -513,9 +513,9 @@ export function contextSentence(input: {
   projectName: string | null;
   conversationTitle: string | null;
 }): ContextSentence {
-  const bot = input.botName && input.botName.trim() ? input.botName : null;
-  const project = input.projectName && input.projectName.trim() ? input.projectName : null;
-  const conversation = input.conversationTitle && input.conversationTitle.trim() ? input.conversationTitle : null;
+  const bot = input.botName?.trim() ? input.botName : null;
+  const project = input.projectName?.trim() ? input.projectName : null;
+  const conversation = input.conversationTitle?.trim() ? input.conversationTitle : null;
 
   const who = bot
     ? `You are talking to ${bot}.`
@@ -720,7 +720,7 @@ export interface QuickAction {
 export function projectQuickActions(projectId: string | null, phase: string | null): QuickAction[] {
   const noProject: string = "Select a project first — this action is scoped to one.";
   const hasProject = Boolean(projectId);
-  const hasPhase = Boolean(phase && phase.trim());
+  const hasPhase = Boolean(phase?.trim());
   return [
     {
       id: "conversations",

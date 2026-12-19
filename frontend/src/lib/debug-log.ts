@@ -22,6 +22,8 @@
 export type DebugLevel = "info" | "warn" | "error";
 
 export interface DebugEntry {
+  /** Monotonic sequence number, unique per log instance; stable React list key. */
+  id: number;
   level: DebugLevel;
   message: string;
   /** Epoch milliseconds when the entry was recorded. */
@@ -172,10 +174,12 @@ function stringifyForDebug(value: unknown): string {
 export function createDebugLog(capacity: number = DEBUG_LOG_CAPACITY): DebugLog {
   const cap = Number.isFinite(capacity) && capacity > 0 ? Math.floor(capacity) : DEBUG_LOG_CAPACITY;
   const entries: DebugEntry[] = [];
+  let nextId = 0;
   const listeners = new Set<(entry: DebugEntry) => void>();
 
   const record = (level: DebugLevel, message: unknown, data: unknown[]): void => {
     const entry: DebugEntry = {
+      id: nextId++,
       level,
       message: stringifyForDebug(message),
       timestamp: Date.now(),

@@ -117,7 +117,6 @@ function TabPanel({
       role="tabpanel"
       hidden={!active}
       aria-label={tabLabel(id)}
-      tabIndex={0}
       className="space-y-4 focus-visible:outline-none"
     >
       {children}
@@ -150,7 +149,7 @@ export function RuntimeConfigSection() {
   // below owns, so it reads the editor's latest saved entry first.
   const configValue = read.state === "ok" ? read.value : null;
   const workspaceEntry = configValue
-    ? (savedEntries["workspace_settings"] ?? runtimeSection(configValue, "workspace_settings"))
+    ? (savedEntries.workspace_settings ?? runtimeSection(configValue, "workspace_settings"))
     : null;
 
   const rows = configValue ? runtimeSectionRows(configValue) : [];

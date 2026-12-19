@@ -1,13 +1,14 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Activity, RefreshCw } from "lucide-react";
 
 import { Badge, Btn, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
-import { ExecutionModeStatus, fetchExecutionMode } from "@/lib/plan";
-import { FleetWorker, fetchFleetWorkers } from "@/lib/supervision";
-import { LiveSubagent, fetchLiveSubagentsStrict } from "@/lib/subagents";
+import { type ExecutionModeStatus, fetchExecutionMode } from "@/lib/plan";
+import { type FleetWorker, fetchFleetWorkers } from "@/lib/supervision";
+import { type LiveSubagent, fetchLiveSubagentsStrict } from "@/lib/subagents";
 
 /**
  * Agent status for the dashboard.

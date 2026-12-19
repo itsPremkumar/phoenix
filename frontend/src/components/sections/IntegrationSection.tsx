@@ -1,15 +1,16 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useCallback, useEffect, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   fetchIntegrationHealth,
   fetchPluginInventory,
-  IntegrationHealth,
-  ClassCoverage,
-  AutonomyLoopStatus,
-  PluginInventory,
-  PluginInventoryItem,
+  type IntegrationHealth,
+  type ClassCoverage,
+  type AutonomyLoopStatus,
+  type PluginInventory,
+  type PluginInventoryItem,
 } from "@/lib/integration";
 import { EmptyState, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";

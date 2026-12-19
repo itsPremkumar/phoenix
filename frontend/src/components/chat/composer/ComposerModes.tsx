@@ -28,7 +28,8 @@
  * permanent button beside the input.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Gauge, Search, X } from "lucide-react";
 import {
@@ -277,7 +278,6 @@ export function ComposerModes({
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder={`Search ${availableCount} modes…`}
                     aria-label="Search execution modes"
-                    autoFocus
                     className="w-full rounded-lg border border-border/70 bg-muted/40 py-1.5 pl-8 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 [@media(pointer:coarse)]:min-h-11"
                   />
                 </div>

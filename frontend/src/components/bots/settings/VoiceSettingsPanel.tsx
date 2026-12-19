@@ -8,7 +8,7 @@
  * values are still editable because the Gateway validates and stores them.
  */
 
-import { BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
+import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
 import { useSectionEditor } from "./section-editor";

@@ -18,9 +18,8 @@
  * without leaving the chat.
  */
 
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  Bot,
   CheckCircle2,
   CircleDashed,
   CircleSlash,

@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
+import { useEffect, useState } from "react";
+import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import { X, MessageSquare, Star, Cpu, Wrench, Layers, ListChecks, ShieldCheck, GitBranch, Building2 } from "lucide-react";
 import { createProject } from "@/lib/projects";
 import { completedRuns, failedRuns, totalRuns } from "@/lib/bots";
@@ -26,7 +26,7 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
     setProjectName("");
     setProjectInstructions("");
     setProjectError(null);
-  }, [bot?.name]);
+  }, []);
 
   if (!bot) return null;
   // Measured counters only (`total_runs`/`completed`/`failed` are the fields

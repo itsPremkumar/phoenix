@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useRef, useEffect, useState, useMemo, useCallback, useId } from "react";
+import type React from "react";
+import { useRef, useEffect, useState, useMemo, useCallback, useId } from "react";
 import {
   Send,
   Square,
   Wand2,
   Terminal,
   ChevronRight,
-  ExternalLink,
   Check,
   X,
   AtSign,
@@ -17,7 +17,7 @@ import {
   Layers,
   SlidersHorizontal,
 } from "lucide-react";
-import { AIModel, SlashCommandInfo } from "@/types/chat";
+import type { AIModel, SlashCommandInfo } from "@/types/chat";
 import {
   fetchCommandCatalog,
   configureProviderCredentials,
@@ -29,7 +29,7 @@ import { ApexModePicker } from "@/components/ApexModePicker";
 import { ComposerModes } from "@/components/chat/composer/ComposerModes";
 import { ComposerModelChip } from "@/components/chat/composer/ComposerModelChip";
 import { ComposerVoice } from "@/components/chat/composer/ComposerVoice";
-import { SlashCommand } from "@/lib/commands";
+import type { SlashCommand } from "@/lib/commands";
 import { branding } from "@/lib/branding";
 import {
   DEFAULT_EFFORT,
@@ -91,20 +91,12 @@ import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profi
 import { hasSlashArguments } from "@/components/chat/composer/slash-submit";
 import type { QueuedSend } from "@/components/chat/composer/queued-send";
 import {
-  buildSlashCommandPalette,
   describePalette,
   splitRunnableRows,
   runnableHeadline,
   type PaletteCommand,
   buildCommandHierarchy,
   filterCommandsWithFamilies,
-  toggleFamilyExpansion,
-  navigateIntoFamily,
-  navigateBack,
-  getNavigationDisplay,
-  isLeafCommand,
-  getCommandKeyHint,
-  type FamilyCommand,
 } from "@/lib/slash-command-palette";
 
 const DEFAULT_CORE_COMMANDS: SlashCommandInfo[] = [
@@ -284,7 +276,7 @@ function nonExecutableLabel(
   entry: { executable?: boolean | null; has_handler?: boolean | null } | undefined,
   catalogEnabled: boolean | null,
 ): string | null {
-  if (!entry || entry.executable !== false || entry.has_handler === false) return null;
+  if (entry?.executable !== false || entry.has_handler === false) return null;
   if (catalogEnabled === false) return "catalog disabled";
   if (entry.has_handler === true) return "approval required";
   return "not executable";
@@ -508,7 +500,6 @@ export function Composer({
   effortLadder = FALLBACK_LADDER,
   effortLabels = FALLBACK_LABELS,
   roomName = null,
-  threadId = null,
   currentUserHandle = null,
   queuedSends = [],
   onCancelQueuedSend,
@@ -829,8 +820,8 @@ export function Composer({
    * Slash command family expansion state.
    * Tracks which command families are expanded to show subcommands.
    */
-  const [expandedFamilies, setExpandedFamilies] = useState<Set<string>>(new Set());
-  const [navigationPath, setNavigationPath] = useState<string[]>([]);
+  const [expandedFamilies] = useState<Set<string>>(new Set());
+  const [navigationPath] = useState<string[]>([]);
 
   // Load registered backend commands on mount, then merge the prop list.
   // A failed registry read keeps the local defaults (so the palette still works)
@@ -1140,7 +1131,7 @@ export function Composer({
       textareaRef.current.style.height = "auto";
       textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 200)}px`;
     }
-  }, [input]);
+  }, []);
 
   const selectCommand = (cmd: PaletteCommand) => {
     // A click can land while the draft already carries arguments. Completing
@@ -1193,7 +1184,7 @@ export function Composer({
       }
       placeCaret(applied.caret);
     },
-    [input, caret, onMentionSwitchAgent],
+    [input, caret, onMentionSwitchAgent, setInput, placeCaret],
   );
 
   /**

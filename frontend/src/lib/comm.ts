@@ -213,8 +213,8 @@ export async function forwardRoomMessage(
   name: string,
   messageId: string,
   targetRoom: string,
-  sender: string,
-  content?: string | null,
+  _sender: string,
+  _content?: string | null,
 ): Promise<void> {
   // The route forwards to `to_group` only; the old target_room/sender/content
   // body was ignored, returning 200 without inserting the forwarded copy.
@@ -288,7 +288,7 @@ export async function listDmThreads(threadId: string, me = OPERATOR): Promise<Dm
     const peer = m.sender === me ? m.to : m.sender;
     if (!peer || peer === "?" || peer === "all") continue;
     if (!byPeer.has(peer)) byPeer.set(peer, []);
-    byPeer.get(peer)!.push({ id: m.id, sender: m.sender, content: m.content, at: m.at, kind: m.kind, read: m.read, to: m.to });
+    byPeer.get(peer)?.push({ id: m.id, sender: m.sender, content: m.content, at: m.at, kind: m.kind, read: m.read, to: m.to });
   }
   return Array.from(byPeer.entries()).map(([peer, messages]) => ({
     id: `dm:${peer}`,
@@ -586,7 +586,7 @@ export async function moveGroup(name: string, parent: string | null): Promise<vo
   // The route reads a single `parent` group name. The old `parents` array was
   // silently ignored, so a move left the group where it was.
   await send(`/groups/${encodeURIComponent(name)}/move`, "POST", {
-    parent: parent && parent.trim() ? parent.trim() : null,
+    parent: parent?.trim() ? parent.trim() : null,
   });
 }
 

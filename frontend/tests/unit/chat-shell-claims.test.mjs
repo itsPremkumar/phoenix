@@ -12,7 +12,6 @@ import { moduleUrl } from "../support/test-modules.mjs";
 const { conversationListClaim, pluralCount } = await import(
   moduleUrl("chat-shell", {
     stubs: {
-      "./http": "export const get = async () => null;",
       "./default-agent": 'export const DEFAULT_AGENT_NAME = "Phoenix";',
       "./time": [
         "export const absoluteStamp = () => null;",

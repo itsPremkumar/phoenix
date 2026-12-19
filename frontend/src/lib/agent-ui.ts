@@ -13,7 +13,7 @@
  */
 
 import type { ToolCall } from "../types/chat";
-import type { Tone } from "./ui-catalog";
+import type { Tone } from "./tone";
 
 /** The shape of a tool call, for the cards that render it. */
 export type ToolKind =
@@ -387,8 +387,6 @@ export function parseDiff(output: string | undefined | null): ParsedDiff {
       });
       if (oldNo !== null) oldNo += 1;
     } else if (rawLine.startsWith("\\")) {
-      // "\ No newline at end of file" — metadata, not content.
-      continue;
     } else {
       lines.push({ type: "context", text: rawLine, oldNo, newNo });
       if (oldNo !== null) oldNo += 1;

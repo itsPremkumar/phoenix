@@ -1,8 +1,7 @@
 "use client";
 
-import React from "react";
-import { Bot } from "lucide-react";
-import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_HINT, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+
+import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_HINT} from "@/lib/default-agent";
 import {
   botStatusText,
   countText,

@@ -53,7 +53,6 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
     fmtTime,
     jumpTarget,
     loadPolls,
-    loading,
     onCopy,
     onReact,
     onSaveEdit,
@@ -66,7 +65,6 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
     roomRead,
     roomReadError,
     roomSearch,
-    rooms,
     savingEdit,
     sel,
     setDeletingMsg,
@@ -150,7 +148,9 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
       setJumpMiss(jumpTarget.messageId);
     }
     clearJumpTarget();
-  }, [jumpTarget, sel, roomRead?.state, activeMsgs.length]);
+  }, [jumpTarget, sel, roomRead?.state, clearJumpTarget, transcriptRef.current?.querySelectorAll, // The operator asked for this row, not the newest one: keep the
+      // auto-follow effect from pulling the viewport back to the bottom.
+      atBottomRef]);
 
   // The shell mounts this transcript only for an open conversation.
   if (!sel) return null;
@@ -775,7 +775,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                                     <BubbleAction
                                                       title="Make this a kanban card — the message becomes the card's description and evidence"
                                                       onClick={() => {
-                                                        if (!sel || sel.kind !== "group") return;
+                                                        if (sel?.kind !== "group") return;
                                                         const roomName = sel.name;
                                                         const cardMsg = m;
                                                         // File the card where the room lives: a

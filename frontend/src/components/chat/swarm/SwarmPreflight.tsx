@@ -20,7 +20,6 @@
  * the same mode and ceiling.
  */
 
-import React from "react";
 import { Network } from "lucide-react";
 import { chatModesByGroup } from "@/lib/chat-modes";
 

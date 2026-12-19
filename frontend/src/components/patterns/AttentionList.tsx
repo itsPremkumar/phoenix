@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { AlertTriangle, Bell, Loader2, MessageSquare, ShieldCheck, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 

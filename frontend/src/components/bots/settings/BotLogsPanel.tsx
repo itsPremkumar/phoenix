@@ -192,8 +192,7 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
         </p>
       )}
 
-      {page !== null &&
-        page.available &&
+      {page?.available &&
         (visible.length === 0 ? (
           <p className="text-xs italic text-muted-foreground">
             {page.lines.length === 0 ? "No log lines reported." : "No log lines match these filters."}

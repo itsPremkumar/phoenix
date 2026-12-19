@@ -1,490 +1,314 @@
-# Phoenix Frontend Optimization Plan
+# Phoenix Frontend Speed Plan (advanced, measured)
 
-**Current State Analysis:**
-- React 19 + Vite 6 + TypeScript + Tailwind CSS v3.4 + Bun
-- Total JS bundle: ~3.5 MB (raw), ~1.1 MB gzipped
-- Total CSS bundle: ~101 KB (raw), ~17 KB gzipped
-- 75+ chunks with manual chunking for vendors
-- Already using `React.lazy` for route-level code splitting
-- Using `lucide-react` extensively (563 icons imported via barrel imports in 50+ files)
+Frontend: React 19 + Vite 6.4.5 + Tailwind 3.4 + Bun 1.4.4, served by `phoenix-api`
+(`crates/hosts/phoenix-api/src/frontend.rs`, `tower_http::ServeDir`).
+
+## 0. Baseline (measured on this checkout, 2026-12-19)
+
+| Metric | Value |
+|---|---|
+| Total JS raw | 3,440 KiB |
+| Total JS gzip | ~975 KiB |
+| Total CSS raw | 99.2 KiB (gzip 18.4 KiB) |
+| `index.js` entry | 853 KiB (gzip 243.6) |
+| `react.js` (react+dom+router) | 256 KiB (gzip 81.3) |
+| `markdown.js` | 154 KiB (gzip 46.9) |
+| `icons.js` | 88.5 KiB (gzip 17.4) |
+| `PeerNetworkSection.js` | 193 KiB |
+| `BotDetailView.js` | 179 KiB |
+| `MessagesSection.js` | 170 KiB |
+| `ProjectsSection.js` | 155 KiB |
+| Logo PNG | 150 KiB |
+
+Two decisive facts:
+
+1. **The server sends uncompressed bytes.** `ServeDir::new(directory)` has no
+   precompressed support. First visit = 3.44 MB of JS where ~975 KiB (gzip) or
+   ~700 KiB (brotli) would do. Hashed assets are already cached immutably, so
+   this is the cold-cache cost - still the single largest real-world win.
+2. **The entry chunk is app code, not vendor code.** `index.js` = 853 KiB
+   because `ChatView.tsx` (~5,600 lines), the shell, primitives and many eager
+   modules live there. Sections are already lazy.
+
+**Rejected after measuring:** migrating all lucide-react imports to a central
+registry (193 files, implemented and measured) - total JS unchanged
+(3,440.1 KiB before and after), because Rollup already tree-shakes lucide's ESM
+named exports. Reverted. Rule for everything below: keep only measured wins.
 
 ---
 
-## Phase 1: Quick Wins (1-2 days, ~30-40% bundle reduction)
+## Phase 0 - Measurement first (1 day)
 
-### 1.1 Fix lucide-react Barrel Imports (HIGHEST IMPACT)
-**Current Problem:** 50+ files import from `lucide-react` using named imports from barrel, defeating tree-shaking.
+You cannot claim speed without numbers. Add:
 
-**Solution:** Create a local icon registry that re-exports only used icons.
+1. **Bundle map**: `bun add -D rollup-plugin-visualizer`, add
+   `visualizer({ filename: "dist/stats.html", gzipSize: true, brotliSize: true })`
+   to `vite.config.ts` plugins (dev-only flag).
+2. **Runtime profiling**: React DevTools Profiler with "Record why each
+   component rendered"; React `<Profiler>` around `ChatView` in a dev build.
+3. **Web Vitals locally**: `bun add -D lighthouse` and run
+   `lighthouse http://127.0.0.1:<dev_ui> --only-categories=performance --view`.
+   Track LCP, INP, TBT, CLS, TTFB.
+4. **Field metrics** (optional, Tauri desktop): report
+   `web-vitals` (LCP/INP/CLS) into the existing debug log.
+5. **CI gates**: keep `check:bundle` as the size ratchet; add a
+   `performance-budget.json` for Lighthouse scores if a browser is available in CI.
 
-```typescript
-// src/lib/icons.ts - Single source of truth
-export { Activity } from "lucide-react";
-export { AlertCircle } from "lucide-react";
-export { AlertTriangle } from "lucide-react";
-export { ArrowDown } from "lucide-react";
-export { ArrowRight } from "lucide-react";
-export { ArrowUp } from "lucide-react";
-export { ArrowUpCircle } from "lucide-react";
-export { AudioLines } from "lucide-react";
-export { Ban } from "lucide-react";
-export { BookOpen } from "lucide-react";
-export { Bot } from "lucide-react";
-export { Brain } from "lucide-react";
-export { Building2 } from "lucide-react";
-export { CalendarClock } from "lucide-react";
-export { Check } from "lucide-react";
-export { CheckCircle2 } from "lucide-react";
-export { ChevronDown } from "lucide-react";
-export { ChevronRight } from "lucide-react";
-export { ChevronUp } from "lucide-react";
-export { CircleDashed } from "lucide-react";
-export { CircleSlash } from "lucide-react";
-export { Clock } from "lucide-react";
-export { Clock3 } from "lucide-react";
-export { Code2 } from "lucide-react";
-export { Compass } from "lucide-react";
-export { Copy } from "lucide-react";
-export { Cpu } from "lucide-react";
-export { Download } from "lucide-react";
-export { Edit3 } from "lucide-react";
-export { Eye } from "lucide-react";
-export { ExternalLink } from "lucide-react";
-export { FileDown } from "lucide-react";
-export { FileText } from "lucide-react";
-export { Files } from "lucide-react";
-export { FolderOpen } from "lucide-react";
-export { FolderPlus } from "lucide-react";
-export { Gauge } from "lucide-react";
-export { Globe } from "lucide-react";
-export { Hand } from "lucide-react";
-export { Info } from "lucide-react";
-export { KeyRound } from "lucide-react";
-export { Layers } from "lucide-react";
-export { Layers3 } from "lucide-react";
-export { LifeBuoy } from "lucide-react";
-export { ListChecks } from "lucide-react";
-export { Loader2 } from "lucide-react";
-export { Lock } from "lucide-react";
-export { MessageSquare } from "lucide-react";
-export { Mic } from "lucide-react";
-export { MicOff } from "lucide-react";
-export { Monitor } from "lucide-react";
-export { MoreHorizontal } from "lucide-react";
-export { Network } from "lucide-react";
-export { Pause } from "lucide-react";
-export { PauseCircle } from "lucide-react";
-export { PanelRight } from "lucide-react";
-export { Paperclip } from "lucide-react";
-export { Pencil } from "lucide-react";
-export { PencilLine } from "lucide-react";
-export { Pin } from "lucide-react";
-export { Play } from "lucide-react";
-export { Plus } from "lucide-react";
-export { Radio } from "lucide-react";
-export { RefreshCw } from "lucide-react";
-export { RotateCcw } from "lucide-react";
-export { Save } from "lucide-react";
-export { Scale } from "lucide-react";
-export { Search } from "lucide-react";
-export { Settings } from "lucide-react";
-export { ShieldAlert } from "lucide-react";
-export { ShieldCheck } from "lucide-react";
-export { Sparkles } from "lucide-react";
-export { Square } from "lucide-react";
-export { Star } from "lucide-react";
-export { Terminal } from "lucide-react";
-export { Trash2 } from "lucide-react";
-export { User } from "lucide-react";
-export { UserPlus } from "lucide-react";
-export { Users } from "lucide-react";
-export { Volume2 } from "lucide-react";
-export { VolumeX } from "lucide-react";
-export { Wifi } from "lucide-react";
-export { WifiOff } from "lucide-react";
-export { Wrench } from "lucide-react";
-export { X } from "lucide-react";
-export { XCircle } from "lucide-react";
-export { ChevronLeft } from "lucide-react";
+Every later item states a "Verify" line; run it before/after and keep only the
+wins.
+
+---
+
+## Phase 1 - Delivery: compression and hints (highest impact, ~1-2 days)
+
+### 1.1 Serve precompressed Brotli + gzip (backend, one file)
+`crates/hosts/phoenix-api/src/frontend.rs`:
+
+```rust
+let files = ServeDir::new(directory)
+    .precompressed_br()
+    .precompressed_gzip();
 ```
 
-**Expected reduction:** 150-300 KB from main bundle (icons.js chunk is 90 KB alone)
+Generate `.br`/`.gz` siblings at build time (Brotli q=11 for static assets,
+gzip -9 fallback; per web.dev/acceptencoding data brotli-11 is 11-26% smaller
+than gzip-6). Options:
+- extend `check-bundle-budget.mjs` (or a new `scripts/precompress.mjs`) to emit
+  `.br`/`.gz` next to each `dist/assets/*` file after `vite build`, or
+- add `vite-plugin-compression2` with both algorithms.
 
-### 1.2 Enable React Compiler (Automatic Memoization)
-```bash
-# Install
-bun add -D babel-plugin-react-compiler
+`tower_http` sets `Content-Encoding` and honours `Accept-Encoding`; add
+`Vary: Accept-Encoding` if not already emitted.
+
+**Expected:** first-load JS transfer 3.44 MB -> ~0.98 MB (gzip) / ~0.7 MB (brotli);
+CSS 99 -> 18 KiB. Verify: `curl -H "Accept-Encoding: br" -I <asset>` shows
+`content-encoding: br`; Lighthouse transfer size drops.
+
+### 1.2 Resource hints
+In `index.html`:
+```html
+<link rel="modulepreload" href="/assets/react-<hash>.js" />
+<link rel="modulepreload" href="/assets/icons-<hash>.js" />
 ```
+Generate the hashes at build time (small Vite plugin reading the manifest).
+Optionally 103 Early Hints from `phoenix-api` (`Link: </assets/react-...>; rel=modulepreload`)
+- only worth it if TTFB of the HTML shell is non-trivial.
 
-```typescript
-// vite.config.ts
-import react from "@vitejs/plugin-react";
-
-export default defineConfig({
-  plugins: [
-    react({
-      babel: {
-        plugins: [["babel-plugin-react-compiler", { target: "19" }]],
-      },
-    }),
-  ],
+### 1.3 Idle prefetch of likely next sections
+After first paint, `requestIdleCallback` prefetch the section chunks the
+registry says are most opened (Overview, Workflows, Projects):
+```ts
+requestIdleCallback(() => {
+  void import("@/components/sections/OverviewSection");
 });
 ```
-
-**Impact:** Eliminates need for most `useMemo`/`useCallback` - reduces bundle size and improves runtime performance.
-
-### 1.3 Migrate to Tailwind CSS v4
-```bash
-bun add -D tailwindcss@4 @tailwindcss/vite
-```
-
-```typescript
-// vite.config.ts
-import tailwindcss from "@tailwindcss/vite";
-
-export default defineConfig({
-  plugins: [tailwindcss(), react()],
-});
-```
-
-```css
-/* src/styles/globals.css - Replace entire file */
-@import "tailwindcss";
-
-@theme {
-  --color-primary: #2563eb;
-  --color-background: #f8fafc;
-  --color-foreground: #0f172a;
-  /* ... your existing theme values as CSS variables */
-}
-```
-
-**Expected reduction:** 30-50% CSS bundle size (101 KB → ~50-70 KB)
+Keep it behind a feature flag and measure network contention on slow links.
 
 ---
 
-## Phase 2: Code Splitting & Chunk Optimization (2-3 days, ~20-30% reduction)
+## Phase 2 - Shrink and split the bundle (3-5 days)
 
-### 2.1 Granular Route-Level Lazy Loading
-Split the monolithic `ChatView` into per-section lazy loads:
+### 2.1 Fix dual static+dynamic imports (correctness of chunking)
+Vite already warns: `lib/preferences.ts` and `lib/company.ts` are both
+statically and dynamically imported, so the dynamic import cannot move them to
+another chunk. Pick one pattern per module (prefer static for a shared lib) and
+the chunk graph becomes honest.
 
-```typescript
-// App.tsx - Already good, but extend to all sections
-const OverviewSection = lazy(() =>
-  import("@/components/sections/OverviewSection").then(m => ({ default: m.OverviewSection }))
-);
-const WorkflowsSection = lazy(() =>
-  import("@/components/sections/WorkflowsSection").then(m => ({ default: m.WorkflowsSection }))
-);
-// ... repeat for all 35+ sections
-```
+### 2.2 Split the entry chunk (853 KiB)
+- Extract from `ChatView.tsx` into their own modules: composer wiring,
+  inspector wiring, history archive, voice conversation handling. ChatView
+  should orchestrate, not own every sub-system.
+- Replace the static `manualChunks` object with a function:
+  ```ts
+  manualChunks(id) {
+    if (!id.includes("node_modules")) return undefined; // app code follows dynamic imports
+    if (/react|scheduler/.test(id)) return "react";
+    if (/lucide/.test(id)) return "icons";
+    if (/react-markdown|remark|micromark|mdast|hast|unified/.test(id)) return "markdown";
+    return "vendor";
+  }
+  ```
+- Lazy-load the markdown renderer per message (`React.lazy` boundary inside
+  `MessageItem`) so `markdown.js` loads on first rendered reply.
 
-### 2.2 Optimize Manual Chunks Configuration
-```typescript
-// vite.config.ts - Enhanced chunking
-build: {
-  rollupOptions: {
-    output: {
-      manualChunks: {
-        // Vendor chunks (stable, cached long-term)
-        'react-vendor': ['react', 'react-dom', 'react-dom/client'],
-        'router-vendor': ['react-router-dom'],
-        'markdown-vendor': ['react-markdown', 'remark-gfm'],
-        'icons-vendor': ['lucide-react'], // Only after Phase 1.1!
-        
-        // Feature chunks (loaded on demand)
-        'chat-core': [
-          '@/components/ChatView',
-          '@/components/chat/ChatHeader',
-          '@/components/chat/ComposerFooter',
-          '@/components/Composer',
-        ],
-        'workspace-sections': [
-          '@/components/sections/OverviewSection',
-          '@/components/sections/WorkflowsSection',
-          '@/components/sections/ProjectsSection',
-          '@/components/sections/TeamOpsSection',
-          '@/components/sections/CompanySection',
-          '@/components/sections/MessagesSection',
-          '@/components/sections/WarRoomSection',
-          '@/components/sections/KanbanSection',
-          '@/components/sections/SubagentsSection',
-        ],
-        'bot-features': [
-          '@/components/bots/BotDetailView',
-          '@/components/bots/BotGallery',
-          '@/components/bots/BotDetailPanel',
-        ],
-        'agent-ui': [
-          '@/components/agent-ui/SwarmBoard',
-          '@/components/agent-ui/DelegationGraph',
-          '@/components/agent-ui/AgentToolBlocks',
-        ],
-        'voice': [
-          '@/components/VoiceControls',
-          '@/lib/speech',
-        ],
-      },
-    },
-  },
-}
-```
+**Target:** a cold chat load pulls `index` + `react` + `icons` + `vendor` only;
+`markdown`, sections and modals arrive on demand.
 
-### 2.3 Dynamic Imports for Heavy Libraries
-```typescript
-// Lazy-load heavy features only when used
-const HeavyCharts = lazy(() => import("@/components/Charts").then(m => ({ default: m.Charts })));
-const CodeEditor = lazy(() => import("@/components/CodeEditor").then(m => ({ default: m.CodeEditor })));
-```
+### 2.3 Dead code and dependency audit
+`bunx knip` (2026 standard; supersedes depcheck) - remove unused exports,
+files, and deps it reports. Then re-run build + tests.
+
+### 2.4 Build toolchain upgrade (measure, don't assume)
+- Vite 6 -> 7/8 or `rolldown-vite`: Rolldown is the Rust bundler now default in
+  the Vite line; expected faster builds with equal-or-better output. Measure
+  build time and bundle bytes; keep only if both stay equal/better.
+- Keep `build.target` at `es2022` for Tauri/desktop; try `esnext` and compare
+  bytes (small win, modern engines only).
+- Ensure `build.minify` stays on the default minifier unless oxc minify is
+  measurably smaller.
+
+### 2.5 Router decision (part of `react.js` 256 KiB)
+Three real routes exist (`/`, `/bots/:name`, `/design-system`). A tiny custom
+router or lazily importing react-router-dom could cut tens of KiB. Measure;
+keep only if the removal is clean.
 
 ---
 
-## Phase 3: Runtime Performance (1-2 weeks)
+## Phase 3 - Runtime rendering speed (1-2 weeks)
 
-### 3.1 List Virtualization for Large Lists
-**Target components:** ThreadSidebar, AgentRosterSidebar, MessagesSection, SubagentList
+### 3.1 Batch SSE stream updates (biggest INP win in this app)
+`lib/chat-stream.ts` + `lib/sse-reducer.ts` commit state per event. During a
+fast model stream that is dozens of renders per second. Buffer into a ref and
+flush once per animation frame:
 
-```bash
-bun add react-window
-bun add -D @types/react-window
-```
-
-```typescript
-// components/ThreadSidebar.tsx - Virtualize thread list
-import { FixedSizeList as List } from "react-window";
-
-function ThreadSidebar({ threads, ... }) {
-  const Row = ({ index, style }) => (
-    <div style={style}>
-      <ThreadRow thread={threads[index]} />
-    </div>
-  );
-
-  return (
-    <List
-      height={window.innerHeight - 200}
-      itemCount={threads.length}
-      itemSize={60}
-      width="100%"
-    >
-      {Row}
-    </List>
-  );
-}
-```
-
-### 3.2 Virtualize Transcript/Message Rendering
-```typescript
-// components/MessageItem.tsx - Only render visible messages
-import { VariableSizeList as List } from "react-window";
-
-function Transcript({ messages }) {
-  const Item = ({ index, style }) => (
-    <div style={style}>
-      <MessageItem message={messages[index]} />
-    </div>
-  );
-
-  return (
-    <List
-      height={viewportHeight}
-      itemCount={messages.length}
-      itemSize={getItemSize}
-      width="100%"
-    >
-      {Item}
-    </List>
-  );
-}
-```
-
-### 3.3 Memoize Expensive Computations
-```typescript
-// Already using useMemo extensively, but verify:
-// - Transcript search indexing (findTranscriptMatches)
-// - Workspace content collection (collectWorkspaceContent)
-// - Delegation graph computation (hasDelegationNesting)
-// - Swarm board layout calculations
-```
-
-### 3.4 Reduce Re-renders with React Compiler
-After Phase 1.2, audit and remove manual `useMemo`/`useCallback` where compiler handles it.
-
----
-
-## Phase 4: Network & Loading Optimization (1-2 days)
-
-### 4.1 Preload Critical Chunks
-```typescript
-// main.tsx - Preload next likely chunks
-if ("requestIdleCallback" in window) {
-  requestIdleCallback(() => {
-    import("@/components/sections/OverviewSection");
-    import("@/components/sections/WorkflowsSection");
+```ts
+const pending = useRef<StreamMessage[]>([]);
+const scheduled = useRef(false);
+function onEvent(msg: StreamMessage) {
+  pending.current.push(msg);
+  if (scheduled.current) return;
+  scheduled.current = true;
+  requestAnimationFrame(() => {
+    scheduled.current = false;
+    const batch = pending.current;
+    pending.current = [];
+    dispatch({ type: "batch", events: batch });
   });
 }
 ```
+Never update at data frequency - update at perception frequency (~16 ms).
 
-### 4.2 Service Worker for Offline Caching
-```bash
-bun add -D vite-plugin-pwa
-```
+### 3.2 Concurrent features
+- `startTransition` for `setView` switches and any heavy list update the
+  operator did not directly type (React 19 also accepts async transition fns).
+- `useDeferredValue` for transcript search and filter inputs
+  (`TranscriptSearch`, `findTranscriptMatches`).
+- Isolate the 1 s elapsed timer in a leaf component so the whole ChatView does
+  not re-render every second during a run.
 
-```typescript
-// vite.config.ts
-import { VitePWA } from "vite-plugin-pwa";
+### 3.3 React Compiler
+`bun add -D babel-plugin-react-compiler` (or the oxc transform once on Vite 8)
+and enable for the app. Published production results (Meta Quest Store,
+Sanity, Wakelet) show 12-30% render improvements; it also lets you delete
+hand-written `useMemo`/`useCallback` noise over time. Verify with the Profiler;
+roll back per-directory if any component misbehaves (directives let you opt out).
 
-export default defineConfig({
-  plugins: [
-    VitePWA({
-      registerType: "autoUpdate",
-      workbox: {
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/api\./,
-            handler: "NetworkFirst",
-            options: { cacheName: "api-cache", expiration: { maxEntries: 100 } },
-          },
-        ],
-      },
-    }),
-  ],
-});
-```
+### 3.4 Re-render hygiene in the shell
+- `React.memo` on `MessageItem`, transcript rows, sidebar rows with primitive
+  props.
+- Split ChatView's giant state into contexts (selection/thread vs composer vs
+  inspector) so a composer keystroke does not repaint the inspector.
+- `useSyncExternalStore` for the preference/local-store reads instead of
+  effect+setState pairs.
 
-### 4.3 Resource Hints in index.html
-```html
-<!-- index.html -->
-<link rel="preconnect" href="https://api.yourdomain.com" crossorigin>
-<link rel="dns-prefetch" href="https://cdn.yourdomain.com">
-<link rel="preload" as="font" type="font/woff2" href="/fonts/inter-var.woff2" crossorigin>
-```
+### 3.5 Long work off the main thread
+`scheduler.yield()` (Chrome 129+/Firefox 142+, 62% of React sites using it
+report good INP) to break >50 ms tasks in history import/export, JSON store
+parse, transcript export. Worker for `history-store` import/export if measured
+long tasks remain.
 
 ---
 
-## Phase 5: Advanced Optimizations (1-2 weeks)
+## Phase 4 - Virtualize long lists (3-5 days)
 
-### 5.1 Bundle Analysis & Monitoring
-```bash
-bun add -D rollup-plugin-visualizer
-```
+First cheap step: `content-visibility: auto; contain-intrinsic-size: auto 200px`
+on message rows - fixes render/paint cost but not DOM/memory.
 
-```typescript
-// vite.config.ts
-import { visualizer } from "rollup-plugin-visualizer";
+Then `@tanstack/react-virtual` (2026 default choice; v2 API, used by React
+DevTools itself) for:
+- transcript message list in `ChatView`/`RoomTranscript` (variable heights)
+- `ThreadSidebar` thread list
+- `ConversationList` inbox
+- `SubagentList`
 
-export default defineConfig({
-  plugins: [
-    visualizer({
-      open: true,
-      gzipSize: true,
-      brotliSize: true,
-      filename: "bundle-report.html",
-    }),
-  ],
-});
-```
-
-### 5.2 Remove Unused CSS with Tailwind v4
-Tailwind v4's Oxide engine automatically purges unused utilities.
-
-### 5.3 Optimize Font Loading
-```css
-/* globals.css */
-@font-face {
-  font-family: "Inter";
-  src: url("/fonts/inter-var.woff2") format("woff2");
-  font-display: swap;
-  font-weight: 100 900;
-}
-```
-
-### 5.4 Image Optimization
-```bash
-bun add -D @vitejs/plugin-basic-ssl sharp
-```
-
-```typescript
-// vite.config.ts
-import { defineConfig } from "vite";
-import imagetools from "vite-imagetools";
-
-export default defineConfig({
-  plugins: [imagetools()],
-});
-```
+Keep keyboard focus and `aria-activedescendant` behaviour; test with screen
+readers. `lib/transcript-window.ts` already windows by count - virtualization
+replaces it, don't run both.
 
 ---
 
-## Implementation Priority Order
+## Phase 5 - CSS (99.2 KiB -> measured target)
 
-| Priority | Task | Effort | Impact | Dependencies |
-|----------|------|--------|--------|--------------|
-| 1 | Fix lucide-react imports | 4h | 🔥🔥🔥 30% JS reduction | None |
-| 2 | Enable React Compiler | 2h | 🔥🔥 15% JS + runtime | None |
-| 3 | Migrate to Tailwind v4 | 8h | 🔥🔥 40% CSS reduction | None |
-| 4 | Granular route lazy loading | 16h | 🔥🔥 20% initial JS | Phase 1 |
-| 5 | Optimize manualChunks | 4h | 🔥 15% chunk optimization | Phase 1, 4 |
-| 6 | List virtualization | 24h | 🔥🔥 Runtime perf | None |
-| 7 | Transcript virtualization | 16h | 🔥🔥 Runtime perf | None |
-| 8 | Service Worker + PWA | 8h | 🔥 Repeat visits | None |
-| 9 | Bundle analyzer + CI budgets | 4h | 🔥 Monitoring | All |
+1. **Fix the content globs first (bug):** `tailwind.config.cjs` scans only
+   `src/pages`, `src/components`, `src/styles`. Class strings live in `src/lib`
+   too (`ui-catalog.ts`, `status-vocabulary.ts`, ...). Add
+   `"./src/**/*.{js,ts,jsx,tsx,mdx}"`, rebuild, and reconcile the delta - some
+   missing styles may appear and CSS may grow slightly before v4 shrinks it.
+2. **Tailwind 4** (`@tailwindcss/vite` + `@import "tailwindcss"` + `@theme`):
+   Oxide engine, automatic content detection, typically 30-50% smaller output.
+   Re-measure: v4 is not guaranteed smaller for every project.
+3. Keep `tailwindcss-animate` -> CSS `@keyframes` if v4 incompat forces it.
 
 ---
 
-## Measurement & Validation
+## Phase 6 - Assets
 
-### Before/After Metrics to Track
-```bash
-# Run after each phase
-bun run build
-bun run check:bundle
-```
-
-**Target Metrics:**
-| Metric | Current | Target (Phase 1-2) | Target (Full) |
-|--------|---------|-------------------|---------------|
-| Total JS (raw) | 3.5 MB | 2.0 MB | 1.2 MB |
-| Total JS (gzipped) | 1.1 MB | 600 KB | 350 KB |
-| Total CSS (raw) | 101 KB | 60 KB | 35 KB |
-| Total CSS (gzipped) | 17 KB | 10 KB | 6 KB |
-| Initial chunk (index.js) | 862 KB | 400 KB | 200 KB |
-| Icons chunk | 90 KB | <5 KB | <5 KB |
-| Time to Interactive | ~3s | ~1.5s | <1s |
-
-### Performance Budget CI Gate
-```json
-// bundle-budget.json - Update after each phase
-{
-  "tolerance_bytes": 1024,
-  "total_js": 2000000,
-  "total_css": 60000,
-  "chunks": { ... }
-}
-```
+- Convert the 150 KiB logo PNG to AVIF/WebP (~10-20 KiB) with PNG fallback
+  via `<picture>` in `BrandLogo.tsx`; add explicit `width`/`height` (CLS).
+- Fonts already use the system stack - no webfont cost. Do not add one.
+- Favicons are already small.
 
 ---
 
-## Risk Mitigation
+## Phase 7 - Bug hunt and hygiene (do alongside)
 
-| Risk | Mitigation |
-|------|------------|
-| Tailwind v4 breaking changes | Test in branch; use `@tailwindcss/upgrade` tool |
-| React Compiler instability | Enable only for production build initially |
-| Virtualization breaking keyboard nav | Add `focus-visible` handling; test with screen readers |
-| Chunk loading failures | Add error boundaries + retry logic per chunk |
+Found during this audit:
+
+1. **`check:bundle` is red on the clean tree** (TeamOpsSection 83.6 > 81.5,
+   WorkforceSection 70.8 > 69.9, total js 3440.1 > 3427.8, plus a stale
+   `supervisor.js` entry and a new `status-vocabulary.js` chunk). Reconcile as
+   its own reviewed change - real shrink or documented `--write`, never silent.
+2. **Dual static+dynamic imports** of `preferences.ts`/`company.ts` (warns).
+3. **`"use client"` directives** are dead in a Vite SPA - harmless noise; remove
+   when touching those files.
+4. **Memory-leak audit** of every `useEffect` that subscribes (SSE channels,
+   `setInterval` timers, `window` listeners, AbortControllers): each must return
+   cleanup. The most common production leak is exactly this.
+5. **SSE abort/restart races**: verify `abortRef` cancels in-flight streams on
+   thread switch, unmount, and reconnect; no state writes after abort
+   (generation refs already exist - confirm every async path checks them).
+6. **ChatView size** (~5,600 lines): split as in 2.2; it is both a perf and
+   correctness risk (one giant state closure).
+7. **StrictMode double effects**: keep the generation/cancel guards; add a test
+   that mounts ChatView twice in dev and asserts one network read per resource.
 
 ---
 
-## Rollout Strategy
+## Phase 8 - Repeat visits (optional)
 
-1. **Week 1:** Phase 1 (Quick Wins) - Deploy to staging, validate
-2. **Week 2:** Phase 2 (Code Splitting) - Deploy to staging, validate
-3. **Week 3:** Phase 3 (Runtime) - Deploy to staging, validate with real data
-4. **Week 4:** Phase 4-5 (Network + Advanced) - Full production rollout
+Service worker (`vite-plugin-pwa`) precaching hashed assets so a second visit is
+near-instant; keep API on NetworkFirst. Only if the desktop shell does not
+already cache via the immutable headers (it does for hashed assets - SW mainly
+helps offline).
 
-Each phase should pass:
-- `bun run verify` (typecheck + tests + bundle budget)
-- `bun run test:e2e` (Playwright E2E)
-- Manual smoke test of critical paths
+---
+
+## Priority table
+
+| # | Item | Effort | Measured impact | Risk |
+|---|---|---|---|---|
+| 1 | Brotli/gzip ServeDir | 0.5-1 d | transfer 3.44 MB -> ~0.75 MB | low |
+| 2 | rAF batching of SSE | 1-2 d | INP during runs | low |
+| 3 | manualChunks fn + ChatView split | 2-3 d | entry 853 -> ~400 KiB target | med |
+| 4 | modulepreload + idle prefetch | 0.5 d | LCP | low |
+| 5 | React Compiler | 1 d | 12-30% render | low-med |
+| 6 | content-visibility then TanStack Virtual | 3-5 d | scroll/memory | med |
+| 7 | Tailwind v4 (+ content glob fix) | 1-2 d | CSS -30-50% | med |
+| 8 | knip dead code | 0.5 d | bundle | low |
+| 9 | Vite 8/rolldown-vite | 1 d | build time | med |
+| 10 | Logo AVIF | 1 h | 150 -> ~15 KiB | low |
+| 11 | Router removal (if measured) | 1-2 d | ~30-40 KiB | med |
+
+## Verification protocol for every item
+`bun run typecheck` -> `bun run test` -> `bun run build` -> `bun run check:bundle`
+-> Lighthouse (if browser available). Record before/after bytes, gzip/brotli
+sizes, and LCP/INP. Keep a change only when the number moved the right way and
+all tests stay green. Never `--write` the budget to hide a regression.
+
+## Explicit non-goals (do not do)
+- Icon-import registry (measured: zero win - reverted).
+- SSR/Next.js migration: this is a desktop/Tauri SPA; server rendering buys
+  nothing and breaks the current architecture.
+- Preact/compat swap: risky for React 19 semantics; revisit only if the React
+  chunk dominates after Phase 2.
+- Adding webfonts, UI kit libraries, or animation libraries.

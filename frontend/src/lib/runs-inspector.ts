@@ -350,13 +350,13 @@ export async function fetchRunPage(threadId: string, query: RunPageQuery = {}): 
   );
   const data = body && Array.isArray(body.data) ? body.data : null;
   if (!data) throw new Error("The server returned an unreadable run page.");
-  const total = count(body!.total);
-  const offset = count(body!.offset) ?? requestedOffset;
+  const total = count(body?.total);
+  const offset = count(body?.offset) ?? requestedOffset;
   return {
     runs: data.map(toRunRecord),
     total,
     offset,
-    limit: count(body!.limit) ?? limit,
+    limit: count(body?.limit) ?? limit,
     hasMore: total !== null ? offset + data.length < total : data.length >= limit,
   };
 }
@@ -570,7 +570,7 @@ export async function fetchRunTranscript(threadId: string, runId: string): Promi
       }
       entries.push(toTranscriptEntry(row));
     }
-    if (body!.has_more !== true) return { entries, complete: true, hiddenCount };
+    if (body?.has_more !== true) return { entries, complete: true, hiddenCount };
     const lastSeq = count(rec(data[data.length - 1])?.seq);
     // A row with no usable seq cannot drive the cursor forward, so the walk
     // ends rather than re-reading the same page forever.
@@ -700,7 +700,7 @@ export async function fetchRunMessageCount(threadId: string, runId: string): Pro
     const data = body && Array.isArray(body.data) ? body.data : null;
     if (!data) throw new Error("The server returned an unreadable message page.");
     seen += data.length;
-    if (body!.has_more !== true) return { count: seen, partial: false };
+    if (body?.has_more !== true) return { count: seen, partial: false };
     const lastSeq = count(rec(data[data.length - 1])?.seq);
     if (lastSeq === null || lastSeq < 1) return { count: seen, partial: true };
     if (afterSeq !== null && lastSeq <= afterSeq) return { count: seen, partial: true };

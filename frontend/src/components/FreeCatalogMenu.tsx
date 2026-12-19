@@ -33,7 +33,7 @@
  *   fastest possible round-trip; `null` means nothing was measured.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, CalendarClock, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { useFloatingMenu } from "@/lib/use-floating-menu";

@@ -26,10 +26,10 @@ import {
   Code2,
   PanelRight,
 } from "lucide-react";
-import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
+import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
-import { Project } from "@/lib/projects";
-import { WorkspaceView } from "@/lib/workspace-view";
+import type { Project } from "@/lib/projects";
+import type { WorkspaceView } from "@/lib/workspace-view";
 import {
   botPresence,
   conversationTitle,

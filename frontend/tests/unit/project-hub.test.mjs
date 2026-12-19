@@ -580,7 +580,7 @@ test("the hub's routes are the Gateway's real ones", () => {
   // surfaces end up disagreeing about the same payload.
   assert.match(
     source,
-    /import \{ getCompany, listCompanies, ProjectLink \} from "\.\/company"/,
+    /import \{ getCompany, listCompanies, type ProjectLink \} from "\.\/company"/,
     "attribution reuses lib/company, never a second company mapper",
   );
   assert.match(source, /import \{ fetchBot \} from "\.\/bots"/, "skills reuse lib/bots");

@@ -47,18 +47,18 @@ export function findTranscriptMatches(
     [];
   for (const message of messages) {
     const fields: TranscriptMatch["fields"] = [];
-    if (message.content && message.content.toLowerCase().includes(needle))
+    if (message.content?.toLowerCase().includes(needle))
       fields.push("content");
-    if (message.thinking && message.thinking.toLowerCase().includes(needle))
+    if (message.thinking?.toLowerCase().includes(needle))
       fields.push("thinking");
     const toolHit = (message.toolCalls ?? []).some(
       (call) =>
-        (call.name && call.name.toLowerCase().includes(needle)) ||
-        (call.output && call.output.toLowerCase().includes(needle)),
+        (call.name?.toLowerCase().includes(needle)) ||
+        (call.output?.toLowerCase().includes(needle)),
     );
     if (toolHit) fields.push("tools");
     const planHit = (message.todos ?? []).some(
-      (todo) => todo.content && todo.content.toLowerCase().includes(needle),
+      (todo) => todo.content?.toLowerCase().includes(needle),
     );
     if (planHit) fields.push("plan");
     if (fields.length > 0) hits.push({ messageId: message.id, fields });

@@ -15,7 +15,7 @@
  * action is how their copies drift.
  */
 
-import React from "react";
+import type React from "react";
 import { ChevronDown, ChevronUp, Layers3 } from "lucide-react";
 
 export interface SwarmRunCardProps {

@@ -98,7 +98,7 @@ async function controllerJson(request, action, method = "GET") {
 
 test.describe("isolated scripted-provider runtime", () => {
   test("default chat reaches the model, authoritative usage, and fresh-browser persisted history", async ({ page, browser }) => {
-    const owned = fixture();
+    const _owned = fixture();
     const drafts = [];
     page.on("request", (request) => {
       if (/\/api\/threads\/(?:local-|new-)/.test(request.url())) drafts.push(new URL(request.url()).pathname);

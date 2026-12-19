@@ -133,7 +133,7 @@ export function settleTiming(timing: ToolTiming, now: number): ToolTiming {
  * than a misleading zero.
  */
 export function formatDuration(timing: ToolTiming | undefined, now: number): string {
-  if (!timing || !timing.observedRunning) return "";
+  if (!timing?.observedRunning) return "";
   return formatElapsed((timing.end ?? now) - timing.start);
 }
 
@@ -174,7 +174,7 @@ export const SILENCE_NOTICE_MS = HEARTBEAT_IDLE_SECONDS * 2 * 1000;
 export function streamSilence(lastByteAt: number | null, now: number): number | null {
   if (lastByteAt === null || !Number.isFinite(lastByteAt) || !Number.isFinite(now)) return null;
   const delta = now - lastByteAt;
-  return delta > 0 ? delta : 0;
+  return Math.max(delta , 0);
 }
 
 /**

@@ -41,7 +41,7 @@ function httpStub(calls, bodies, responder) {
   return {
     __esModule: true,
     ApiError: FakeApiError,
-    errMsg: (e) => (e && e.message) || "failed",
+    errMsg: (e) => (e?.message) || "failed",
     get: async (path) => {
       calls.push(`GET ${path}`);
       return responder(path, undefined);

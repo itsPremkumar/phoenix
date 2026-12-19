@@ -1,8 +1,9 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useEffect, useId, useState } from "react";
-import { listSkills, setSkillEnabled, reloadSkills, installSkill, listProposals, approveProposal, rejectProposal, Skill, SkillProposal } from "@/lib/skills";
+import type React from "react";
+import { useEffect, useId, useState } from "react";
+import { listSkills, setSkillEnabled, reloadSkills, installSkill, listProposals, approveProposal, rejectProposal, type Skill, type SkillProposal } from "@/lib/skills";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, Field, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
@@ -90,7 +91,7 @@ export function SkillsSection() {
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 

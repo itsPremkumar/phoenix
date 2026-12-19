@@ -26,7 +26,8 @@
 // "what can the Gateway actually tell me" is one click instead of a scan of six
 // cards. Every panel stays mounted and is only hidden when inactive.
 
-import React, { useCallback, useEffect, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
 import { getArenaCatalogue, getArenaConfig, type ArenaCatalogue, type ArenaCeiling } from "@/lib/arena";
@@ -79,7 +80,6 @@ function ExecutionModesPanel(props: {
       role="tabpanel"
       aria-label={readinessLabel(props.id)}
       hidden={!props.active}
-      tabIndex={0}
       className="space-y-4 focus-visible:outline-none"
     >
       {props.children}

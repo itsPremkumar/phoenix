@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { RunInfo, RunUsage, fetchRunUsage, formatCost, formatTokenCount } from "@/lib/runs";
+import { useCallback, useEffect, useState } from "react";
+import { type RunInfo, type RunUsage, fetchRunUsage, formatCost, formatTokenCount } from "@/lib/runs";
 import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { Coins, Cpu } from "lucide-react";

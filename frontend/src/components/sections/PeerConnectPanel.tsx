@@ -21,7 +21,8 @@
 //    bearer credential into a public channel or make a private handoff
 //    needlessly manual.
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Link2, QrCode, RefreshCw, ScanLine, ShieldAlert, Upload, X } from "lucide-react";
 import { Badge, Btn, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
 import { PageTabs } from "@/components/patterns";

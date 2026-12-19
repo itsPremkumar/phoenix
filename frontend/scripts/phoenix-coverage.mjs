@@ -113,7 +113,7 @@ for (const file of walk(apiRoot, /\.(ts|tsx)$/)) {
 
 const routes = phoenixRoutes();
 const rules = relayRules();
-const translated = new Set(rules.map((rule) => rule.alpha));
+const _translated = new Set(rules.map((rule) => rule.alpha));
 
 // A small number of clients intentionally put a finite action union in the
 // final path segment. Phoenix registers each action as a literal endpoint, so

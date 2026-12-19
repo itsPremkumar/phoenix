@@ -45,7 +45,7 @@ const composer = read("src/components/Composer.tsx");
 /** WCAG 2.2 SC 2.5.8 target-size floor, in CSS px. */
 const MIN = 24;
 /** How far a grown region extends past its own box on each side. */
-const overshoot = MIN / 2;
+const _overshoot = MIN / 2;
 
 /**
  * Body of the first CSS rule whose selector list contains `needle`.

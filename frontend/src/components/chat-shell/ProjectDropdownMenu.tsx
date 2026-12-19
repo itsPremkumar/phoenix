@@ -1,25 +1,20 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import type React from "react";
+import { useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
   FileText,
   Folder,
-  FolderOpen,
-  FolderPlus,
   FolderSearch,
-  LayoutGrid,
   ListTodo,
-  Brain,
   MessageSquare,
   Plus,
   Settings,
   SquareStack,
-  Layers,
-  Sparkles,
 } from "lucide-react";
-import { Project } from "@/lib/projects";
+import type { Project } from "@/lib/projects";
 import { projectOptionLabel } from "@/lib/project-labels";
 import { pluralCount, projectStatusText } from "@/lib/chat-shell";
 import { threadTitle } from "@/lib/threads-ext";
@@ -84,7 +79,6 @@ export function ProjectDropdownMenu({
   onOpenDetails,
   onOpenFiles,
   onOpenTasks,
-  onOpenKnowledge,
   onOpenSettings,
   onOpenView,
   hideFiles,

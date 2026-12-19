@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Bot, CheckCircle2, CircleDashed, CircleSlash, Clock, XCircle } from "lucide-react";
 import type { SubagentTask, SubagentTaskStatus } from "@/lib/sse-reducer";
 import type { ToolTiming } from "@/lib/activity";

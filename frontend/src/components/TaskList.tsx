@@ -40,7 +40,7 @@
  * one plan start disagreeing.
  */
 
-import React, { useState } from "react";
+import { useState } from "react";
 import {
   Ban,
   CheckCircle2,

@@ -1,4 +1,4 @@
-import { BotProfile, BotSmokeOutcome, BotTemplate, FleetHealth } from "@/types/bots";
+import type { BotProfile, BotSmokeOutcome, BotTemplate, FleetHealth } from "@/types/bots";
 import { apiFetch } from "./api-client";
 
 /**
@@ -525,7 +525,7 @@ export async function archiveBot(name: string, reason?: string): Promise<BotArch
     body: JSON.stringify(trimmed ? { reason: trimmed } : {}),
   });
   const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!body || body.archived !== true) {
+  if (body?.archived !== true) {
     throw new Error("The server did not confirm the bot archive.");
   }
   // Tolerate the profile under `data` (the live shape), `bot`, or bare. The

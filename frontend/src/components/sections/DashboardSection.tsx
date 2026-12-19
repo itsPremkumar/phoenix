@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { fetchConsoleStats, fetchConsoleRuns, fetchConsoleUsage, fetchConsoleUsageRecords, fetchOpsVersion, ConsoleStats, ConsoleRun, UsageRecordRow, USAGE_RECORD_LIMIT } from "@/lib/workspace";
-import { fetchFleetWorkers, fetchAnomaliesStrict, FleetWorker, recoverWorker } from "@/lib/supervision";
+import { fetchConsoleStats, fetchConsoleRuns, fetchConsoleUsage, fetchConsoleUsageRecords, fetchOpsVersion, type ConsoleStats, type ConsoleRun, type UsageRecordRow, USAGE_RECORD_LIMIT } from "@/lib/workspace";
+import { fetchFleetWorkers, fetchAnomaliesStrict, type FleetWorker, recoverWorker } from "@/lib/supervision";
 import { formatCost, formatTokenCount } from "@/lib/runs";
 import { AgentStatusPanel } from "@/components/AgentStatusPanel";
 import { Section, EmptyState, ErrorBox, StatCard, Btn, Badge, SkeletonList } from "@/components/ui";
@@ -57,7 +57,7 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   const maxTokens = Math.max(1, ...series.map((p) => p.tokens));
 
@@ -225,7 +225,7 @@ function UsageRecordsTable() {
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
 
   const pageCount = rows ? Math.max(1, Math.ceil(rows.length / USAGE_PAGE_SIZE)) : 1;
   const current = Math.min(page, pageCount - 1);
@@ -325,7 +325,7 @@ function WatchdogBlock() {
   React.useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
 
   if (!loaded) {
     return (
@@ -385,7 +385,7 @@ function WatchdogBlock() {
               <div key={i} className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-2 flex-wrap">
                 <span className="text-xs font-mono font-semibold flex-1 min-w-32">{worker}</span>
                 <span className="text-xs text-muted-foreground flex-1 min-w-40">{String(a.anomaly_type ?? a.type ?? a.description ?? "anomaly").slice(0, 120)}</span>
-                <Btn variant="ghost" onClick={() => recoverWorker(worker).then((m) => { setMsg(`Recovery started for ${worker}.`); setAnomalies((prev) => prev.filter((_, j) => j !== i)); }).catch((e) => setMsg(errMsg(e)))}>
+                <Btn variant="ghost" onClick={() => recoverWorker(worker).then(() => { setMsg(`Recovery started for ${worker}.`); setAnomalies((prev) => prev.filter((_, j) => j !== i)); }).catch((e) => setMsg(errMsg(e)))}>
                   Fix it
                 </Btn>
               </div>

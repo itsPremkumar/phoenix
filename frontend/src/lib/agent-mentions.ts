@@ -51,11 +51,6 @@ export const ALL_SELECTOR_ALIASES: readonly string[] = ["all", "everyone"];
 /** How many rows the palette renders before it discloses the remainder. */
 export const MENTION_PALETTE_LIMIT = 10;
 
-/** The complete token charset the server accepts: no spaces, no path separators. */
-function isTokenChar(ch: string): boolean {
-  return /[A-Za-z0-9_.\-]/.test(ch);
-}
-
 /**
  * Mirror of `normalise_handle`: case folding ONLY.
  *
@@ -104,10 +99,10 @@ export function findMentionAtCaret(text: string, caret: number): MentionTrigger 
 
   const typed = head.slice(at + 1);
   if (/\s/.test(typed)) return null;
-  if (/[^A-Za-z0-9_.:\-]/.test(typed)) return null;
+  if (/[^A-Za-z0-9_.:-]/.test(typed)) return null;
 
   // An explicit `kind:` prefix commits the namespace the operator chose.
-  const qualified = /^(bot|role|everyone):([A-Za-z0-9_.\-]*)$/.exec(typed);
+  const qualified = /^(bot|role|everyone):([A-Za-z0-9_.-]*)$/.exec(typed);
   if (qualified) {
     const kind: MentionKind = qualified[1] === "everyone" ? "all" : (qualified[1] as MentionKind);
     return { start: at, end: limit, kind, query: qualified[2] ?? "" };
@@ -347,7 +342,7 @@ function scoreRow(row: MentionRow, query: string): number {
 }
 
 function escapeRe(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\\-]/g, "\\$&");
+  return value.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
 }
 
 function isSubsequence(needle: string, haystack: string): boolean {
@@ -455,7 +450,7 @@ export function parseMentions(
     roleIndex[key] = Array.from(new Set(members.map(normaliseHandle).filter(Boolean)));
   }
 
-  const pattern = /@(bot|role|everyone):([A-Za-z0-9_.\-]+)|@([A-Za-z0-9_.\-]+)/g;
+  const pattern = /@(bot|role|everyone):([A-Za-z0-9_.-]+)|@([A-Za-z0-9_.-]+)/g;
   const resolved: string[] = [];
   const seen = new Set<string>();
   const unresolved: Array<{ raw: string; reason: string }> = [];
@@ -555,7 +550,7 @@ export function parseMentions(
  * the same way.
  */
 export function countMentionTokens(text: string): number {
-  const pattern = /@(bot|role|everyone):([A-Za-z0-9_.\-]+)|@([A-Za-z0-9_.\-]+)/g;
+  const pattern = /@(bot|role|everyone):([A-Za-z0-9_.-]+)|@([A-Za-z0-9_.-]+)/g;
   let count = 0;
   while (pattern.exec(text || "") !== null) count += 1;
   return count;

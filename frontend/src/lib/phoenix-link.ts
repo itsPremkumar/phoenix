@@ -309,7 +309,7 @@ export async function initPhoenixLinkIdentity(force = false): Promise<PhoenixLin
 }
 
 /** SSE stream placeholder: Phoenix Link uses polling (relays queue messages). */
-export function subscribePhoenixLink(onEvent: (event: Record<string, unknown>) => void): () => void {
+export function subscribePhoenixLink(_onEvent: (event: Record<string, unknown>) => void): () => void {
   // Relays are async; the inbox poll is the transport. No live socket needed.
   const controller = new AbortController();
   void apiFetch("/phoenix-link/identity", { signal: controller.signal }).catch(() => {});

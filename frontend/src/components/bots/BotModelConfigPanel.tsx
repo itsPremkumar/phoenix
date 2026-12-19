@@ -31,18 +31,18 @@ import { AlertTriangle, Check, Eye, Plus, RefreshCw, Trash2, X } from "lucide-re
 import { Btn, Field, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import {
-  BotModelConfigView,
+  type BotModelConfigView,
   clearBotModelConfig,
   configToDraft,
   draftsEqual,
   draftToConfig,
   emptyDraft,
   fetchBotModelConfig,
-  ModelConfigDraft,
-  ModelConfigIssue,
+  type ModelConfigDraft,
+  type ModelConfigIssue,
   ModelConfigValidationError,
   previewBotModelConfig,
-  ResolvedModelConfig,
+  type ResolvedModelConfig,
   saveBotModelConfig,
 } from "@/lib/bot-model-config";
 

@@ -325,7 +325,7 @@ test("no HTTP method or route is rendered as visible text in the rail surfaces",
     assert.equal(
       rendered,
       null,
-      rel + " renders an HTTP method as visible text: " + (rendered ? rendered.join(", ") : ""),
+      `${rel} renders an HTTP method as visible text: ${rendered ? rendered.join(", ") : ""}`,
     );
   }
 });
@@ -359,7 +359,7 @@ test("the agent list comes FIRST in the dropdown; the actions come after it", ()
     ["Auto-routes", iLeadRow],
   ];
   for (const entry of parts) {
-    assert.notEqual(entry[1], -1, entry[0] + " must still exist in the menu");
+    assert.notEqual(entry[1], -1, `${entry[0]} must still exist in the menu`);
   }
 
   assert.ok(iRows < iActions, "per-bot rows must render before the action block");
@@ -422,7 +422,7 @@ test("the rail has no trailing Create Project button; creation stays reachable e
   const opens = rail.match(/setCreating\(true\)/g) || [];
   assert.ok(
     opens.length >= 2,
-    "at least two other controls must still open the project dialog: " + opens.length,
+    `at least two other controls must still open the project dialog: ${opens.length}`,
   );
   assert.match(rail, /onNewProject=\{\(\) => setCreating\(true\)\}/, "the agent dropdown keeps it");
   assert.match(rail, /aria-label="Create new project"/, "the Projects header plus keeps it");
