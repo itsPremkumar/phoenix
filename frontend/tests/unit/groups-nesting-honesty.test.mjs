@@ -17,7 +17,7 @@ import test from "node:test";
 function read(path) {
   return readFileSync(new URL(`../../src/${path}`, import.meta.url), "utf8");
 }
-const sidebar = read("components/sections/GroupTreeSidebar.tsx");
+const sidebar = read("components/groups/GroupTreeSidebar.tsx");
 // The Messages workspace is a shell plus its panel modules; a pin on the
 // workspace reads the whole workspace.
 const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);

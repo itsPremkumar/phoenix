@@ -19,7 +19,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -223,7 +223,10 @@ test("the roster overlay traps focus, closes on Escape and returns it", () => {
 
   // Dialog semantics only at overlay widths - the same aside is a column at lg.
   assert.match(sidebar, /role=\{isOverlay \? "dialog" : undefined\}/);
-  assert.match(sidebar, /aria-modal=\{isOverlay \? true : undefined\}/);
+  // No aria-modal claim: the backdrop and the focus trap manage interaction,
+  // but the page behind is not inert to assistive technology, so the attribute
+  // would promise modality the markup does not implement.
+  assert.doesNotMatch(sidebar, /aria-modal/);
   assert.match(sidebar, /aria-labelledby=\{isOverlay \? "thread-sidebar-title" : undefined\}/);
   assert.match(sidebar, /id="thread-sidebar-title"/);
 

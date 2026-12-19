@@ -22,7 +22,7 @@ import { readFileSync } from "node:fs";
 import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { moduleUrl, stubUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);

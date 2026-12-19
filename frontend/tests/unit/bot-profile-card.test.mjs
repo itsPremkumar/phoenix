@@ -4,41 +4,73 @@ import test from "node:test";
 
 /**
  * The bot card is one clickable surface that CONTAINS real controls (Chat,
- * Project, Details). A keypress on those controls must not also fire the
- * card's own select action: Enter on "Chat" used to open the chat and select
- * the card, so one key did two things and the second was invisible.
+ * Details). A composite `role="button"` around real buttons is invalid: ARIA
+ * treats a button's descendants as presentational, so the nested controls
+ * disappear from the accessibility tree and a keypress on them bubbles into
+ * the card's activation.
  *
- * The suite has no DOM, so this pins the guard and the card's structure.
+ * The card therefore follows the roster's AgentCard split: the card body is a
+ * native <button>, and the footer controls are siblings. The suite has no DOM,
+ * so this pins that structure in the source.
  */
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const card = read("../../src/components/bots/BotProfileCard.tsx");
 
-test("the card's key handler ignores keys from its inner controls", () => {
-  assert.match(card, /e\.target !== e\.currentTarget/);
-  const handler = card.slice(card.indexOf("onKeyDown"), card.indexOf("onKeyDown") + 700);
-  const guardAt = handler.indexOf("e.target !== e.currentTarget");
-  const actionAt = handler.indexOf('e.key === "Enter"');
-  assert.ok(guardAt !== -1 && actionAt > guardAt, "the guard must run before the select action");
+/** The card body's native button: from its opening tag to its closing tag. */
+function selectSurface(source) {
+  const actionAt = source.indexOf("onClick={() => onSelect(bot)}");
+  assert.notEqual(actionAt, -1, "the card must keep its select action");
+  const openAt = source.lastIndexOf("<button", actionAt);
+  const closeAt = source.indexOf("</button>", actionAt);
+  assert.ok(openAt !== -1 && closeAt !== -1, "the select action must live on a real button");
+  return source.slice(openAt, closeAt);
+}
+
+test("the card's select surface is a native button, not a composite widget", () => {
+  const surface = selectSurface(card);
+  assert.match(surface, /^<button\s+type="button"/);
+  assert.match(surface, /onClick=\{\(\) => onSelect\(bot\)\}/);
+  assert.match(surface, /aria-label=/);
+  // No hand-rolled button semantics survive beside the native element.
+  assert.doesNotMatch(card, /role="button"/);
+  assert.doesNotMatch(card, /tabIndex=\{0\}/);
+  assert.doesNotMatch(card, /onKeyDown/);
 });
 
-test("inner controls still own their clicks", () => {
-  assert.match(card, /event\.stopPropagation\(\);\s*\n\s*onSelect\(bot\)/);
-  assert.match(card, /e\.stopPropagation\(\);\s*\n\s*onChat\(bot\)/);
-  assert.match(card, /onClick=\{\(e\) => e\.stopPropagation\(\)\}/);
+test("the inner controls are siblings of the select surface, not descendants", () => {
+  const surface = selectSurface(card);
+  assert.doesNotMatch(surface, /onChat\(bot\)/, "Chat must not live inside the select button");
+  assert.doesNotMatch(
+    surface,
+    /\/bots\/\$\{encodeURIComponent/,
+    "Details must not live inside the select button",
+  );
+  assert.match(card, /onClick=\{\(\) => onChat\(bot\)\}/);
+  assert.match(card, /href=\{`\/bots\/\$\{encodeURIComponent\(bot\.name\)\}`\}/);
+  // Nothing needs to stop a click bubbling into the card any more.
+  assert.doesNotMatch(card, /stopPropagation/);
 });
 
 test("the card stays a labelled selectable surface", () => {
-  assert.match(card, /role="button"/);
-  assert.match(card, /tabIndex=\{0\}/);
+  const surface = selectSurface(card);
+  assert.match(surface, /aria-label=\{`Open \$\{rosterLabel \?\? botDisplayName\(bot\)\}`\}/);
+  assert.match(surface, /<h3/, "the visible name stays inside the select surface");
+  assert.match(surface, /focus-visible:ring-2/, "the native button owns the focus ring");
 });
 
-test("the profile button does not promise a project action it cannot perform", () => {
-  // It opens the same panel as the card click; there is no project creation
-  // behind it, so the old "Project" label and create-project title were a
-  // promise the control never kept.
+test("no per-card control repeats the card's own select action (BOT-22)", () => {
+  // The card body already opens the profile panel. The old "Project" button
+  // opened the same panel, and renaming it "Profile" kept the duplicate: two
+  // controls, one action. It is removed; Chat and Details are the two real,
+  // distinct actions left, and each does what its label says.
+  assert.doesNotMatch(card, />\s*Profile\s*</, "the duplicate profile control must be gone");
   assert.doesNotMatch(card, /Create a project led by/);
-  assert.doesNotMatch(card, />\s*Project\s*</);
-  assert.match(card, />\s*Profile\s*</);
-  assert.match(card, /profile panel - projects, capabilities and model settings live there/);
+  assert.equal(
+    (card.match(/onSelect\(bot\)/g) ?? []).length,
+    1,
+    "only the card's native select surface may select the bot",
+  );
+  assert.match(card, />\s*Chat\s*</);
+  assert.match(card, />\s*Details\s*</);
 });

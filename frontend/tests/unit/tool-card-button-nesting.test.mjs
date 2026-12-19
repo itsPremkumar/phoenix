@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Scan the SHIPPED agent-UI components, not a tests-local mirror.

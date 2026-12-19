@@ -198,7 +198,7 @@ test("an absent list and an empty list are different answers everywhere", () => 
 test("an unreadable store shows its own reason, and unreadable rows are named, not dropped", () => {
   assert.ok(
     section.includes(
-      'The store could not be read: ${store.reason ?? "no reason reported"}',
+      `The store could not be read: \${store.reason ?? "no reason reported"}`,
     ),
   );
   assert.ok(section.includes("store row(s) could not be read and are not counted above"));
@@ -236,7 +236,7 @@ test("the active pointer keeps absent, recorded and manifest-degraded apart", ()
   assert.ok(section.includes('"manifest-degraded" : "recorded"'));
   assert.ok(
     section.includes(
-      "The active pointer is recorded, but its manifest could not be read: ${active.manifest_error}",
+      `The active pointer is recorded, but its manifest could not be read: \${active.manifest_error}`,
     ),
   );
   assert.ok(
@@ -371,7 +371,7 @@ test("six reads fail independently: each section names its own read and retry", 
 test("experience staleness is reported, not applied", () => {
   assert.ok(section.includes('"staleness not reported"'));
   assert.ok(section.includes('"not stale per the recorded conditions"'));
-  assert.ok(section.includes('`stale: ${entry.staleness.join("; ")}`'));
+  assert.ok(section.includes(`\`stale: \${entry.staleness.join("; ")}\``));
   assert.ok(section.includes("Staleness is reported, not applied"));
 });
 

@@ -24,9 +24,12 @@ function walk(dir, acc = []) {
   return acc;
 }
 
+// These fixtures deliberately contain literal `${...}` placeholders: the
+// transport helpers must treat them as expressions, not paste them through.
+// Escaped template literals keep the placeholders literal.
 test('normalizes template expressions, the /api prefix, query strings and slashes', () => {
   assert.equal(
-    normalizePath('/api/threads/${encodeURIComponent(id)}/goal?x=1'),
+    normalizePath(`/api/threads/\${encodeURIComponent(id)}/goal?x=1`),
     '/threads/{param}/goal',
   );
   assert.equal(normalizePath('https://example.test/api/a//b/'), '/a/b');
@@ -35,36 +38,36 @@ test('normalizes template expressions, the /api prefix, query strings and slashe
 });
 
 test('an expression glued to a segment does not invent a segment', () => {
-  assert.equal(normalizePath('/bots${suffix}'), '/bots');
-  assert.equal(normalizePath('/models/free/catalog${qs ? `?${qs}` : ""}'), '/models/free/catalog');
+  assert.equal(normalizePath(`/bots\${suffix}`), '/bots');
+  assert.equal(normalizePath(`/models/free/catalog\${qs ? \`?\${qs}\` : ""}`), '/models/free/catalog');
 });
 
 test('matches frontend paths against manifest paths with parameter names', () => {
   assert.equal(
-    matchesManifestPath('/threads/${id}/runs/stream', '/api/threads/{thread_id}/runs/stream'),
+    matchesManifestPath(`/threads/\${id}/runs/stream`, '/api/threads/{thread_id}/runs/stream'),
     true,
   );
-  assert.equal(matchesManifestPath('/runs/${runId}/cancel', '/api/runs/:run_id/cancel'), true);
-  assert.equal(matchesManifestPath('/bots${suffix}', '/api/bots'), true);
+  assert.equal(matchesManifestPath(`/runs/\${runId}/cancel`, '/api/runs/:run_id/cancel'), true);
+  assert.equal(matchesManifestPath(`/bots\${suffix}`, '/api/bots'), true);
   assert.equal(matchesManifestPath('/memory/facts', '/api/memory/facts'), true);
 });
 
 test('rejects paths with a different shape', () => {
   assert.equal(matchesManifestPath('/not/a/real/path', '/api/bots'), false);
-  assert.equal(matchesManifestPath('/threads/${id}/goal', '/api/threads/{thread_id}'), false);
+  assert.equal(matchesManifestPath(`/threads/\${id}/goal`, '/api/threads/{thread_id}'), false);
 });
 
 test('extracts only transport path literals', () => {
   const source = [
-    'apiFetch(`/threads/${id}/goal`)',
+    `apiFetch(\`/threads/\${id}/goal\`)`,
     'get("/memory/facts")',
     'const unrelated = get("display-name");',
-    'apiUrl(`/groups/${name}/stream`)',
+    `apiUrl(\`/groups/\${name}/stream\`)`,
   ].join('\n');
   assert.deepEqual(extractApiPaths(source), [
-    '/threads/${id}/goal',
+    `/threads/\${id}/goal`,
     '/memory/facts',
-    '/groups/${name}/stream',
+    `/groups/\${name}/stream`,
   ]);
 });
 

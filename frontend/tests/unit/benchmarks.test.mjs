@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { assertRustRoutes, coreMount } from "../support/rust-route-contract.mjs";
 import { installFetchTransport, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
 

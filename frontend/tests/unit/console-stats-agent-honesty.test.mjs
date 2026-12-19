@@ -20,7 +20,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const FRONTEND_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../src/..");
 const read = (rel) => readFileSync(resolve(FRONTEND_ROOT, rel), "utf8");

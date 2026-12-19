@@ -67,7 +67,7 @@ test("a stale response cannot apply its cards, projects or errors", () => {
   );
   assert.match(
     body,
-    /finally \{\s*\/\/[^]*?if \(isCurrent\(\)\) setLoading\(false\);/,
+    /finally \{\s*\/\/[\s\S]*?if \(isCurrent\(\)\) setLoading\(false\);/,
     "a superseded foreground read must not end the newest read's loading state",
   );
 });

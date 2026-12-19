@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const compileOptions = { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } };
 const source = readFileSync(new URL("../../src/lib/projects.ts", import.meta.url), "utf8");
@@ -478,7 +478,7 @@ test("runtime templates override the generated defaults but still fall back to b
 // ------------------------------------------------------------ component wiring
 
 test("the crew panel is reachable from the Projects view and never claims a save it did not make", () => {
-  const panel = readFileSync(new URL("../../src/components/sections/ProjectCrewPanel.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(new URL("../../src/components/projects/ProjectCrewPanel.tsx", import.meta.url), "utf8");
   const section = readFileSync(new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url), "utf8");
 
   // A panel nothing renders is dead code.
@@ -517,7 +517,7 @@ test("the sidebar groups conversations under their project and keeps a no-projec
 });
 
 test("a failed shared-memory read is shown as an error, never as a pending read", () => {
-  const panel = readFileSync(new URL("../../src/components/sections/ProjectCrewPanel.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(new URL("../../src/components/projects/ProjectCrewPanel.tsx", import.meta.url), "utf8");
   // "Loading" must come from real request state, not from `memory` being null,
   // or a failed read spins on "Reading…" and hides the error behind it.
   assert.match(panel, /const \[memoryLoading, setMemoryLoading\] = useState\(false\)/);

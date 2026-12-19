@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const compileOptions = {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -220,13 +220,23 @@ test("the explicit All Projects toggle stays reachable even when the bot has non
 });
 
 test("the rail reads membership once per bot, not once per project", () => {
-  const effect = rail.slice(
-    rail.indexOf("listBotProjects(botName).then("),
-    rail.indexOf("}, [botName, membershipRefresh, projects]);"),
+  const start = rail.indexOf("listBotProjects(botName).then(");
+  const end = rail.indexOf("}, [botName, membershipRefresh, projects]);");
+  assert.notEqual(start, -1, "the aggregated membership effect must exist");
+  assert.notEqual(
+    end,
+    -1,
+    "the effect must re-run for a retry and for a project change - the retry button and the documented dependency are otherwise dead",
   );
-  assert.notEqual(effect.length, 0, "the aggregated membership effect must exist");
+  assert.ok(end > start);
   // No per-project request for membership anywhere in the rail.
   assert.doesNotMatch(rail, /projects\.map\([^)]*listBotProjects/);
+});
+
+test("the rail reads thread rows without an any/unknown double cast", () => {
+  // `thread as unknown as Record<string, unknown>` turns off type checking at
+  // the one boundary where the row shape is shared. A spread keeps the check.
+  assert.doesNotMatch(rail, /as unknown as/);
 });
 
 test("a failed membership read is disclosed, not rendered as 'no projects'", () => {

@@ -90,11 +90,11 @@ function claim(over = {}) {
 
 test("the client calls only real coordination routes", () => {
   for (const path of [
-    "/api/groups/${encodeURIComponent(room)}/coordination",
-    "/api/groups/${encodeURIComponent(room)}/coordination/claims",
-    "/api/groups/${encodeURIComponent(room)}/coordination/claims/${encodeURIComponent(claimId)}/release",
-    "/api/groups/${encodeURIComponent(room)}/coordination/claims/${encodeURIComponent(claimId)}/reclaim",
-    "/api/groups/${encodeURIComponent(room)}/reconcile",
+    `/api/groups/\${encodeURIComponent(room)}/coordination`,
+    `/api/groups/\${encodeURIComponent(room)}/coordination/claims`,
+    `/api/groups/\${encodeURIComponent(room)}/coordination/claims/\${encodeURIComponent(claimId)}/release`,
+    `/api/groups/\${encodeURIComponent(room)}/coordination/claims/\${encodeURIComponent(claimId)}/reclaim`,
+    `/api/groups/\${encodeURIComponent(room)}/reconcile`,
     "/api/groups/tree",
   ]) {
     assert.ok(clientSource.includes(path), `missing route ${path}`);

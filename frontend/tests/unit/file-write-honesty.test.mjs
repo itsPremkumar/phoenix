@@ -6,7 +6,7 @@ import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const require = createRequire(import.meta.url);
 const packageUrl = (name) => name === "lucide-react"

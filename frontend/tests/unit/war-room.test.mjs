@@ -39,8 +39,8 @@ test("the client calls only real war-room routes", () => {
     "/api/war-rooms/analytics",
     "/api/war-rooms/trigger-policy",
     "/api/war-rooms/evaluate",
-    "/api/war-rooms/${encodeURIComponent(runId)}",
-    "/api/war-rooms/${encodeURIComponent(runId)}/transcript",
+    `/api/war-rooms/\${encodeURIComponent(runId)}`,
+    `/api/war-rooms/\${encodeURIComponent(runId)}/transcript`,
   ]) {
     assert.ok(clientSource.includes(path), `missing route: ${path}`);
   }

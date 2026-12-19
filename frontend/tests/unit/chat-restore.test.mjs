@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const { initialSelectedModel } = await import(moduleUrl("model-menu"));

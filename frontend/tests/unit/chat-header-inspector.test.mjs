@@ -21,7 +21,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const CHAT = "../../src/components/ChatView.tsx";

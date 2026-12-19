@@ -10,7 +10,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const section = read("../../src/components/sections/CompanySection.tsx");

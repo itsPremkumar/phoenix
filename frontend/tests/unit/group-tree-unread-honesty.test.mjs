@@ -18,7 +18,7 @@ import { createRequire } from "node:module";
 import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const require = createRequire(import.meta.url);
 const resolveUrl = (specifier) =>
@@ -37,7 +37,7 @@ const dataUrl = (code) =>
   `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
 const load = (code) => import(dataUrl(code));
 
-const SIDEBAR_PATH = "../../src/components/sections/GroupTreeSidebar.tsx";
+const SIDEBAR_PATH = "../../src/components/groups/GroupTreeSidebar.tsx";
 const sidebarSource = read(SIDEBAR_PATH);
 
 test("an unreported unread count travels as null, not as a measured zero", () => {

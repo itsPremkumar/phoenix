@@ -20,7 +20,7 @@ import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import { readFileSync, readdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 import { confirmDialogStubUrl } from "../support/test-modules.mjs";
 
@@ -1458,7 +1458,7 @@ test("the group profile reads by default and edits only on request", () => {
   // opened with four focused inputs and one stray keystroke away from a
   // pending write. It now renders read-only with an explicit Edit control,
   // and only the confirmed save closes the editor it opened.
-  const code = codeOnly(read("../../src/components/sections/GroupProfilePanel.tsx"));
+  const code = codeOnly(read("../../src/components/groups/GroupProfilePanel.tsx"));
   assert.match(
     code,
     /\[editingProfile, setEditingProfile\] = useState\(false\)/,
@@ -1492,7 +1492,7 @@ test("every details block is view-only by default and writes only on request", (
   // clone name were all directly typeable the moment the pane opened. The
   // rule now holds across the panel — each block is a details row first and a
   // form only after its own explicit control.
-  const code = codeOnly(read("../../src/components/sections/GroupProfilePanel.tsx"));
+  const code = codeOnly(read("../../src/components/groups/GroupProfilePanel.tsx"));
   for (const state of ["editingLinks", "editingGoals", "linkingProject", "cloneFormOpen"]) {
     assert.match(
       code,

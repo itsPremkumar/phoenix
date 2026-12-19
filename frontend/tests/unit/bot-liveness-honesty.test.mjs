@@ -25,7 +25,7 @@ import { createRequire } from "node:module";
 import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const require = createRequire(import.meta.url);
 const resolveUrl = (specifier) =>
@@ -240,7 +240,42 @@ test("with no rows the strip still renders the server summary and its own score 
   );
 });
 
-/* ── 5. Stalled worker names ────────────────────────────────────────────── */
+/* ── 5. Rows the grid has no cell for ───────────────────────────────────── */
+
+test("rows the grid has no cell for are disclosed, never dropped", () => {
+  const markup = renderStrip({
+    state: "ok",
+    overview: overview({
+      bots: [
+        row({ bot_name: "fresh", seconds_since_heartbeat: 5 }),
+        row({ bot_name: "broken", liveness: "unknown", heartbeat_parse_error: true }),
+        row({ bot_name: "odd", liveness: "hibernating" }),
+        row({ bot_name: "stopped", liveness: "paused" }),
+        row({ bot_name: "resting", liveness: "suspended" }),
+        row({ bot_name: "retired", liveness: "archived" }),
+      ],
+    }),
+  });
+  assert.match(markup, /data-unshown-states/, "the line must exist when rows land outside the grid");
+  assert.match(markup, /1 paused/);
+  assert.match(markup, /1 suspended/);
+  assert.match(markup, /1 archived/);
+  assert.match(
+    markup,
+    /2 with no readable liveness state/,
+    "an unreadable heartbeat and an unknown word are named, never counted as 0 or painted green",
+  );
+});
+
+test("no unshown-states line when every row has a cell", () => {
+  const markup = renderStrip({
+    state: "ok",
+    overview: overview({ bots: [row({ seconds_since_heartbeat: 5 })] }),
+  });
+  assert.doesNotMatch(markup, /data-unshown-states/);
+});
+
+/* ── 6. Stalled worker names ────────────────────────────────────────────── */
 
 test("the strip lists the stalled names the Gateway sent as strings", () => {
   // The wire sends `stalled_workers: ["coder"]` (bot-name strings), so this

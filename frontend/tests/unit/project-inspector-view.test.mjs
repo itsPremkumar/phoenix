@@ -203,7 +203,7 @@ test("View more expands one project's full read inline, not on a separate page",
   // row's Memory chip must not be the tab a later "View more" opens on.
   assert.match(
     projectsSection,
-    /const openInspector = \(projectId: string, tab\?: InspectorTab\)/,
+    /const openInspector = useCallback\(\s*\(projectId: string, tab\?: InspectorTab\)/,
     "the helper always pairs an id with a tab",
   );
   assert.doesNotMatch(

@@ -14,7 +14,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
@@ -149,7 +149,7 @@ test("the toggle patches the row instead of replacing it with the partial respon
   assert.match(section, /prev\.map\(\(x\) => \(x\.name === s\.name \? \{ \.\.\.x, enabled: next \} : x\)\)/);
   assert.match(section, /role="switch"/);
   assert.match(section, /aria-checked=\{s\.enabled\}/);
-  assert.ok(section.includes('aria-label={`${s.enabled ? "Disable" : "Enable"} skill ${s.name}`}'));
+  assert.ok(section.includes(`aria-label={\`\${s.enabled ? "Disable" : "Enable"} skill \${s.name}\`}`));
 });
 
 test("a skill the server marks missing renders as missing, not as an enabled switch", () => {

@@ -33,7 +33,7 @@ const { botRosterLabel, collidingBotLabels, botDisplayName } = await import("../
   .catch(async () => {
     // `types/bots.ts` lives one directory up from `lib/`, and `moduleUrl`
     // resolves siblings by bare name, so transpile it directly.
-    const ts = (await import("typescript")).default;
+    const ts = (await import("@typescript/typescript6")).default;
     const source = readFileSync(new URL("../../src/types/bots.ts", import.meta.url), "utf8");
     const compiled = ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },

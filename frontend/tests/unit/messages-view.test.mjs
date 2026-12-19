@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const requireFromHere = createRequire(import.meta.url);
-const ts = requireFromHere("typescript");
+const ts = requireFromHere("@typescript/typescript6");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The derivation under test is the SHIPPED source, not a pinned copy: reading

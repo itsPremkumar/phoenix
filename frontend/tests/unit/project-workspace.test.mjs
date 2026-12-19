@@ -14,7 +14,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -125,10 +125,10 @@ test("the project detail starts a conversation already bound to the project", ()
 
 test("a project without a folder is repaired inline, with a one-click default", () => {
   assert.match(section, /aria-label=\{`Project folder for \$\{p\.name\}`\}/);
-  assert.match(section, /onClick=\{\(\) => void useDefaultProjectFolder\(p\)\}/);
-  const repair = between(section, "const useDefaultProjectFolder", "const selectedProject");
+  assert.match(section, /onClick=\{\(\) => void setDefaultProjectFolder\(p\)\}/);
+  const repair = between(section, "const setDefaultProjectFolder", "const selectedProject");
   assert.match(repair, /ensureProjectFolder\(project\.id\)/);
-  const save = between(section, "const saveProjectFolder", "const useDefaultProjectFolder");
+  const save = between(section, "const saveProjectFolder", "const setDefaultProjectFolder");
   assert.match(save, /validateWorkspacePath\(folder\)/, "the jail path is validated before it is stored");
   assert.match(save, /updateProject\(project\.id, \{ folder \}\)/);
 });

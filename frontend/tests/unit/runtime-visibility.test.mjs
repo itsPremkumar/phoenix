@@ -61,7 +61,7 @@ import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { commonJsModule } from "../support/test-modules.mjs";
 import { requireStub, rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 

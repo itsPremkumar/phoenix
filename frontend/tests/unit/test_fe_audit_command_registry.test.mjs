@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { moduleUrl } from "../support/test-modules.mjs";
 import { CONFIGURED_FETCH_WITH_TIMEOUT_STUB } from "../support/transitive-import-stubs.mjs";
 

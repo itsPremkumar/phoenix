@@ -18,7 +18,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { requireStub } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -225,7 +225,7 @@ test("RoomScope.state admits null", () => {
 
 test("room renderers only badge a reported non-active state", () => {
   for (const file of [
-    "../../src/components/sections/GroupTreeSidebar.tsx",
+    "../../src/components/groups/GroupTreeSidebar.tsx",
     // The nesting list moved into the Messages workspace modules; the pin
     // follows the code to the module that now owns the badge.
     "../../src/components/messages/SubgroupList.tsx",
@@ -303,6 +303,6 @@ test("a real count still passes through", async () => {
 });
 
 test("the bell state already admits null, so the fix changes no contract", () => {
-  const src = read("../../src/components/sections/NotificationsBell.tsx");
+  const src = read("../../src/components/shell/NotificationsBell.tsx");
   assert.match(src, /useState<number \| null>\(null\)/);
 });

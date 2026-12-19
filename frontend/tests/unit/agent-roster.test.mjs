@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const read = (path) => readFileSync(new URL(`../../src/${path}`, import.meta.url), "utf8");
 

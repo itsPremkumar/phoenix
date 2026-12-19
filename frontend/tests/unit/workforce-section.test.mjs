@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const require = createRequire(import.meta.url);
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");

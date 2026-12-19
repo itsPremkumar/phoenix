@@ -72,7 +72,9 @@ test("bot profiles expose project creation and Projects manages multi-bot member
   assert.match(detail, /\[\{ name: bot\.name, role: "lead" \}\]/);
 
   const card = read("../../src/components/bots/BotProfileCard.tsx");
-  assert.match(card, /User/);
+  // BOT-22: the card itself opens the profile panel; the second Profile
+  // button for the same action is gone, so the pin names the card's handler.
+  assert.match(card, /onClick=\{\(\) => onSelect\(bot\)\}/);
   assert.match(card, /onSelect\(bot\)/);
 
   const projects = read("../../src/components/sections/ProjectsSection.tsx");
@@ -232,7 +234,7 @@ test("a stream that outlives its conversation and rapid duplicate uploads are bo
   const chatView = read("../../src/components/ChatView.tsx");
   // Run generation: navigation invalidates the run's React state writes.
   assert.match(chatView, /const runIsCurrent = \(\) => runGenerationRef\.current === runGeneration;/);
-  assert.match(chatView, /const stopVoiceForNavigation = \(\) => \{\s*\n\s*\/\/[^]*?runGenerationRef\.current \+= 1;/);
+  assert.match(chatView, /const stopVoiceForNavigation = \(\) => \{\s*\n\s*\/\/[\s\S]*?runGenerationRef\.current \+= 1;/);
   // The workspace-wide in-flight flag always clears, or the composer wedges.
   assert.match(chatView, /finally \{\s*\n[^}]*setIsLoading\(false\);/);
   // Attachment lock: two rapid drops must not each create a draft thread.

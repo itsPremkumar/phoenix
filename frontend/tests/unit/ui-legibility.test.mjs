@@ -37,7 +37,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);

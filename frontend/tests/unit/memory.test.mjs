@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { requireStub } from "../support/transitive-import-stubs.mjs";
 
 const source = readFileSync(new URL("../../src/lib/memory.ts", import.meta.url), "utf8");

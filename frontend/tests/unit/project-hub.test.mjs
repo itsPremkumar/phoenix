@@ -23,7 +23,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const source = readFileSync(new URL("../../src/lib/project-hub.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -761,7 +761,7 @@ test("no surface coaxes an empty status into the word active", () => {
 // what it filtered.
 
 const crewPanel = readFileSync(
-  new URL("../../src/components/sections/ProjectCrewPanel.tsx", import.meta.url),
+  new URL("../../src/components/projects/ProjectCrewPanel.tsx", import.meta.url),
   "utf8",
 );
 const botDetailView = readFileSync(

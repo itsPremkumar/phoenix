@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { documentBranding } from "../../scripts/document-branding.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 

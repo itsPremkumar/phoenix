@@ -258,7 +258,7 @@ test("a project id in the URL is an entry point — the cross-route case", () =>
 // ---------------------------------------- the third pass: navigation is not a mutation
 
 const rail = read("chat-shell/BotWorkspaceRail.tsx");
-const groupProfile = read("sections/GroupProfilePanel.tsx");
+const groupProfile = read("groups/GroupProfilePanel.tsx");
 const messagesRoomView = read("messages/RoomView.tsx");
 
 test("no navigation control in the sidebar moves the active conversation", () => {

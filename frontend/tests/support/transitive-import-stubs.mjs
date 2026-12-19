@@ -18,7 +18,7 @@
  * of every updated module resolves through this map.
  */
 import { existsSync, readFileSync } from "node:fs";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const LIB = new URL("../../src/lib/", import.meta.url);
 const esmUrls = new Map();

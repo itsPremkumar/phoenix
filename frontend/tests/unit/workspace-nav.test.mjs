@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const SRC = readFileSync(new URL("../../src/components/NavTabs.tsx", import.meta.url), "utf8");
 const VIEW_SRC = readFileSync(new URL("../../src/lib/workspace-view.ts", import.meta.url), "utf8");

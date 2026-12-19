@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const source = readFileSync(new URL("../../src/components/lion-pet/lion-pet-model.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, {
@@ -377,11 +377,15 @@ test("the component notices a drawer opening, and a drawer has dialog semantics"
   assert.match(componentSource, /syncObservedKeepOuts\(\);\s+nudgeClear\(\);/, "DOM changes must reconcile regions before rechecking placement");
   assert.match(componentSource, /petShell\.contains\(target\)/, "companion-owned mutations must not trigger a correction loop");
 
-  // The bot panel is a hand-copied variant of the shared Modal and had lost the
-  // dialog attributes, so nothing announced it and nothing could detect it.
+  // The bot panel is a native <dialog open> now: the element carries the
+  // dialog role itself, so nothing has to hand-roll it, and the companion's
+  // keep-out selector still matches it through aria-modal.
   const panel = readFileSync(new URL("../../src/components/bots/BotDetailPanel.tsx", import.meta.url), "utf8");
-  assert.match(panel, /role="dialog"/, "the bot detail drawer is a dialog");
+  assert.match(panel, /<dialog\b[^>]*\sopen\b/, "the bot detail drawer is a native dialog");
+  assert.doesNotMatch(panel, /role="dialog"/, "the native element already carries the role");
   assert.match(panel, /aria-modal="true"/);
+  // The frame keeps its layout classes and resets the UA dialog chrome.
+  assert.match(panel, /className="fixed inset-0 z-50[^"]*border-0 bg-transparent p-0/);
 });
 
 test("the sidebar footer is a keep-out, so Backup and Restore stay clickable", () => {

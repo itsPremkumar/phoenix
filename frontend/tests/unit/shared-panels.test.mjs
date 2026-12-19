@@ -22,7 +22,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
@@ -158,16 +158,22 @@ test("the load bar renders the measured percentage and the absence in words", ()
   const measured = renderToStaticMarkup(
     h(LoadIndicator, { percent: 92.5, label: "RAM usage" }),
   );
-  assert.match(measured, /role="progressbar"/);
-  assert.match(measured, /aria-valuenow="93"/);
+  // The meter is the native <progress>; the painted bar is aria-hidden, so the
+  // platform supplies the role, the range and the value.
+  assert.match(measured, /<progress\b/);
+  assert.doesNotMatch(measured, /role="progressbar"/);
+  assert.match(measured, /value="93"/);
+  assert.match(measured, /max="100"/);
+  assert.match(measured, /aria-label="RAM usage 92\.5 percent"/);
   assert.match(measured, /aria-valuetext="RAM usage: 92\.5%"/);
-  assert.match(measured, /width:92\.5%/);
+  assert.match(measured, /aria-hidden="true"[\s\S]*width:92\.5%/);
   assert.match(measured, /bg-red-500/);
 
   const absent = renderToStaticMarkup(
     h(LoadIndicator, { percent: null, label: "RAM usage" }),
   );
-  assert.doesNotMatch(absent, /aria-valuenow/, "an absent reading has no value");
+  assert.match(absent, /<progress\b/);
+  assert.doesNotMatch(absent, /value="/, "an absent reading has no value");
   assert.match(absent, /aria-valuetext="RAM usage: not reported"/);
   assert.match(absent, /width:0%/);
   assert.match(absent, /bg-muted-foreground\/40/);

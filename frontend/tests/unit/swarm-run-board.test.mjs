@@ -17,7 +17,7 @@ import { createRequire } from "node:module";
 import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { controllableHttpStubUrl, moduleUrl, stubUrl as makeStubUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");

@@ -40,7 +40,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const require = createRequire(import.meta.url);
 
@@ -1121,6 +1121,21 @@ const renderCard = (index, { selected = false, cancelling = false } = {}) =>
     })
   );
 
+/** Depth-first search of a React element tree for the first match. */
+function findElement(node, predicate) {
+  if (node === null || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const hit = findElement(child, predicate);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (!node.props) return null;
+  if (predicate(node)) return node;
+  return findElement(node.props.children, predicate);
+}
+
 // Row order, named once so every assertion below can say which run it means.
 const [OK, FAILED, BARE, LIVE] = [0, 1, 2, 3];
 
@@ -1175,9 +1190,11 @@ test("a failed run is not painted in the same muted grey as an unrecognised stat
 
 test("a run card is a labelled control, not an anonymous click target", () => {
   const markup = renderCard(OK);
-  assert.match(markup, /role="button"/);
+  // The select surface is a native button: the platform supplies the role and
+  // the Enter/Space activation, so no role attribute is hand-rolled.
+  assert.match(markup, /<button[^>]*aria-pressed="false"/);
+  assert.doesNotMatch(markup, /role="button"/);
   assert.match(markup, /aria-label="Inspect run run-ok, status success, created \d/);
-  assert.match(markup, /aria-pressed="false"/);
   // The full run id is reachable even though the row shows a truncated one.
   assert.match(markup, /title="run-ok"/);
   assert.match(renderCard(OK, { selected: true }), /aria-pressed="true"/);
@@ -1209,9 +1226,10 @@ test("the stop control disables while its request is in flight", () => {
 });
 
 test("a key press on the stop control reaches the stop, not the card", () => {
-  // The card is a key handler on a container that holds real buttons. Enter on
-  // the focused Stop button used to bubble into the card's handler, which
-  // preventDefault()ed and opened the inspector instead of stopping the run.
+  // The Stop control used to be nested inside a focusable role="button" card
+  // whose key handler preventDefault()ed Enter and opened the inspector. Now
+  // Stop is a sibling of the card's native select button and the container is
+  // no widget at all, so nothing can intercept the key.
   let selected = 0;
   let cancelled = 0;
   const card = RunListCard({
@@ -1221,27 +1239,36 @@ test("a key press on the stop control reaches the stop, not the card", () => {
     onSelect: () => selected++,
     onCancel: () => cancelled++,
   });
-  const key = (target, currentTarget, name) => {
-    let prevented = 0;
-    card.props.onKeyDown({ key: name, target, currentTarget, preventDefault: () => prevented++ });
-    return prevented;
-  };
-  // A child control is the target: the card must stand aside entirely.
-  const child = { tag: "button" };
-  const cardNode = { tag: "div" };
-  assert.equal(key(child, cardNode, "Enter"), 0, "the card must not swallow Enter from a child");
-  assert.equal(selected, 0, "a key on the child must not open the inspector");
-  assert.equal(key(child, cardNode, " "), 0, "the card must not swallow Space from a child");
-  assert.equal(selected, 0);
-  // The card itself still answers both keys, as a button would.
-  assert.equal(key(cardNode, cardNode, "Enter"), 1);
+  assert.equal(card.props.role, undefined, "the container must not be a widget");
+  assert.equal(card.props.onKeyDown, undefined, "the container must own no key handler");
+  assert.equal(card.props.tabIndex, undefined, "the container must not be a tab stop");
+
+  const select = findElement(card, (el) => el.props?.["aria-pressed"] !== undefined);
+  assert.ok(select, "the card must keep its select surface");
+  assert.equal(select.type, "button");
+  select.props.onClick();
   assert.equal(selected, 1);
-  assert.equal(key(cardNode, cardNode, " "), 1);
-  assert.equal(selected, 2);
-  // And an ordinary key on the card does nothing at all.
-  assert.equal(key(cardNode, cardNode, "a"), 0);
-  assert.equal(selected, 2);
-  assert.equal(cancelled, 0);
+
+  const stop = findElement(card, (el) => el.props?.variant === "danger");
+  assert.ok(stop, "a live run must keep its stop control");
+  assert.equal(
+    findElement(select, (el) => el === stop),
+    null,
+    "the stop control must not be inside the select button",
+  );
+  stop.props.onClick();
+  assert.equal(cancelled, 1);
+
+  // The serialized card proves the nesting is gone: the select button closes
+  // before the stop control appears.
+  const markup = renderToStaticMarkup(card);
+  const selectOpen = markup.indexOf("<button");
+  const selectClose = markup.indexOf("</button>", selectOpen);
+  assert.ok(selectOpen !== -1 && selectClose !== -1);
+  assert.ok(
+    markup.indexOf("Stop this run") > selectClose,
+    "Stop follows the select surface in the markup",
+  );
 });
 
 /* ══ 7. The delivery receipt is not a verification of the run ═══════════════ */

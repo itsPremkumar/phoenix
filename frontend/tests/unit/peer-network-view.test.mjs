@@ -117,16 +117,27 @@ test("a paste is inspected before the textarea consumes it, and text falls throu
 
 test("the QR camera and screenshot paths check decoder availability", () => {
   assert.match(connect, /canDecodeQr\(\)/);
+  // The capability probe must come from the jsqr-free module: importing it
+  // from qr-decode would put jsqr back into the PeerNetwork section chunk.
+  assert.match(connect, /import \{ canDecodeQr \} from "@\/lib\/qr-decode-support"/);
   assert.match(connect, /decodeQrFromImageFile/);
   assert.match(connect, /decodeQrFromImageData/);
   assert.match(connect, /isQrScanFrameDue\(now, lastDecodeAt\)/);
-  assert.match(connect, /getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
+  assert.match(connect, /getTracks\(\)\.forEach\(\(track\) => \{\s*track\.stop\(\);/);
 });
 
-test("the QR decoder uses the local jsQR implementation and advertises availability", () => {
+test("the QR decoder loads the local jsQR implementation lazily and advertises availability", () => {
   const decoder = lib("qr-decode.ts");
-  assert.match(decoder, /import jsQR from "jsqr"/);
-  assert.match(decoder, /export function canDecodeQr\(\): boolean \{\s*return true;/);
+  const support = lib("qr-decode-support.ts");
+  // jsqr arrives only through the dynamic import inside the decode path, so a
+  // surface that merely asks "can this scan?" never downloads it.
+  assert.match(decoder, /await import\("jsqr"\)/);
+  assert.doesNotMatch(decoder, /^\s*import jsQR from "jsqr"/m);
+  // The capability probe lives in a jsqr-free module and is re-exported from
+  // the decoder for existing callers.
+  assert.match(support, /export function canDecodeQr\(\): boolean \{\s*return true;/);
+  assert.doesNotMatch(support, /^\s*import .*jsqr/m);
+  assert.match(decoder, /export \{ canDecodeQr \} from "\.\/qr-decode-support"/);
 });
 
 // ---------------------------------------------------------------------------

@@ -11,11 +11,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const frontend = path.resolve(here, '..', '..');
 const repo = path.resolve(frontend, '..');
 
-export function rustRequestIdHeader(source) {
+function rustRequestIdHeader(source) {
   return /const REQUEST_ID_HEADER: &str = "([^"]+)";/.exec(source)?.[1];
 }
 
-export function tsRequestIdHeader(source) {
+function tsRequestIdHeader(source) {
   return /export const REQUEST_ID_HEADER = "([^"]+)";/.exec(source)?.[1];
 }
 

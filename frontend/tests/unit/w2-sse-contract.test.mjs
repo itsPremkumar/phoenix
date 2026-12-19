@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { commonJsModule } from "../support/test-modules.mjs";
 import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 

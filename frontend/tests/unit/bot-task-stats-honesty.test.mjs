@@ -23,7 +23,7 @@ import { createRequire } from "node:module";
 import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const require = createRequire(import.meta.url);
 const resolveUrl = (specifier) => require("node:url").pathToFileURL(require.resolve(specifier)).href;
@@ -151,6 +151,31 @@ test("the fleet bar discloses an unreported counter instead of printing 0", asyn
   const markup = await renderBar(computeFleetHealth([liveBot({})]));
   assert.match(markup, /not measured/);
   assert.doesNotMatch(markup, />0\s*Tasks done/, "0 Tasks done would claim the server measured no work");
+});
+
+test("the active cell is never painted green over a zero", async () => {
+  // Green is an all-clear claim. A fleet with nothing active must not wear it
+  // beside "0 Active" - the same rule the liveness strip applies to Healthy.
+  const none = await renderBar(
+    computeFleetHealth([{ name: "a", status: "paused", reputation_score: null, task_stats: {} }]),
+  );
+  assert.doesNotMatch(none, /bg-agent-status-online\/10 text-agent-status-online/);
+  const one = await renderBar(computeFleetHealth([liveBot({})]));
+  assert.match(one, /bg-agent-status-online\/10 text-agent-status-online/);
+});
+
+test("the fleet bar discloses disabled bots instead of folding them into the total", async () => {
+  // `computeFleetHealth` counts them, so a bar that renders only total /
+  // active / paused leaves them invisible: the three numbers do not add up and
+  // nothing says why.
+  const markup = await renderBar(
+    computeFleetHealth([
+      { name: "a", status: "active", reputation_score: null, task_stats: {} },
+      { name: "b", status: "disabled", reputation_score: null, task_stats: {} },
+    ]),
+  );
+  assert.match(markup, /1 disabled/);
+  assert.match(markup, /not counted as Active or Paused/);
 });
 
 /* ══ 5. No `|| 0` coercion survives on these counters ═══════════════════ */

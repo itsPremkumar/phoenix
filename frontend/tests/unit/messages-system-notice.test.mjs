@@ -16,7 +16,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 const requireFromHere = createRequire(import.meta.url);
-const ts = requireFromHere("typescript");
+const ts = requireFromHere("@typescript/typescript6");
 
 const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
 const MODULES = readdirSync(MESSAGES_DIR)

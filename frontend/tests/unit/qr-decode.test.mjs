@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const transpile = (file) =>
   ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
@@ -31,7 +31,15 @@ function load(source, dependencies = {}) {
 const qrcode = await import("qrcode");
 const jsQR = (await import("jsqr")).default;
 const enc = load(transpile("qr-encode.ts"), { qrcode });
-const dec = load(transpile("qr-decode.ts"), { "./qr-encode": enc, jsqr: { default: jsQR } });
+const support = load(transpile("qr-decode-support.ts"));
+// `await import("jsqr")` is compiled to a CommonJS `__importStar(require(...))`
+// for these tests, so the fake module carries `__esModule` to keep `.default`
+// pointing at jsQR itself, exactly as a real ES module namespace would.
+const dec = load(transpile("qr-decode.ts"), {
+  "./qr-encode": enc,
+  "./qr-decode-support": support,
+  jsqr: { __esModule: true, default: jsQR },
+});
 
 // ---------------------------------------------------------------------------
 // What is pinned, and why
@@ -67,27 +75,27 @@ test("the module exports the surface the scanner and the image path use", () => 
   assert.equal(typeof dec.matrixToImageData, "function");
 });
 
-test("an image with no QR code decodes to null rather than throwing", () => {
+test("an image with no QR code decodes to null rather than throwing", async () => {
   const width = 120;
   const data = new Uint8ClampedArray(width * width * 4).fill(255);
-  assert.equal(dec.decodeQrFromImageData(new FakeImageData(data, width, width)), null);
+  assert.equal(await dec.decodeQrFromImageData(new FakeImageData(data, width, width)), null);
 });
 
-test("an image too small to hold a code is refused with a stated reason", () => {
+test("an image too small to hold a code is refused with a stated reason", async () => {
   const width = 10;
   const data = new Uint8ClampedArray(width * width * 4).fill(255);
-  assert.throws(
+  await assert.rejects(
     () => dec.decodeQrFromImageData(new FakeImageData(data, width, width)),
     /too small/,
   );
 });
 
-test("an all-black image is refused rather than decoded into something", () => {
+test("an all-black image is refused rather than decoded into something", async () => {
   // No quiet zone and no finders, so no geometry exists. The point is that the
   // decoder does not treat a uniform field as a code.
   const width = 200;
   const data = new Uint8ClampedArray(width * width * 4).fill(0);
-  assert.equal(dec.decodeQrFromImageData(new FakeImageData(data, width, width)), null);
+  assert.equal(await dec.decodeQrFromImageData(new FakeImageData(data, width, width)), null);
 });
 
 test("matrixToImageData renders white with a quiet zone and dark modules", () => {
@@ -144,11 +152,11 @@ test("image upload decodes through the same path and releases the bitmap", async
   }
 });
 
-test("a standards-compliant rendered code round-trips through the production decoder", () => {
+test("a standards-compliant rendered code round-trips through the production decoder", async () => {
   const text = "alpha://connect?v=1&a=alpha-7f3a2b&u=http://192.168.1.20:8001";
   const matrix = enc.encodeQr(text);
   const image = dec.matrixToImageData(matrix, 6);
-  const decoded = dec.decodeQrFromImageData(image);
+  const decoded = await dec.decodeQrFromImageData(image);
   assert.equal(
     decoded,
     text,

@@ -85,9 +85,9 @@ function routerBody(file, operation, read, root = API_SOURCE) {
  */
 function mountsFamily(body, family, contribution) {
   const masked = maskRust(body);
-  const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const pattern = new RegExp(
-    `\\.mount_host_family\\(\\s*"${escape(family)}"\\s*,\\s*${escape(contribution)}\\s*,?\\s*\\)`,
+    `\\.mount_host_family\\(\\s*"${escapeRegExp(family)}"\\s*,\\s*${escapeRegExp(contribution)}\\s*,?\\s*\\)`,
     "g",
   );
   for (const match of body.matchAll(pattern)) {
@@ -164,9 +164,9 @@ export function assertHostFamilyWired({ file = "lib.rs", operation = "router_wit
   // located in the raw source and accepted only where the mask proves the same
   // offset is live code. rustfmt's trailing comma is tolerated.
   const masked = maskRust(raw);
-  const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const mount = new RegExp(
-    `\\.mount_host_family\\(\\s*"${escape(family)}"\\s*,\\s*${escape(contribution)}\\s*,?\\s*\\)`,
+    `\\.mount_host_family\\(\\s*"${escapeRegExp(family)}"\\s*,\\s*${escapeRegExp(contribution)}\\s*,?\\s*\\)`,
   ).exec(raw);
   assert.ok(mount && masked.startsWith(".mount_host_family(", mount.index),
     `${file} does not mount ${family} family router ${contribution}`);

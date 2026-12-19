@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const read = (path) => readFileSync(new URL(`../../src/components/agents/shared/${path}`, import.meta.url), "utf8");
+const readType = (path) => readFileSync(new URL(`../../src/types/${path}`, import.meta.url), "utf8");
 
 test("shared agent types are exported", () => {
-  const types = read("types.ts");
+  const types = readType("agents.ts");
   for (const name of ["AgentStatus", "AttentionKind", "AgentRosterItem"]) {
     assert.match(types, new RegExp(`export (type|interface) ${name}`), name);
   }

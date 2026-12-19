@@ -128,7 +128,13 @@ test("the overflow menu is keyboard operable and returns focus", () => {
   assert.match(header, /event\.key === "Escape"/, "Escape must close the menu");
   assert.match(header, /moreButtonRef\.current\?\.focus\(\)/, "closing must return focus to the trigger");
   assert.match(header, /ArrowDown/, "arrow keys move between menu controls");
-  assert.match(header, /\[data-menu-confirm\]/, "a confirmation block receives focus when it replaces an action");
+  // Destructive actions no longer confirm inline in the menu: they open the
+  // shared ConfirmDialog, whose focus policy puts the safe action first.
+  assert.match(
+    header,
+    /<ConfirmDialog[\s\S]*?onConfirm=\{onConfirmDelete\}[\s\S]*?destructive/,
+    "delete confirms through the destructive ConfirmDialog",
+  );
 });
 
 test("identity is a definition list and timestamps keep the raw value in title", () => {

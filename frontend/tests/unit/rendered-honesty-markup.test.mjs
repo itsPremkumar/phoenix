@@ -16,7 +16,7 @@ import { lucideReactUrl as lucide } from "../support/lucide-entry.mjs";
 import { readFileSync, writeFileSync, rmSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { confirmDialogStubUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
@@ -249,9 +249,12 @@ test.after(removeStubs);
 // The card's own view is driven by the exported pure function, so all three
 // states are assertable without running the section's mount effect. The section
 // is still mounted to prove it wires the function into the markup.
+// Module scope: a component defined inside renderKillCard would be a new
+// component type on every call, destroying the subtree instead of updating it.
+const Badge = ({ tone, children }) => createElement("span", { "data-tone": tone ?? "default" }, children);
+
 const renderKillCard = async (kill) => {
   const view = killSwitchView(kill);
-  const Badge = ({ tone, children }) => createElement("span", { "data-tone": tone ?? "default" }, children);
   const _Btn = ({ children }) => createElement("button", null, children);
   return renderToStaticMarkup(
     createElement(

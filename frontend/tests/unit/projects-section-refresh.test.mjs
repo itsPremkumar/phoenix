@@ -15,7 +15,7 @@ import test from "node:test";
 const read = (relative) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");
 const section = read("../../src/components/sections/ProjectsSection.tsx");
-const crewPanel = read("../../src/components/sections/ProjectCrewPanel.tsx");
+const crewPanel = read("../../src/components/projects/ProjectCrewPanel.tsx");
 
 test("background refresh is its own state, apart from the first read", () => {
   assert.match(

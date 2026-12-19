@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const source = ts.transpileModule(readFileSync(new URL("../../src/lib/notifications-model.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -266,7 +266,7 @@ test("the notification surface is mounted in the header every view renders", () 
   );
   assert.match(
     topBar,
-    /import \{ NotificationsBell \} from "@\/components\/sections\/NotificationsBell"/,
+    /import \{ NotificationsBell \} from "@\/components\/shell\/NotificationsBell"/,
     "the bell must be imported by the shared header",
   );
   assert.match(topBar, /<NotificationsBell\b/, "the bell must be mounted in the shared header");
@@ -327,7 +327,7 @@ test("the header renders exactly one notification bell", () => {
   // …and the two features it owned must arrive with it, or the merge dropped
   // information rather than consolidating it.
   const bell = readFileSync(
-    new URL("../../src/components/sections/NotificationsBell.tsx", import.meta.url),
+    new URL("../../src/components/shell/NotificationsBell.tsx", import.meta.url),
     "utf8",
   );
   assert.match(bell, /gatewayOk/, "the gateway status card must move into the single bell");

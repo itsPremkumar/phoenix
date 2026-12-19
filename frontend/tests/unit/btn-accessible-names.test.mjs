@@ -37,8 +37,8 @@ const sectionSource = (name) =>
 function jsxTags(source, tag) {
   const tags = [];
   const re = new RegExp(`<${tag}\\b`, "g");
-  let match;
-  while ((match = re.exec(source))) {
+  let match = re.exec(source);
+  while (match) {
     let i = match.index + match[0].length;
     let depth = 0;
     let quote = null;
@@ -69,6 +69,7 @@ function jsxTags(source, tag) {
     }
     tags.push(source.slice(match.index, i + 1));
     re.lastIndex = i + 1;
+    match = re.exec(source);
   }
   return tags;
 }
@@ -106,7 +107,7 @@ test("the model chip keeps its visible text as the name", () => {
   assert.doesNotMatch(
     source.slice(open, close),
     /aria-label=/,
-    "Click to activate ${dm.name} replaced the truncated model id the user sees",
+    `Click to activate \${dm.name} replaced the truncated model id the user sees`,
   );
 });
 

@@ -46,6 +46,22 @@ test("the bot's-conversations menu row opens that bot's conversations", () => {
   );
 });
 
+test("the pinned bot is shown with its model, or the absence is named", () => {
+  // A pinned bot without its model cannot be told apart from another bot with
+  // the same display name; an absent model is "model not reported", never a
+  // blank that reads as a failed read.
+  assert.match(HEADER, /bot\?\.model/);
+  assert.match(HEADER, /model not reported/);
+  assert.match(HEADER, /data-pinned-model=\{/);
+});
+
+test("the agent switcher lists each bot once", () => {
+  // The roster is assembled from more than one source and can carry the same
+  // bot twice; two rows for one bot both claim the selection.
+  assert.match(HEADER, /dedupeBots\(bots\)/);
+  assert.match(HEADER, /<BotDropdownMenu\s+bots=\{rosterBots\}/);
+});
+
 test("the Files quick action is named for what it opens", () => {
   const marker = DETAIL.indexOf("Open Files");
   assert.notEqual(marker, -1, "the action must say it opens Files");

@@ -18,7 +18,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 const requireFromHere = createRequire(import.meta.url);
-const ts = requireFromHere("typescript");
+const ts = requireFromHere("@typescript/typescript6");
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 

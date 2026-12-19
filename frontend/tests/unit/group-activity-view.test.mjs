@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const panel = readFileSync(
   fileURLToPath(
-    new URL("../../src/components/sections/GroupActivityPanel.tsx", import.meta.url),
+    new URL("../../src/components/groups/GroupActivityPanel.tsx", import.meta.url),
   ),
   "utf-8",
 );
