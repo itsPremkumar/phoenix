@@ -66,7 +66,6 @@ const statusCode = transpile(read("../../src/lib/bot-working-status.ts"))
   .replace(/from\s+"\.\/time"/, `from "${dataUrl(timeCode)}"`);
 
 const status = await load(statusCode);
-const { PRESENCE_WINDOW_SECONDS } = await load(timeCode);
 
 const okOverview = {
   timestamp: "2026-10-09T10:00:00+00:00",

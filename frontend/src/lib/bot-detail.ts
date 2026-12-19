@@ -63,6 +63,14 @@ export interface BotDetailBundle {
   capabilities: DetailState<CapabilityScope>;
   routines: DetailState<BotRoutines>;
   pause: DetailState<PauseState>;
+  memory: DetailState<BotMemory>;
+  skills: DetailState<BotSkillsWorkspace>;
+  /**
+   * Fields the profile route sends beside the `BotProfile` projection:
+   * the record id, the concurrency cap and the budget. `null` when the
+   * profile read failed - never a guessed value.
+   */
+  bot_limits: BotRouteExtras | null;
 }
 
 export interface BotInboxMessage {
@@ -81,6 +89,30 @@ export interface BotInbox {
    * measured zero, so it must not render as "0 unread".
    */
   unread_count: number | null;
+}
+
+/**
+ * Fields `GET /api/bots/{name}` sends beside the `BotProfile` projection.
+ *
+ * `normalizeBot` keeps the rendering fields and drops these, but they are real
+ * answers from the same read: the record id (which the memory scope and the
+ * channel bindings are keyed by), the concurrency cap and the budget. Each is
+ * `null` when the route did not send it - never defaulted.
+ */
+export interface BotRouteExtras {
+  id: string | null;
+  max_concurrency: number | null;
+  budget: Record<string, unknown> | null;
+}
+
+/** Read the extras from one profile payload (exported for tests). */
+export function normalizeRouteExtras(raw: Record<string, unknown>): BotRouteExtras {
+  const row = asRecord(raw.data) ?? raw;
+  return {
+    id: optStr(row.id),
+    max_concurrency: optNum(row.max_concurrency),
+    budget: asRecord(row.budget),
+  };
 }
 
 /** One membership row from `GET /api/bots/{name}/projects`. */
@@ -303,9 +335,12 @@ export async function fetchBotDetail(name: string): Promise<BotDetailBundle> {
   // here only runs on a real success envelope.
   const json = (path: string) => apiFetch(path).then((res) => res.json() as Promise<Record<string, unknown>>);
 
-  const [profile, performance, inbox, chat, fleetHealth, organization, projects, groups, companies, working, events, capabilities, routines, pause] =
+  const [profile, performance, inbox, chat, fleetHealth, organization, projects, groups, companies, working, events, capabilities, routines, pause, memory, skills] =
     await Promise.allSettled([
-      json(`/bots/${key}`).then((raw) => normalizeBot(raw)),
+      // The profile route carries more than the `BotProfile` projection
+      // (`normalizeBot` drops the record id, the concurrency cap and the
+      // budget). Both are kept from the same answer rather than re-read.
+      json(`/bots/${key}`).then((raw) => ({ profile: normalizeBot(raw), extras: normalizeRouteExtras(raw) })),
       json(`/bots/${key}/performance`).then(normalizePerformance),
       // The inbox route defaults `unread_only` to true, so a bare read lists
       // ONLY unread mail and the section can never show read history. Ask for
@@ -329,6 +364,12 @@ export async function fetchBotDetail(name: string): Promise<BotDetailBundle> {
         if (!result.ok) throw new Error(result.error);
         return result.value;
       }),
+      // The bot's own memory scope: items (every tier) and live semantic
+      // facts, with the scope declaration and its storage key.
+      json(`/bots/${key}/memory`).then(normalizeBotMemory),
+      // The skills workspace: catalog selections and skills authored in the
+      // bot's own workspace, each with an honest state.
+      json(`/bots/${key}/skills`).then(normalizeBotSkills),
     ]);
 
   const settle = <T,>(result: PromiseSettledResult<T>): DetailState<T> =>
@@ -337,7 +378,11 @@ export async function fetchBotDetail(name: string): Promise<BotDetailBundle> {
       : { state: "error", reason: reasonOf(result.reason) };
 
   return {
-    profile: settle(profile),
+    profile:
+      profile.status === "fulfilled"
+        ? { state: "ok", value: profile.value.profile }
+        : { state: "error", reason: reasonOf(profile.reason) },
+    bot_limits: profile.status === "fulfilled" ? profile.value.extras : null,
     performance: settle(performance),
     inbox: settle(inbox),
     chat: settle(chat),
@@ -351,6 +396,8 @@ export async function fetchBotDetail(name: string): Promise<BotDetailBundle> {
     capabilities: settle(capabilities),
     routines: settle(routines),
     pause: settle(pause),
+    memory: settle(memory),
+    skills: settle(skills),
   };
 }
 
@@ -535,6 +582,442 @@ export function normalizePerformance(raw: Record<string, unknown>): BotPerforman
     failed_runs: optNum(raw.failed_runs),
     avg_duration_seconds: optNum(raw.avg_duration_seconds),
   };
+}
+
+/* ---------------------------------------------------------------------- */
+/* Memory (`GET/DELETE /api/bots/{name}/memory`, recall)                    */
+/* ---------------------------------------------------------------------- */
+
+/** One live semantic fact from the memory read. */
+export interface BotMemoryFact {
+  id: string | null;
+  scope: string | null;
+  tier: string | null;
+  subject: string | null;
+  predicate: string | null;
+  object: string | null;
+  content: string | null;
+  /** The server's state word, verbatim (`asserted` / `supported` / …). */
+  state: string | null;
+  confidence: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+  superseded_by: string | null;
+}
+
+/** One memory item (any tier) from the memory read. */
+export interface BotMemoryItem {
+  id: string | null;
+  kind: string | null;
+  memory_type: string | null;
+  scope: string | null;
+  content: string | null;
+  summary: string | null;
+  tags: string[];
+  state: string | null;
+  confidence: number | null;
+}
+
+/**
+ * `GET /api/bots/{name}/memory` - the bot's own memory scope.
+ *
+ * `scope.declared` is the variant the profile resolves to (`bot`,
+ * `project:<id>`, `shared:<name>` or `workspace`), `scope.key` the storage key
+ * it expands to, and `scope.source` whether the variant was declared or is the
+ * private default. Counts are the server's: `item_count` is a real COUNT (null
+ * only if the route omitted it), while the fact count is not measured at all
+ * today and travels as `facts_count_basis` instead of a fabricated zero.
+ */
+export interface BotMemory {
+  bot_id: string | null;
+  bot_name: string | null;
+  declared: string | null;
+  key: string | null;
+  source: string | null;
+  items: BotMemoryItem[] | null;
+  item_count: number | null;
+  items_returned: number | null;
+  items_limit: number | null;
+  items_truncated: boolean | null;
+  facts: BotMemoryFact[] | null;
+  facts_returned: number | null;
+  facts_limit: number | null;
+  facts_truncated: boolean | null;
+  facts_count: number | null;
+  facts_count_basis: string | null;
+}
+
+function memoryItemFrom(value: unknown): BotMemoryItem {
+  const row = asRecord(value) ?? {};
+  return {
+    id: optStr(row.id),
+    kind: optStr(row.kind),
+    memory_type: optStr(row.memory_type),
+    scope: optStr(row.scope),
+    content: optStr(row.content),
+    summary: optStr(row.summary),
+    tags: stringList(row.tags),
+    state: optStr(row.state),
+    confidence: optNum(row.confidence),
+  };
+}
+
+function memoryFactFrom(value: unknown): BotMemoryFact {
+  const row = asRecord(value) ?? {};
+  return {
+    id: optStr(row.id),
+    scope: optStr(row.scope),
+    tier: optStr(row.tier),
+    subject: optStr(row.subject),
+    predicate: optStr(row.predicate),
+    object: optStr(row.object),
+    content: optStr(row.content),
+    state: optStr(row.state),
+    confidence: optNum(row.confidence),
+    created_at: optStr(row.created_at),
+    updated_at: optStr(row.updated_at),
+    superseded_by: optStr(row.superseded_by),
+  };
+}
+
+/** Map `GET /api/bots/{name}/memory` (exported for tests). */
+export function normalizeBotMemory(raw: Record<string, unknown>): BotMemory {
+  const bot = asRecord(raw.bot) ?? {};
+  const scope = asRecord(raw.scope) ?? {};
+  const items = asRecord(raw.items) ?? {};
+  const facts = asRecord(raw.facts) ?? {};
+  return {
+    bot_id: optStr(bot.id),
+    bot_name: optStr(bot.name),
+    declared: optStr(scope.declared),
+    key: optStr(scope.key),
+    source: optStr(scope.source),
+    items: mapList(items.data, memoryItemFrom),
+    item_count: optNum(items.count),
+    items_returned: optNum(items.returned),
+    items_limit: optNum(items.limit),
+    items_truncated: optBool(items.truncated),
+    facts: mapList(facts.data, memoryFactFrom),
+    facts_returned: optNum(facts.returned),
+    facts_limit: optNum(facts.limit),
+    facts_truncated: optBool(facts.truncated),
+    facts_count: optNum(facts.count),
+    facts_count_basis: optStr(facts.count_basis),
+  };
+}
+
+/** One hit of a recall run. */
+export interface BotRecallHit {
+  id: string | null;
+  /** The tier that answered; `null` when that tier's row carries no tier field. */
+  tier: string | null;
+  content: string | null;
+  state: string | null;
+  confidence: number | null;
+}
+
+export interface BotRecallResult {
+  query: string;
+  /** `null` when the answer carried no hit list at all. */
+  hits: BotRecallHit[] | null;
+  tiers: string[] | null;
+  count: number | null;
+}
+
+/** Map `POST /memory/cognitive/recall` (exported for tests). */
+export function normalizeRecall(raw: Record<string, unknown>, query: string): BotRecallResult {
+  return {
+    query,
+    hits: mapList(raw.hits, (value): BotRecallHit => {
+      const row = asRecord(value) ?? {};
+      return {
+        id: optStr(row.id),
+        tier: optStr(row.tier),
+        content: optStr(row.content),
+        state: optStr(row.state),
+        confidence: optNum(row.confidence),
+      };
+    }),
+    tiers: asStringList(raw.tiers),
+    count: optNum(raw.count),
+  };
+}
+
+/**
+ * Recall inside the bot's own memory scope.
+ *
+ * The scope is the key the bot memory read reported (`bot:<id>`,
+ * `project:<id>`, …): the same scope a bot-mode turn writes to, so this search
+ * can never surface another scope's rows as this bot's.
+ */
+export async function recallBotMemory(scope: string, query: string, limit = 10): Promise<BotRecallResult> {
+  const res = await apiFetch("/memory/cognitive/recall", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, limit, scope }),
+  });
+  return normalizeRecall((await res.json()) as Record<string, unknown>, query);
+}
+
+/** What the server said it cleared. */
+export interface BotMemoryCleared {
+  cleared: number | null;
+  scope: string | null;
+  declared: string | null;
+  tiers: Array<{ tier: string; cleared: number | null }> | null;
+}
+
+/** Map the `DELETE /api/bots/{name}/memory` answer (exported for tests). */
+export function normalizeClearedMemory(raw: Record<string, unknown>): BotMemoryCleared {
+  return {
+    cleared: optNum(raw.cleared),
+    scope: optStr(raw.scope),
+    declared: optStr(raw.declared),
+    tiers: mapList(raw.tiers, (value) => {
+      const row = asRecord(value) ?? {};
+      return { tier: optStr(row.tier) ?? "unknown tier", cleared: optNum(row.cleared) };
+    }),
+  };
+}
+
+/**
+ * Clear the bot's own memory scope. Destructive and irreversible, so the
+ * caller must supply the bot's id or name as `confirm` (the server refuses
+ * anything else), and the UI must ask through a confirmation first.
+ */
+export async function clearBotMemory(name: string, confirm: string): Promise<BotMemoryCleared> {
+  const res = await apiFetch(`/bots/${encodeURIComponent(name)}/memory`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm }),
+  });
+  return normalizeClearedMemory((await res.json()) as Record<string, unknown>);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Skills (`GET /api/bots/{name}/skills`)                                   */
+/* ---------------------------------------------------------------------- */
+
+/** One catalog-selected or authored skill row. */
+export interface BotSkillRow {
+  name: string | null;
+  /** `enabled` / `disabled` / `missing` for catalog picks; authored state otherwise. */
+  state: string | null;
+  description: string | null;
+  path: string | null;
+  installed: boolean | null;
+  catalog_enabled: boolean | null;
+}
+
+/** One pending skill-library proposal. */
+export interface BotSkillPending {
+  id: string | null;
+  action: string | null;
+  name: string | null;
+  reason: string | null;
+  created_at: string | null;
+}
+
+/**
+ * `GET /api/bots/{name}/skills` - the two sections the Skills tab renders.
+ *
+ * `unrestricted` means the bot has no stored selection, so every catalog skill
+ * is loadable and `selected` is `null` (the route sends no list) - not an empty
+ * selection.
+ */
+export interface BotSkillsWorkspace {
+  bot_id: string | null;
+  bot: string | null;
+  workspace: string | null;
+  unrestricted: boolean | null;
+  selected: BotSkillRow[] | null;
+  authored: BotSkillRow[] | null;
+  pending: BotSkillPending[] | null;
+}
+
+function skillRowFrom(value: unknown): BotSkillRow {
+  const row = asRecord(value) ?? {};
+  return {
+    name: optStr(row.name),
+    state: optStr(row.state),
+    description: optStr(row.description),
+    path: optStr(row.path),
+    installed: optBool(row.installed),
+    catalog_enabled: optBool(row.catalog_enabled),
+  };
+}
+
+/** Map `GET /api/bots/{name}/skills` (exported for tests). */
+export function normalizeBotSkills(raw: Record<string, unknown>): BotSkillsWorkspace {
+  return {
+    bot_id: optStr(raw.bot_id),
+    bot: optStr(raw.bot),
+    workspace: optStr(raw.workspace),
+    unrestricted: optBool(raw.unrestricted),
+    selected: mapList(raw.selected, skillRowFrom),
+    authored: mapList(raw.authored, skillRowFrom),
+    pending: mapList(raw.pending, (value) => {
+      const row = asRecord(value) ?? {};
+      return {
+        id: optStr(row.id),
+        action: optStr(row.action),
+        name: optStr(row.name),
+        reason: optStr(row.reason),
+        created_at: optStr(row.created_at),
+      };
+    }),
+  };
+}
+
+/* ---------------------------------------------------------------------- */
+/* Channel bindings (`GET /channels` + `GET /channels/{channel}/bind-bot`)  */
+/* ---------------------------------------------------------------------- */
+
+/**
+ * How many channels one Access read probes for a bot binding.
+ *
+ * The bind-bot route is keyed by channel, so finding "which channels answer as
+ * this bot" costs one read per channel. The cap is disclosed in the panel; a
+ * roster above it is marked as capped rather than silently shortened.
+ */
+export const CHANNEL_BINDING_READ_CAP = 25;
+
+/** One row of the channel roster (`GET /channels`). */
+export interface ChannelRosterRow {
+  name: string;
+  enabled: boolean | null;
+  status: string | null;
+}
+
+/**
+ * Read the channel roster tolerantly: the Rust route answers a map keyed by
+ * channel id (`{channels: {slack: {enabled, state}}}`), older payloads an
+ * array. Anything else is "no roster", never an invented channel.
+ */
+export function channelRoster(raw: Record<string, unknown>): ChannelRosterRow[] {
+  const source = raw.channels ?? raw.data ?? raw;
+  if (Array.isArray(source)) {
+    return source.flatMap((entry) => {
+      const row = asRecord(entry);
+      const name = optStr(row?.id) ?? optStr(row?.name) ?? optStr(row?.channel);
+      if (!row || !name) return [];
+      return [{ name, enabled: optBool(row.enabled), status: optStr(row.state) ?? optStr(row.status) }];
+    });
+  }
+  const record = asRecord(source);
+  if (record === null) return [];
+  return Object.entries(record).flatMap(([key, entry]) => {
+    const row = asRecord(entry);
+    if (row === null) return [];
+    return [{ name: optStr(row.id) ?? key, enabled: optBool(row.enabled), status: optStr(row.state) ?? optStr(row.status) }];
+  });
+}
+
+/** One channel that answers as this bot (`GET /channels/{channel}/bind-bot`). */
+export interface BotChannelBinding {
+  channel: string;
+  bot_id: string | null;
+  enabled: boolean | null;
+  status: string | null;
+  default_thread_id: string | null;
+  admin_principals: string[];
+  /** `null` keeps the channel's current allowlist, so absent is not empty. */
+  allowed_users: string[] | null;
+  allowed_chats: string[] | null;
+  user_allowed_commands: string[];
+  updated_at: string | null;
+}
+
+/** Map one bind-bot answer; `null` when the channel has no binding at all. */
+export function normalizeChannelBinding(
+  roster: ChannelRosterRow,
+  raw: Record<string, unknown>,
+): BotChannelBinding | null {
+  const binding = asRecord(raw.binding);
+  if (binding === null) return null;
+  return {
+    channel: optStr(binding.channel) ?? roster.name,
+    bot_id: optStr(binding.bot_id),
+    enabled: roster.enabled,
+    status: roster.status,
+    default_thread_id: optStr(binding.default_thread_id),
+    admin_principals: stringList(binding.admin_principals),
+    allowed_users: asStringList(binding.allowed_users),
+    allowed_chats: asStringList(binding.allowed_chats),
+    user_allowed_commands: stringList(binding.user_allowed_commands),
+    updated_at: optStr(binding.updated_at),
+  };
+}
+
+/** The channel surface of one bot: its bindings, plus what could not be read. */
+export interface BotChannels {
+  roster_size: number;
+  channels_checked: number;
+  /** `true` when the roster exceeded {@link CHANNEL_BINDING_READ_CAP}. */
+  capped: boolean;
+  bindings: BotChannelBinding[];
+  failures: BotUnreadableRow[];
+}
+
+/**
+ * Find the channels bound to one bot.
+ *
+ * The Gateway has no "channels of a bot" route: bindings are stored per
+ * channel, so this reads the roster and then each channel's binding. A
+ * channel whose binding names another bot is not this bot's and is left out;
+ * a channel that could not be read is a failure row with its reason, never
+ * treated as "not bound".
+ */
+export async function fetchBotChannelBindings(botId: string): Promise<BotChannels> {
+  const rosterRes = await apiFetch("/channels");
+  const roster = channelRoster((await rosterRes.json()) as Record<string, unknown>);
+  const capped = roster.length > CHANNEL_BINDING_READ_CAP;
+  const probed = roster.slice(0, CHANNEL_BINDING_READ_CAP);
+  const results = await Promise.allSettled(
+    probed.map(async (row) => {
+      const res = await apiFetch(`/channels/${encodeURIComponent(row.name)}/bind-bot`);
+      return normalizeChannelBinding(row, (await res.json()) as Record<string, unknown>);
+    }),
+  );
+  const bindings: BotChannelBinding[] = [];
+  const failures: BotUnreadableRow[] = [];
+  results.forEach((result, index) => {
+    const row = probed[index];
+    if (row === undefined) return;
+    if (result.status === "rejected") {
+      failures.push({ id: row.name, name: row.name, reason: reasonOf(result.reason) });
+      return;
+    }
+    if (result.value !== null && result.value.bot_id === botId) bindings.push(result.value);
+  });
+  return {
+    roster_size: roster.length,
+    channels_checked: probed.length,
+    capped,
+    bindings,
+    failures,
+  };
+}
+
+/* ---------------------------------------------------------------------- */
+/* Small list readers shared by the normalizers above                      */
+/* ---------------------------------------------------------------------- */
+
+/** Map a list value, keeping "not sent" (`null`) apart from "sent empty" (`[]`). */
+function mapList<T>(value: unknown, map: (row: unknown) => T): T[] | null {
+  const list = asList<unknown>(value);
+  return list === null ? null : list.map(map);
+}
+
+/** A string list where an absent value is `[]` (for fields that are always a list). */
+function stringList(value: unknown): string[] {
+  return (asList<unknown>(value) ?? []).filter((row): row is string => typeof row === "string");
+}
+
+/** A string list where an absent value stays `null` (absent is not empty). */
+function asStringList(value: unknown): string[] | null {
+  const list = asList<unknown>(value);
+  return list === null ? null : list.filter((row): row is string => typeof row === "string");
 }
 
 /** Depth-first search of the chart's `tree` for one bot, returning its node. */

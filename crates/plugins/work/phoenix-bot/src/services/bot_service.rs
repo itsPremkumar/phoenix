@@ -247,7 +247,10 @@ impl BotService {
         Ok(CapabilityScope {
             bot: bot.name.clone(),
             bot_id: bot.id.clone(),
-            capabilities: bot.capabilities.clone(),
+            // Nothing measured the grant in this build, so it stays empty:
+            // echoing the declaration here would read as "all granted".
+            capabilities: Vec::new(),
+            // The declaration is the request, never evidence of a grant.
             requested_capabilities: bot.capabilities.clone(),
             // No live ceiling is reachable from this plugin, so the effective
             // grant is not measured: `None` rather than a copy of the request
@@ -1905,7 +1908,7 @@ mod tests {
         let error = service.get_inbox("ghost", true, 5).await.unwrap_err();
         assert!(
             error.contains("not found"),
-            "the handler maps this to 404: {error}"
+            "an unknown bot is named in the error: {error}"
         );
         assert!(
             requested
@@ -1917,10 +1920,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn capabilities_report_the_declared_grant_and_no_measured_ceiling() {
-        let service = BotService::new(Arc::new(repo("local", store())));
+    async fn capabilities_separate_the_declared_request_from_the_measured_grant() {
+        let mut repository = repo("local", store());
+        repository.bot.capabilities = vec!["code_generation".into(), "research".into()];
+        let declared = repository.bot.capabilities.clone();
+        let service = BotService::new(Arc::new(repository));
         let scope = service.get_capabilities("ops").await.unwrap();
-        assert_eq!(scope.requested_capabilities, scope.capabilities);
+        assert_eq!(
+            scope.requested_capabilities, declared,
+            "requested is exactly what the bot declares"
+        );
+        assert!(
+            scope.capabilities.is_empty(),
+            "no grant was measured, so capabilities is empty - never a copy of the request: {:?}",
+            scope.capabilities
+        );
         // No ceiling was read, so nothing can be said about what was admitted.
         assert_eq!(scope.effective_capabilities, None);
         assert_eq!(scope.denied_capabilities, None);

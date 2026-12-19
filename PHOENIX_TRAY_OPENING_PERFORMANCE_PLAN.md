@@ -16,7 +16,8 @@ Every claimed speedup must have a comparable before-and-after measurement. A sou
 - [x] Retry unready health probes on the existing one-second tray timer and keep the ten-second interval after readiness.
 - [x] Open the known ready URL directly for the common path, coalesce repeated click events, and retain the CLI fallback when the local frontend needs preparation, the server is unready, or the host has no URL.
 - [x] Verify those PowerShell branches with the loopback harness and the frontend-selection helper with the focused Rust test.
-- [ ] Register and verify the missing system boot task, and refresh the tray launcher to the installed executable.
+- [x] Fix `service install --no-start` so Windows still registers its boot/logon task without launching Phoenix; add a regression test.
+- [ ] Build the updated executable, install the missing system boot task, and verify its trigger and tray launcher.
 - [ ] Measure real desktop click-to-browser and first-render latency; verify next-boot behavior at a controlled reboot/sign-in.
 
 ## Opening paths to preserve
@@ -49,7 +50,9 @@ The Windows state was inspected read-only on 2026-12-19:
 
 **Confirmed registration gap:** the tray Run-key entry exists, while the Phoenix supervisor's scheduled autostart registration does not. `phoenix tray --install` registers the tray; `phoenix service install` registers the service task. A user Run-key launcher can start the tray after interactive logon. A Task Scheduler `ONSTART` task is required for the service to start before login and requires an elevated install.
 
-The operator config uses the default system scope, and this session is elevated. The repair path is Phoenix's existing installer with `--system --with-tray --no-start`: it registers the system `ONSTART` task without restarting the current server and refreshes the tray launcher to use the installed executable path. The tray itself stays in the per-user Run key for the interactive desktop. Verify the task trigger, action, executable and configuration path after installation. A real reboot/logon test remains required before claiming autostart is fully verified.
+**Confirmed installer defect:** before this fix, `service install --no-start` returned before calling the service manager. On Windows, that skipped the `schtasks /Create` operation that creates the ONSTART/ONLOGON registration. The Windows no-start path now creates the scheduled task without invoking its `/Run` action. The separately registered one-minute watchdog remains active and may recover a stopped service. If an earlier install used `--no-start`, this defect explains why the tray Run entry could exist while the supervisor task was missing; the exact prior install command is not recorded.
+
+The operator config uses the default system scope, and this session is elevated. The repair path is Phoenix's existing installer with `--system --with-tray --no-start`: it registers the system `ONSTART` task without invoking that task's `/Run` action and refreshes the tray launcher to use the installed executable path. The one-minute watchdog remains registered. The tray itself stays in the per-user Run key for the interactive desktop. Verify the task trigger, action, executable and configuration path after installation. A real reboot/logon test remains required before claiming autostart is fully verified.
 
 ## Confirmed baseline facts
 

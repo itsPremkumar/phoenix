@@ -27,6 +27,12 @@ const ACTOR: &str = "operator";
 /// clamped to `1..=MAX_QUERY_LIMIT` instead of reaching a repository raw.
 pub(crate) const MAX_QUERY_LIMIT: usize = 500;
 
+/// Default window for one swarm-blackboard read
+/// (`GET /api/swarms/{swarm_id}/messages`). The frontend copy
+/// (`SWARM_MESSAGE_WINDOW` in `frontend/src/lib/teamops.ts`) must state this
+/// same number; `frontend/tests/unit/teamops.test.mjs` pins the two together.
+pub(crate) const SWARM_MESSAGES_DEFAULT_LIMIT: usize = 100;
+
 /// The one query-limit rule shared by every list route in this crate.
 pub(crate) fn resolved_limit(requested: Option<usize>, default: usize) -> usize {
     requested.unwrap_or(default).clamp(1, MAX_QUERY_LIMIT)
@@ -3316,18 +3322,30 @@ async fn reassign_swarm_task_inner(
     }
 }
 
+/// Query for the swarm-blackboard read. Deliberately route-local and
+/// `deny_unknown_fields`: [`LimitQuery`] accepts unknown keys, so
+/// `topic`/`task_id`/`since_sequence` sent by the frontend were silently
+/// ignored and the unfiltered window looked filtered. An unsupported filter is
+/// now a 400 instead of a quiet full list.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwarmMessageListQuery {
+    limit: Option<usize>,
+}
+
 async fn swarm_messages(
     State(state): State<AppState>,
     principal: Principal,
     Path(swarm_id): Path<String>,
-    Query(query): Query<LimitQuery>,
+    Query(query): Query<SwarmMessageListQuery>,
 ) -> Response {
     if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
         return response;
     }
+    let limit = resolved_limit(query.limit, SWARM_MESSAGES_DEFAULT_LIMIT);
     match state
         .agent_messages()
-        .list_agent_messages(Some(&swarm_id), None, query.resolve(100))
+        .list_agent_messages(Some(&swarm_id), None, limit)
         .await
     {
         Ok(rows) => {
@@ -4230,6 +4248,37 @@ mod tests {
                 .map(|query| query.resolve(100))
                 .unwrap_or_default(),
             50
+        );
+    }
+
+    #[test]
+    fn the_blackboard_read_refuses_filters_it_does_not_implement() {
+        // The frontend once sent topic/task_id/since_sequence; `LimitQuery`
+        // ignored them, so the caller received the unfiltered window. The
+        // route-local query now refuses an unsupported filter.
+        for filter in [
+            json!({"topic": "status"}),
+            json!({"task_id": "task-1"}),
+            json!({"since_sequence": 7}),
+            json!({"limit": 5, "topic": "status"}),
+        ] {
+            let refused = serde_json::from_value::<SwarmMessageListQuery>(filter.clone()).is_err();
+            assert!(refused, "unsupported filter {filter} must be refused");
+        }
+        assert_eq!(SWARM_MESSAGES_DEFAULT_LIMIT, 100);
+        assert_eq!(
+            resolved_limit(None, SWARM_MESSAGES_DEFAULT_LIMIT),
+            SWARM_MESSAGES_DEFAULT_LIMIT
+        );
+        assert_eq!(
+            resolved_limit(Some(usize::MAX), SWARM_MESSAGES_DEFAULT_LIMIT),
+            MAX_QUERY_LIMIT
+        );
+        assert_eq!(
+            serde_json::from_value::<SwarmMessageListQuery>(json!({"limit": 25}))
+                .map(|query| resolved_limit(query.limit, SWARM_MESSAGES_DEFAULT_LIMIT))
+                .unwrap_or_default(),
+            25
         );
     }
 

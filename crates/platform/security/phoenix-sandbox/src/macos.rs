@@ -36,22 +36,6 @@ pub fn seatbelt_profile(policy: &SandboxPolicy) -> String {
     if policy.network_access {
         profile.push_str("(allow network-outbound)\n");
         profile.push_str("(allow network-inbound)\n");
-    } else if let Some(proxy) = &policy.proxy {
-        if let Some(port) = port_of(&proxy.http_url) {
-            profile.push_str(&format!(
-                "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
-            ));
-        }
-        if let Some(socks) = &proxy.socks_url {
-            if let Some(port) = port_of(socks) {
-                profile.push_str(&format!(
-                    "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
-                ));
-            }
-        }
-        if proxy.allow_local_binding {
-            profile.push_str("(allow network-outbound (remote ip \"localhost:*\"))\n");
-        }
     }
     profile
 }
@@ -61,13 +45,6 @@ pub fn seatbelt_args(policy: &SandboxPolicy, program: &str, args: &[String]) -> 
     out.push(program.to_string());
     out.extend(args.iter().cloned());
     out
-}
-
-fn port_of(url: &str) -> Option<u16> {
-    let authority = url.split("://").nth(1)?;
-    let host_port = authority.split('/').next()?;
-    let port = host_port.rsplit(':').next()?;
-    port.parse().ok()
 }
 
 fn sbpl_string(value: &str) -> String {
@@ -98,7 +75,7 @@ mod tests {
     }
 
     #[test]
-    fn deny_read_and_proxy_ports_render() {
+    fn deny_read_renders_and_a_denied_network_ignores_the_proxy() {
         let mut policy = SandboxPolicy::read_only();
         policy.deny_read.push(PathBuf::from("/Users/dev/.secrets"));
         policy.allowed_hosts.push("example.com".into());
@@ -110,8 +87,7 @@ mod tests {
         policy.network_access = false;
         let profile = seatbelt_profile(&policy);
         assert!(profile.contains("(deny file-read* (subpath \"/Users/dev/.secrets\"))"));
-        assert!(profile.contains("(allow network-outbound (remote ip \"localhost:3128\"))"));
-        assert!(!profile.contains("(allow network-outbound)\n"));
+        assert!(!profile.contains("network-outbound"));
     }
 
     #[test]

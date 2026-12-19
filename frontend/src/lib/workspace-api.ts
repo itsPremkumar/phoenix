@@ -160,7 +160,7 @@ export interface ApiOptions {
 async function call<T>(path: string, init: RequestInit, options: ApiOptions): Promise<T> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const response = await fetchImpl(apiUrl(path, options.base), {
-    headers: { "content-type": "application/json", ...(init.headers ?? {}) },
+    headers: { "content-type": "application/json", ...init.headers },
     ...init,
   });
   if (!response.ok) {

@@ -168,7 +168,7 @@ test("the headline count is the effective one, and the direct one is context", (
   const headline = roomHeadline({
     effective_count: 6,
     direct_count: 3,
-    agents: new Array(6).fill(agent()),
+    agents: Array.from({ length: 6 }, () => agent()),
   });
   assert.equal(headline.primary, "6 bots");
   assert.match(headline.caption, /3 direct/);
@@ -176,13 +176,13 @@ test("the headline count is the effective one, and the direct one is context", (
 });
 
 test("a room where every member is direct says so rather than showing arithmetic", () => {
-  const headline = roomHeadline({ effective_count: 4, direct_count: 4, agents: new Array(4).fill(agent()) });
+  const headline = roomHeadline({ effective_count: 4, direct_count: 4, agents: Array.from({ length: 4 }, () => agent()) });
   assert.equal(headline.primary, "4 bots");
   assert.match(headline.caption, /all members are direct/);
 });
 
 test("an unreadable roster count is disclosed, not rendered as zero", () => {
-  const headline = roomHeadline({ effective_count: 2, direct_count: null, agents: new Array(2).fill(agent()) });
+  const headline = roomHeadline({ effective_count: 2, direct_count: null, agents: Array.from({ length: 2 }, () => agent()) });
   assert.equal(headline.primary, "2 bots");
   assert.doesNotMatch(headline.caption, /0 direct/);
 });

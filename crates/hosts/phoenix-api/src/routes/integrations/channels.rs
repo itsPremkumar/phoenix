@@ -424,8 +424,8 @@ mod tests {
             default_thread_id: None,
             admin_principals: vec!["admin-42".into()],
             user_allowed_commands: vec!["help".into(), "bots".into()],
-            allowed_users: vec![],
-            allowed_chats: vec![],
+            allowed_users: None,
+            allowed_chats: None,
             callback_url: None,
             updated_at: String::new(),
         };
@@ -445,8 +445,8 @@ mod tests {
             default_thread_id: None,
             admin_principals: vec![],
             user_allowed_commands: vec!["card".into()],
-            allowed_users: vec![],
-            allowed_chats: vec![],
+            allowed_users: None,
+            allowed_chats: None,
             callback_url: None,
             updated_at: String::new(),
         };

@@ -12,6 +12,10 @@ use crate::schema::{
     MEMORY_TRACE_TABLE, MEMORY_VECTOR_TABLE,
 };
 
+/// Upper bound for one episodic read. It matches the semantic read bound so an
+/// export can page the whole tier; ordinary recall asks for far fewer.
+const EPISODIC_READ_LIMIT: usize = 2_000;
+
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct MemoryRecord {
     pub id: RecordId,
@@ -1966,6 +1970,31 @@ fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
     crate::repositories::common::parse_datetime(value)
 }
 
+/// Exact row count for one owner/scope in a tier table.
+///
+/// `table` is always a fixed tier table literal from the caller, never input.
+async fn count_scope_rows(
+    engine: &SurrealEngine,
+    table: &str,
+    owner: &str,
+    scope: &str,
+) -> SurrealResult<usize> {
+    #[derive(Debug, Deserialize, SurrealValue)]
+    struct TotalRow {
+        total: i64,
+    }
+    let rows: Vec<TotalRow> = engine
+        .query_with(
+            &format!(
+                "SELECT count() AS total FROM {table} \
+                 WHERE owner_id = $owner AND scope = $scope GROUP ALL;"
+            ),
+            vec![("owner", value(owner)), ("scope", value(scope))],
+        )
+        .await?;
+    Ok(rows.first().map_or(0, |row| row.total.max(0) as usize))
+}
+
 fn consolidation_row(record: ConsolidationRecord) -> crate::ConsolidationProposalRow {
     crate::ConsolidationProposalRow {
         id: record.proposal_id,
@@ -2832,7 +2861,7 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         let rows: Vec<EpisodicRecord> = self.engine.query_with(
             "SELECT * FROM memory_episodic WHERE owner_id = $owner AND scope = $scope AND (expires_at = NONE OR expires_at > time::now()) ORDER BY created_at DESC LIMIT $limit;",
             vec![("owner", value(self.repository_owner()?)), ("scope", value(scope)),
-                ("limit", value(limit.clamp(1, 500) as i64))],
+                ("limit", value(limit.clamp(1, EPISODIC_READ_LIMIT) as i64))],
         ).await?;
         Ok(rows.into_iter().map(episodic_row).collect())
     }
@@ -3485,6 +3514,33 @@ impl crate::MemoryRepository for SurrealMemoryStore {
             "SELECT count() AS total FROM memory_conflict WHERE owner_id = $owner AND scope = $scope AND status = 'open' GROUP ALL;",
             vec![("owner", value(owner)), ("scope", value(scope))],
         ).await?;
+        // MEMM-6: these used to be hardcoded zeros, so the sentinel repair path
+        // could never fire. A live row whose full-text document is empty or out
+        // of date cannot be found by keyword search, and a vector index row with
+        // no record behind it is an orphaned entry, so both are counted from
+        // the rows instead of assumed healthy.
+        let missing: Vec<MemoryScalarCount> = self
+            .engine
+            .query_with(
+                "SELECT count() AS total FROM memory_item \
+                 WHERE owner_id = $owner AND scope = $scope AND state = 'active' \
+                   AND (string::trim(search_text) = '' OR search_text != \
+                        string::concat(content, ' ', summary ?? '', ' ', array::join(tags, ' '))) \
+                 GROUP ALL;",
+                vec![("owner", value(owner)), ("scope", value(scope))],
+            )
+            .await?;
+        let orphaned: Vec<MemoryScalarCount> = self
+            .engine
+            .query_with(
+                "SELECT count() AS total FROM memory_vector \
+                 WHERE owner_id = $owner AND scope = $scope \
+                   AND record_id NOT IN (SELECT VALUE record_id FROM memory_item \
+                                         WHERE owner_id = $owner AND scope = $scope) \
+                 GROUP ALL;",
+                vec![("owner", value(owner)), ("scope", value(scope))],
+            )
+            .await?;
         let count = |state: &str| {
             states
                 .iter()
@@ -3503,10 +3559,31 @@ impl crate::MemoryRepository for SurrealMemoryStore {
             vectors: vector_total
                 .first()
                 .map_or(0, |row| row.total.max(0) as usize),
-            missing_from_index: 0,
-            orphaned_index: 0,
+            missing_from_index: missing.first().map_or(0, |row| row.total.max(0) as usize),
+            orphaned_index: orphaned.first().map_or(0, |row| row.total.max(0) as usize),
             open_conflicts: conflicts.first().map_or(0, |row| row.total.max(0) as usize),
         })
+    }
+
+    /// Exact per-tier counts (MEMM-4). The default implementation counts one
+    /// capped page per tier, so a tier larger than the page reports a short
+    /// total; a COUNT over each tier table is exact.
+    async fn cognitive_overview(&self, scope: &str) -> phoenix_core::Result<Vec<(String, usize)>> {
+        let owner = self.repository_owner()?;
+        let mut tiers = Vec::with_capacity(5);
+        for (tier, table) in [
+            ("episodic", "memory_episodic"),
+            ("semantic", "memory_semantic"),
+            ("procedural", "memory_procedural"),
+            ("working", "memory_working"),
+            ("prospective", "memory_prospective"),
+        ] {
+            tiers.push((
+                tier.to_string(),
+                count_scope_rows(&self.engine, table, owner, scope).await?,
+            ));
+        }
+        Ok(tiers)
     }
 
     async fn memory_age_profile(&self, scope: &str) -> phoenix_core::Result<Vec<crate::MemoryAge>> {
@@ -3866,6 +3943,132 @@ mod recall_adapter_tests {
         assert_eq!(canonical.limit, 20);
         let repository = RecallQuery::from(&canonical);
         assert_eq!(repository.limit, 20);
-        assert_eq!(crate::memory_substrate::RecallQuery::from(&repository).limit, 20);
+        assert_eq!(
+            crate::memory_substrate::RecallQuery::from(&repository).limit,
+            20
+        );
+    }
+}
+
+#[cfg(test)]
+mod health_counter_tests {
+    use super::*;
+    use crate::MemoryRepository;
+
+    const OWNER: &str = "health-owner";
+    const SCOPE: &str = "health-scope";
+
+    async fn scoped_repository() -> (SurrealEngine, std::sync::Arc<dyn MemoryRepository>) {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("open the isolated engine");
+        let repository = SurrealMemoryStore::new(engine.clone()).scoped_to(OWNER);
+        (engine, repository)
+    }
+
+    /// MEMM-6: `memory_health` hardcoded `missing_from_index` and
+    /// `orphaned_index` to zero, so the repair path in the sentinel could never
+    /// fire. Seed one live record whose full-text document is empty (the FTS
+    /// index has nothing to find it by) and one vector index row with no
+    /// record behind it, then require both counters to report them.
+    #[tokio::test]
+    async fn health_reports_missing_fts_documents_and_orphaned_index_rows() {
+        let (engine, repository) = scoped_repository().await;
+        engine
+            .execute_with(
+                "CREATE memory_item CONTENT { \
+                   record_id: 'health-empty-doc', owner_id: $owner, scope: $scope, \
+                   memory_type: 'note', content: '', \
+                   created_at: time::now(), updated_at: time::now() };",
+                vec![("owner", value(OWNER)), ("scope", value(SCOPE))],
+            )
+            .await
+            .expect("seed a record with an empty FTS document");
+        engine
+            .execute_with(
+                "CREATE memory_vector CONTENT { \
+                   record_id: 'health-orphan-vector', owner_id: $owner, scope: $scope, \
+                   embedding: $embedding, embedding_dim: $dimension, \
+                   updated_at: time::now() };",
+                vec![
+                    ("owner", value(OWNER)),
+                    ("scope", value(SCOPE)),
+                    (
+                        "embedding",
+                        value(vec![0.1f64; crate::schema::EMBEDDING_DIMENSION]),
+                    ),
+                    (
+                        "dimension",
+                        value(crate::schema::EMBEDDING_DIMENSION as i64),
+                    ),
+                ],
+            )
+            .await
+            .expect("seed an orphaned vector index row");
+
+        let health = repository
+            .memory_health(SCOPE)
+            .await
+            .expect("read memory health");
+
+        assert_eq!(
+            health.missing_from_index, 1,
+            "a live record with an empty FTS document must be reported missing"
+        );
+        assert_eq!(
+            health.orphaned_index, 1,
+            "a vector index row without a record must be reported orphaned"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tier_total_tests {
+    use super::*;
+    use crate::MemoryRepository;
+
+    /// MEMM-4: the export totals came from capped reads (500 episodic, 100
+    /// local), so a larger tier was silently truncated. Seed more than the old
+    /// caps and require the tier read and the overview total to be exact.
+    #[tokio::test]
+    async fn tier_totals_are_exact_past_the_old_read_caps() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("open the isolated engine");
+        let repository = SurrealMemoryStore::new(engine.clone()).scoped_to("tier-owner");
+        engine
+            .execute_with(
+                "FOR $i IN 0..1001 { \
+                   CREATE memory_episodic CONTENT { \
+                     record_id: string::concat('ep-', <string>$i), \
+                     owner_id: 'tier-owner', scope: 'tier-scope', \
+                     content: 'episode', created_at: time::now() }; };",
+                vec![],
+            )
+            .await
+            .expect("seed episodes past the old caps");
+
+        let episodes = repository
+            .list_episodic("tier-scope", 2_000)
+            .await
+            .expect("list episodes");
+        assert!(
+            episodes.len() > 1_000,
+            "the seed must exceed the old 500/1000 read caps, got {}",
+            episodes.len()
+        );
+        let overview = repository
+            .cognitive_overview("tier-scope")
+            .await
+            .expect("tier overview");
+        let episodic = overview
+            .iter()
+            .find(|(tier, _)| tier == "episodic")
+            .map(|(_, count)| *count);
+        assert_eq!(
+            episodic,
+            Some(episodes.len()),
+            "the tier total is a COUNT, not a capped page"
+        );
     }
 }

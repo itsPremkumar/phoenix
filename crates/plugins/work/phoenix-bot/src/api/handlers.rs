@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
-use crate::domain::{BotPatch, BotState, NewBot};
+use crate::domain::{BotPatch, BotProfile, BotState, NewBot};
 use crate::services::{
     BotLogLine, BotService, BotSettingView, BotSettingsError, RosterAgent, RosterPatch,
     SectionView, DEFAULT_BOT_LOG_LINES,
@@ -64,11 +64,22 @@ fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "detail": message, "error": message }))).into_response()
 }
 
-fn not_found_or_error(status: StatusCode, error: &str) -> Response {
-    if error.contains("not found") {
-        error_response(StatusCode::NOT_FOUND, error)
-    } else {
-        error_response(status, error)
+/// Turn a bot lookup into the bot, or the status its typed outcome earns.
+///
+/// `Ok(None)` is the only miss - it alone answers 404. A store `Err` keeps its
+/// 500 and its context even when the text happens to say "not found", because
+/// the text of an error is not a classification.
+fn resolved_bot(
+    result: Result<Option<BotProfile>, String>,
+    id_or_name: &str,
+) -> Result<BotProfile, (StatusCode, String)> {
+    match result {
+        Ok(Some(bot)) => Ok(bot),
+        Ok(None) => Err((
+            StatusCode::NOT_FOUND,
+            format!("bot not found: {id_or_name}"),
+        )),
+        Err(error) => Err((StatusCode::INTERNAL_SERVER_ERROR, error)),
     }
 }
 
@@ -111,13 +122,13 @@ pub(crate) async fn get_bot(State(state): State<ApiState>, Path(id): Path<String
             let unread = match state.service.get_inbox(&bot.id, true, 1).await {
                 Ok(inbox) => inbox.unread_count,
                 Err(err) => {
-                    return not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err);
+                    return error_response(StatusCode::INTERNAL_SERVER_ERROR, &err);
                 }
             };
             let usage = match state.service.get_performance(&bot.id).await {
                 Ok(performance) => performance.usage,
                 Err(err) => {
-                    return not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err);
+                    return error_response(StatusCode::INTERNAL_SERVER_ERROR, &err);
                 }
             };
             let mut val = serde_json::to_value(&bot).unwrap_or(json!({}));
@@ -161,13 +172,17 @@ pub(crate) async fn transition_bot(
             "the target state must be active, sleeping, suspended or archived",
         );
     };
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
     match state
         .service
-        .transition_bot(&id, target, request.reason.as_deref(), "operator")
+        .transition_bot(&bot.id, target, request.reason.as_deref(), "operator")
         .await
     {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => not_found_or_error(StatusCode::BAD_REQUEST, &err),
+        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
     }
 }
 
@@ -179,16 +194,24 @@ pub(crate) async fn pause_bot(
     let reason = request
         .reason
         .unwrap_or_else(|| "paused by the operator".to_string());
-    match state.service.pause_bot(&id, &reason, "operator").await {
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
+    match state.service.pause_bot(&bot.id, &reason, "operator").await {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => not_found_or_error(StatusCode::BAD_REQUEST, &err),
+        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
     }
 }
 
 pub(crate) async fn resume_bot(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
-    match state.service.resume_bot(&id, "operator").await {
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
+    match state.service.resume_bot(&bot.id, "operator").await {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => not_found_or_error(StatusCode::BAD_REQUEST, &err),
+        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
     }
 }
 
@@ -200,17 +223,25 @@ pub(crate) async fn archive_bot(
     let reason = request
         .reason
         .unwrap_or_else(|| "archived by the operator".to_string());
-    match state.service.archive_bot(&id, &reason, "operator").await {
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
+    match state
+        .service
+        .archive_bot(&bot.id, &reason, "operator")
+        .await
+    {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => not_found_or_error(StatusCode::BAD_REQUEST, &err),
+        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
     }
 }
 
 pub(crate) async fn delete_bot(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
     match state.service.delete_bot(&id, "operator").await {
         Ok(true) => Json(json!({ "deleted": true, "id": id })).into_response(),
-        Ok(false) => not_found_or_error(StatusCode::NOT_FOUND, "there is no such bot"),
-        Err(err) => not_found_or_error(StatusCode::BAD_REQUEST, &err),
+        Ok(false) => error_response(StatusCode::NOT_FOUND, "there is no such bot"),
+        Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
     }
 }
 
@@ -219,13 +250,21 @@ pub(crate) async fn heartbeat_bot(
     Path(id): Path<String>,
     Json(request): Json<BotHeartbeatRequest>,
 ) -> Response {
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
     match state
         .service
-        .heartbeat_bot(&id, request.task_id.as_deref(), request.details.as_deref())
+        .heartbeat_bot(
+            &bot.id,
+            request.task_id.as_deref(),
+            request.details.as_deref(),
+        )
         .await
     {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 
@@ -234,14 +273,22 @@ pub(crate) async fn get_events(
     Path(id): Path<String>,
     Query(query): Query<BotLimitQuery>,
 ) -> Response {
-    match state.service.list_events(&id, query.limit.unwrap_or(100)).await {
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
+    match state
+        .service
+        .list_events(&bot.id, query.limit.unwrap_or(100))
+        .await
+    {
         Ok(events) => Json(json!({
             "events": events,
             "data": events,
             "count": events.len(),
         }))
         .into_response(),
-        Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 
@@ -250,9 +297,13 @@ pub(crate) async fn get_soul_revisions(
     Path(id): Path<String>,
     Query(query): Query<BotLimitQuery>,
 ) -> Response {
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
     match state
         .service
-        .list_soul_revisions(&id, query.limit.unwrap_or(50))
+        .list_soul_revisions(&bot.id, query.limit.unwrap_or(50))
         .await
     {
         Ok(revisions) => Json(json!({
@@ -261,7 +312,7 @@ pub(crate) async fn get_soul_revisions(
             "count": revisions.len(),
         }))
         .into_response(),
-        Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 
@@ -269,14 +320,18 @@ pub(crate) async fn get_routines(
     State(state): State<ApiState>,
     Path(id): Path<String>,
 ) -> Response {
-    match state.service.list_routines(&id).await {
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
+    match state.service.list_routines(&bot.id).await {
         Ok(routines) => Json(json!({
             "routines": routines,
             "data": routines,
             "count": routines.len(),
         }))
         .into_response(),
-        Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 
@@ -295,38 +350,52 @@ pub(crate) async fn get_model_config(
 }
 
 pub(crate) async fn get_state(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
-    match state.service.get_bot(&id).await {
-        Ok(Some(bot)) => Json(json!({
-            "bot_id": bot.id,
-            "name": bot.name,
-            "state": bot.state,
-            "paused": bot.paused,
-            "paused_reason": bot.paused_reason,
-            "role": bot.role,
-            "department": bot.department,
-            "model": bot.model,
-            "max_concurrency": bot.max_concurrency,
-            "dispatchable": bot.dispatchable,
-            "alive": bot.alive,
-            "memory_scope": bot.memory_scope(),
-        }))
-        .into_response(),
-        Ok(None) => error_response(StatusCode::NOT_FOUND, "bot not found"),
-        Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
-    }
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
+    Json(json!({
+        "bot_id": bot.id,
+        "name": bot.name,
+        "state": bot.state,
+        "paused": bot.paused,
+        "paused_reason": bot.paused_reason,
+        "role": bot.role,
+        "department": bot.department,
+        "model": bot.model,
+        "max_concurrency": bot.max_concurrency,
+        "dispatchable": bot.dispatchable,
+        "alive": bot.alive,
+        "memory_scope": bot.memory_scope(),
+    }))
+    .into_response()
 }
 
-pub(crate) async fn get_capabilities(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
-    match state.service.get_capabilities(&id).await {
+pub(crate) async fn get_capabilities(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+) -> Response {
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
+    match state.service.get_capabilities(&bot.id).await {
         Ok(caps) => Json(json!(caps)).into_response(),
-        Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 
-pub(crate) async fn get_performance(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
-    match state.service.get_performance(&id).await {
+pub(crate) async fn get_performance(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+) -> Response {
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
+    match state.service.get_performance(&bot.id).await {
         Ok(perf) => Json(json!(perf)).into_response(),
-        Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 
@@ -363,10 +432,14 @@ pub(crate) async fn get_inbox(
     Path(id): Path<String>,
     Query(query): Query<BotInboxQuery>,
 ) -> Response {
+    let bot = match resolved_bot(state.service.get_bot(&id).await, &id) {
+        Ok(bot) => bot,
+        Err((status, message)) => return error_response(status, &message),
+    };
     match state
         .service
         .get_inbox(
-            &id,
+            &bot.id,
             query.unread_only.unwrap_or(true),
             query.limit.unwrap_or(100),
         )
@@ -379,9 +452,9 @@ pub(crate) async fn get_inbox(
             "count": inbox.messages.len(),
         }))
         .into_response(),
-        // The service resolves a name or an id; an unknown bot is a 404, and a
-        // message-store failure keeps its 500.
-        Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
+        // The bot was resolved above, so a failure here is the message store
+        // failing - never a miss.
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 
@@ -625,21 +698,28 @@ pub(crate) async fn delete_bot_section(
 mod tests {
     use super::*;
 
-    /// The inbox contract: an unknown bot is a typed 404, never a 500, while a
-    /// real message-store failure keeps its 500 instead of being masked as
-    /// "not found".
+    /// A miss is a 404 only because the lookup answered `None`; a store
+    /// failure keeps its 500 and its context even when the text says
+    /// "not found" - the outcome classifies, never the message.
     #[test]
-    fn an_unknown_bot_inbox_read_is_404_and_a_store_failure_is_500() {
-        let unknown = not_found_or_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "bot not found: ghost",
+    fn a_typed_miss_is_404_and_a_store_failure_naming_not_found_stays_500() {
+        let unknown = resolved_bot(Ok(None), "ghost");
+        let (status, message) = unknown.unwrap_err();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(
+            message.contains("ghost"),
+            "the miss names the bot: {message}"
         );
-        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
 
-        let failure = not_found_or_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "the message store is unavailable",
+        let failure = resolved_bot(
+            Err("the message store is unavailable: table not found".to_string()),
+            "ghost",
         );
-        assert_eq!(failure.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let (status, message) = failure.unwrap_err();
+        assert_eq!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "a store failure must never be masked as a miss: {message}"
+        );
     }
 }

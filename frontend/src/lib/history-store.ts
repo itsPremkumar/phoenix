@@ -440,7 +440,7 @@ export async function remapThreadId(oldId: string, next: Thread): Promise<Thread
   state.records.delete(oldId);
   await deleteRecord(owner, oldId).catch(() => undefined);
   const target = recordFor(state, next.thread_id);
-  target.thread = { ...(current?.thread ?? {}), ...next } as Thread;
+  target.thread = { ...current?.thread, ...next } as Thread;
   target.messages = mergeMessages(target.messages, current?.messages ?? []);
   target.meta = current?.meta ?? target.meta;
   await save(state, owner, target);

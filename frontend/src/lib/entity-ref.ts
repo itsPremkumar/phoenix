@@ -81,7 +81,7 @@ function canonicalUrl(ref: EntityRef): string {
 /** Drop parameters the builder emitted with an empty value (a blank id). */
 function withoutEmptyParams(url: string): string {
   const parsed = new URL(url, URL_BASE);
-  for (const [key, value] of [...parsed.searchParams]) {
+  for (const [key, value] of parsed.searchParams) {
     if (value.trim() === "") parsed.searchParams.delete(key);
   }
   return `${parsed.pathname}${parsed.search}`;

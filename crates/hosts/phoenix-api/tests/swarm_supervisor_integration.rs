@@ -1,5 +1,6 @@
 //! RED integration tests pinning the swarm/subagent supervisor defects
-//! (SWM-3, SWM-4, SWM-7, SWM-11) against the real host router.
+//! (SWM-3, SWM-4, SWM-6, SWM-7, SWM-8, SWM-9, SWM-10, SWM-11, SWM-12) against
+//! the real host router.
 //!
 //! Every test runs on its own isolated database of the configured external
 //! SurrealDB test service - never a local or in-memory datastore - and removes
@@ -9,7 +10,8 @@
 
 use axum::http::StatusCode;
 use axum::Router;
-use phoenix_storage_surrealdb::{SurrealRepositories, LOCAL_OWNER_SCOPE};
+use phoenix_core::TaskId;
+use phoenix_storage_surrealdb::{value, SurrealRepositories, TaskRow, LOCAL_OWNER_SCOPE};
 use serde_json::{json, Value};
 
 mod support {
@@ -82,6 +84,20 @@ async fn create_bot(app: &Router, name: &str) -> String {
 
 /// Creates one Alpha-contract swarm over `items` with a single member bot.
 async fn create_swarm(app: &Router, bot_id: &str, objective: &str, items: &[&str]) -> Value {
+    create_swarm_with_members(app, &[bot_id], objective, items).await
+}
+
+/// Creates one Alpha-contract swarm over `items` with explicit members.
+async fn create_swarm_with_members(
+    app: &Router,
+    members: &[&str],
+    objective: &str,
+    items: &[&str],
+) -> Value {
+    let members = members
+        .iter()
+        .map(|bot_id| json!({"bot_id": bot_id}))
+        .collect::<Vec<_>>();
     let response = request(
         app,
         "POST",
@@ -89,7 +105,7 @@ async fn create_swarm(app: &Router, bot_id: &str, objective: &str, items: &[&str
         Some(json!({
             "goal": objective,
             "items": items,
-            "members": [{"bot_id": bot_id}],
+            "members": members,
         })),
     )
     .await;
@@ -365,6 +381,379 @@ async fn a_blocked_task_settles_its_swarm() {
         json!("running"),
         "the persisted swarm state is settled, not left running: {}",
         settled["data"]["state"]
+    );
+
+    cleanup(repositories, database).await;
+}
+
+/// SWM-6: the swarm leader is the first member that is live and
+/// dispatchable. A member whose bot row is archived or paused was still named
+/// because the route only looked at the membership state.
+#[tokio::test]
+async fn an_archived_or_paused_member_is_never_the_swarm_leader() {
+    let (app, repositories, database) = external_app().await;
+
+    let first = create_bot(&app, "leader-first").await;
+    let second = create_bot(&app, "leader-second").await;
+    let third = create_bot(&app, "leader-third").await;
+    let created = create_swarm_with_members(
+        &app,
+        &[&first, &second, &third],
+        "Leader liveness",
+        &["one item"],
+    )
+    .await;
+    let swarm_id = created["id"]
+        .as_str()
+        .expect("the swarm response carries its id")
+        .to_owned();
+
+    let archived = request(
+        &app,
+        "POST",
+        &format!("/api/bots/{first}/archive"),
+        Some(json!({"reason": "leader liveness test"})),
+    )
+    .await;
+    assert_eq!(
+        archived.status(),
+        StatusCode::OK,
+        "archiving the first member"
+    );
+    let paused = request(
+        &app,
+        "POST",
+        &format!("/api/bots/{second}/pause"),
+        Some(json!({"reason": "leader liveness test"})),
+    )
+    .await;
+    assert_eq!(paused.status(), StatusCode::OK, "pausing the second member");
+
+    let leader = request(&app, "GET", &format!("/api/swarms/{swarm_id}/leader"), None).await;
+    assert_eq!(leader.status(), StatusCode::OK, "reading the swarm leader");
+    let leader = json(leader).await;
+    assert_eq!(
+        leader["leader"],
+        json!(third),
+        "the archived and paused members are not the leader: {leader}"
+    );
+
+    cleanup(repositories, database).await;
+}
+
+/// SWM-8: budget exhaustion must cancel the remaining tasks through the
+/// worker-owned cancellation path. A direct state write to `cancelled` is
+/// refused by the storage layer, so every task was left stranded while the
+/// response claimed the budget branch had handled them.
+#[tokio::test]
+async fn budget_exhaustion_cancels_remaining_tasks_through_the_worker_path() {
+    let (app, repositories, database) = external_app().await;
+
+    let bot_id = create_bot(&app, "budget-worker").await;
+    let created = request(
+        &app,
+        "POST",
+        "/api/swarms",
+        Some(json!({
+            "goal": "Budget exhaustion cancels remaining work",
+            "items": ["first work item", "second work item"],
+            "members": [{"bot_id": bot_id}],
+            "budget": {"max_consecutive_failures": 1},
+        })),
+    )
+    .await;
+    assert_eq!(
+        created.status(),
+        StatusCode::CREATED,
+        "creating the budgeted swarm"
+    );
+    let created = json(created).await;
+    let swarm_id = created["id"]
+        .as_str()
+        .expect("the swarm response carries its id")
+        .to_owned();
+    let goal_id = created["goal_id"]
+        .as_str()
+        .expect("the swarm response carries its goal id")
+        .parse::<phoenix_core::GoalId>()
+        .expect("the goal id is canonical")
+        .to_string();
+
+    let started = request(&app, "POST", &format!("/api/swarms/{swarm_id}/start"), None).await;
+    assert_eq!(started.status(), StatusCode::OK, "starting the budgeted swarm");
+
+    let listed = request(&app, "GET", &format!("/api/swarms/{swarm_id}/tasks"), None).await;
+    assert_eq!(listed.status(), StatusCode::OK, "listing the swarm tasks");
+    let listed = json(listed).await;
+    let task_ids = listed["data"]
+        .as_array()
+        .expect("the task list carries a data array")
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    assert_eq!(task_ids.len(), 2, "the seeded swarm has two tasks: {listed}");
+
+    // One failed task already exhausts the configured budget. It is seeded
+    // through the store because a worker-owned `failed` state is refused on
+    // the ordinary state route.
+    let seeded = TaskRow {
+        id: TaskId::new().to_string(),
+        goal_id,
+        title: "seeded failure".into(),
+        state: "failed".into(),
+        max_attempts: 2,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        board_id: "default".into(),
+        column_id: "todo".into(),
+        ..TaskRow::default()
+    };
+    repositories
+        .tasks
+        .insert_task(&seeded)
+        .await
+        .expect("seeding a failed task");
+
+    let tick = request(&app, "POST", &format!("/api/swarms/{swarm_id}/step"), None).await;
+    assert_eq!(tick.status(), StatusCode::OK, "the supervisor tick answers");
+    let tick = json(tick).await;
+    assert_eq!(
+        tick["status"],
+        json!("budget_exhausted"),
+        "the failure budget is exhausted: {tick}"
+    );
+    let cancelled = tick["cancelled"]
+        .as_array()
+        .expect("the response reports the settled cancellations");
+    for task_id in &task_ids {
+        assert!(
+            cancelled.iter().any(|row| row == task_id),
+            "task {task_id} was cancelled through the worker path: {tick}"
+        );
+    }
+    assert!(
+        tick["cancel_failed"]
+            .as_array()
+            .is_some_and(|rows| rows.is_empty()),
+        "no cancellation failed: {tick}"
+    );
+
+    let after = request(&app, "GET", &format!("/api/swarms/{swarm_id}/tasks"), None).await;
+    assert_eq!(after.status(), StatusCode::OK, "listing the tasks after the tick");
+    let after = json(after).await;
+    for row in after["data"].as_array().expect("the task list carries a data array") {
+        let id = row["id"].as_str().unwrap_or_default();
+        if task_ids.iter().any(|task_id| task_id == id) {
+            assert_eq!(
+                row["state"],
+                json!("cancelled"),
+                "task {id} is settled cancelled, not stranded: {row}"
+            );
+        }
+    }
+
+    cleanup(repositories, database).await;
+}
+
+/// SWM-9: a straggling task is requeued through the lease-fenced worker path
+/// (Running -> Retrying), never by writing an illegal Running -> Pending
+/// state whose refusal was only logged at debug.
+#[tokio::test]
+async fn a_straggler_is_requeued_through_the_lease_fenced_worker_path() {
+    let (app, repositories, database) = external_app().await;
+
+    let bot_id = create_bot(&app, "straggler-worker").await;
+    let created = request(
+        &app,
+        "POST",
+        "/api/swarms",
+        Some(json!({
+            "goal": "Requeue a straggling task",
+            "items": ["a task that will straggle"],
+            "members": [{"bot_id": bot_id}],
+            "auto_replan": true,
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED, "creating the swarm");
+    let created = json(created).await;
+    let swarm_id = created["id"]
+        .as_str()
+        .expect("the swarm response carries its id")
+        .to_owned();
+
+    let started = request(&app, "POST", &format!("/api/swarms/{swarm_id}/start"), None).await;
+    assert_eq!(started.status(), StatusCode::OK, "starting the swarm");
+
+    let worker = "swm-straggler-test-worker";
+    let claim = repositories
+        .tasks
+        .claim_next_task(worker, 1, 600)
+        .await
+        .expect("claiming the swarm task")
+        .expect("the started swarm has a claimable task");
+    let task_id = claim.task.id.to_string();
+
+    // Age the claim so the straggler check fires while the lease stays live:
+    // no public route moves a task's start time, so the row is adjusted in
+    // the isolated test database directly.
+    repositories
+        .engine
+        .execute_with(
+            "UPDATE task SET started_at = d\"2020-01-01T00:00:00Z\", lease_expires = d\"2999-01-01T00:00:00Z\" WHERE record_id = $id AND owner_id = $owner;",
+            vec![
+                ("id", value(task_id.clone())),
+                ("owner", value(LOCAL_OWNER_SCOPE.to_string())),
+            ],
+        )
+        .await
+        .expect("aging the claimed task");
+
+    let tick = request(&app, "POST", &format!("/api/swarms/{swarm_id}/step"), None).await;
+    assert_eq!(tick.status(), StatusCode::OK, "the supervisor tick answers");
+    let tick = json(tick).await;
+    let requeued = tick["speculatively_requeued"]
+        .as_array()
+        .expect("the response reports the requeue outcome");
+    assert_eq!(
+        requeued.len(),
+        1,
+        "the straggler is requeued and the outcome is reported: {tick}"
+    );
+    assert_eq!(requeued[0]["task_id"], json!(task_id));
+    assert_eq!(
+        requeued[0]["state"],
+        json!("retrying"),
+        "the requeue lands on the legal Running -> Retrying transition: {tick}"
+    );
+    assert!(
+        tick["requeue_refused"]
+            .as_array()
+            .is_some_and(|rows| rows.is_empty()),
+        "the requeue was not refused: {tick}"
+    );
+
+    let tasks = request(&app, "GET", &format!("/api/swarms/{swarm_id}/tasks"), None).await;
+    assert_eq!(tasks.status(), StatusCode::OK, "listing the tasks after the tick");
+    let tasks = json(tasks).await;
+    let row = tasks["data"]
+        .as_array()
+        .expect("the task list carries a data array")
+        .iter()
+        .find(|row| row["id"] == json!(task_id))
+        .expect("the straggler row is listed");
+    assert_eq!(
+        row["state"],
+        json!("retrying"),
+        "the stored task is retrying, not pending: {row}"
+    );
+
+    cleanup(repositories, database).await;
+}
+
+/// SWM-10: a finished swarm records its checkpoint against a real task id.
+/// The swarm id is not a task, so the checkpoint write always threw and the
+/// `let _ =` discarded it.
+#[tokio::test]
+async fn a_finished_swarm_records_a_checkpoint_against_a_real_task() {
+    let (app, repositories, database) = external_app().await;
+
+    let bot_id = create_bot(&app, "checkpoint-worker").await;
+    let created = create_swarm(
+        &app,
+        &bot_id,
+        "Finish with a recorded checkpoint",
+        &["only item"],
+    )
+    .await;
+    let swarm_id = created["id"]
+        .as_str()
+        .expect("the swarm response carries its id")
+        .to_owned();
+
+    let started = request(&app, "POST", &format!("/api/swarms/{swarm_id}/start"), None).await;
+    assert_eq!(started.status(), StatusCode::OK, "starting the swarm");
+
+    let worker = "swm-checkpoint-test-worker";
+    let claim = repositories
+        .tasks
+        .claim_next_task(worker, 1, 600)
+        .await
+        .expect("claiming the swarm task")
+        .expect("the started swarm has a claimable task");
+    let task_id = claim
+        .task
+        .id
+        .parse::<TaskId>()
+        .expect("the claimed task id is canonical");
+    repositories
+        .tasks
+        .complete_task_claim(task_id, worker, "the finished result", &json!({"check": "ok"}))
+        .await
+        .expect("completing the claimed task");
+
+    let tick = request(&app, "POST", &format!("/api/swarms/{swarm_id}/step"), None).await;
+    assert_eq!(tick.status(), StatusCode::OK, "the supervisor tick answers");
+    let tick = json(tick).await;
+    assert_eq!(
+        tick["status"],
+        json!("completed"),
+        "the finished swarm aggregates: {tick}"
+    );
+    assert_eq!(
+        tick["checkpoint_recorded"],
+        json!(true),
+        "the finished checkpoint was recorded: {tick}"
+    );
+
+    let events = request(
+        &app,
+        "GET",
+        &format!("/api/swarms/{swarm_id}/events?limit=100"),
+        None,
+    )
+    .await;
+    assert_eq!(events.status(), StatusCode::OK, "reading the event journal");
+    let events = json(events).await;
+    let events = events.as_array().expect("the event journal is an array");
+    assert!(
+        events.iter().any(
+            |event| event["kind"] == json!("task.checkpoint") && event["task_id"] == json!(task_id)
+        ),
+        "the finished checkpoint is journalled against the real task {task_id}: {events:?}"
+    );
+
+    cleanup(repositories, database).await;
+}
+
+/// SWM-12: the supervision sweep must disclose its page cap. It supervises at
+/// most one page of running swarms, and reporting that page as a complete
+/// sweep hid every older swarm.
+#[tokio::test]
+async fn the_supervision_sweep_discloses_its_page_cap() {
+    let (app, repositories, database) = external_app().await;
+
+    let bot_id = create_bot(&app, "sweep-worker").await;
+    let created = create_swarm(&app, &bot_id, "Sweep disclosure", &["one item"]).await;
+    let swarm_id = created["id"]
+        .as_str()
+        .expect("the swarm response carries its id")
+        .to_owned();
+    let started = request(&app, "POST", &format!("/api/swarms/{swarm_id}/start"), None).await;
+    assert_eq!(started.status(), StatusCode::OK, "starting the swarm");
+
+    let sweep = request(&app, "POST", "/api/swarms/supervise", None).await;
+    assert_eq!(sweep.status(), StatusCode::OK, "the supervision sweep answers");
+    let sweep = json(sweep).await;
+    assert_eq!(sweep["swept"], json!(1), "one running swarm was swept");
+    assert_eq!(
+        sweep["cap"],
+        json!(32),
+        "the sweep discloses the page cap it applies: {sweep}"
+    );
+    assert_eq!(
+        sweep["truncated"],
+        json!(false),
+        "one running swarm is a complete sweep: {sweep}"
     );
 
     cleanup(repositories, database).await;

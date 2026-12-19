@@ -1179,10 +1179,12 @@ pub struct ChannelBotBinding {
     pub admin_principals: Vec<String>,
     #[serde(default)]
     pub user_allowed_commands: Vec<String>,
-    #[serde(default)]
-    pub allowed_users: Vec<String>,
-    #[serde(default)]
-    pub allowed_chats: Vec<String>,
+    /// `None` keeps the channel's current allowlist; `Some([])` clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_users: Option<Vec<String>>,
+    /// `None` keeps the channel's current allowlist; `Some([])` clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_chats: Option<Vec<String>>,
     #[serde(default)]
     pub callback_url: Option<String>,
     #[serde(default)]
@@ -1238,6 +1240,20 @@ async fn get_channel_bot_binding(
         "channel": channel,
         "binding": binding,
     }))
+}
+
+/// Resolve a requested allowlist against the live one. An omitted field
+/// (`None`) keeps the current policy; an explicit list, even empty, replaces it.
+fn resolve_allow_list(requested: Option<&[String]>, existing: &[String]) -> Vec<String> {
+    match requested {
+        Some(list) => list.to_vec(),
+        None => existing.to_vec(),
+    }
+}
+
+/// Whether a channel with these allowlists answers anyone at all.
+fn channel_accepts_anyone(allowed_users: &[String], allowed_chats: &[String]) -> bool {
+    !allowed_users.is_empty() || !allowed_chats.is_empty()
 }
 
 async fn bind_channel_bot(
@@ -1296,21 +1312,18 @@ async fn bind_channel_bot(
         Some(_) => default_user_allowed_commands(),
     };
 
-    let string_list = |field: &str| -> Vec<String> {
-        body.get(field)
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
+    let optional_string_list = |field: &str| -> Option<Vec<String>> {
+        body.get(field).and_then(Value::as_array).map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
     };
-    let allowed_users = string_list("allowed_users");
-    let allowed_chats = string_list("allowed_chats");
+    let allowed_users = optional_string_list("allowed_users");
+    let allowed_chats = optional_string_list("allowed_chats");
     let callback_url = body
         .get("callback_url")
         .and_then(Value::as_str)
@@ -1337,29 +1350,31 @@ async fn bind_channel_bot(
     {
         return map_error(error);
     }
-    {
+    let live = {
         use phoenix_channels::manager::ChannelConfig;
+        let mut manager = state.channels.write().await;
+        let existing = manager.config(&channel).cloned().unwrap_or_default();
         let config = ChannelConfig {
             enabled: true,
-            allowed_users,
-            allowed_chats,
-            ..ChannelConfig::default()
+            allowed_users: resolve_allow_list(allowed_users.as_deref(), &existing.allowed_users),
+            allowed_chats: resolve_allow_list(allowed_chats.as_deref(), &existing.allowed_chats),
+            respond_to: existing.respond_to,
+            rate_per_minute: existing.rate_per_minute,
+            rate_burst: existing.rate_burst,
         };
-        let mut manager = state.channels.write().await;
-        match callback_url {
-            Some(callback) => {
-                let adapter = std::sync::Arc::new(
-                    phoenix_channels::adapters::WebhookAdapter::new(
-                        channel.clone(),
-                        channel_webhook_secret(&channel).unwrap_or_default(),
-                        Some(callback),
-                    ),
-                );
-                manager.register_as(&channel, adapter, config);
-            }
-            None => manager.set_config(&channel, config),
+        if let Some(callback) = callback_url {
+            let adapter = std::sync::Arc::new(phoenix_channels::adapters::WebhookAdapter::new(
+                channel.clone(),
+                channel_webhook_secret(&channel).unwrap_or_default(),
+                Some(callback),
+            ));
+            manager.register_as(&channel, adapter, config.clone());
         }
-    }
+        // `register_as` can merge an existing allowlist into an empty one, so
+        // the resolved policy is set explicitly: it is what the channel answers.
+        manager.set_config(&channel, config);
+        manager.config(&channel).cloned().unwrap_or_default()
+    };
     if let Some(ref bid) = bot_id {
         let bot_channels_key = format!("bot.channels.v1:{bid}");
         let mut channels: Vec<String> = state
@@ -1386,11 +1401,13 @@ async fn bind_channel_bot(
         json!({ "channel": channel, "bot_id": bot_id }),
     )
     .await;
-    let accepts_anything = !binding.allowed_users.is_empty() || !binding.allowed_chats.is_empty();
+    let accepts_anything = channel_accepts_anyone(&live.allowed_users, &live.allowed_chats);
     ok(json!({
         "channel": channel,
         "binding": binding,
         "channel_open": accepts_anything,
+        "allowed_users": live.allowed_users,
+        "allowed_chats": live.allowed_chats,
         "note": if accepts_anything {
             "the channel answers the listed users and chats"
         } else {
@@ -1457,4 +1474,72 @@ async fn sync_channel_commands(
         "user_count": user_menu.len(),
         "admin_count": admin_menu.len(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binding_from(value: Value) -> ChannelBotBinding {
+        serde_json::from_value(value).expect("the binding parses")
+    }
+
+    #[test]
+    fn an_omitted_allowlist_is_distinct_from_an_explicit_empty_one() {
+        let omitted = binding_from(json!({ "channel": "telegram" }));
+        let explicit = binding_from(json!({
+            "channel": "telegram",
+            "allowed_users": [],
+            "allowed_chats": [],
+        }));
+        assert_ne!(
+            omitted.allowed_users, explicit.allowed_users,
+            "omitting `allowed_users` keeps the old policy; an explicit empty list clears it"
+        );
+        assert_ne!(
+            omitted.allowed_chats, explicit.allowed_chats,
+            "omitting `allowed_chats` keeps the old policy; an explicit empty list clears it"
+        );
+    }
+
+    #[test]
+    fn an_explicit_empty_allowlist_survives_a_storage_round_trip() {
+        let binding = binding_from(json!({
+            "channel": "telegram",
+            "allowed_users": [],
+        }));
+        let raw = serde_json::to_string(&binding).expect("the binding serializes");
+        let reloaded: ChannelBotBinding =
+            serde_json::from_str(&raw).expect("the binding reloads");
+        assert_eq!(reloaded.allowed_users, Some(Vec::new()));
+        assert_eq!(reloaded.allowed_chats, None);
+    }
+
+    #[test]
+    fn an_omitted_allowlist_keeps_the_live_policy() {
+        let existing = vec!["u1".to_string()];
+        assert_eq!(resolve_allow_list(None, &existing), existing);
+    }
+
+    #[test]
+    fn an_explicit_empty_allowlist_clears_the_live_policy() {
+        let existing = vec!["u1".to_string()];
+        assert_eq!(resolve_allow_list(Some(&[]), &existing), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_explicit_allowlist_replaces_the_live_policy() {
+        let existing = vec!["u1".to_string()];
+        assert_eq!(
+            resolve_allow_list(Some(&["u2".to_string()]), &existing),
+            vec!["u2".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_live_allowlist_is_never_reported_as_answering_nobody() {
+        assert!(!channel_accepts_anyone(&[], &[]));
+        assert!(channel_accepts_anyone(&["u1".to_string()], &[]));
+        assert!(channel_accepts_anyone(&[], &["c1".to_string()]));
+    }
 }

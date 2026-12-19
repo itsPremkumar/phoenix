@@ -18,19 +18,32 @@
  * as a table and testable without mounting React.
  */
 
-export type HubTabId = "overview" | "chats" | "work" | "organization" | "settings";
+export type HubTabId =
+  | "overview"
+  | "chats"
+  | "work"
+  | "organization"
+  | "access"
+  | "memory"
+  | "skills"
+  | "learning"
+  | "settings";
 
 export interface HubTab {
   id: HubTabId;
   label: string;
 }
 
-/** The five tabs, in the order they render. */
+/** The nine tabs, in the order they render (plan 4.1). */
 export const HUB_TABS: readonly HubTab[] = [
   { id: "overview", label: "Overview" },
   { id: "chats", label: "Chats" },
   { id: "work", label: "Work" },
   { id: "organization", label: "Organization" },
+  { id: "access", label: "Access" },
+  { id: "memory", label: "Memory" },
+  { id: "skills", label: "Skills" },
+  { id: "learning", label: "Learning" },
   { id: "settings", label: "Settings" },
 ];
 
@@ -47,26 +60,44 @@ export const SECTION_TITLES = {
   performance: "Performance",
   identity: "Identity",
   soul: "Soul",
-  capabilities: "Capabilities",
-  skillsToolsets: "Skills & toolsets",
+  ownership: "Ownership",
   modelConfigSummary: "Model config summary",
   screenSummary: "Screen summary",
   evolutionSummary: "Evolution summary",
-  organizationEvents: "Organization events",
   // Chats
   chatHistory: "Chat history",
-  directMessages: "Direct messages",
   // Work
   routines: "Routines",
+  directMessages: "Direct messages",
   boardTasks: "Board tasks",
-  projects: "Projects",
   // Organization
-  companyEmployment: "Company employment",
   organizationPosition: "Organization position",
+  companyEmployment: "Company employment",
+  projects: "Projects",
   groupsSubgroups: "Groups & subgroups",
   fleetContext: "Fleet context",
-  // Settings
+  organizationEvents: "Organization events",
+  // Access
+  capabilities: "Capabilities",
+  mcpGrants: "MCP grants",
+  sandboxPolicy: "Sandbox policy",
+  channels: "Channels",
+  // Memory
+  memoryScope: "Memory scope",
+  memoryFacts: "Latest facts",
+  memoryItems: "Memory items",
+  memoryRecall: "Recall search",
+  memoryClear: "Clear memory",
+  // Skills
+  skillsToolsets: "Skills & toolsets",
+  skillCatalog: "Selected skills",
+  authoredSkills: "Authored skills",
+  skillPending: "Pending skill proposals",
+  // Learning
   evolution: "Evolution",
+  // Settings
+  lockedFields: "Locked fields",
+  subagentPreset: "Subagent preset",
 } as const;
 
 export type HubSectionKey = keyof typeof SECTION_TITLES;
@@ -78,22 +109,36 @@ export const SECTION_TABS: Readonly<Record<HubSectionKey, HubTabId>> = {
   performance: "overview",
   identity: "overview",
   soul: "overview",
-  capabilities: "overview",
-  skillsToolsets: "overview",
+  ownership: "overview",
   modelConfigSummary: "overview",
   screenSummary: "overview",
   evolutionSummary: "overview",
-  organizationEvents: "overview",
   chatHistory: "chats",
-  directMessages: "chats",
   routines: "work",
+  directMessages: "work",
   boardTasks: "work",
-  projects: "work",
-  companyEmployment: "organization",
   organizationPosition: "organization",
+  companyEmployment: "organization",
+  projects: "organization",
   groupsSubgroups: "organization",
   fleetContext: "organization",
-  evolution: "settings",
+  organizationEvents: "organization",
+  capabilities: "access",
+  mcpGrants: "access",
+  sandboxPolicy: "access",
+  channels: "access",
+  memoryScope: "memory",
+  memoryFacts: "memory",
+  memoryItems: "memory",
+  memoryRecall: "memory",
+  memoryClear: "memory",
+  skillsToolsets: "skills",
+  skillCatalog: "skills",
+  authoredSkills: "skills",
+  skillPending: "skills",
+  evolution: "learning",
+  lockedFields: "settings",
+  subagentPreset: "settings",
 };
 
 /** Stable id for a tab button; the panel points back at it. */

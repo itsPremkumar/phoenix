@@ -14,9 +14,7 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
         }));
     match command {
         PluginsSubcommand::List(list) => list_linked(list.json).await,
-        PluginsSubcommand::Packages { json } => {
-            list_packages(&open_registry().await?, None, json)
-        }
+        PluginsSubcommand::Packages { json } => list_packages(&open_registry().await?, None, json),
         PluginsSubcommand::Search { query, json } => {
             list_packages(&open_registry().await?, Some(&query), json)
         }
@@ -60,13 +58,11 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
 pub(crate) async fn open_registry() -> Result<Registry> {
     let config = Config::load().unwrap_or_default();
     let (store, _cleanup) = crate::exec::open_store(&config, false).await?;
-    let state_store = std::sync::Arc::new(
-        phoenix_storage_surrealdb::SurrealPluginStateStore::new(
-            store.repositories().unification.clone(),
-            phoenix_config::local_owner_scope(),
-            tokio::runtime::Handle::current(),
-        ),
-    );
+    let state_store = std::sync::Arc::new(phoenix_storage_surrealdb::SurrealPluginStateStore::new(
+        store.repositories().unification.clone(),
+        phoenix_config::local_owner_scope(),
+        tokio::runtime::Handle::current(),
+    ));
     Ok(Registry::new(registry_root(), state_store))
 }
 

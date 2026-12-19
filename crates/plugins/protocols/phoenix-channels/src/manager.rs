@@ -642,8 +642,63 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_only_allowlist_admits_nobody_without_a_chat_identity() {
+        let mut manager = manager();
+        manager.register(
+            Arc::new(FakeAdapter),
+            ChannelConfig {
+                enabled: true,
+                allowed_users: Vec::new(),
+                allowed_chats: vec!["c1".into()],
+                ..ChannelConfig::default()
+            },
+        );
+        let principal = ChannelPrincipal {
+            channel: "fake".into(),
+            sender_id: "u1".into(),
+            display_name: None,
+            principal_id: None,
+            is_bot: false,
+        };
+        assert!(
+            !manager.is_allowed("fake", &principal),
+            "a chat-only allowlist has no chat identity to match and must fail closed"
+        );
+    }
+
+    #[test]
+    fn re_registering_with_an_explicit_empty_allowlist_clears_the_old_one() {
+        let mut manager = manager();
+        let principal = ChannelPrincipal {
+            channel: "fake".into(),
+            sender_id: "u1".into(),
+            display_name: None,
+            principal_id: None,
+            is_bot: false,
+        };
+        assert!(manager.is_allowed("fake", &principal));
+        manager.register(
+            Arc::new(FakeAdapter),
+            ChannelConfig {
+                enabled: true,
+                allowed_users: Vec::new(),
+                allowed_chats: Vec::new(),
+                respond_to: None,
+                ..ChannelConfig::default()
+            },
+        );
+        let stored = manager.config("fake").expect("the channel stays registered");
+        assert!(
+            stored.allowed_users.is_empty() && stored.allowed_chats.is_empty(),
+            "an explicit empty allowlist must replace the old one, not merge: {stored:?}"
+        );
+        assert!(!manager.is_allowed("fake", &principal));
+    }
+
+    #[test]
     fn an_enabled_channel_with_an_empty_allowlist_answers_nobody() {
         let mut manager = manager();
+        assert!(manager.unregister("fake"));
         manager.register(
             Arc::new(FakeAdapter),
             ChannelConfig {

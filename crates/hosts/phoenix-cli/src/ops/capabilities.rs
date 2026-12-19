@@ -180,16 +180,23 @@ impl Service {
         }
     }
 
-    async fn get_json(&self, path: &str) -> Option<serde_json::Value> {
-        self.request(reqwest::Method::GET, path)
+    /// Read a JSON body, keeping the HTTP status and body on failure so an
+    /// unreadable answer is never mistaken for an absent or empty one.
+    async fn get_json(&self, path: &str) -> Result<serde_json::Value, String> {
+        let response = self
+            .request(reqwest::Method::GET, path)
             .send()
             .await
-            .ok()?
-            .error_for_status()
-            .ok()?
-            .json()
-            .await
-            .ok()
+            .map_err(|error| format!("the request did not reach the service: {error}"))?;
+        let status = response.status();
+        let body = response.text().await.map_err(|error| {
+            format!("HTTP {status}: the answer body could not be read: {error}")
+        })?;
+        if !status.is_success() {
+            return Err(format!("HTTP {status}: {}", first_line(&body)));
+        }
+        serde_json::from_str(&body)
+            .map_err(|error| format!("the answer was not JSON ({error}): {}", first_line(&body)))
     }
 }
 
@@ -201,16 +208,18 @@ enum ServiceDiscovery {
     Unreachable(String),
 }
 
-async fn discover_service(config: &Config) -> ServiceDiscovery {
-    let base = format!("http://{}:{}", config.server.bind, config.server.port);
-    let credential = crate::login::api_credential();
+async fn discover_service(config: &Config) -> Result<ServiceDiscovery> {
+    let base = crate::config::server_base_url(config);
+    let credential = crate::config::api_credential(config)?;
     let client = match reqwest::Client::builder()
         .timeout(API_PROBE_TIMEOUT)
         .build()
     {
         Ok(client) => client,
         Err(error) => {
-            return ServiceDiscovery::Unreachable(format!("cannot build the HTTP client: {error}"))
+            return Ok(ServiceDiscovery::Unreachable(format!(
+                "cannot build the HTTP client: {error}"
+            )))
         }
     };
     let service = Service {
@@ -219,21 +228,23 @@ async fn discover_service(config: &Config) -> ServiceDiscovery {
         credential,
         auth_required: config.auth.enabled,
     };
-    match service
-        .request(reqwest::Method::GET, "/api/ops/status")
-        .send()
-        .await
-    {
-        Ok(response) if response.status().is_success() => ServiceDiscovery::Answering(service),
-        Ok(response) if matches!(response.status().as_u16(), 401 | 403) => {
-            ServiceDiscovery::Unauthorized
-        }
-        Ok(response) => ServiceDiscovery::Unreachable(format!(
-            "the service answered HTTP {}",
-            response.status()
-        )),
-        Err(error) => ServiceDiscovery::Unreachable(error.to_string()),
-    }
+    Ok(
+        match service
+            .request(reqwest::Method::GET, "/api/ops/status")
+            .send()
+            .await
+        {
+            Ok(response) if response.status().is_success() => ServiceDiscovery::Answering(service),
+            Ok(response) if matches!(response.status().as_u16(), 401 | 403) => {
+                ServiceDiscovery::Unauthorized
+            }
+            Ok(response) => ServiceDiscovery::Unreachable(format!(
+                "the service answered HTTP {}",
+                response.status()
+            )),
+            Err(error) => ServiceDiscovery::Unreachable(error.to_string()),
+        },
+    )
 }
 
 fn service_auth_note(service: &Service) -> String {
@@ -290,10 +301,12 @@ fn skip_mutating_probes(rows: &mut Vec<Row>, names: &[&str]) {
 }
 
 pub async fn run(json: bool, deep: bool, allow_mutating_probes: bool) -> Result<i32> {
-    let config = Config::load().unwrap_or_default();
+    // An unreadable phoenix.toml is an error, not "use the defaults": the
+    // probes would then check the wrong port, paths and tool switches.
+    let config = crate::config::load_config()?;
     let mut rows: Vec<Row> = Vec::new();
 
-    let service = match discover_service(&config).await {
+    let service = match discover_service(&config).await? {
         ServiceDiscovery::Answering(service) => {
             let note = service_auth_note(&service);
             rows.push(Row::new("api", "service", Status::Ok, note, Duration::ZERO));
@@ -712,21 +725,31 @@ async fn probe_tool_families(service: &Service, config: &Config, rows: &mut Vec<
     let started = Instant::now();
     let catalogue = service.get_json("/api/tools").await;
     let elapsed = started.elapsed();
-    let registered = catalogue
-        .as_ref()
-        .and_then(|value| {
-            value
-                .get("data")
-                .and_then(|data| data.as_array())
-                .map(|tools| {
-                    tools
-                        .iter()
-                        .filter_map(|tool| tool.get("name").and_then(|name| name.as_str()))
-                        .map(|name| name.to_string())
-                        .collect::<Vec<_>>()
-                })
-        })
-        .unwrap_or_default();
+    let registered = match &catalogue {
+        Ok(value) => value
+            .get("data")
+            .and_then(|data| data.as_array())
+            .map(|tools| {
+                tools
+                    .iter()
+                    .filter_map(|tool| tool.get("name").and_then(|name| name.as_str()))
+                    .map(|name| name.to_string())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    // An unreadable catalogue is its own failure: without this row every
+    // family below would be skipped and the command would exit 0.
+    if let Err(error) = &catalogue {
+        rows.push(Row::new(
+            "tools",
+            "catalogue",
+            Status::Fail,
+            format!("the tool catalogue could not be read: {error}"),
+            elapsed,
+        ));
+    }
 
     for (family, names) in TOOL_FAMILIES {
         let (enabled, reason) = tool_family_switch(config, family);
@@ -737,6 +760,18 @@ async fn probe_tool_families(service: &Service, config: &Config, rows: &mut Vec<
                 Status::Off,
                 reason,
                 Duration::ZERO,
+            ));
+            continue;
+        }
+        // With no catalogue there is no evidence the family is absent: say
+        // the check could not run instead of reporting every family FAIL.
+        if let Err(error) = &catalogue {
+            rows.push(Row::new(
+                "tools",
+                family,
+                Status::Skip,
+                format!("the catalogue was unreadable, so the {family} tools cannot be checked ({error})"),
+                elapsed,
             ));
             continue;
         }
@@ -772,15 +807,18 @@ async fn probe_feature_report(service: &Service, config: &Config, rows: &mut Vec
     let started = Instant::now();
     let report = service.get_json("/api/features").await;
     let elapsed = started.elapsed();
-    let Some(report) = report else {
-        rows.push(Row::new(
-            "feature",
-            "features",
-            Status::Fail,
-            "the service's feature report did not answer",
-            elapsed,
-        ));
-        return;
+    let report = match report {
+        Ok(report) => report,
+        Err(error) => {
+            rows.push(Row::new(
+                "feature",
+                "features",
+                Status::Fail,
+                format!("the service's feature report did not answer: {error}"),
+                elapsed,
+            ));
+            return;
+        }
     };
     let Some(features) = report.get("features").and_then(|value| value.as_array()) else {
         rows.push(Row::new(
@@ -904,10 +942,9 @@ async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
         ));
         return;
     };
-    let found = service
-        .get_json("/api/memory/records?limit=200")
-        .await
-        .and_then(|body| {
+    let read_back = service.get_json("/api/memory/records?limit=200").await;
+    let (found, read_error) = match &read_back {
+        Ok(body) => (
             body.get("data")
                 .and_then(|data| data.as_array())
                 .map(|records| {
@@ -915,31 +952,76 @@ async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
                         record.get("id").and_then(|value| value.as_str()) == Some(id.as_str())
                     })
                 })
-        })
-        .unwrap_or(false);
-    let _ = service
+                .unwrap_or(false),
+            None,
+        ),
+        Err(error) => (false, Some(error.as_str())),
+    };
+    // The DELETE result decides whether the probe record is really gone: a
+    // 404/500 must not be reported as "withdrew a record".
+    let withdraw_error = match service
         .request(
             reqwest::Method::DELETE,
             &format!("/api/memory/records/{id}"),
         )
         .send()
-        .await;
-    if found {
-        rows.push(Row::new(
+        .await
+    {
+        Ok(response) if response.status().is_success() => None,
+        Ok(response) => {
+            let status = response.status();
+            let body = response
+                .text()
+                .await
+                .unwrap_or_else(|error| format!("(the body could not be read: {error})"));
+            Some(format!(
+                "the record was not withdrawn (HTTP {status}: {})",
+                first_line(&body)
+            ))
+        }
+        Err(error) => Some(format!("the withdraw did not reach the service: {error}")),
+    };
+    rows.push(memory_roundtrip_outcome(
+        found,
+        read_error,
+        withdraw_error.as_deref(),
+        elapsed,
+    ));
+}
+
+/// Decide the memory-roundtrip row: it only counts as working when the record
+/// was read back *and* the withdraw was accepted.
+fn memory_roundtrip_outcome(
+    found: bool,
+    read_error: Option<&str>,
+    withdraw_error: Option<&str>,
+    elapsed: Duration,
+) -> Row {
+    let mut problems = Vec::new();
+    match read_error {
+        Some(error) => problems.push(format!("the read-back failed: {error}")),
+        None if !found => problems.push("the record was written but did not read back".to_string()),
+        None => {}
+    }
+    if let Some(error) = withdraw_error {
+        problems.push(error.to_string());
+    }
+    if problems.is_empty() {
+        Row::new(
             "probe",
             "memory-roundtrip",
             Status::Ok,
             "wrote, read back, and withdrew a record",
             elapsed,
-        ));
+        )
     } else {
-        rows.push(Row::new(
+        Row::new(
             "probe",
             "memory-roundtrip",
             Status::Fail,
-            "the record was written but did not read back",
+            problems.join("; "),
             elapsed,
-        ));
+        )
     }
 }
 
@@ -968,23 +1050,33 @@ fn reinforcement_outcome(record_ids: usize, reinforced: usize, elapsed: Duration
 
 async fn probe_memory_reinforcement(service: &Service, rows: &mut Vec<Row>) {
     let started = Instant::now();
-    let ids = service
-        .get_json("/api/memory/records?limit=200")
-        .await
-        .and_then(|body| {
-            body.get("data")
-                .and_then(|data| data.as_array())
-                .map(|records| {
-                    records
-                        .iter()
-                        .filter_map(|record| {
-                            record
-                                .get("id")
-                                .and_then(|value| value.as_str())
-                                .map(str::to_owned)
-                        })
-                        .collect::<Vec<String>>()
+    let records = match service.get_json("/api/memory/records?limit=200").await {
+        Ok(records) => records,
+        Err(error) => {
+            // An unreadable list is not "no records to reinforce".
+            rows.push(Row::new(
+                "probe",
+                "memory-reinforcement",
+                Status::Fail,
+                format!("the memory records could not be read: {error}"),
+                started.elapsed(),
+            ));
+            return;
+        }
+    };
+    let ids = records
+        .get("data")
+        .and_then(|data| data.as_array())
+        .map(|records| {
+            records
+                .iter()
+                .filter_map(|record| {
+                    record
+                        .get("id")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
                 })
+                .collect::<Vec<String>>()
         })
         .unwrap_or_default();
     let mut reinforced = 0usize;
@@ -1070,8 +1162,9 @@ async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
         .await;
     let read_back = service
         .get_json(&format!("/api/threads/{thread_id}/messages"))
-        .await
-        .and_then(|body| {
+        .await;
+    let (survived, read_error) = match &read_back {
+        Ok(body) => (
             body.get("data")
                 .and_then(|data| data.as_array())
                 .map(|messages| {
@@ -1083,8 +1176,11 @@ async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
                             .unwrap_or(false)
                     })
                 })
-        })
-        .unwrap_or(false);
+                .unwrap_or(false),
+            None,
+        ),
+        Err(error) => (false, Some(error.as_str())),
+    };
     let _ = service
         .request(
             reqwest::Method::DELETE,
@@ -1092,7 +1188,15 @@ async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
         )
         .send()
         .await;
-    if read_back {
+    if let Some(error) = read_error {
+        rows.push(Row::new(
+            "probe",
+            "thread-roundtrip",
+            Status::Fail,
+            format!("the thread opened but its messages could not be read: {error}"),
+            elapsed,
+        ));
+    } else if survived {
         rows.push(Row::new(
             "probe",
             "thread-roundtrip",
@@ -1159,7 +1263,7 @@ async fn probe_automation_fires(service: &Service, rows: &mut Vec<Row>) {
     );
     while Instant::now() < deadline {
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let Some(runs) = service
+        let Ok(runs) = service
             .get_json(&format!("/api/automations/{automation_id}/runs"))
             .await
         else {
@@ -1522,7 +1626,7 @@ mod tests {
 
         let body = service.get_json("/api/tools").await;
 
-        assert!(body.is_some(), "the authenticated read must succeed");
+        assert!(body.is_ok(), "the authenticated read must succeed");
         let requests = worker.join().expect("the fake server finishes");
         assert!(
             requests[0]
@@ -1570,6 +1674,70 @@ mod tests {
 
         let (status, _) = classify_http_failure(503, "feature not enabled");
         assert_eq!(status, Status::Off);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_read_keeps_the_status_and_body() {
+        let (authority, worker) = spawn_fake_http(vec![(503, "{\"error\":\"catalogue offline\"}")]);
+        let service = probe_service(format!("http://{authority}"), None);
+
+        let result = service.get_json("/api/tools").await;
+
+        let error = result.expect_err("a 503 must not read as an empty catalogue");
+        assert!(error.contains("HTTP 503"), "{error}");
+        assert!(error.contains("catalogue offline"), "{error}");
+        worker.join().expect("the fake server finishes");
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_tool_catalogue_is_not_reported_as_missing_tools() {
+        let (authority, worker) = spawn_fake_http(vec![(503, "{\"error\":\"catalogue offline\"}")]);
+        let service = probe_service(format!("http://{authority}"), None);
+        let mut rows = Vec::new();
+
+        probe_tool_families(&service, &Config::default(), &mut rows).await;
+
+        let catalogue = rows
+            .iter()
+            .find(|row| row.name == "catalogue")
+            .expect("the read failure is its own row");
+        assert_eq!(catalogue.status, Status::Fail);
+        assert!(
+            catalogue.detail.contains("HTTP 503"),
+            "{}",
+            catalogue.detail
+        );
+        assert!(
+            rows.iter()
+                .filter(|row| row.name != "catalogue")
+                .all(|row| row.status != Status::Fail),
+            "no family is blamed for an unreadable catalogue: {:?}",
+            rows.iter()
+                .map(|row| (&row.name, row.status, &row.detail))
+                .collect::<Vec<_>>()
+        );
+        worker.join().expect("the fake server finishes");
+    }
+
+    #[test]
+    fn a_failed_withdraw_is_not_reported_as_withdrawn() {
+        let row = memory_roundtrip_outcome(
+            true,
+            None,
+            Some("the record was not withdrawn (HTTP 500: boom)"),
+            Duration::ZERO,
+        );
+        assert_eq!(row.status, Status::Fail);
+        assert!(row.detail.contains("not withdrawn"), "{}", row.detail);
+
+        let row = memory_roundtrip_outcome(true, None, None, Duration::ZERO);
+        assert_eq!(row.status, Status::Ok);
+        assert!(row.detail.contains("withdrew"), "{}", row.detail);
+
+        let row =
+            memory_roundtrip_outcome(false, Some("HTTP 502: bad gateway"), None, Duration::ZERO);
+        assert_eq!(row.status, Status::Fail);
+        assert!(row.detail.contains("read-back failed"), "{}", row.detail);
     }
 
     #[test]

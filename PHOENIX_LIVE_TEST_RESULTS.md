@@ -178,3 +178,23 @@ Fixes applied and verified this session: D-1, D-33, D-35, D-36 (frontend; each w
 | Performance measurements | NOT RUN | Requires a running gateway and fixtures; see PHOENIX_PERFORMANCE_BASELINE.md |
 
 Rule: a zero-test or skipped result is never a pass. Unavailable integrations are BLOCKED or UNRUN, never PASSED.
+
+## 2026-12-19 - subagents/swarms consolidation round (SWM-*, LIF4-*, TRU4-*, UX6-*)
+
+Checkout moved during the round: another agent made bulk commits (`91c6e276 "hfj"`, `2b9852f0`, `5edd19b6 "gchg"`) that swept uncommitted lane work into HEAD, and other lanes kept committing (HEAD at this entry: `fd7f4137`). Every gate below ran on the tree as stated per row. DB-backed runs went through `powershell/tests/Run-IsolatedDbTests.ps1` (external SurrealDB test store on 127.0.0.1:18000); Cargo was serialized with `CARGO_TARGET_DIR=C:\phx-t`, `CARGO_INCREMENTAL=0`, `-j 1`.
+
+| Gate | Command | Result |
+|---|---|---|
+| Phase-0 harness | `cargo test -p phoenix-api --test subagent_swarm_batch_harness` (isolated) | exit 0; 1 passed / 0 failed (75.30s) - 2 bots, 1 swarm, 1 batch seeded via the real router, counts equal rows, owner scope proven |
+| Swarm supervisor pins | `cargo test -p phoenix-api --test swarm_supervisor_integration` (isolated) | exit 101 (expected RED); SWM-7 passed, SWM-3 (404), SWM-4 (405), host SWM-11 (running, live_tasks 1) failed at runtime |
+| SWM-11 repository settle | `cargo test -p phoenix-storage-core-repos --lib swarm_repository` | RED exit 101 (2 failed) -> GREEN exit 0 (4 passed / 0 failed) |
+| SWM-7 member limit | `cargo test -p phoenix-storage-core-repos --lib swarm_repository` | RED exit 101 (advertised 4096 vs enforced 32) -> GREEN exit 0 (5 passed / 0 failed) |
+| LIF4-5 batch terminal state | `Run-IsolatedDbTests.ps1` -> `cargo test -p phoenix-storage-work-repos --lib batch_repository` | RED exit 101 (cancelled last task stamped completed) -> GREEN exit 0 (4 passed / 0 failed) |
+| SWM-6 bot-delete cascade | `Run-IsolatedDbTests.ps1` -> `cargo test -p phoenix-storage-swarm-repos --lib deleting_a_bot_clears_only_its_dependent_rows` | first run BLOCKED (test-store "Connection reset" during schema apply); retry exit 0; 1 passed / 0 failed |
+| SWM-3/4 storage capability | `cargo test -p phoenix-storage-surrealdb --test managed_subagent_repository` (isolated) | RED: `cargo check` against pre-change code exit 1 with 10x E0599; GREEN exit 0, 2 passed / 0 failed |
+| W2 state properties | `cargo test -p phoenix-core --lib state` / `--lib workforce`; `cargo test -p phoenix-subagents --lib state` | exit 0 each; 30 / 10 / 12 passed, 0 failed (27 new characterization tests, no property failed) |
+| CTR7-6 subagents catalog | `bun test tests/unit/subagents-catalog-rows.test.mjs` | RED exit 1 (6 failed) -> GREEN exit 0 (7 passed) |
+| Team Ops rows | `bun test tests/unit/teamops.test.mjs` | exit 0 (27 passed); `bun run typecheck` exit 0 |
+| Frontend full suite | `node --test tests/unit/*.test.mjs` | exit 0; 4698 passed / 0 failed |
+
+BLOCKED / unrun: render-level proof for the Team Ops controls (no section render harness; source pins only); runtime verification of SWM-1/SWM-2/SWM-5/SWM-15 (source-verified HOLD by an independent verifier, tests unrun); host SWM-3/4/6/8/9/10/11/12 and SWM-14 gates were still in flight at this entry and are recorded in `.superpowers/sdd/PHOENIX_SUBAGENTS_SWARM_ARCHITECTURE_PLAN/progress.md`.

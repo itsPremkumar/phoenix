@@ -498,7 +498,7 @@ export function createModelConfigClient(options: ModelConfigClientOptions = {}):
         };
       }),
     preview: (name, config, context) =>
-      call("POST", path(name, "/model-config/preview"), toPreview, json({ config, ...(context || {}) })),
+      call("POST", path(name, "/model-config/preview"), toPreview, json({ config, ...context })),
   };
 }
 

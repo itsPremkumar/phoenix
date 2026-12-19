@@ -890,7 +890,7 @@ export async function closeRoomPoll(name: string, pollId: string, actor?: string
   const data = (await send<Record<string, unknown>>(
     `/groups/${encodeURIComponent(name)}/polls/${encodeURIComponent(pollId)}/close`,
     "POST",
-    { ...(actor ? { actor } : {}) },
+    actor ? { actor } : {},
   )) as { poll?: RoomPoll };
   return data.poll ?? null;
 }

@@ -39,7 +39,7 @@ pub enum SnapshotError {
         /// The rejected name.
         name: String,
     },
-    /// The configured threshold is not a fraction between 0 and 1.
+    /// The configured threshold is not a finite, non-negative color distance.
     InvalidThreshold {
         /// The rejected threshold.
         value: f64,
@@ -81,9 +81,9 @@ impl SnapshotStore {
     /// # Errors
     ///
     /// Returns [`SnapshotError::InvalidThreshold`] when `snapshot_threshold`
-    /// is not a fraction between 0 and 1.
+    /// is not a finite, non-negative color distance.
     pub fn new(config: &VerificationConfig) -> Result<Self, SnapshotError> {
-        if !(0.0..=1.0).contains(&config.snapshot_threshold) {
+        if !config.snapshot_threshold.is_finite() || config.snapshot_threshold < 0.0 {
             return Err(SnapshotError::InvalidThreshold {
                 value: config.snapshot_threshold,
             });
@@ -104,8 +104,9 @@ impl SnapshotStore {
 
     /// Compares `image` with the golden image for `name`.
     ///
-    /// A pixel fails when any RGBA channel differs by more than
-    /// `snapshot_threshold * 255`; the capture differs when more than
+    /// A pixel fails when the weighted squared YIQ color distance between the
+    /// two pixels exceeds `snapshot_threshold` - the same per-pixel metric
+    /// `egui_kittest` uses - and the capture differs when more than
     /// `snapshot_max_failed_pixels` pixels fail. A missing golden is written
     /// from `image` and reported as [`SnapshotResult::Matched`]. On difference
     /// the capture is written next to the golden as `.new.png` and a marked
@@ -114,7 +115,7 @@ impl SnapshotStore {
     /// # Errors
     ///
     /// Returns [`SnapshotError::InvalidName`] for names that are empty,
-    /// absolute or contain `..`, and [`SnapshotError::Io`] or
+    /// absolute, drive-prefixed or contain `..`, and [`SnapshotError::Io`] or
     /// [`SnapshotError::Image`] when a file cannot be read, decoded, encoded
     /// or written.
     pub fn compare(&self, name: &str, image: &ColorImage) -> Result<SnapshotResult, SnapshotError> {
@@ -160,14 +161,15 @@ pub fn write_png(path: &Path, image: &ColorImage) -> Result<(), SnapshotError> {
     write_image(path, &rgba)
 }
 
-/// Whether `name` is a relative path without parent traversal.
+/// Whether `name` is a relative path without parent traversal or a Windows
+/// drive prefix.
 fn is_valid_name(name: &str) -> bool {
     let path = Path::new(name);
     !name.trim().is_empty()
         && !path.is_absolute()
         && !path
             .components()
-            .any(|component| matches!(component, Component::ParentDir))
+            .any(|component| matches!(component, Component::Prefix(_) | Component::ParentDir))
 }
 
 /// Replaces the extension of `path` with `suffix`.
@@ -252,10 +254,46 @@ fn pixel(image: &RgbaImage, x: u32, y: u32) -> Option<&Rgba<u8>> {
     }
 }
 
-/// Whether every channel differs by at most the configured tolerance.
+/// One pixel in the YIQ color space used by the egui snapshot ecosystem.
+struct Yiq {
+    y: f64,
+    i: f64,
+    q: f64,
+}
+
+impl Yiq {
+    /// Converts an RGBA pixel to YIQ, ignoring alpha.
+    ///
+    /// Captures are opaque UI renders, so alpha carries no information that
+    /// the color channels do not.
+    fn from_rgba(pixel: Rgba<u8>) -> Self {
+        let red = f64::from(pixel[0]);
+        let green = f64::from(pixel[1]);
+        let blue = f64::from(pixel[2]);
+        Self {
+            y: 0.298_895_31_f64.mul_add(red, 0.586_622_47_f64.mul_add(green, 0.114_482_23 * blue)),
+            i: 0.595_977_99_f64
+                .mul_add(red, (-0.274_171_6_f64).mul_add(green, -0.321_801_89 * blue)),
+            q: 0.211_470_19_f64
+                .mul_add(red, (-0.522_617_11_f64).mul_add(green, 0.311_146_94 * blue)),
+        }
+    }
+
+    /// Weighted squared distance, the metric `dify` compares to the threshold.
+    fn squared_distance(&self, other: &Self) -> f64 {
+        let luminance = self.y - other.y;
+        let hue = self.i - other.i;
+        let saturation = self.q - other.q;
+        0.5053_f64.mul_add(
+            luminance * luminance,
+            0.299_f64.mul_add(hue * hue, 0.1957 * saturation * saturation),
+        )
+    }
+}
+
+/// Whether two pixels are within the configured YIQ color distance.
 fn pixels_match(golden: Rgba<u8>, capture: Rgba<u8>, threshold: f64) -> bool {
-    let tolerance = threshold * 255.0;
-    (0..4).all(|index| f64::from(golden[index].abs_diff(capture[index])) <= tolerance)
+    Yiq::from_rgba(golden).squared_distance(&Yiq::from_rgba(capture)) <= threshold
 }
 
 impl fmt::Display for SnapshotError {
@@ -267,7 +305,7 @@ impl fmt::Display for SnapshotError {
             Self::InvalidThreshold { value } => {
                 write!(
                     formatter,
-                    "snapshot threshold `{value}` must be between 0 and 1"
+                    "snapshot threshold `{value}` must be a finite non-negative color distance"
                 )
             }
             Self::InvalidImageSize { width, height } => {

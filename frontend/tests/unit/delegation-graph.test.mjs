@@ -146,7 +146,7 @@ test("a corrupt cycle detaches to roots instead of hanging the render", () => {
     task("c", { parentId: "b", depth: 2 }),
     task("leaf", { parentId: "c", depth: 3 }),
   ]);
-  assert.deepEqual([...graph.roots.map((n) => n.task.id)].sort(), ["a", "b", "c"]);
+  assert.deepEqual(graph.roots.map((n) => n.task.id).sort(), ["a", "b", "c"]);
   assert.equal(graph.cycleDetached, 3);
   const cycleRoot = graph.roots.find((n) => n.task.id === "c");
   assert.deepEqual(cycleRoot.children.map((n) => n.task.id), ["leaf"], "a chain leading into the cycle keeps its edge");

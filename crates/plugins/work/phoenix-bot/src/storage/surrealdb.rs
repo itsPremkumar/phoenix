@@ -885,19 +885,43 @@ fn performance_from_usage(
 /// is engaged. The row's `changed_at` is also set on a disengage (the host
 /// calls it exactly that), and echoing it as "engaged at" would date an
 /// engagement that is not active.
+///
+/// An engaged switch whose `changed_at` is missing or unreadable keeps
+/// `engaged_at` as the typed `None` (a date is never invented) but says why in
+/// `engaged_at_error` and logs a warning: silence would read as "engaged at an
+/// unknown time" without any hint that the stored date was dropped.
 fn kill_switch_state(row: phoenix_storage_surrealdb::KillSwitchRow) -> KillSwitchState {
+    let mut engaged_at = None;
+    let mut engaged_at_error = None;
+    if row.active {
+        match row.changed_at.as_deref() {
+            Some(raw) => match chrono::DateTime::parse_from_rfc3339(raw) {
+                Ok(value) => engaged_at = Some(value.with_timezone(&Utc)),
+                Err(error) => {
+                    let reason = format!(
+                        "the stored changed_at `{raw}` is not an RFC 3339 timestamp: {error}"
+                    );
+                    tracing::warn!(
+                        changed_at = raw,
+                        %error,
+                        "the engaged kill switch has an unreadable changed_at; engaged_at is unknown"
+                    );
+                    engaged_at_error = Some(reason);
+                }
+            },
+            None => {
+                let reason =
+                    "the switch is engaged but the store recorded no changed_at".to_string();
+                tracing::warn!("the engaged kill switch has no changed_at; engaged_at is unknown");
+                engaged_at_error = Some(reason);
+            }
+        }
+    }
     KillSwitchState {
         engaged: row.active,
         reason: row.reason,
-        engaged_at: if row.active {
-            row.changed_at.and_then(|value| {
-                chrono::DateTime::parse_from_rfc3339(&value)
-                    .ok()
-                    .map(|value| value.with_timezone(&Utc))
-            })
-        } else {
-            None
-        },
+        engaged_at,
+        engaged_at_error,
     }
 }
 
@@ -973,6 +997,32 @@ mod honesty_tests {
         });
         assert!(engaged.engaged);
         assert!(engaged.engaged_at.is_some());
+    }
+
+    #[test]
+    fn an_engaged_kill_switch_with_an_unreadable_changed_at_says_why_it_has_no_date() {
+        let state = kill_switch_state(phoenix_storage_surrealdb::KillSwitchRow {
+            active: true,
+            reason: Some("incident".into()),
+            changed_at: Some("yesterday-ish".into()),
+        });
+        assert!(
+            state.engaged,
+            "an unreadable date does not disengage the switch"
+        );
+        assert_eq!(
+            state.engaged_at, None,
+            "an unreadable changed_at is unknown, never invented"
+        );
+        let wire = serde_json::to_value(&state).expect("the state serializes");
+        let reason = wire
+            .get("engaged_at_error")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        assert!(
+            reason.contains("yesterday-ish"),
+            "the state must surface why engaged_at is unknown instead of dropping it silently: {wire}"
+        );
     }
 
     #[test]

@@ -12,6 +12,7 @@ use std::{
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
 use crate::{engine::value, error::SurrealError, repositories::core::{GoalTaskPlanApproval, TaskRecord}, SurrealCoreStore};
+use phoenix_storage_records::records::workforce::{MAX_SWARM_CONCURRENCY, MAX_SWARM_MEMBERS};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct SwarmRecord {
@@ -127,9 +128,6 @@ pub struct SurrealSwarmRepository {
     owner_id: String,
     tasks: Arc<dyn TaskRepository>,
 }
-
-const MAX_SWARM_MEMBERS: usize = 32;
-const MAX_SWARM_CONCURRENCY: u32 = 16;
 
 impl SurrealSwarmRepository {
     pub fn new(
@@ -247,12 +245,6 @@ impl SwarmRepository for SurrealSwarmRepository {
             return Err(PhoenixError::Invalid(format!(
                 "a swarm needs 1..={MAX_SWARM_CONCURRENCY} concurrency and 1..={MAX_SWARM_MEMBERS} member bots"
             )));
-        }
-        if max_concurrency > 16 || members.len() > 32 {
-            return Err(PhoenixError::Invalid(
-                "swarm max_concurrency must be 1..16 and a swarm may have at most 32 members"
-                    .into(),
-            ));
         }
         if name.is_some_and(|value| value.len() > 96)
             || plan_summary.is_some_and(|value| value.len() > 4096)
@@ -742,11 +734,12 @@ impl SwarmRepository for SurrealSwarmRepository {
         let swarm_record = Self::id("swarm", swarm_id);
         let event_id = uuid::Uuid::new_v4().to_string();
         self.core.engine().execute_with(
-            "BEGIN TRANSACTION; LET $current = SELECT * FROM swarm WHERE id = $swarm AND owner_id = $owner AND state = 'planning'; IF array::len($current) = 0 { THROW 'swarm is missing or no longer planning'; }; LET $existing = SELECT * FROM swarm_member WHERE in = $swarm AND out = $bot AND in.owner_id = $owner; IF array::len($existing) > 0 { THROW 'bot is already a swarm member'; }; LET $members = SELECT * FROM swarm_member WHERE in = $swarm AND in.owner_id = $owner; IF array::len($members) >= 32 { THROW 'swarm member limit reached'; }; LET $updated = UPDATE $swarm SET event_seq = event_seq + 1, updated_at = time::now() WHERE owner_id = $owner AND state = 'planning' RETURN AFTER; IF array::len($updated) = 0 { THROW 'swarm is no longer planning'; }; RELATE $swarm->swarm_member->$bot SET owner_id = $owner, kind = 'member', weight = 1, role = $role, state = 'active', created_at = time::now(), joined_at = time::now(); CREATE type::record('workforce_event', $event) CONTENT { record_id: $event, owner_id: $owner, entity_kind: 'swarm', entity_id: $swarm_key, seq: $updated[0].event_seq, kind: 'swarm.member_added', from_state: 'planning', to_state: 'planning', actor: $actor, message: NONE, payload: $payload, created_at: time::now() }; COMMIT TRANSACTION;",
+            "BEGIN TRANSACTION; LET $current = SELECT * FROM swarm WHERE id = $swarm AND owner_id = $owner AND state = 'planning'; IF array::len($current) = 0 { THROW 'swarm is missing or no longer planning'; }; LET $existing = SELECT * FROM swarm_member WHERE in = $swarm AND out = $bot AND in.owner_id = $owner; IF array::len($existing) > 0 { THROW 'bot is already a swarm member'; }; LET $members = SELECT * FROM swarm_member WHERE in = $swarm AND in.owner_id = $owner; IF array::len($members) >= $member_limit { THROW 'swarm member limit reached'; }; LET $updated = UPDATE $swarm SET event_seq = event_seq + 1, updated_at = time::now() WHERE owner_id = $owner AND state = 'planning' RETURN AFTER; IF array::len($updated) = 0 { THROW 'swarm is no longer planning'; }; RELATE $swarm->swarm_member->$bot SET owner_id = $owner, kind = 'member', weight = 1, role = $role, state = 'active', created_at = time::now(), joined_at = time::now(); CREATE type::record('workforce_event', $event) CONTENT { record_id: $event, owner_id: $owner, entity_kind: 'swarm', entity_id: $swarm_key, seq: $updated[0].event_seq, kind: 'swarm.member_added', from_state: 'planning', to_state: 'planning', actor: $actor, message: NONE, payload: $payload, created_at: time::now() }; COMMIT TRANSACTION;",
             vec![
                 ("swarm", value(swarm_record)), ("swarm_key", value(swarm_id.to_owned())),
                 ("bot", value(bot)), ("owner", value(self.owner_id.clone())),
                 ("role", crate::engine::optional(role.map(str::to_owned))), ("event", value(event_id)),
+                ("member_limit", value(MAX_SWARM_MEMBERS as i64)),
                 ("actor", value(actor.to_owned())),
                 ("payload", value(serde_json::json!({"bot_id":bot_id,"role":role}).to_string())),
             ],

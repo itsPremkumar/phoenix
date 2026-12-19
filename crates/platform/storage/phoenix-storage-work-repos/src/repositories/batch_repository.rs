@@ -638,4 +638,131 @@ mod tests {
         assert_eq!(after_cancel.completed, 0, "a cancellation is not a completion");
         assert_eq!(after_cancel.failed, 0, "a cancellation is not a failure");
     }
+
+    #[tokio::test]
+    async fn a_batch_with_open_tasks_is_not_completed_and_stays_reopenable() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("an isolated external SurrealDB test store");
+        let repository = SurrealBatchRepository::new(engine, "batch-completion-owner");
+        let batch = repository
+            .create(None, &["first".into(), "second".into()], None)
+            .await
+            .expect("the batch is created");
+        let tasks = repository
+            .tasks(&batch.id, 10)
+            .await
+            .expect("tasks are listed");
+        assert_eq!(tasks.len(), 2);
+        assert!(repository
+            .start_task(&tasks[0].id, &batch.id)
+            .await
+            .expect("the first task starts"));
+
+        // A batch with a pending task cannot be completed: the pending task
+        // would be stranded behind a terminal state.
+        match repository.set_state(&batch.id, "completed", None).await {
+            Err(PhoenixError::Conflict(message)) => {
+                assert!(message.contains("open tasks"), "{message}");
+            }
+            other => panic!("completing a batch with open tasks must be refused, got {other:?}"),
+        }
+        let unchanged = repository
+            .get(&batch.id)
+            .await
+            .expect("the batch is read")
+            .expect("the batch exists");
+        assert_eq!(unchanged.state, "running");
+        assert_eq!(unchanged.ended_at, None, "a refused completion writes nothing");
+
+        // The refusal is not a dead end: the batch still admits running and
+        // every task can settle into a truthful aggregate.
+        assert!(repository
+            .set_state(&batch.id, "running", None)
+            .await
+            .expect("running is accepted"));
+        assert!(repository
+            .finish_task(&tasks[0].id, &batch.id, "done", false, None)
+            .await
+            .expect("the first task finishes"));
+        assert!(repository
+            .finish_task(&tasks[1].id, &batch.id, "done", false, None)
+            .await
+            .expect("the second task finishes"));
+        let finished = repository
+            .get(&batch.id)
+            .await
+            .expect("the batch is read")
+            .expect("the batch exists");
+        assert_eq!(finished.state, "completed");
+        assert_eq!(
+            finished.completed, finished.task_count,
+            "the aggregate counts every settled row"
+        );
+        assert_eq!(finished.failed, 0);
+        assert!(finished.ended_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_completed_batch_reopens_so_its_stranded_task_settles() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("an isolated external SurrealDB test store");
+        let repository = SurrealBatchRepository::new(engine.clone(), "batch-reopen-owner");
+        let batch = repository
+            .create(None, &["first".into(), "second".into()], None)
+            .await
+            .expect("the batch is created");
+        let tasks = repository
+            .tasks(&batch.id, 10)
+            .await
+            .expect("tasks are listed");
+        assert!(repository
+            .finish_task(&tasks[0].id, &batch.id, "done", false, None)
+            .await
+            .expect("the first task finishes"));
+
+        // Recreate the legacy stranded shape directly: an earlier revision
+        // accepted completion while a task was still pending, and only the
+        // repository's own reopen path can repair such a row.
+        engine
+            .execute_with(
+                "UPDATE subagent_batch SET state = 'completed', ended_at = $now WHERE record_id = $id;",
+                vec![
+                    ("id", value(batch.id.clone())),
+                    ("now", value(chrono::Utc::now().to_rfc3339())),
+                ],
+            )
+            .await
+            .expect("the legacy stranded row is seeded");
+
+        assert!(
+            !repository
+                .finish_task(&tasks[1].id, &batch.id, "done", false, None)
+                .await
+                .expect("a settle behind a terminal batch is refused, not an error"),
+            "a pending task cannot settle while the batch is completed"
+        );
+        assert!(
+            repository
+                .set_state(&batch.id, "running", None)
+                .await
+                .expect("a completed batch reopens"),
+            "the completed batch reopens"
+        );
+        assert!(repository
+            .finish_task(&tasks[1].id, &batch.id, "done", false, None)
+            .await
+            .expect("the stranded task settles after the reopen"));
+        let settled = repository
+            .get(&batch.id)
+            .await
+            .expect("the batch is read")
+            .expect("the batch exists");
+        assert_eq!(settled.state, "completed");
+        assert_eq!(
+            settled.completed, settled.task_count,
+            "the aggregate counts every settled row"
+        );
+    }
 }

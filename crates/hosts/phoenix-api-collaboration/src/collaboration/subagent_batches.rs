@@ -1449,6 +1449,65 @@ fn recover_expired_lease(item: &mut Value, max_attempts: u64, now: f64) -> &'sta
     }
 }
 
+/// How a failed child-run start is handled.
+///
+/// [`PhoenixError::RateLimited`] is the admission denial
+/// (`gateway_run_capacity_exhausted`): the permit is released when an active
+/// run ends, so it is transient and the item must be retried. Every other
+/// start error is a permanent failure for this item as configured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartFailure {
+    Requeue,
+    Fail,
+}
+
+fn classify_start_failure(error: &PhoenixError) -> StartFailure {
+    match error {
+        PhoenixError::RateLimited { .. } => StartFailure::Requeue,
+        _ => StartFailure::Fail,
+    }
+}
+
+/// Returns a capacity-denied item to `pending` without failing it.
+///
+/// No child run was created, so the claim's run id, child thread and lease are
+/// cleared (the claim itself stays in the attempt history for diagnosis) and
+/// the attempt count is kept as-is. The item is retried on a later worker
+/// tick; if the claim is lost first, the lease-expiry recovery path requeues
+/// it instead.
+fn requeue_capacity_denied_item(item: &mut Value, at: f64) {
+    let attempt = json!({
+        "key": item.get("key"),
+        "run_id": item.get("run_id"),
+        "child_thread_id": item.get("child_thread_id"),
+        "attempt_count": item.get("attempt_count"),
+        "status": item.get("status"),
+        "error": "Phoenix is at its active run limit; the item was requeued.",
+        "started_at": item.get("started_at"),
+        "leased_at": item.get("leased_at"),
+        "ended_at": at,
+        "outcome": "capacity_requeued",
+    });
+    if !item.get("attempts").is_some_and(Value::is_array) {
+        item["attempts"] = json!([]);
+    }
+    if let Some(attempts) = item.get_mut("attempts").and_then(Value::as_array_mut) {
+        attempts.push(attempt);
+    }
+    item["status"] = json!("pending");
+    item["run_id"] = Value::Null;
+    item["child_thread_id"] = Value::Null;
+    item["started_at"] = Value::Null;
+    item["leased_at"] = Value::Null;
+    item["ended_at"] = Value::Null;
+    item["error"] = Value::Null;
+    set_acceptance_outcome(
+        item,
+        "pending",
+        "Acceptance checks run after completion when Phoenix can collect supported correlated evidence.",
+    );
+}
+
 fn cancel_pending_item(item: &mut Value, at: f64) {
     item["status"] = json!("cancelled");
     item["error"] = json!("Cancelled by user");
@@ -1972,6 +2031,33 @@ async fn advance_batch(
                 })).await?;
             }
             Err(error) => {
+                if classify_start_failure(&error) == StartFailure::Requeue {
+                    // A capacity denial is transient: the admission permit is
+                    // released when an active run ends. No child run was
+                    // created, so drop the empty child thread and return the
+                    // claim to the queue; the next worker tick retries it.
+                    if let Err(cleanup) = conversations.delete_thread(child_thread.clone()).await {
+                        tracing::warn!(
+                            %cleanup,
+                            item_id = %id,
+                            child_thread_id = %child_thread,
+                            "capacity-denied batch item left an empty child thread behind"
+                        );
+                    }
+                    let mut requeued = record.body.clone();
+                    update_item(&mut requeued, &id, |item| {
+                        requeue_capacity_denied_item(item, now_seconds());
+                    });
+                    record = persist_batch(
+                        &ledger,
+                        &record,
+                        requeued,
+                        "batch_item_capacity_requeued",
+                        json!({"item_id": id}),
+                    )
+                    .await?;
+                    continue;
+                }
                 let mut failed = record.body.clone();
                 update_item(&mut failed, &id, |item| {
                     item["status"] = json!("failed");
@@ -2441,6 +2527,81 @@ async fn list_items(
     Json(items).into_response()
 }
 
+/// What a cancel must do with the batch's active child runs before the cancel
+/// is persisted. Persisting first and then discovering that the runs are
+/// unreachable would report a failure for a cancel that is already durable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CancelRunPlan {
+    /// No active child run needs reaching; the cancel can be stored now.
+    PersistOnly,
+    /// Active child runs must be cancelled before the cancel is stored.
+    CancelRuns,
+    /// Active child runs exist but no run repository is configured.
+    RunRepositoryUnavailable,
+}
+
+fn plan_batch_cancel(body: &Value, run_repository_available: bool) -> CancelRunPlan {
+    let has_active_runs = get_items(body).iter().any(|item| {
+        matches!(
+            item.get("status").and_then(Value::as_str),
+            Some("running" | "leased" | "cancelling")
+        ) && item.get("run_id").and_then(Value::as_str).is_some()
+    });
+    match (has_active_runs, run_repository_available) {
+        (false, _) => CancelRunPlan::PersistOnly,
+        (true, true) => CancelRunPlan::CancelRuns,
+        (true, false) => CancelRunPlan::RunRepositoryUnavailable,
+    }
+}
+
+/// Requests cancellation of the child runs a persisted cancel would cover.
+///
+/// Called before the cancel is stored so a run that cannot be reached fails
+/// the request without leaving a durable cancel behind.
+async fn cancel_active_batch_runs(
+    state: &AppState,
+    principal: &Principal,
+    body: &Value,
+) -> Result<(), Response> {
+    let Some(repository) = state.run_repository.as_ref() else {
+        return Err(phoenix_api_kernel::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "run repository is unavailable",
+        ));
+    };
+    let runs = repository.scoped_to(&owner(principal));
+    for item in get_items(body) {
+        if item.get("status").and_then(Value::as_str) != Some("cancelling") {
+            continue;
+        }
+        let Some(raw) = item.get("run_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let run_id = RunId::from_str(raw).map_err(|_| {
+            phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "stored batch contains an invalid run id",
+            )
+        })?;
+        if let Some(run) = runs
+            .get_run(run_id)
+            .await
+            .map_err(phoenix_api_kernel::parity_helpers::map_error)?
+        {
+            let expected_thread = item
+                .get("child_thread_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if run.thread_id == expected_thread {
+                runs.request_run_cancellation(run_id)
+                    .await
+                    .map_err(phoenix_api_kernel::parity_helpers::map_error)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn mutate_batch(
     state: &AppState,
     principal: &Principal,
@@ -2512,53 +2673,28 @@ async fn mutate_batch(
             ))
         }
     }
-    let updated = persist_batch(
+    // A cancel reaches the runs (or is refused) before it is stored: a
+    // cancel the API reports as failed must not already be durable.
+    if action == "cancel" {
+        match plan_batch_cancel(&body, state.run_repository.is_some()) {
+            CancelRunPlan::PersistOnly => {}
+            CancelRunPlan::RunRepositoryUnavailable => {
+                return Err(phoenix_api_kernel::api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "run repository is unavailable",
+                ));
+            }
+            CancelRunPlan::CancelRuns => cancel_active_batch_runs(state, principal, &body).await?,
+        }
+    }
+    persist_batch(
         &ledger,
         &record,
         body,
         &format!("batch_{action}d"),
         json!({"thread_id": thread_id}),
     )
-    .await?;
-    if action == "cancel" {
-        let Some(repository) = state.run_repository.as_ref() else {
-            return Err(phoenix_api_kernel::api_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "run repository is unavailable",
-            ));
-        };
-        let runs = repository.scoped_to(&owner(principal));
-        for item in get_items(&updated.body) {
-            if item.get("status").and_then(Value::as_str) != Some("cancelling") {
-                continue;
-            }
-            let Some(raw) = item.get("run_id").and_then(Value::as_str) else {
-                continue;
-            };
-            let run_id = RunId::from_str(raw).map_err(|_| {
-                phoenix_api_kernel::api_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "stored batch contains an invalid run id",
-                )
-            })?;
-            if let Some(run) = runs
-                .get_run(run_id)
-                .await
-                .map_err(phoenix_api_kernel::parity_helpers::map_error)?
-            {
-                let expected_thread = item
-                    .get("child_thread_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if run.thread_id == expected_thread {
-                    runs.request_run_cancellation(run_id)
-                        .await
-                        .map_err(phoenix_api_kernel::parity_helpers::map_error)?;
-                }
-            }
-        }
-    }
-    Ok(updated)
+    .await
 }
 
 async fn control_batch(
@@ -2713,17 +2849,20 @@ async fn export_results(
 mod tests {
     use super::{
         batch_is_finished, batch_submission_digest, batch_submission_digest_with_profile,
-        batch_submission_matches, cancel_pending_item, command_batch_title,
-        configured_batch_concurrency, derive_batch_state, derived_batch_status,
-        effective_live_window, effective_requested_concurrency, evaluate_auto_test_receipt,
-        evaluate_batch_acceptance_records, export_filename, keyed_batch_id, live_batch_item_ids,
-        prepare_item_retry, public_batch_item, public_batch_summary, recover_expired_lease,
-        reset_failed_item_for_retry, retryable_worker_error, set_acceptance_outcome,
-        total_acceptance_bytes, truncate_chars, valid_acceptance_criteria, valid_batch_limit,
-        valid_item_page, CreateBatchItem, RetryRefusal,
+        batch_submission_matches, cancel_pending_item, classify_start_failure,
+        command_batch_title, configured_batch_concurrency, derive_batch_state,
+        derived_batch_status, effective_live_window, effective_requested_concurrency,
+        evaluate_auto_test_receipt, evaluate_batch_acceptance_records, export_filename,
+        keyed_batch_id, live_batch_item_ids, plan_batch_cancel, prepare_item_retry,
+        public_batch_item, public_batch_summary, recover_expired_lease,
+        requeue_capacity_denied_item, reset_failed_item_for_retry, retryable_worker_error,
+        set_acceptance_outcome, total_acceptance_bytes, truncate_chars,
+        valid_acceptance_criteria, valid_batch_limit, valid_item_page, CancelRunPlan,
+        CreateBatchItem, RetryRefusal, StartFailure,
     };
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
+    use phoenix_core::PhoenixError;
     use serde_json::{json, Value};
     use std::collections::HashSet;
 
@@ -3399,5 +3538,86 @@ mod tests {
         assert!(!retryable_worker_error(
             &StatusCode::FORBIDDEN.into_response()
         ));
+    }
+
+    #[test]
+    fn capacity_denied_run_start_is_requeued_while_other_start_errors_fail() {
+        // The admission denial is transient: the permit is released when an
+        // active run ends, so the item must go back to the queue.
+        assert_eq!(
+            classify_start_failure(&PhoenixError::RateLimited {
+                provider: "gateway_run_capacity_exhausted".into(),
+                retry_after_ms: 1_000,
+            }),
+            StartFailure::Requeue
+        );
+        assert_eq!(
+            classify_start_failure(&PhoenixError::provider("openai", "boom")),
+            StartFailure::Fail
+        );
+        assert_eq!(
+            classify_start_failure(&PhoenixError::Invalid("bad thread".into())),
+            StartFailure::Fail
+        );
+    }
+
+    #[test]
+    fn a_capacity_requeued_item_stays_pending_and_keeps_its_attempt_count() {
+        let mut item = json!({
+            "status": "leased",
+            "attempt_count": 2,
+            "key": "analysis",
+            "run_id": "run-not-created",
+            "child_thread_id": "thread-orphaned",
+            "leased_at": 10.0,
+            "started_at": 10.0,
+            "acceptance_criteria": ["report exists"],
+            "acceptance": {"status": "pending"}
+        });
+
+        requeue_capacity_denied_item(&mut item, 20.0);
+
+        assert_eq!(item["status"], "pending");
+        assert_eq!(item["attempt_count"], 2);
+        assert_eq!(item["run_id"], Value::Null);
+        assert_eq!(item["child_thread_id"], Value::Null);
+        assert_eq!(item["leased_at"], Value::Null);
+        assert_eq!(item["started_at"], Value::Null);
+        assert_eq!(
+            item["error"],
+            Value::Null,
+            "a transient denial is not presented as a final error"
+        );
+        assert_eq!(item["attempts"][0]["outcome"], "capacity_requeued");
+        assert_eq!(item["attempts"][0]["run_id"], "run-not-created");
+        assert_eq!(item["acceptance"]["status"], "pending");
+    }
+
+    #[test]
+    fn cancel_refuses_without_a_run_repository_before_persisting() {
+        let body = json!({
+            "cancel_requested": true,
+            "items": [
+                {"id": "a", "status": "cancelling", "run_id": "run-a",
+                 "child_thread_id": "thread-a"},
+                {"id": "b", "status": "cancelled"},
+            ]
+        });
+        assert_eq!(
+            plan_batch_cancel(&body, false),
+            CancelRunPlan::RunRepositoryUnavailable,
+            "the cancel must be refused before it is stored, not after"
+        );
+        assert_eq!(plan_batch_cancel(&body, true), CancelRunPlan::CancelRuns);
+
+        let idle = json!({
+            "cancel_requested": true,
+            "items": [{"id": "a", "status": "pending"}],
+        });
+        assert_eq!(
+            plan_batch_cancel(&idle, false),
+            CancelRunPlan::PersistOnly,
+            "a batch with no active runs needs no run repository"
+        );
     }
 }

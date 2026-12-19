@@ -33,7 +33,6 @@ const {
   INSERT_ACTIONS,
   INSERT_GROUP_ORDER,
   INSERT_GROUP_LABELS,
-  visibleInsertActions,
   visibleInsertActionKeys,
   insertMenuSections,
   fileAcceptAttribute,

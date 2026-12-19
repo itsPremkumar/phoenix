@@ -9155,7 +9155,21 @@ fn delegation_batch_output(
             "no delegated child produced a result ({panics} panicked); nothing was collected"
         ));
     }
-    ToolOutput::ok(render_delegation_batch(results))
+    let mut rendered = render_delegation_batch(results);
+    if panics > 0 {
+        rendered.push_str(&format!(
+            "\n\n[panics] {panics} panicked before producing a result"
+        ));
+    }
+    if results.iter().any(|(_, result)| result.is_ok()) {
+        ToolOutput::ok(rendered)
+    } else {
+        // A batch where every child failed is a failed delegation, not a
+        // successful one that happens to contain error text.
+        ToolOutput::error(format!(
+            "every delegated child failed ({panics} panicked); nothing was collected\n\n{rendered}"
+        ))
+    }
 }
 
 fn render_delegation_batch(
@@ -16694,6 +16708,50 @@ mod tests {
         assert!(rendered.contains("answer one"));
         assert!(rendered.contains("answer two"));
         assert!(rendered.contains("[failed] the child failed"));
+    }
+
+    #[test]
+    fn a_batch_where_every_child_failed_is_an_error() {
+        let task = |name: &str| DelegationTask {
+            task: name.into(),
+            context: String::new(),
+            group: None,
+            output_schema: None,
+            parameters: std::collections::BTreeMap::new(),
+        };
+        let results = vec![
+            (task("first"), Err("the first child failed".to_string())),
+            (task("second"), Err("the second child failed".to_string())),
+        ];
+        let output = delegation_batch_output(&results, 0);
+        assert!(output.is_error);
+        assert!(output.content.contains("failed"));
+    }
+
+    #[test]
+    fn a_panicked_child_is_named_in_a_non_empty_batch() {
+        let task = DelegationTask {
+            task: "first".into(),
+            context: String::new(),
+            group: None,
+            output_schema: None,
+            parameters: std::collections::BTreeMap::new(),
+        };
+        let results = vec![(
+            task,
+            Ok(DelegationResult {
+                answer: "answer one".into(),
+                group: None,
+                schema_valid: None,
+                schema_errors: Vec::new(),
+                child_run_id: None,
+                route_report: None,
+                duration_ms: 0,
+            }),
+        )];
+        let output = delegation_batch_output(&results, 1);
+        assert!(!output.is_error);
+        assert!(output.content.contains("1 panicked"));
     }
 
     #[test]

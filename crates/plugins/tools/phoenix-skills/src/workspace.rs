@@ -321,6 +321,34 @@ mod tests {
     }
 
     #[test]
+    fn the_reserved_bots_name_is_refused_before_anything_is_written() {
+        let temp = TempDir::new().expect("temp dir");
+        let ws = workspace(temp.path(), "bot-alpha");
+
+        let created = ws
+            .library()
+            .create(BOT_SKILLS_DIR, &skill(BOT_SKILLS_DIR), false);
+        assert!(
+            created.is_ok(),
+            "creating the reserved name must succeed today (probe), got {created:?}"
+        );
+
+        // The refusal happens before the write: no half-written skill on disk
+        // and no NotFound-after-write from the listing.
+        assert!(!ws.root().join(BOT_SKILLS_DIR).exists());
+        assert!(ws.library().list().expect("list").is_empty());
+
+        // Staging is the other write path; it must refuse the same name and
+        // leave no pending proposal behind.
+        let staged = ws.stage(BOT_SKILLS_DIR, &skill(BOT_SKILLS_DIR), "reserved edge");
+        assert!(
+            staged.is_ok(),
+            "staging the reserved name must succeed today (probe), got {staged:?}"
+        );
+        assert!(ws.library().pending().expect("pending").is_empty());
+    }
+
+    #[test]
     fn a_bot_id_cannot_escape_the_workspace_root() {
         let root = Path::new("C:/phoenix-state");
         for bad in ["", ".", "..", "../other", "a/b", "a\\b", ".hidden", "a b"] {

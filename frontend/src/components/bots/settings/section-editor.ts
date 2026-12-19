@@ -111,7 +111,7 @@ export function useSectionEditor<S extends BotSettingSection>(
 
   const setField = useCallback(
     <K extends keyof SectionValueMap[S]>(key: K, value: SectionValueMap[S][K] | undefined) => {
-      setDraftState((current) => ({ ...(current ?? entry?.value ?? {}), [key]: value }));
+      setDraftState((current) => ({ ...(current ?? entry?.value), [key]: value }));
       setSaved(false);
     },
     [entry],

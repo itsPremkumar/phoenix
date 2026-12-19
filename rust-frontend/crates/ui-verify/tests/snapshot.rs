@@ -68,15 +68,47 @@ fn changed_image_reports_diff_pixels() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn changes_within_threshold_are_matched() -> Result<(), Box<dyn Error>> {
-    let directory = temp_dir("threshold")?;
+fn full_color_swap_fails_at_shipped_threshold() -> Result<(), Box<dyn Error>> {
+    let directory = temp_dir("swap")?;
     let store = store(&directory, 0.6, 0)?;
     let golden = ColorImage::filled([1, 1], Color32::from_rgb(255, 0, 0));
     assert_eq!(store.compare("shell", &golden)?, SnapshotResult::Matched);
-    let slightly_different = ColorImage::filled([1, 1], Color32::from_rgb(200, 0, 0));
-    assert_eq!(
-        store.compare("shell", &slightly_different)?,
-        SnapshotResult::Matched
+    let swapped = ColorImage::filled([1, 1], Color32::from_rgb(0, 255, 0));
+    let SnapshotResult::Differs { failed_pixels, .. } = store.compare("shell", &swapped)? else {
+        return Err("expected the red-to-green swap to differ".into());
+    };
+    assert_eq!(failed_pixels, 1);
+    std::fs::remove_dir_all(&directory)?;
+    Ok(())
+}
+
+#[test]
+fn anti_aliasing_change_passes_at_shipped_threshold() -> Result<(), Box<dyn Error>> {
+    let directory = temp_dir("antialias")?;
+    let store = store(&directory, 0.6, 0)?;
+    let golden = ColorImage::filled([1, 1], Color32::from_rgb(255, 0, 0));
+    assert_eq!(store.compare("shell", &golden)?, SnapshotResult::Matched);
+    let one_off = ColorImage::filled([1, 1], Color32::from_rgb(254, 0, 0));
+    assert_eq!(store.compare("shell", &one_off)?, SnapshotResult::Matched);
+    std::fs::remove_dir_all(&directory)?;
+    Ok(())
+}
+
+#[test]
+fn names_outside_the_snapshot_dir_are_rejected() -> Result<(), Box<dyn Error>> {
+    let directory = temp_dir("names")?;
+    let store = store(&directory, 0.0, 0)?;
+    let image = ColorImage::filled([1, 1], Color32::RED);
+    for name in ["", "../escape", "nested/../../escape"] {
+        assert!(
+            store.compare(name, &image).is_err(),
+            "`{name}` should be rejected"
+        );
+    }
+    #[cfg(windows)]
+    assert!(
+        store.compare("C:drive-relative", &image).is_err(),
+        "drive-relative names should be rejected"
     );
     std::fs::remove_dir_all(&directory)?;
     Ok(())

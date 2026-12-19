@@ -156,10 +156,21 @@ pub async fn run_forgetting(
     });
 
     for (index, record) in candidates.iter().enumerate() {
-        let reinforcement = substrate
+        let reinforcement = match substrate
             .reinforcement(&record.id, policy.reinforcement_window_days)
             .await
-            .unwrap_or(0);
+        {
+            Ok(count) => count,
+            Err(error) => {
+                tracing::warn!(
+                    record_id = %record.id,
+                    %error,
+                    "forgetter: reinforcement read failed; keeping the record"
+                );
+                report.kept += 1;
+                continue;
+            }
+        };
         let decision = forgetting_decision(policy, record, &now, reinforcement);
         match decision.action {
             ForgettingAction::Forget => {
@@ -319,6 +330,32 @@ mod tests {
         assert_eq!(state.state_of("ancient_flat").as_deref(), Some("forgotten"));
         assert_eq!(state.state_of("recent").as_deref(), Some("active"));
         assert!(state.calls.iter().any(|call| *call == "touch:recent"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_reinforcement_read_never_forgets() {
+        let mock = Arc::new(MockSubstrate::new());
+        {
+            let mut state = mock.lock();
+            let ancient = record_created_days_ago("ancient_unread", 120, 0.0);
+            state.records.push(ancient.clone());
+            state.stale_rows = vec![ancient];
+            state.fail_reinforcement.insert("ancient_unread".to_string());
+        }
+        let substrate: Substrate = mock.clone();
+        let policy = ForgettingPolicy {
+            min_keep: 0,
+            ..ForgettingPolicy::default()
+        };
+        let report = run_forgetting(&substrate, "owner-a", &policy).await.unwrap();
+
+        assert_eq!(
+            report.forgotten, 0,
+            "an unreadable reinforcement count must never drive forgetting"
+        );
+        assert_eq!(report.kept, 1);
+        let state = mock.lock();
+        assert_eq!(state.state_of("ancient_unread").as_deref(), Some("active"));
     }
 
     #[tokio::test]

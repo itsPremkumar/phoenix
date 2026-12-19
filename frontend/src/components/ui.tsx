@@ -543,12 +543,12 @@ export function SelectableGroup(props: {
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!RADIO_KEYS.includes(event.key)) return;
     const radios = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not([disabled])'),
+      event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]:not([disabled])'),
     );
     if (radios.length === 0) return;
     event.preventDefault();
-    const target = event.target;
-    const current = radios.findIndex((radio) => radio === target);
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const current = target ? radios.indexOf(target) : -1;
     const next = nextRadioIndex(event.key, current, radios.length);
     const node = next === null ? undefined : radios[next];
     if (!node) return;

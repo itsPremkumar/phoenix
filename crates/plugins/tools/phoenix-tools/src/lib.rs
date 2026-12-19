@@ -81,7 +81,10 @@ pub use phoenix_multimodal::vision;
 #[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::*;
 pub use phoenix_research::*;
-pub use phoenix_sandbox::{SandboxPolicy, SandboxScope};
+pub use phoenix_sandbox::{
+    BotSandboxPolicies, SandboxAction, SandboxPolicy, SandboxRefusal, SandboxRefusalReason,
+    SandboxScope,
+};
 pub use phoenix_web::url_policy;
 pub use phoenix_web::web;
 pub use phoenix_web::web_extract;
@@ -318,6 +321,15 @@ impl SandboxRuntime {
         program: &str,
         args: &[String],
     ) -> Result<(String, Vec<String>, Vec<(String, String)>), String> {
+        // Wrapping alone never checked the policy's shell allowlist: a policy
+        // can permit the sandbox but forbid this program. `None` leaves shell
+        // policy to the caller's existing allowlist, so legacy callers are
+        // unchanged; `Some` is enforced here before anything is spawned.
+        self.policy
+            .check(&phoenix_sandbox::SandboxAction::Shell {
+                program: program.to_string(),
+            })
+            .map_err(|reason| reason.to_string())?;
         let wrapped = phoenix_sandbox::wrap_command(&self.policy, program, args)
             .map_err(|error| error.to_string())?;
         Ok((
@@ -326,6 +338,88 @@ impl SandboxRuntime {
             wrapped.env,
         ))
     }
+}
+
+/// Binds a tool runtime to one bot's sandbox policy registry.
+///
+/// Every shell/process command is authorized against exactly this bot's own
+/// policy. Lookups are exact: a bot that is not registered is refused with
+/// [`phoenix_sandbox::SandboxRefusalReason::NoPolicy`] and never receives
+/// another bot's policy; [`effective_policy`](Self::effective_policy) shows the
+/// conservative default instead. The registry only narrows the configured tool
+/// policy - it never widens it.
+#[derive(Debug, Clone)]
+pub struct BotSandbox {
+    bot_id: String,
+    policies: std::sync::Arc<phoenix_sandbox::BotSandboxPolicies>,
+}
+
+impl BotSandbox {
+    pub fn new(
+        bot_id: impl Into<String>,
+        policies: std::sync::Arc<phoenix_sandbox::BotSandboxPolicies>,
+    ) -> Self {
+        Self {
+            bot_id: bot_id.into(),
+            policies,
+        }
+    }
+
+    #[must_use]
+    pub fn bot_id(&self) -> &str {
+        &self.bot_id
+    }
+
+    /// The policy this bot registered, or the conservative default
+    /// (read-only, no shell, no network) when it has none.
+    #[must_use]
+    pub fn effective_policy(&self) -> phoenix_sandbox::SandboxPolicy {
+        self.policies.policy_or_conservative(&self.bot_id)
+    }
+
+    /// Authorizes one action against exactly this bot's policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed [`phoenix_sandbox::SandboxRefusal`] naming the bot, the
+    /// action and the reason. An unregistered bot is refused; it never falls
+    /// back to another bot's policy.
+    pub fn authorize(
+        &self,
+        action: &phoenix_sandbox::SandboxAction,
+    ) -> Result<(), phoenix_sandbox::SandboxRefusal> {
+        self.policies
+            .authorize(&self.bot_id, action)
+            .map(|_policy| ())
+    }
+}
+
+fn sandbox_refusal_output(refusal: phoenix_sandbox::SandboxRefusal) -> ToolOutput {
+    let content = format!("sandbox refused: {refusal}");
+    let bot = refusal.bot;
+    let action = refusal.action.to_string();
+    let reason = refusal.reason.to_string();
+    ToolOutput::error(content).with_structured(json!({
+        "error": "sandbox_refused",
+        "bot": bot,
+        "action": action,
+        "reason": reason,
+    }))
+}
+
+fn sandbox_policy_refusal_output(
+    action: &phoenix_sandbox::SandboxAction,
+    reason: phoenix_sandbox::SandboxRefusalReason,
+) -> ToolOutput {
+    let content = format!("sandbox refused `{action}`: {reason}");
+    let action = action.to_string();
+    let reason = reason.to_string();
+    ToolOutput::error(content).with_structured(json!({
+        "error": "sandbox_refused",
+        "bot": Value::Null,
+        "action": action,
+        "reason": reason,
+    }))
 }
 
 pub fn is_bridge_tool(name: &str) -> bool {
@@ -820,6 +914,7 @@ pub struct ToolRegistry {
     shell_allowlist: Vec<String>,
     shell_enabled: bool,
     sandbox: Option<std::sync::Arc<SandboxRuntime>>,
+    bot_sandbox: Option<BotSandbox>,
     unified_exec: std::sync::Arc<phoenix_unified_exec::SessionManager>,
     mcp: std::sync::Arc<phoenix_mcp::McpRegistry>,
     mcp_servers: Vec<phoenix_mcp::McpServerConfig>,
@@ -901,6 +996,24 @@ impl ToolRegistry {
     pub fn with_invocation_guard(mut self, guard: Arc<dyn ToolInvocationGuard>) -> Self {
         self.invocation_guards.push(guard);
         self
+    }
+
+    /// Binds this runtime to one bot's sandbox policy registry.
+    ///
+    /// The bot's policy is enforced in addition to the configured tool policy:
+    /// every shell/process command must pass the bot's own shell, filesystem
+    /// and network checks. An unregistered bot is refused rather than given
+    /// another bot's policy, and the registry can only narrow what runs - the
+    /// global shell enablement and allowlist still apply.
+    #[must_use]
+    pub fn with_bot_sandbox(mut self, bot_sandbox: BotSandbox) -> Self {
+        self.bot_sandbox = Some(bot_sandbox);
+        self
+    }
+
+    #[must_use]
+    pub fn bot_sandbox(&self) -> Option<&BotSandbox> {
+        self.bot_sandbox.as_ref()
     }
 
     pub fn with_host_scope(mut self, scope: &str) -> Result<Self, String> {
@@ -1144,6 +1257,7 @@ impl ToolRegistry {
             shell_allowlist: config.shell_allowlist.clone(),
             shell_enabled: config.shell_enabled(),
             sandbox: config.sandbox_runtime().map(std::sync::Arc::new),
+            bot_sandbox: None,
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             mcp: std::sync::Arc::new(phoenix_mcp::McpRegistry::new()),
             mcp_servers: config.mcp_servers.clone(),
@@ -1614,6 +1728,7 @@ impl ToolRegistry {
             shell_allowlist: config.shell_allowlist.clone(),
             shell_enabled: config.shell_enabled(),
             sandbox: config.sandbox_runtime().map(std::sync::Arc::new),
+            bot_sandbox: None,
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             mcp: std::sync::Arc::new(phoenix_mcp::McpRegistry::new()),
             mcp_servers: config.mcp_servers.clone(),
@@ -5875,6 +5990,12 @@ impl ToolRegistry {
                 .to_string(),
             );
         };
+        if let Err(output) = self.authorize_shell(detected.program) {
+            return output;
+        }
+        if let Err(output) = self.authorize_shell_network() {
+            return output;
+        }
         let scope_path = shell_write_scope(jail, &cwd);
         let intent_id = match self
             .begin_file_write_intent(context, &scope_path, "verification", "auto_test_and_repair")
@@ -5961,6 +6082,45 @@ impl ToolRegistry {
         output
     }
 
+    /// Authorizes the shell program against the bot policy (when bound) and
+    /// the process-sandbox policy (when active).
+    fn authorize_shell(&self, program: &str) -> Result<(), ToolOutput> {
+        let action = phoenix_sandbox::SandboxAction::Shell {
+            program: program.to_string(),
+        };
+        if let Some(bot) = &self.bot_sandbox {
+            bot.authorize(&action).map_err(sandbox_refusal_output)?;
+        }
+        if let Some(runtime) = &self.sandbox {
+            runtime
+                .policy
+                .check(&action)
+                .map_err(|reason| sandbox_policy_refusal_output(&action, reason))?;
+        }
+        Ok(())
+    }
+
+    /// Authorizes the network capability the runtime would hand to a shell.
+    ///
+    /// A configured proxy is a real network grant, so it is authorized like
+    /// any other network action: a bot policy that denies network is refused
+    /// even when a proxy is configured. A bot restricted to specific hosts
+    /// fails closed because a shell's actual destinations are unknowable.
+    fn authorize_shell_network(&self) -> Result<(), ToolOutput> {
+        let Some(bot) = &self.bot_sandbox else {
+            return Ok(());
+        };
+        let host = self
+            .sandbox
+            .as_ref()
+            .and_then(|runtime| runtime.policy.proxy.as_ref())
+            .map_or("shell", |proxy| proxy.http_url.as_str());
+        bot.authorize(&phoenix_sandbox::SandboxAction::Network {
+            host: host.to_string(),
+        })
+        .map_err(sandbox_refusal_output)
+    }
+
     async fn execute_shell(&self, arguments: &Value, context: InvocationContext) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -5992,6 +6152,9 @@ impl ToolRegistry {
                 self.shell_allowlist.join(", ")
             ));
         }
+        if let Err(output) = self.authorize_shell(program) {
+            return output;
+        }
         let args = match shell_arguments(arguments) {
             Ok(args) => args,
             Err(error) => return ToolOutput::error(error),
@@ -6003,6 +6166,9 @@ impl ToolRegistry {
             Ok(cwd) => cwd,
             Err(error) => return ToolOutput::error(error),
         };
+        if let Err(output) = self.authorize_shell_network() {
+            return output;
+        }
         let scope_path = shell_write_scope(jail, &cwd);
         let intent_id = match self
             .begin_file_write_intent(context, &scope_path, "shell", "shell_exec")
@@ -6091,6 +6257,9 @@ impl ToolRegistry {
                 "`{program}` is not on the configured shell allowlist"
             ));
         }
+        if let Err(output) = self.authorize_shell(program) {
+            return output;
+        }
         let args = match shell_arguments(arguments) {
             Ok(args) => args,
             Err(error) => return ToolOutput::error(error),
@@ -6102,6 +6271,9 @@ impl ToolRegistry {
             Ok(cwd) => cwd,
             Err(error) => return ToolOutput::error(error),
         };
+        if let Err(output) = self.authorize_shell_network() {
+            return output;
+        }
         let tty = match arguments.get("tty") {
             None => false,
             Some(Value::Bool(tty)) => *tty,
@@ -9596,6 +9768,180 @@ mod tests {
             .await;
         assert!(denied.is_error);
         assert!(denied.content.contains("allowlist"));
+    }
+
+    fn bot_policies(
+        entries: &[(&str, phoenix_sandbox::SandboxPolicy)],
+    ) -> std::sync::Arc<phoenix_sandbox::BotSandboxPolicies> {
+        let mut policies = phoenix_sandbox::BotSandboxPolicies::new();
+        for (bot, policy) in entries {
+            policies.register(*bot, policy.clone());
+        }
+        std::sync::Arc::new(policies)
+    }
+
+    fn bot_bound_registry(
+        dir: &std::path::Path,
+        bot: &str,
+        policies: std::sync::Arc<phoenix_sandbox::BotSandboxPolicies>,
+        shell_allowlist: &[&str],
+    ) -> ToolRegistry {
+        ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: shell_allowlist.iter().map(|entry| (*entry).to_string()).collect(),
+            ..Default::default()
+        })
+        .unwrap()
+        .with_bot_sandbox(BotSandbox::new(bot, policies))
+    }
+
+    fn echo_command() -> (&'static str, Vec<String>) {
+        if cfg!(windows) {
+            ("cmd", vec!["/C".into(), "echo".into(), "hi".into()])
+        } else {
+            ("sh", vec!["-c".into(), "echo hi".into()])
+        }
+    }
+
+    #[test]
+    fn the_sandbox_runtime_refuses_a_program_outside_the_policy_shell_allowlist() {
+        let runtime = SandboxRuntime {
+            policy: phoenix_sandbox::SandboxPolicy::read_only()
+                .with_shell_allowlist(vec!["cargo".into()]),
+            env: Vec::new(),
+        };
+        let error = runtime.wrap("git", &[]).unwrap_err();
+        assert!(error.contains("git"), "{error}");
+        assert!(error.contains("shell allowlist"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_bots_shell_allowlist_is_enforced_by_the_tool_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args) = echo_command();
+        let policies = bot_policies(&[(
+            "alpha",
+            phoenix_sandbox::SandboxPolicy::workspace_write(vec![dir.path().to_path_buf()])
+                .with_shell_allowlist(vec!["cargo".into()]),
+        )]);
+        let registry = bot_bound_registry(dir.path(), "alpha", policies, &[program]);
+        let output = registry
+            .execute("shell_exec", &json!({"program": program, "args": args}))
+            .await;
+        assert!(output.is_error, "{}", output.content);
+        let structured = structured(&output);
+        assert_eq!(structured["error"], "sandbox_refused");
+        assert_eq!(structured["bot"], "alpha");
+        assert_eq!(structured["action"], format!("run shell program `{program}`"));
+        assert!(
+            structured["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("not in the shell allowlist"),
+            "{structured}"
+        );
+    }
+
+    #[tokio::test]
+    async fn bot_b_cannot_run_a_command_that_bot_a_may_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let policies = bot_policies(&[
+            (
+                "alpha",
+                phoenix_sandbox::SandboxPolicy::workspace_write(vec![dir.path().to_path_buf()])
+                    .with_shell_allowlist(vec!["cargo".into()]),
+            ),
+            (
+                "beta",
+                phoenix_sandbox::SandboxPolicy::workspace_write(vec![dir.path().to_path_buf()])
+                    .with_shell_allowlist(Vec::new()),
+            ),
+        ]);
+        let alpha = bot_bound_registry(dir.path(), "alpha", policies.clone(), &["cargo"]);
+        assert!(alpha.authorize_shell("cargo").is_ok());
+
+        let beta = bot_bound_registry(dir.path(), "beta", policies, &["cargo"]);
+        let output = beta
+            .execute("shell_exec", &json!({"program": "cargo", "args": ["--version"]}))
+            .await;
+        assert!(output.is_error, "{}", output.content);
+        let structured = structured(&output);
+        assert_eq!(structured["bot"], "beta");
+        assert!(
+            structured["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("not in the shell allowlist"),
+            "{structured}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unregistered_bot_gets_no_policy_and_never_another_bots() {
+        let dir = tempfile::tempdir().unwrap();
+        let policies = bot_policies(&[(
+            "alpha",
+            phoenix_sandbox::SandboxPolicy::unrestricted()
+                .with_shell_allowlist(vec!["cargo".into()]),
+        )]);
+        let registry = bot_bound_registry(dir.path(), "gamma", policies, &["cargo"]);
+        assert_eq!(
+            registry.bot_sandbox().map(BotSandbox::effective_policy),
+            Some(phoenix_sandbox::BotSandboxPolicies::conservative_default()),
+        );
+        let output = registry
+            .execute("shell_exec", &json!({"program": "cargo", "args": ["--version"]}))
+            .await;
+        assert!(output.is_error, "{}", output.content);
+        let structured = structured(&output);
+        assert_eq!(structured["bot"], "gamma");
+        assert!(
+            structured["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no sandbox policy"),
+            "{structured}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_denied_network_action_is_refused_even_with_a_proxy() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut offline = phoenix_sandbox::SandboxPolicy::workspace_write(vec![
+            dir.path().to_path_buf(),
+        ])
+        .with_shell_allowlist(vec!["phoenix-not-installed".into()]);
+        offline.network_access = false;
+        let policies = bot_policies(&[("offline", offline)]);
+        let mut registry =
+            bot_bound_registry(dir.path(), "offline", policies, &["phoenix-not-installed"]);
+        let mut proxy_policy =
+            phoenix_sandbox::SandboxPolicy::workspace_write(vec![dir.path().to_path_buf()]);
+        proxy_policy.proxy = Some(phoenix_sandbox::ProxySettings {
+            http_url: "http://127.0.0.1:3128".into(),
+            socks_url: None,
+            allow_local_binding: false,
+        });
+        registry.sandbox = Some(std::sync::Arc::new(SandboxRuntime {
+            policy: proxy_policy,
+            env: Vec::new(),
+        }));
+        let output = registry
+            .execute("shell_exec", &json!({"program": "phoenix-not-installed"}))
+            .await;
+        assert!(output.is_error, "{}", output.content);
+        let structured = structured(&output);
+        assert_eq!(structured["error"], "sandbox_refused");
+        assert_eq!(structured["bot"], "offline");
+        assert!(
+            structured["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("denies network"),
+            "{structured}"
+        );
     }
 
     #[cfg(windows)]

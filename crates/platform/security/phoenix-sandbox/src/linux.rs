@@ -29,7 +29,7 @@ pub fn bwrap_args(
         "--unshare-ipc".to_string(),
         "--unshare-pid".to_string(),
     ];
-    if !policy.network_access && policy.proxy.is_none() {
+    if !policy.network_access {
         out.push("--unshare-net".to_string());
     }
     out.push("--ro-bind".to_string());
@@ -131,6 +131,19 @@ mod tests {
             1,
             "exactly one write bind"
         );
+    }
+
+    #[test]
+    fn deny_network_unshares_the_network_even_with_a_proxy() {
+        let mut policy = SandboxPolicy::read_only();
+        policy.network_access = false;
+        policy.proxy = Some(crate::policy::ProxySettings {
+            http_url: "http://127.0.0.1:3128".into(),
+            socks_url: None,
+            allow_local_binding: false,
+        });
+        let args = bwrap_args(&policy, "cargo", &[]).unwrap();
+        assert!(args.contains(&"--unshare-net".to_string()));
     }
 
     #[test]

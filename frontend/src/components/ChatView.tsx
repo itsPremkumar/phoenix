@@ -2827,7 +2827,7 @@ export default function ChatView({
         abortRef.current = null;
         runLock.current = false;
         return true;
-      } catch (_e) {
+      } catch {
         await showRequestFailure({ kind: "network" });
         setIsLoading(false);
         setStreamReconnect(null);

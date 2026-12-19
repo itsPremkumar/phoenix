@@ -44,7 +44,11 @@ pub struct DeclaredScope {
 pub struct CapabilityScope {
     pub bot: String,
     pub bot_id: String,
+    /// The grant that was actually measured. Empty when nothing was measured
+    /// (`effect` says `not_measured`) - never a copy of the request, which
+    /// would read as "every requested capability was admitted".
     pub capabilities: Vec<String>,
+    /// What the bot declares it can do: the request, not the grant.
     pub requested_capabilities: Vec<String>,
     /// `None` when no live ceiling was read, so nothing can be said about
     /// which requested grants were admitted. Never a copy of the request.

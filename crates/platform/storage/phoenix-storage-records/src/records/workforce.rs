@@ -2,7 +2,10 @@ use crate::records::core_records::TaskRow;
 use phoenix_core::Budget;
 use serde::{Deserialize, Serialize};
 
-pub const MAX_SWARM_MEMBERS: usize = 4_096;
+/// The one swarm membership limit: the swarm projection advertises it and
+/// the swarm repository enforces it (both the relation write and its
+/// transaction check read this constant).
+pub const MAX_SWARM_MEMBERS: usize = 32;
 
 pub const MAX_SWARM_CONCURRENCY: u32 = 16;
 

@@ -537,11 +537,9 @@ codegen-units = 16
 inherits = "release"
 opt-level = 2
 incremental = true
-
-# Package overrides do NOT inherit with the profile: repeat the wildcard that
-# keeps single-crate LLVM instances small (the swap-stall fix), so `fast`
-# builds never recreate the 10-17-minute whole-crate stalls.
-[profile.fast.package."*"]
+# Release uses one codegen unit, which slows workspace crate rebuilds. Keep
+# the fast profile's higher codegen parallelism across workspace crates and
+# dependencies during edit-and-test loops.
 codegen-units = 16
 
 # The `surrealdb` facade crate re-exports the engine and adds the query builder. Its

@@ -11,6 +11,20 @@ pub struct SandboxCommand {
     pub env: Vec<(String, String)>,
 }
 
+fn proxy_environment(policy: &SandboxPolicy) -> Vec<(String, String)> {
+    // Only an allowing network policy may use the proxy.
+    if !policy.network_access {
+        return Vec::new();
+    }
+    policy.proxy.as_ref().map_or_else(Vec::new, |proxy| {
+        proxy_env(
+            &proxy.http_url,
+            proxy.socks_url.as_deref(),
+            proxy.allow_local_binding,
+        )
+    })
+}
+
 pub fn wrap_command(
     policy: &SandboxPolicy,
     program: &str,
@@ -22,14 +36,7 @@ pub fn wrap_command(
             "the policy grants full access; there is nothing to contain".into(),
         ));
     }
-    let mut env = Vec::new();
-    if let Some(proxy) = &policy.proxy {
-        env.extend(proxy_env(
-            &proxy.http_url,
-            proxy.socks_url.as_deref(),
-            proxy.allow_local_binding,
-        ));
-    }
+    let mut env = proxy_environment(policy);
 
     #[cfg(windows)]
     {
@@ -104,6 +111,19 @@ pub fn wrap_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_proxy_environment_is_only_used_when_network_is_allowed() {
+        let mut policy = SandboxPolicy::read_only();
+        policy.proxy = Some(crate::policy::ProxySettings {
+            http_url: "http://127.0.0.1:3128".into(),
+            socks_url: None,
+            allow_local_binding: false,
+        });
+        assert!(!proxy_environment(&policy).is_empty());
+        policy.network_access = false;
+        assert!(proxy_environment(&policy).is_empty());
+    }
 
     #[test]
     fn full_access_policies_are_never_wrapped() {

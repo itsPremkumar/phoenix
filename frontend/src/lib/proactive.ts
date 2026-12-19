@@ -650,7 +650,7 @@ export async function updateProactiveEngineConfig(
   // Reapply UI fields onto the raw config under the backend's key names, then
   // send the full object (the backend requires tick_seconds, brief_times, ...).
   const payload: Record<string, unknown> = {
-    ...(config.__raw ?? {}),
+    ...config.__raw,
     enabled: config.enabled,
     judgment: config.judgment_mode,
     autonomous_mode: config.autonomous_mode,

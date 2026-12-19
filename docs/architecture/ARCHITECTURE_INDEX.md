@@ -15,6 +15,7 @@ the same terminology throughout.
 | Understand memory | [`MEMORY_SYSTEM.md`](MEMORY_SYSTEM.md) |
 | Understand the database layer | [`SURREALDB_ARCHITECTURE.md`](SURREALDB_ARCHITECTURE.md) |
 | Understand subagents, swarms and fleets | [`MULTI_AGENT.md`](MULTI_AGENT.md) |
+| Understand what one bot owns in bot mode | [`BOT_MODE_OWNERSHIP.md`](BOT_MODE_OWNERSHIP.md) |
 | Understand model selection and routing | [`MODEL_ROUTING.md`](MODEL_ROUTING.md) |
 | Understand tool execution and sandboxing | [`TOOL_EXECUTION.md`](TOOL_EXECUTION.md) |
 | Understand MCP, A2A and ACP | [`MCP_A2A_ACP.md`](MCP_A2A_ACP.md) |

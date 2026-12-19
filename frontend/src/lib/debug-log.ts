@@ -191,7 +191,8 @@ export function createDebugLog(capacity: number = DEBUG_LOG_CAPACITY): DebugLog 
     }
     entries.push(entry);
     if (entries.length > cap) entries.splice(0, entries.length - cap);
-    for (const listener of [...listeners]) {
+    // Snapshot: a listener may unsubscribe while being called.
+    for (const listener of Array.from(listeners)) {
       try {
         listener({ ...entry });
       } catch {

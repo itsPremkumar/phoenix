@@ -670,7 +670,7 @@ export class VoiceSession {
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);
-    } catch (_err) {
+    } catch {
       this.dispatch({ type: "ws_closed", reason: "Voice WebSocket could not be created" });
       return;
     }

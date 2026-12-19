@@ -138,6 +138,103 @@ pub struct SubstrateQuery {
     pub about: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
+    /// Opaque `next_cursor` from a previous browse response.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// Also show superseded rows in the default live browse.
+    #[serde(default)]
+    pub include_superseded: bool,
+}
+
+/// Default browse page size and the read window one browse request scans.
+/// The window bounds the work; when it fills up, the total is a lower bound
+/// and the response says `capped: true` instead of pretending it is exact.
+const SUBSTRATE_BROWSE_PAGE: usize = 50;
+const SUBSTRATE_BROWSE_SCAN_LIMIT: usize = 1_000;
+
+struct SubstrateBrowse {
+    records: Vec<phoenix_storage_surrealdb::memory_substrate::MemoryRecord>,
+    total: usize,
+    capped: bool,
+    next_cursor: Option<String>,
+}
+
+fn trimmed(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+/// Applies the browse filters, newest-first order and `(created_at, id)`
+/// cursor paging to a window of canonical records.
+///
+/// The repository read is newest-first by `updated_at`; the remaining filters
+/// and the stable order live here. A cursor is the last row's
+/// `created_at|id`, so rows created between two pages cannot shift a boundary
+/// and a deleted boundary row cannot restart the listing.
+fn browse_substrate_records(
+    records: Vec<phoenix_storage_surrealdb::memory_substrate::MemoryRecord>,
+    query: &SubstrateQuery,
+    page: usize,
+    scan_limit: usize,
+) -> SubstrateBrowse {
+    let capped = records.len() >= scan_limit;
+    let state = trimmed(query.state.as_deref());
+    let pillar = trimmed(query.pillar.as_deref());
+    let category = trimmed(query.category.as_deref());
+    let about = trimmed(query.about.as_deref());
+    let mut filtered: Vec<_> = records
+        .into_iter()
+        .filter(|record| {
+            let state_ok = match state {
+                Some(state) => record.state == state,
+                None if query.include_superseded => {
+                    record.state == "active" || record.state == "superseded"
+                }
+                None => record.state == "active",
+            };
+            state_ok
+                && pillar.is_none_or(|pillar| record.pillar == pillar)
+                && category.is_none_or(|category| record.category == category)
+                && about.is_none_or(|about| record.about.as_deref() == Some(about))
+        })
+        .collect();
+    filtered.sort_by(|left, right| {
+        right
+            .created_at
+            .cmp(&left.created_at)
+            .then_with(|| right.id.cmp(&left.id))
+    });
+    let total = filtered.len();
+    if let Some((created_at, id)) = query
+        .cursor
+        .as_deref()
+        .and_then(|cursor| cursor.split_once('|'))
+    {
+        filtered.retain(|record| {
+            (
+                record.created_at.as_deref().unwrap_or_default(),
+                record.id.as_str(),
+            ) < (created_at, id)
+        });
+    }
+    let has_more = filtered.len() > page;
+    filtered.truncate(page);
+    let next_cursor = if has_more {
+        filtered.last().map(|last| {
+            format!(
+                "{}|{}",
+                last.created_at.as_deref().unwrap_or_default(),
+                last.id
+            )
+        })
+    } else {
+        None
+    };
+    SubstrateBrowse {
+        records: filtered,
+        total,
+        capped,
+        next_cursor,
+    }
 }
 
 async fn substrate_records(
@@ -145,33 +242,49 @@ async fn substrate_records(
     principal: Principal,
     Query(query): Query<SubstrateQuery>,
 ) -> Response {
-    let Some(substrate) = state.memory.substrate() else {
+    if state.memory.substrate().is_none() {
         return api_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "the canonical memory substrate is unavailable on this backend",
         );
-    };
+    }
     let owner = memory_owner_for_principal(&principal);
-    let limit = query.limit.unwrap_or(50).clamp(1, 200);
-    match substrate
-        .list_records(phoenix_storage_surrealdb::memory_substrate::RecordQuery {
-            owner: &owner,
-            workspace: "",
-            project: "",
-            pillar: query.pillar.as_deref(),
-            category: query.category.as_deref(),
-            state: query.state.as_deref(),
-            about: query.about.as_deref(),
-            limit,
-        })
+    let page = query.limit.unwrap_or(SUBSTRATE_BROWSE_PAGE).clamp(1, 200);
+    // Live browse reads only live rows by default; an explicit state filter
+    // (or include_superseded) widens it.
+    let storage_state = query
+        .state
+        .as_deref()
+        .map(str::trim)
+        .filter(|state| !state.is_empty())
+        .or(if query.include_superseded {
+            None
+        } else {
+            Some("active")
+        });
+    match state
+        .memory
+        .repository()
+        .list_substrate_records(None, storage_state, SUBSTRATE_BROWSE_SCAN_LIMIT)
         .await
     {
-        Ok(records) => Json(json!({
-            "owner": owner,
-            "count": records.len(),
-            "records": records,
-        }))
-        .into_response(),
+        Ok(Some(records)) => {
+            let browse =
+                browse_substrate_records(records, &query, page, SUBSTRATE_BROWSE_SCAN_LIMIT);
+            Json(json!({
+                "owner": owner,
+                "count": browse.records.len(),
+                "total": browse.total,
+                "capped": browse.capped,
+                "next_cursor": browse.next_cursor,
+                "records": browse.records,
+            }))
+            .into_response()
+        }
+        Ok(None) => api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        ),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
@@ -1245,17 +1358,28 @@ async fn config(ScopedAppState(state): ScopedAppState) -> Response {
     .into_response()
 }
 
+/// Per-tier read limit for the JSON export. The storage read may still cap
+/// lower; the response's `totals`/`truncated` disclose any shortfall instead
+/// of silently returning a short tier.
+const MEMORY_EXPORT_TIER_LIMIT: usize = 1_000;
+
 async fn export(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<ScopeQuery>,
 ) -> Response {
     let scope = scope_of(&query);
     let repository = state.memory.repository();
-    let episodes = match repository.list_episodic(&scope, 1000).await {
+    let episodes = match repository
+        .list_episodic(&scope, MEMORY_EXPORT_TIER_LIMIT)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let semantics = match repository.list_semantic(&scope, 1000).await {
+    let semantics = match repository
+        .list_semantic(&scope, MEMORY_EXPORT_TIER_LIMIT)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -1271,10 +1395,46 @@ async fn export(
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let local = match state.memory.list(&scope, 1000).await {
+    // `list` caps at 100 rows inside the service; `list_all` is the full read.
+    let local = match state
+        .memory
+        .list_all(&scope, MEMORY_EXPORT_TIER_LIMIT)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
+    let overview = match repository.cognitive_overview(&scope).await {
+        Ok(overview) => overview,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let local_total = match state.memory.count(&scope).await {
+        Ok(total) => total,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let tier_total = |tier: &str| {
+        overview
+            .iter()
+            .find(|(name, _)| name == tier)
+            .map_or(0, |(_, count)| *count)
+    };
+    let returned = [
+        ("episodic", episodes.len()),
+        ("semantic", semantics.len()),
+        ("procedural", procedures.len()),
+        ("working", working.len()),
+        ("prospective", prospective.len()),
+        ("local", local.len()),
+    ];
+    let totals = [
+        ("episodic", tier_total("episodic")),
+        ("semantic", tier_total("semantic")),
+        ("procedural", tier_total("procedural")),
+        ("working", tier_total("working")),
+        ("prospective", tier_total("prospective")),
+        ("local", local_total),
+    ];
+    let truncated = truncated_tiers(&returned, &totals);
     Json(json!({
         "scope": scope,
         "episodic": episodes.iter().map(episodic_json).collect::<Vec<_>>(),
@@ -1283,8 +1443,213 @@ async fn export(
         "working": working.iter().map(working_json).collect::<Vec<_>>(),
         "prospective": prospective.iter().map(prospective_json).collect::<Vec<_>>(),
         "local": local,
+        "returned": returned.iter().map(|(tier, count)| json!({ "tier": tier, "count": count })).collect::<Vec<_>>(),
+        "totals": totals.iter().map(|(tier, count)| json!({ "tier": tier, "count": count })).collect::<Vec<_>>(),
+        "truncated": truncated,
     }))
     .into_response()
+}
+
+/// Names the tiers whose export is short of the stored total, so a truncated
+/// backup is disclosed instead of looking complete.
+fn truncated_tiers(returned: &[(&str, usize)], totals: &[(&str, usize)]) -> Vec<String> {
+    returned
+        .iter()
+        .filter_map(|(tier, count)| {
+            let total = totals
+                .iter()
+                .find(|(name, _)| name == tier)
+                .map_or(0, |(_, total)| *total);
+            (total > *count).then(|| (*tier).to_string())
+        })
+        .collect()
+}
+
+/// One exported item, restored into the tier it came from.
+enum ImportTarget {
+    Episodic(EpisodicRow),
+    Semantic(SemanticRow),
+    Procedural(ProceduralRow),
+    Working(WorkingRow),
+    Prospective(ProspectiveRow),
+    Record(phoenix_memory::MemoryWrite),
+    Skipped(&'static str),
+}
+
+fn item_text(item: &Value, key: &str) -> Option<String> {
+    item.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+fn item_number(item: &Value, key: &str) -> Option<f64> {
+    item.get(key).and_then(Value::as_f64)
+}
+
+fn item_i64(item: &Value, key: &str) -> Option<i64> {
+    item.get(key).and_then(Value::as_i64)
+}
+
+/// Reads a column that the API serializes as parsed JSON (`trace`, `steps`,
+/// `sources`, `trigger`) back into the string form the repository stores.
+fn item_stored(item: &Value, key: &str, default: &str) -> String {
+    match item.get(key) {
+        Some(Value::String(text)) if !text.is_empty() => text.clone(),
+        Some(value) if !value.is_null() => value.to_string(),
+        _ => default.to_string(),
+    }
+}
+
+/// Maps one exported JSON item back onto its tier row, preserving the scope,
+/// state, subject/predicate/object and supersession the export carried.
+///
+/// Items without a `tier` (the original text-ingest shape) still go to the
+/// record store, so old clients keep working; an unknown tier is skipped
+/// instead of being silently collapsed into the record store.
+fn plan_import_item(item: &Value, fallback_scope: &str) -> ImportTarget {
+    let scope = item_text(item, "scope").unwrap_or_else(|| fallback_scope.to_string());
+    let content = item
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let created_at =
+        item_text(item, "created_at").unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+    let id = |prefix: &str| {
+        item_text(item, "id")
+            .unwrap_or_else(|| format!("{prefix}_{}", uuid::Uuid::now_v7().simple()))
+    };
+    match item.get("tier").and_then(Value::as_str) {
+        Some("episodic") => {
+            if content.trim().is_empty() {
+                return ImportTarget::Skipped("content is required");
+            }
+            ImportTarget::Episodic(EpisodicRow {
+                id: id("mepi"),
+                scope,
+                trace: item_stored(item, "trace", "{}"),
+                content: content.to_string(),
+                outcome: item_text(item, "outcome"),
+                strength: item_number(item, "strength").unwrap_or(0.5).clamp(0.0, 1.0),
+                sources: item_stored(item, "sources", "[]"),
+                created_at,
+                expires_at: item_text(item, "expires_at"),
+            })
+        }
+        Some("semantic") => {
+            if content.trim().is_empty() {
+                return ImportTarget::Skipped("content is required");
+            }
+            ImportTarget::Semantic(SemanticRow {
+                id: id("msem"),
+                scope,
+                subject: item_text(item, "subject").unwrap_or_else(|| "fact".to_string()),
+                predicate: item_text(item, "predicate"),
+                object: item_text(item, "object"),
+                content: content.to_string(),
+                state: item_text(item, "state").unwrap_or_else(|| "asserted".to_string()),
+                confidence: item_number(item, "confidence")
+                    .unwrap_or(0.5)
+                    .clamp(0.0, 1.0),
+                sources: item_stored(item, "sources", "[]"),
+                created_at,
+                updated_at: item_text(item, "updated_at"),
+                superseded_by: item_text(item, "superseded_by"),
+            })
+        }
+        Some("procedural") => {
+            let title = item_text(item, "title").unwrap_or_else(|| content.to_string());
+            if title.trim().is_empty() {
+                return ImportTarget::Skipped("title is required");
+            }
+            ImportTarget::Procedural(ProceduralRow {
+                id: id("mpro"),
+                scope,
+                skill_id: item_text(item, "skill_id").unwrap_or_else(|| "imported".to_string()),
+                title,
+                steps: item_stored(item, "steps", "[]"),
+                success_count: item_i64(item, "success_count").unwrap_or(0),
+                failure_count: item_i64(item, "failure_count").unwrap_or(0),
+                created_at,
+                updated_at: item_text(item, "updated_at"),
+            })
+        }
+        Some("working") => {
+            let payload = item_text(item, "value")
+                .or_else(|| (!content.trim().is_empty()).then(|| content.to_string()));
+            let Some(value) = payload else {
+                return ImportTarget::Skipped("value is required");
+            };
+            ImportTarget::Working(WorkingRow {
+                id: id("mwrk"),
+                scope,
+                task_id: item_text(item, "task_id").unwrap_or_else(|| "imported".to_string()),
+                key: item_text(item, "key").unwrap_or_else(|| "imported".to_string()),
+                value,
+                created_at,
+                expires_at: item_text(item, "expires_at"),
+            })
+        }
+        Some("prospective") => {
+            let intent = item_text(item, "intent")
+                .or_else(|| (!content.trim().is_empty()).then(|| content.to_string()));
+            let Some(intent) = intent else {
+                return ImportTarget::Skipped("intent is required");
+            };
+            ImportTarget::Prospective(ProspectiveRow {
+                id: id("mpros"),
+                scope,
+                intent,
+                state: item_text(item, "state").unwrap_or_else(|| "pending".to_string()),
+                trigger: item_stored(item, "trigger", "{}"),
+                due_at: item_text(item, "due_at"),
+                created_at,
+                completed_at: item_text(item, "completed_at"),
+            })
+        }
+        Some("record") | Some("local") | None => plan_record_import(item, scope, content),
+        Some(_) => ImportTarget::Skipped("unknown memory tier"),
+    }
+}
+
+fn plan_record_import(item: &Value, scope: String, content: &str) -> ImportTarget {
+    let kind = item_text(item, "memory_type")
+        .or_else(|| item_text(item, "kind"))
+        .or_else(|| item_text(item, "type"));
+    let memory_type = match kind.as_deref() {
+        Some(kind) => match phoenix_memory::MemoryType::parse(kind) {
+            Some(memory_type) => memory_type,
+            None => return ImportTarget::Skipped("unknown memory type"),
+        },
+        None => phoenix_memory::MemoryType::Semantic,
+    };
+    ImportTarget::Record(phoenix_memory::MemoryWrite {
+        memory_type: Some(memory_type),
+        scope: Some(scope),
+        key: item_text(item, "key"),
+        agent_id: item_text(item, "agent_id"),
+        content: content.to_string(),
+        summary: item_text(item, "summary"),
+        tags: item
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|tags| {
+                tags.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        source_kind: Some("import".to_string()),
+        confidence: item_number(item, "confidence"),
+        salience: item_number(item, "salience"),
+        importance: item_number(item, "importance"),
+        uncertainty: item_number(item, "uncertainty"),
+        valid_from: item_text(item, "valid_from"),
+        valid_to: item_text(item, "valid_to"),
+        ..phoenix_memory::MemoryWrite::default()
+    })
 }
 
 async fn import(ScopedAppState(state): ScopedAppState, Json(body): Json<Import>) -> Response {
@@ -1293,44 +1658,82 @@ async fn import(ScopedAppState(state): ScopedAppState, Json(body): Json<Import>)
         .clone()
         .filter(|scope| !scope.trim().is_empty())
         .unwrap_or_else(|| "workspace".to_string());
+    let repository = state.memory.repository();
     let mut imported = 0usize;
     let mut skipped = 0usize;
     let mut failures = Vec::new();
+    let mut skipped_items = Vec::new();
+    let mut tiers = [
+        ("episodic", 0usize),
+        ("semantic", 0),
+        ("procedural", 0),
+        ("working", 0),
+        ("prospective", 0),
+        ("records", 0),
+    ];
     for (index, item) in body.items.iter().enumerate() {
-        let content = item
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if content.trim().is_empty() {
-            skipped += 1;
-            continue;
-        }
-        let kind = item
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or("semantic");
-        match state
-            .memory
-            .add(
-                kind,
-                &scope,
-                content.to_string(),
-                None::<String>,
-                &[],
-                0.5,
-                0.5,
-            )
-            .await
-        {
-            Ok(_) => imported += 1,
-            Err(error) => failures.push(json!({"index": index, "error": error.to_string()})),
+        let result = match plan_import_item(item, &scope) {
+            ImportTarget::Episodic(row) => repository
+                .insert_episodic(&row)
+                .await
+                .map(|()| "episodic")
+                .map_err(|error| error.to_string()),
+            ImportTarget::Semantic(row) => repository
+                .insert_semantic(&row)
+                .await
+                .map(|()| "semantic")
+                .map_err(|error| error.to_string()),
+            ImportTarget::Procedural(row) => repository
+                .insert_procedural(&row)
+                .await
+                .map(|()| "procedural")
+                .map_err(|error| error.to_string()),
+            ImportTarget::Working(row) => repository
+                .set_working(
+                    &row.id,
+                    &row.scope,
+                    &row.task_id,
+                    &row.key,
+                    &row.value,
+                    row.expires_at.as_deref(),
+                )
+                .await
+                .map(|()| "working")
+                .map_err(|error| error.to_string()),
+            ImportTarget::Prospective(row) => repository
+                .insert_prospective(&row)
+                .await
+                .map(|()| "prospective")
+                .map_err(|error| error.to_string()),
+            ImportTarget::Record(request) => state
+                .memory
+                .write(request)
+                .await
+                .map(|_| "records")
+                .map_err(|error| error.to_string()),
+            ImportTarget::Skipped(reason) => {
+                skipped += 1;
+                skipped_items.push(json!({ "index": index, "reason": reason }));
+                continue;
+            }
+        };
+        match result {
+            Ok(tier) => {
+                if let Some(entry) = tiers.iter_mut().find(|(name, _)| *name == tier) {
+                    entry.1 += 1;
+                }
+                imported += 1;
+            }
+            Err(error) => failures.push(json!({ "index": index, "error": error })),
         }
     }
     (
         StatusCode::CREATED,
         Json(json!({
             "imported": imported,
+            "by_tier": tiers.iter().map(|(tier, count)| json!({ "tier": tier, "count": count })).collect::<Vec<_>>(),
             "skipped": skipped,
+            "skipped_items": skipped_items,
             "failed": failures.len(),
             "failures": failures,
             "scope": scope
@@ -1347,10 +1750,7 @@ async fn reload(ScopedAppState(state): ScopedAppState) -> Response {
     Json(json!({"reloaded": true, "pruned": pruned})).into_response()
 }
 
-async fn clear_memory(
-    ScopedAppState(state): ScopedAppState,
-    principal: Principal,
-) -> Response {
+async fn clear_memory(ScopedAppState(state): ScopedAppState, principal: Principal) -> Response {
     // `DELETE /api/memory` promises a full clear. It used to remove only the
     // active items in the single `workspace` scope, leaving every other tier
     // and scope behind. The owner-scoped repository now clears them all.
@@ -1384,9 +1784,7 @@ async fn facts(ScopedAppState(state): ScopedAppState, Query(query): Query<ScopeQ
     loop {
         let rows = match repository.list_semantic(&scope, window).await {
             Ok(rows) => rows,
-            Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-            }
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
         };
         let fetched = rows.len();
         let live = live_fact_rows(rows, limit);
@@ -1511,7 +1909,12 @@ async fn prospective(
         Ok(items) => items,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    Json(json!({"data": items.iter().map(prospective_json).collect::<Vec<_>>()})).into_response()
+    let (items, resolved) = live_prospective_rows(items);
+    Json(json!({
+        "data": items.iter().map(prospective_json).collect::<Vec<_>>(),
+        "resolved": resolved,
+    }))
+    .into_response()
 }
 
 async fn cancel_prospective(
@@ -1787,7 +2190,12 @@ async fn list_working(
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    Json(json!({"data": rows.iter().map(working_json).collect::<Vec<_>>()})).into_response()
+    let (rows, expired) = partition_live_working(rows, chrono::Utc::now().fixed_offset());
+    Json(json!({
+        "data": rows.iter().map(working_json).collect::<Vec<_>>(),
+        "expired": expired,
+    }))
+    .into_response()
 }
 
 async fn set_working(
@@ -1892,13 +2300,11 @@ async fn consolidate(
     // so re-running duplicated every fact and always reported the full count.
     // Ids are now deterministic from the episode id and we skip ones already
     // produced, so a second run is a no-op that reports moved: 0.
-    let existing: std::collections::HashSet<String> = match repository
-        .list_semantic(&scope, 2_000)
-        .await
-    {
-        Ok(rows) => rows.into_iter().map(|row| row.id).collect(),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    };
+    let existing: std::collections::HashSet<String> =
+        match repository.list_semantic(&scope, 2_000).await {
+            Ok(rows) => rows.into_iter().map(|row| row.id).collect(),
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        };
     let mut created = Vec::new();
     for episode in episodes
         .into_iter()
@@ -2447,6 +2853,48 @@ fn prospective_json(row: &ProspectiveRow) -> Value {
     })
 }
 
+/// Splits working-memory rows into live rows and the expired count.
+///
+/// A read must never present an expired slot as live, but the reconcile
+/// sweep still needs every row, so expiry is filtered here, at the read
+/// endpoint, and not inside the repository listing the sweep consumes. A row
+/// with an unparseable expiry stays visible: reconcile reports it as an
+/// error instead of silently hiding it.
+fn partition_live_working(
+    rows: Vec<WorkingRow>,
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> (Vec<WorkingRow>, usize) {
+    let mut live = Vec::with_capacity(rows.len());
+    let mut expired = 0usize;
+    for row in rows {
+        match row
+            .expires_at
+            .as_deref()
+            .map(chrono::DateTime::parse_from_rfc3339)
+        {
+            Some(Ok(expires_at)) if expires_at <= now => expired += 1,
+            _ => live.push(row),
+        }
+    }
+    (live, expired)
+}
+
+/// Keeps only intentions that are still live (`pending`); every other state
+/// is resolved history. The withheld count is returned so the response says
+/// how many rows were left out instead of dropping them silently.
+fn live_prospective_rows(rows: Vec<ProspectiveRow>) -> (Vec<ProspectiveRow>, usize) {
+    let mut live = Vec::with_capacity(rows.len());
+    let mut resolved = 0usize;
+    for row in rows {
+        if row.state == "pending" {
+            live.push(row);
+        } else {
+            resolved += 1;
+        }
+    }
+    (live, resolved)
+}
+
 use phoenix_api_kernel::api_error_json as api_error;
 
 #[cfg(test)]
@@ -2499,5 +2947,295 @@ mod tests {
             semantic_row("superseded", "superseded"),
         ];
         assert!(live_fact_rows(rows, 5).is_empty());
+    }
+
+    fn substrate_record(
+        id: &str,
+        state: &str,
+        created_at: &str,
+    ) -> phoenix_storage_surrealdb::memory_substrate::MemoryRecord {
+        phoenix_storage_surrealdb::memory_substrate::MemoryRecord {
+            id: id.into(),
+            state: state.into(),
+            created_at: Some(created_at.into()),
+            content: format!("record {id}"),
+            ..Default::default()
+        }
+    }
+
+    fn browse_ids(browse: &SubstrateBrowse) -> Vec<&str> {
+        browse
+            .records
+            .iter()
+            .map(|record| record.id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn substrate_browse_defaults_to_live_rows_newest_first() {
+        let records = vec![
+            substrate_record("active-old", "active", "2026-01-01T00:00:00Z"),
+            substrate_record("superseded-new", "superseded", "2026-01-03T00:00:00Z"),
+            substrate_record("active-new", "active", "2026-01-02T00:00:00Z"),
+        ];
+        let browse = browse_substrate_records(records, &SubstrateQuery::default(), 50, 1_000);
+        assert_eq!(browse_ids(&browse), ["active-new", "active-old"]);
+        assert_eq!(
+            browse.total, 2,
+            "the total is the filtered set, not the page size"
+        );
+        assert!(!browse.capped);
+        assert_eq!(browse.next_cursor, None);
+    }
+
+    #[test]
+    fn substrate_browse_can_include_superseded_rows_on_request() {
+        let records = vec![
+            substrate_record("active", "active", "2026-01-01T00:00:00Z"),
+            substrate_record("superseded", "superseded", "2026-01-03T00:00:00Z"),
+        ];
+        let browse = browse_substrate_records(
+            records,
+            &SubstrateQuery {
+                include_superseded: true,
+                ..SubstrateQuery::default()
+            },
+            50,
+            1_000,
+        );
+        assert_eq!(browse_ids(&browse), ["superseded", "active"]);
+    }
+
+    #[test]
+    fn substrate_browse_pages_with_a_cursor_without_repeating_rows() {
+        let records = || {
+            vec![
+                substrate_record("r3", "active", "2026-01-03T00:00:00Z"),
+                substrate_record("r2", "active", "2026-01-02T00:00:00Z"),
+                substrate_record("r1", "active", "2026-01-01T00:00:00Z"),
+            ]
+        };
+        let first = browse_substrate_records(
+            records(),
+            &SubstrateQuery {
+                limit: Some(2),
+                ..SubstrateQuery::default()
+            },
+            2,
+            1_000,
+        );
+        assert_eq!(browse_ids(&first), ["r3", "r2"]);
+        assert_eq!(first.total, 3);
+        let cursor = first.next_cursor.expect("a second page exists");
+
+        let second = browse_substrate_records(
+            records(),
+            &SubstrateQuery {
+                cursor: Some(cursor),
+                ..SubstrateQuery::default()
+            },
+            2,
+            1_000,
+        );
+        assert_eq!(browse_ids(&second), ["r1"]);
+        assert_eq!(
+            second.total, 3,
+            "the total does not shrink to the remaining page"
+        );
+        assert_eq!(second.next_cursor, None);
+    }
+
+    #[test]
+    fn substrate_browse_marks_a_full_read_window_as_capped() {
+        let records = vec![
+            substrate_record("r2", "active", "2026-01-02T00:00:00Z"),
+            substrate_record("r1", "active", "2026-01-01T00:00:00Z"),
+        ];
+        let browse = browse_substrate_records(records, &SubstrateQuery::default(), 1, 2);
+        assert!(browse.capped, "a full read window may hide more rows");
+        assert_eq!(browse.total, 2);
+    }
+
+    fn working_row(id: &str, expires_at: Option<&str>) -> WorkingRow {
+        WorkingRow {
+            id: id.into(),
+            scope: "workspace".into(),
+            task_id: "task".into(),
+            key: id.into(),
+            value: "value".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            expires_at: expires_at.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn working_list_hides_expired_rows() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-02-01T00:00:00Z").unwrap();
+        let rows = vec![
+            working_row("expired", Some("2026-01-15T00:00:00Z")),
+            working_row("live", Some("2026-03-01T00:00:00Z")),
+            working_row("no-expiry", None),
+        ];
+        let (live, expired) = partition_live_working(rows, now);
+        assert_eq!(
+            live.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["live", "no-expiry"]
+        );
+        assert_eq!(expired, 1);
+    }
+
+    fn prospective_row(id: &str, state: &str) -> ProspectiveRow {
+        ProspectiveRow {
+            id: id.into(),
+            scope: "workspace".into(),
+            intent: format!("intent {id}"),
+            state: state.into(),
+            trigger: "{}".into(),
+            due_at: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            completed_at: None,
+        }
+    }
+
+    #[test]
+    fn prospective_list_keeps_only_live_intentions() {
+        let rows = vec![
+            prospective_row("pending", "pending"),
+            prospective_row("completed", "completed"),
+            prospective_row("cancelled", "cancelled"),
+        ];
+        let (live, resolved) = live_prospective_rows(rows);
+        assert_eq!(
+            live.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["pending"]
+        );
+        assert_eq!(resolved, 2);
+    }
+
+    #[test]
+    fn export_discloses_every_truncated_tier() {
+        let returned = [("episodic", 500), ("local", 100), ("semantic", 5)];
+        let totals = [("episodic", 501), ("local", 250), ("semantic", 5)];
+        assert_eq!(truncated_tiers(&returned, &totals), ["episodic", "local"]);
+    }
+
+    #[test]
+    fn semantic_import_round_trips_scope_state_and_relations() {
+        let row = SemanticRow {
+            scope: "bot:alpha".into(),
+            predicate: Some("located_in".into()),
+            object: Some("berlin".into()),
+            state: "superseded".into(),
+            superseded_by: Some("msem_new".into()),
+            ..semantic_row("msem_old", "superseded")
+        };
+        match plan_import_item(&semantic_json(&row), "workspace") {
+            ImportTarget::Semantic(restored) => {
+                assert_eq!(restored.id, row.id);
+                assert_eq!(restored.scope, "bot:alpha");
+                assert_eq!(restored.state, "superseded");
+                assert_eq!(restored.subject, row.subject);
+                assert_eq!(restored.predicate.as_deref(), Some("located_in"));
+                assert_eq!(restored.object.as_deref(), Some("berlin"));
+                assert_eq!(restored.superseded_by.as_deref(), Some("msem_new"));
+            }
+            _ => panic!("expected a semantic restore"),
+        }
+    }
+
+    #[test]
+    fn episodic_import_round_trips_outcome_strength_and_expiry() {
+        let row = EpisodicRow {
+            id: "mepi_1".into(),
+            scope: "bot:beta".into(),
+            trace: "{\"tool\":\"search\"}".into(),
+            content: "searched the docs".into(),
+            outcome: Some("success".into()),
+            strength: 0.8,
+            sources: "[\"doc\"]".into(),
+            created_at: "2026-01-02T00:00:00Z".into(),
+            expires_at: Some("2026-02-02T00:00:00Z".into()),
+        };
+        match plan_import_item(&episodic_json(&row), "workspace") {
+            ImportTarget::Episodic(restored) => {
+                assert_eq!(restored.scope, "bot:beta");
+                assert_eq!(restored.outcome.as_deref(), Some("success"));
+                assert!((restored.strength - 0.8).abs() < f64::EPSILON);
+                assert_eq!(restored.expires_at.as_deref(), Some("2026-02-02T00:00:00Z"));
+                assert_eq!(
+                    serde_json::from_str::<Value>(&restored.trace).unwrap(),
+                    json!({"tool": "search"})
+                );
+                assert_eq!(
+                    serde_json::from_str::<Value>(&restored.sources).unwrap(),
+                    json!(["doc"])
+                );
+            }
+            _ => panic!("expected an episodic restore"),
+        }
+    }
+
+    #[test]
+    fn working_and_prospective_imports_keep_their_payloads() {
+        let working = WorkingRow {
+            id: "mwrk_1".into(),
+            scope: "bot:gamma".into(),
+            task_id: "task".into(),
+            key: "k".into(),
+            value: "remember me".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            expires_at: Some("2026-03-01T00:00:00Z".into()),
+        };
+        match plan_import_item(&working_json(&working), "workspace") {
+            ImportTarget::Working(restored) => {
+                assert_eq!(restored.scope, "bot:gamma");
+                assert_eq!(restored.value, "remember me");
+                assert_eq!(restored.expires_at.as_deref(), Some("2026-03-01T00:00:00Z"));
+            }
+            _ => panic!("expected a working restore"),
+        }
+        let prospective = ProspectiveRow {
+            id: "mpros_1".into(),
+            scope: "bot:gamma".into(),
+            intent: "follow up".into(),
+            state: "completed".into(),
+            trigger: "{\"at\":\"2026-01-01T00:00:00Z\"}".into(),
+            due_at: Some("2026-01-01T00:00:00Z".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            completed_at: Some("2026-01-02T00:00:00Z".into()),
+        };
+        match plan_import_item(&prospective_json(&prospective), "workspace") {
+            ImportTarget::Prospective(restored) => {
+                assert_eq!(restored.intent, "follow up");
+                assert_eq!(restored.state, "completed");
+                assert_eq!(
+                    restored.completed_at.as_deref(),
+                    Some("2026-01-02T00:00:00Z")
+                );
+            }
+            _ => panic!("expected a prospective restore"),
+        }
+    }
+
+    #[test]
+    fn untiered_items_still_ingest_as_records_and_unknown_tiers_are_skipped() {
+        match plan_import_item(
+            &json!({"content": "plain note", "scope": "bot:delta", "kind": "note"}),
+            "workspace",
+        ) {
+            ImportTarget::Record(write) => {
+                assert_eq!(write.scope.as_deref(), Some("bot:delta"));
+                assert_eq!(write.content, "plain note");
+            }
+            _ => panic!("expected a record ingest"),
+        }
+        assert!(matches!(
+            plan_import_item(&json!({"tier": "mystery", "content": "x"}), "workspace"),
+            ImportTarget::Skipped(_)
+        ));
+        assert!(matches!(
+            plan_import_item(&json!({"tier": "semantic"}), "workspace"),
+            ImportTarget::Skipped(_)
+        ));
     }
 }

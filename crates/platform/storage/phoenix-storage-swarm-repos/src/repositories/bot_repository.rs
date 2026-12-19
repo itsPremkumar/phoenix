@@ -929,12 +929,26 @@ impl BotRepository for SurrealBotRepository {
         // and proposals may be addressed by name or id. Profile revisions and
         // inbox messages reference the bot record itself, so they are matched
         // by record id; every statement is owner-scoped.
+        //
+        // Swarm bookkeeping is cleaned before the bot row is deleted: the
+        // `task_swarm` edges of the bot's tasks are removed so those tasks are
+        // dispatchable again (dispatch skips any task with a `task_swarm`
+        // edge), the tasks' `assigned_bot` is cleared, and the bot's
+        // `swarm_member` edges are removed so the swarm leader projection can
+        // never name a bot that no longer exists. `$assigned` is owner-scoped
+        // by the task's own owner, and the edges are matched through their
+        // swarm/task endpoints because `task_swarm` edges created by swarm
+        // start do not carry an edge owner.
         self.core
             .engine()
             .execute_with(
                 "BEGIN TRANSACTION; \
                  LET $bumped = UPDATE $id SET event_seq = (event_seq ?? 0) + 1 RETURN AFTER; \
                  CREATE type::record('workforce_event', $event_id) CONTENT { record_id: $event_id, owner_id: $owner, entity_kind: 'bot', entity_id: $bot_id, seq: $bumped[0].event_seq, kind: 'bot.deleted', from_state: $from_state, to_state: NONE, actor: $actor, message: 'bot deleted', payload: '{}', created_at: time::now() }; \
+                 LET $assigned = SELECT VALUE id FROM task WHERE owner_id = $owner AND assigned_bot = $id; \
+                 DELETE FROM task_swarm WHERE in.owner_id = $owner AND (out IN $assigned OR assigned_bot = $id); \
+                 UPDATE task SET assigned_bot = NONE, updated_at = time::now() WHERE owner_id = $owner AND assigned_bot = $id; \
+                 DELETE FROM swarm_member WHERE in.owner_id = $owner AND out = $id; \
                  DELETE FROM bot_model_config WHERE owner_id = $owner AND bot_name = $name; \
                  DELETE FROM bot_routine WHERE owner_id = $owner AND bot_name = $name; \
                  DELETE FROM bot_settings WHERE owner_id = $owner AND (bot_name = $name OR bot_id = $bot_id); \

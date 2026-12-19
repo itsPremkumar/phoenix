@@ -3,6 +3,8 @@
 pub mod diagnostics;
 pub mod hardcode;
 pub mod harness;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 pub mod readonly;
 pub mod script;
 pub mod snapshot;

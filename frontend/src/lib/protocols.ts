@@ -194,7 +194,7 @@ export async function sendAgentMessage(
     kind: body.kind ?? "message",
   });
   return {
-    ...(d ?? {}),
+    ...d,
     thread_id: String(pick(d, ["thread_id"], threadId)),
     status: String(pick(d, ["status"], "unknown")),
   };

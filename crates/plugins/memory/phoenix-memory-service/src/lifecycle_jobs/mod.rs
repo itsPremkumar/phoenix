@@ -1080,7 +1080,7 @@ pub mod bridge {
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use async_trait::async_trait;
@@ -1106,6 +1106,8 @@ pub mod mock {
         pub traces: Vec<RecallTrace>,
         pub fact_rows: Vec<FactRow>,
         pub triggers: HashMap<String, serde_json::Value>,
+        pub fail_reinforcement: HashSet<String>,
+        pub fail_touch: HashSet<String>,
         next_id: usize,
     }
 
@@ -1355,6 +1357,11 @@ pub mod mock {
         async fn reinforcement(&self, record_id: &str, window_days: u32) -> JobResult<u32> {
             let state = self.lock();
             let _ = window_days;
+            if state.fail_reinforcement.contains(record_id) {
+                return Err(super::storage_error(format!(
+                    "mock reinforcement read failed for {record_id}"
+                )));
+            }
             if let Some(count) = state.reinforcement_counts.get(record_id) {
                 return Ok(*count);
             }
@@ -1689,9 +1696,13 @@ pub mod mock {
 
         async fn touch(&self, record_id: &str) -> JobResult<bool> {
             let mut state = self.lock();
-            let exists = state.find(record_id).is_some();
             state.log(format!("touch:{record_id}"));
-            Ok(exists)
+            if state.fail_touch.contains(record_id) {
+                return Err(super::storage_error(format!(
+                    "mock touch failed for {record_id}"
+                )));
+            }
+            Ok(state.find(record_id).is_some())
         }
     }
 }

@@ -1376,6 +1376,9 @@ impl SurrealCoreStore {
                 result => return result,
             }
         }
+        Err(SurrealError::Record(
+            "task claim could not be admitted after repeated write conflicts".into(),
+        ))
     }
 
     pub async fn renew_task_lease_for_owner(

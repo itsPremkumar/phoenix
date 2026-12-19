@@ -48,13 +48,63 @@ pub struct SandboxPolicy {
     /// `None` leaves shell policy to the caller's existing allowlist (the
     /// behavior before per-bot policies). `Some([])` forbids every shell
     /// program, and a non-empty list allows only the named executables,
-    /// matched case-insensitively against the program's file name or stem.
+    /// matched case-insensitively against the program's file name (on Windows
+    /// a bare name also matches its native `.exe` form).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell_allowlist: Option<Vec<String>>,
 }
 
 fn default_seccomp() -> bool {
     true
+}
+
+/// The extension of a native executable on this platform.
+///
+/// A bare allowlist entry also names the platform's native executable form:
+/// `cargo` admits `cargo.exe` on Windows. Script shims (`.cmd`, `.bat`,
+/// `.ps1`) are never implied because they have different execution semantics;
+/// they must be allowlisted by their full name.
+const NATIVE_EXECUTABLE_EXTENSION: Option<&str> = if cfg!(windows) { Some("exe") } else { None };
+
+/// Resolves `.` and `..` components lexically, without touching the filesystem.
+///
+/// A `..` removes the preceding normal component. At an absolute root it is a
+/// no-op, and a leading `..` of a relative path is kept, so the result names the
+/// same location a shell would. This is deliberately not
+/// [`std::fs::canonicalize`]: policy checks must work for paths that do not
+/// exist yet, and must not follow symlinks.
+fn normalize_lexically(path: &Path) -> PathBuf {
+    use std::path::Component;
+
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match normalized.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    normalized.pop();
+                }
+                // `..` above an absolute root stays at the root.
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                // A leading `..` of a relative path cannot be resolved.
+                _ => normalized.push(component.as_os_str()),
+            },
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+/// Whether `entry` names the native executable form of `path`
+/// (`cargo` -> `cargo.exe` on Windows; never on other platforms).
+fn matches_native_executable(entry: &str, path: &Path) -> bool {
+    let Some(native) = NATIVE_EXECUTABLE_EXTENSION else {
+        return false;
+    };
+    let extension = path.extension().and_then(std::ffi::OsStr::to_str);
+    let stem = path.file_stem().and_then(std::ffi::OsStr::to_str);
+    extension.is_some_and(|extension| extension.eq_ignore_ascii_case(native))
+        && stem.is_some_and(|stem| entry.eq_ignore_ascii_case(stem))
 }
 
 impl Default for SandboxPolicy {
@@ -120,43 +170,59 @@ impl SandboxPolicy {
     /// Whether `path` may be written: full access allows everything, read-only
     /// allows nothing, and workspace-write allows a writable root and its
     /// descendants.
+    ///
+    /// Paths are resolved lexically (`.` and `..` components) before the
+    /// containment check, so `root/../outside` is outside `root` even though
+    /// it textually starts with it.
     #[must_use]
     pub fn allows_write(&self, path: &Path) -> bool {
         match self.scope {
             SandboxScope::DangerFullAccess => true,
             SandboxScope::ReadOnly => false,
-            SandboxScope::WorkspaceWrite => self
-                .writable_roots
-                .iter()
-                .any(|candidate| path.starts_with(candidate)),
+            SandboxScope::WorkspaceWrite => {
+                let path = normalize_lexically(path);
+                self.writable_roots
+                    .iter()
+                    .any(|candidate| path.starts_with(normalize_lexically(candidate)))
+            }
         }
     }
 
     /// Whether `path` may be read: reads are open by scope, but every denied
     /// path and its descendants stay denied.
+    ///
+    /// Paths are resolved lexically (`.` and `..` components) before the
+    /// containment check, so `public/../secret` is still denied by a
+    /// `deny_read` entry for `secret`.
     #[must_use]
     pub fn allows_read(&self, path: &Path) -> bool {
-        !self.deny_read.iter().any(|denied| path.starts_with(denied))
+        let path = normalize_lexically(path);
+        !self
+            .deny_read
+            .iter()
+            .any(|denied| path.starts_with(normalize_lexically(denied)))
     }
 
     /// Whether `program` may run under the shell allowlist.
     ///
     /// `None` means the policy does not constrain shells; `Some([])` allows
     /// none. Entries are bare executable names matched case-insensitively
-    /// against the program's file name or file stem, so `cargo` also matches
-    /// `cargo.exe`.
+    /// against the program's file name. On Windows a bare entry also matches
+    /// the same name with the native `.exe` extension, so `cargo` matches
+    /// `cargo.exe`; script shims (`.cmd`, `.bat`, `.ps1`) only match when they
+    /// are the entry itself.
     #[must_use]
     pub fn allows_shell(&self, program: &str) -> bool {
         let Some(allowed) = &self.shell_allowlist else {
             return true;
         };
         let path = Path::new(program);
-        let name = path.file_name().and_then(std::ffi::OsStr::to_str);
-        let stem = path.file_stem().and_then(std::ffi::OsStr::to_str);
+        let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
+            return false;
+        };
         allowed.iter().any(|entry| {
             let entry = entry.trim();
-            name.is_some_and(|name| entry.eq_ignore_ascii_case(name))
-                || stem.is_some_and(|stem| entry.eq_ignore_ascii_case(stem))
+            entry.eq_ignore_ascii_case(name) || matches_native_executable(entry, path)
         })
     }
 
@@ -204,7 +270,9 @@ impl SandboxPolicy {
     }
 
     fn check_network(&self, host: &str) -> Result<(), SandboxRefusalReason> {
-        if !self.network_access && self.proxy.is_none() {
+        // An explicit deny-network policy wins over a configured proxy: the proxy
+        // is a transport for allowed network access, never a way around a denial.
+        if !self.network_access {
             return Err(SandboxRefusalReason::NetworkDenied);
         }
         if self.allowed_hosts.is_empty() {
@@ -386,6 +454,31 @@ mod tests {
     }
 
     #[test]
+    fn parent_components_cannot_escape_a_writable_root() {
+        let policy = SandboxPolicy::workspace_write(vec![PathBuf::from("/work")]);
+        assert!(!policy.allows_write(std::path::Path::new("/work/../etc/passwd")));
+        assert!(!policy.allows_write(std::path::Path::new("/work/../../etc/passwd")));
+        assert!(policy.allows_write(std::path::Path::new("/work/sub/../file.txt")));
+        assert_eq!(
+            policy.check(&SandboxAction::Write {
+                path: PathBuf::from("/work/../etc/passwd"),
+            }),
+            Err(SandboxRefusalReason::OutsideWritableRoots {
+                path: PathBuf::from("/work/../etc/passwd"),
+            })
+        );
+    }
+
+    #[test]
+    fn parent_components_cannot_evade_deny_read() {
+        let mut policy = SandboxPolicy::read_only();
+        policy.deny_read.push(PathBuf::from("/secret"));
+        assert!(!policy.allows_read(std::path::Path::new("/public/../secret/key")));
+        assert!(!policy.allows_read(std::path::Path::new("/secret/deep/../key")));
+        assert!(policy.allows_read(std::path::Path::new("/secret/../public/file")));
+    }
+
+    #[test]
     fn deny_read_covers_descendants() {
         let mut policy = SandboxPolicy::read_only();
         policy.deny_read.push(PathBuf::from("/secret"));
@@ -404,10 +497,24 @@ mod tests {
         policy.shell_allowlist = Some(vec!["cargo".into()]);
         assert!(policy.allows_shell("cargo"));
         assert!(policy.allows_shell("CARGO"));
-        assert!(policy.allows_shell("cargo.exe"));
-        let nested = std::path::Path::new("tools").join("cargo.exe");
+        // A bare entry names the native executable form only on Windows.
+        assert_eq!(policy.allows_shell("cargo.exe"), cfg!(windows));
+        // A script shim is not the allowlisted executable.
+        assert!(!policy.allows_shell("cargo.cmd"));
+        assert!(!policy.allows_shell("cargo.bat"));
+        assert!(!policy.allows_shell("cargo.ps1"));
+        let nested = std::path::Path::new("tools").join(if cfg!(windows) {
+            "cargo.exe"
+        } else {
+            "cargo"
+        });
         assert!(policy.allows_shell(&nested.to_string_lossy()));
         assert!(!policy.allows_shell("git"));
+
+        // A shim can still be allowlisted by its full name.
+        policy.shell_allowlist = Some(vec!["npm.cmd".into()]);
+        assert!(policy.allows_shell("npm.cmd"));
+        assert!(!policy.allows_shell("npm"));
 
         policy.shell_allowlist = Some(Vec::new());
         assert!(!policy.allows_shell("cargo"));
@@ -489,6 +596,23 @@ mod tests {
             Err(SandboxRefusalReason::HostNotAllowed {
                 host: "evil.example".into()
             })
+        );
+    }
+
+    #[test]
+    fn deny_network_wins_over_a_configured_proxy() {
+        let mut policy = SandboxPolicy::read_only();
+        policy.network_access = false;
+        policy.proxy = Some(ProxySettings {
+            http_url: "http://127.0.0.1:3128".into(),
+            socks_url: None,
+            allow_local_binding: false,
+        });
+        assert_eq!(
+            policy.check(&SandboxAction::Network {
+                host: "example.com".into()
+            }),
+            Err(SandboxRefusalReason::NetworkDenied)
         );
     }
 

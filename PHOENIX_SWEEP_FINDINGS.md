@@ -803,6 +803,67 @@ Integrator notes (not rows): four independent job stores exist (`scheduled_job`,
 | SKW-3 | S3 | `skill_manage` has no bot identity - bot-mode self-authoring still targets the shared library | phoenix-tools |
 | SKW-4 | S3 | Reserving the top-level `bots` skills directory means a user skill literally named "bots" is no longer discoverable | phoenix-skills discovery |
 
+## CLI-as-client hunter
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| CLI-1 | S2 | `phoenix service status` exits 0 for a Running process whose API is unreachable or 503 - health is attached to the report but never used in the exit code (`health_is_healthy` defined, never called) | phoenix-cli service.rs |
+| CLI-2 | S3 | capabilities thread-roundtrip probe discards the POST status/body; the route runs a full agent turn, not an append | capabilities.rs |
+| CLI-3 | S3 | capabilities memory-roundtrip discards the DELETE result and reports "withdrew a record" even on 404/500 | capabilities.rs |
+| CLI-4 | S3 | `get_json` drops the HTTP status/body: a failed /api/tools read makes every enabled tool family report FAIL instead of "catalogue unreadable" | capabilities.rs |
+| CLI-5 | S3 | `config models status` treats a 401/403 host answer as "no running host" | config/models.rs |
+| CLI-6 | S3 | reads sha256/last_good/last_rejection fields the first-answering health route never sends, then prints "last error: none" | config/models.rs |
+| CLI-7 | S3 | a slow reload (socket read timeout) is misdiagnosed as "no reload route" and executed twice (`--wait-ms` default 2000) | config/models.rs |
+| CLI-8 | S3 | reload sends `{dry_run:false}` which the route never reads (no body extractor) | config/models.rs |
+| CLI-9 | S3 | host authority derived from endpoints.json while the server binds config.server.bind/port | config/models.rs |
+| CLI-10 | S3 | `http://{bind}:{port}` printed verbatim - a wildcard bind yields an unconnectable/unparseable URL (models.rs already normalizes) | capabilities.rs, service.rs |
+| CLI-11 | S3 | automation-fires probe treats only ok/error as terminal - a "skipped" run times out as "never fired" | capabilities.rs |
+| CLI-12 | S3 | `Config::load().unwrap_or_default()` hides an unreadable phoenix.toml and reports a configured api_token as missing | capabilities.rs + config/mod.rs |
+
+## TUI/desktop client hunter
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| TUI-1 | S2 | Daemon client handles only 12 of 20 outbound frame types - the other 8 (attach/snapshot/replace/resync/detach) are silently discarded by `_ => None` | phoenix-tui-daemon-client |
+| TUI-2 | S2 | `AttachData.replay` parsed but never read - a partial/unavailable replay is presented as complete history; `client` also unused | phoenix-agent-terminal-ui snapshot.rs |
+| TUI-3 | S2 | Roster subscribe failure swallowed - dock renders 0 subagents and $0.00 with no error | session_ui panels/lifecycle |
+| TUI-4 | S3 | Attach decoder requires `snapshot`, ignores top-level state/messages, expects a nonexistent `client` field - a contract-shaped answer is "unrecognizable" | snapshot.rs |
+| TUI-5 | S3 | One malformed model row empties the whole picker silently | model_picker.rs |
+| TUI-6 | S3 | A failed command read clears every `/skill:` autocomplete silently | commands.rs |
+| TUI-7 | S3 | Heartbeat dock reads 0 on a first-frame failure | heartbeats.rs |
+| TUI-8 | S3 | Settings submenus open on the first option, not the current one (theme applies the wrong entry); warnings can only ever be enabled | settings_menu |
+| TUI-9 | S3 | Saved-session rows read `sessionFile`/`model.modelId` while the data carries `path`/`model.id` | agents_view_state.rs |
+| TUI-10 | S3 | Desktop shell calls an up-but-unhealthy Phoenix gateway "not Phoenix" (503 from /api/ready is a Phoenix answer) | frontend/src-tauri gateway.rs |
+| TUI-11 | S3 | Direct ticket checks: unparseable expiry becomes 0 ("expired"); worker instance id and purpose parsed but not checked against the claim | direct_transport.rs |
+| TUI-12 | S3 | Hello schema negotiation ignored - schemaId/schemaRevision dropped, version clamped to 7 with no warning | daemon_client |
+| TUI-13 | S3 | External-CLIs session filter mode is unreachable (no setter returns it) | session_picker |
+| TUI-14 | S3 | The collapsed activity dock still prints a numeric subagent count (0) when the roster read failed - `ActivityDock` has no "unknown" state and `chrome.rs` is outside the TUI-3 lane's paths | phoenix-agent-terminal-ui chrome.rs |
+
+## Contract hunter round 7b (plugin-native APIs)
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| CTR7b-1 | S3 | `/health/overview` sends `stalled_workers` as bot-name strings; the client types them as rows and normalizes every string to null - the stalled names line never renders, and the "names not reported" notice never fires | frontend/src/lib/bot-working-status.ts |
+| CTR7b-2 | S3 | `/api/skills/tiers` sends `{data:[...]}`; the client reads `d.tiers` (no code path sends it) - always `[]` | frontend/src/lib/workforce.ts |
+| CTR7b-3 | S3 | phoenix.voice.core `/session` sends `{token, expires_in_secs:30}` (hardcoded) while the client requires `websocket_url` - latent, the host duplicate masks it today | crates/plugins/tools/phoenix-voice |
+
+Coverage: harness/skills/subagents core register no HTTP surface; workforce.core, swarm.core and evolution.core have no client; company.workspace matched workspace-api.ts route by route.
+
+## Secret-leakage hunter
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| SEC-1 | S2 | Telegram bot token (in the URL path) reaches the 502 response body via `reqwest::Error` Display -> `ChannelError::Unreachable`; also the health reason | phoenix-channels telegram.rs |
+| SEC-2 | S2 | DingTalk client_id and WeCom bot_secret in query strings leak the same way through relay.rs | phoenix-channels relay.rs |
+| SEC-3 | S3 | Provider api_key echoed by an upstream error body/URL -> `PhoenixError::Provider` message -> persisted `run.error` and returned by run APIs | phoenix-models adapters.rs |
+| SEC-4 | S3 | openai-completions error body copied verbatim and unbounded into `ProviderError::Http.message` | phoenix-ai-providers errors.rs |
+| SEC-5 | S3 | External plugin stderr is logged verbatim at debug with no redaction | phoenix-plugins host.rs |
+| SEC-6 | S3 | Custom web-search backend URL (may carry userinfo/query key) in a reqwest error shown in the transcript | phoenix-web web_search.rs |
+| SEC-7 | S3 | `Config`/`StoreServiceConfig`/`DelegationConfig` derive Debug with plaintext password/api_key (latent) | phoenix-config |
+| SEC-8 | S3 | TUI `ModelSelection` derives Debug with api_key; Create JSON carries the raw key (latent) | phoenix-agent-terminal-ui |
+| SEC-9 | S3 | TOML parse error Display quotes the offending source line, printed to stderr (may contain a credential) | phoenix-cli |
+| SEC-10 | S2 | The same URL-in-error leak remains in phoenix-channels `discord_slack.rs` and `adapters.rs` (webhook tokens in URL paths) - outside the SEC-1/2 lane's paths | phoenix-channels |
+
 ## Fix lanes dispatched from this register
 
 - Rust bot backend: BOT-3, BOT-5, BOT-6, BOT-13, BOT-16, BOT-17
@@ -832,6 +893,36 @@ States: `open -> claimed -> fixing -> gated -> verifying -> closed`, or `regress
 | chat-shell UX batch (8 fixes: palette roster honesty, conversation claims, icon a11y, operator menu, palette semantics, plural counts, tablist pattern, runnable filter undo) | gated | chat-ux lane | 1 | 253 matching tests pass | typecheck blocked by other lanes | 2026-12-17 |
 | KAN-2, KAN-6, KAN-7, KAN-8, KAN-9, KAN-10, KAN-12, KAN-13 | fixing | kanban-backend lane | 1 | see the findings table | pending | 2026-12-17 |
 | D-41 | gated | kanban lane | 1 | kanban tests 60/60; typecheck blocked by the roster lane | pending final typecheck | 2026-12-17 |
-| TRU2-1, TRU2-2, TRU2-6, TRU2-9 | gated | bot-core lane | 1 | already fixed at HEAD by 4b070f95; lane added regression tests only (inbox 404-vs-500 mapping, honesty tests for performance/reputation/kill-switch/capability catalog) | lead gate: `cargo test -p phoenix-bot -j 1` exit 0, 60 passed / 0 failed; live re-verify pending the M6 rebuild+restart | 2026-12-18 |
+| TRU2-1, TRU2-2, TRU2-9 | gated | bot-core lane | 1 | already fixed at HEAD by 4b070f95; regression tests added (inbox 404-vs-500 mapping, honesty tests for performance/reputation/kill-switch/capability catalog) | lead gate: `cargo test -p phoenix-bot -j 1` exit 0, 60 passed / 0 failed; live re-verify pending the M6 rebuild+restart | 2026-12-18 |
+| TRU2-6 | gated | bot-boundary lane | 2 | reopened by V1 and fixed: `requested_capabilities` = declaration, `capabilities` = measured grant (empty, `not_measured`) - no clone | lead gate: `cargo test -p phoenix-bot -j 1` exit 0, 61 passed / 0 failed | 2026-12-19 |
+| V-18 | gated | sandbox-paths lane | 1 | (was reported as V-9) `..` components normalized before write-root/deny-read containment checks | lead gate: `cargo test -p phoenix-sandbox -j 1` exit 0, 51 passed / 0 failed | 2026-12-19 |
+| V-10 | fixing | channels lanes | 1 | host half GATED by lead: `Option<Vec>` allowlists (omitted keeps, `[]` clears), bind resolves against the live manager config, response reports live state; `cargo test -p phoenix-api-parity-rest channels_ext::tests` exit 0, 6/6 + LIF2-8 integration 1 passed. Manager merge half still with B11. Legacy persisted `[]` bindings now read as "clear". | 2026-12-19 |
+| V-17 | fixing | channels lanes | 1 | (was reported as V-8) plugin half with B11 (chat identity must be required for chat-only allowlists, fail closed). Host half BLOCKED until ChannelPrincipal carries a chat id - then a one-line fix at integrations/channels.rs:206-221. | 2026-12-19 |
+| V-12 | gated | sandbox-paths lane | 1 | deny-network wins over a configured proxy in check, bwrap, seatbelt and env injection | same lead gate (51 passed) | 2026-12-19 |
+| V-13 | gated | sandbox-paths lane | 1 | shell allowlist matches exact name + platform-native extension only; runtime consumer still cross-lane (phoenix-tools wrap, host-composition) | same lead gate (51 passed) | 2026-12-19 |
+| V-14 | gated | bot-boundary lane | 1 | engaged kill switch with unreadable changed_at carries `engaged_at_error` + a warn line instead of silently dropping the date | lead gate: `cargo test -p phoenix-bot -j 1` exit 0, 61 passed / 0 failed | 2026-12-19 |
+| V-15 | gated | bot-boundary lane | 1 | 404 only from a typed `Ok(None)`; a store failure naming "not found" keeps its status | same lead gate (61 passed) | 2026-12-19 |
+| LOG-12 | gated | mcp-grants lane | 1 | MCP transport reader logs exactly one structured warn and drains pending calls on transport error/EOF | lead gate: `cargo test -p phoenix-mcp -j 1` exit 0, 21 passed / 0 failed | 2026-12-19 |
+| DOC-2 | closed | docs lane | 1 | already correct at HEAD - CONFIGURATION.md:119 names `[database.surreal.tuning]`, no "not yet exposed" text | lead spot-check of the doc line + B17 source evidence (config.rs, phoenix-config) | 2026-12-19 |
+| DOC-17 | closed | docs lane | 1 | already correct at HEAD - API_REFERENCE.md:97 states correlation -> catch-panic -> CORS, matching lib.rs layer order | lead spot-check of the doc line + B17 source evidence (phoenix-api lib.rs) | 2026-12-19 |
 
 New rows are added by the queue writer only, one line per row or row group, never rewriting the inventory tables.
+
+## Verifier round 3 residuals (independent verification, 2026-12-19)
+
+V1 re-checked the bot-mode backend wave read-only: HOLD for skills workspace isolation, channel bind/unbind/route, sandbox registry/refusals, TRU2-1/2/9. The rows below are the counterexamples it found (never re-file these ids).
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| V-17 | S2 | (reported as V-8 by verifier V1 - renumbered, V-8 was taken) `allowed_chats` is never enforced: with `allowed_users` empty and `allowed_chats` set, `is_allowed` returns true for every sender (the principal carries no chat id) - a chat-only allowlist admits everyone | phoenix-channels manager.rs:328-330 + phoenix-api channels.rs:206-221 |
+| V-18 | S2 | (reported as V-9 by verifier V1 - renumbered, V-9 was taken) Sandbox write/deny-read checks are lexical `starts_with`: `/work/../etc/passwd` passes as under `/work` and `/public/../secret/key` evades `deny_read /secret` (no normalization) | phoenix-sandbox policy.rs:124-140 |
+| V-10 | S2 | Re-registering a channel with an explicit empty allowlist keeps the old allowlist (merge is fail-open) while the API reports the channel answers nobody | phoenix-api-parity-rest channels_ext.rs:1358 + phoenix-channels manager.rs:210-225 |
+| V-11 | S3 | An authored skill named `bots` is skipped by `library.list()` (reserved catalog name), so `create("bots")` errors NotFound after writing | phoenix-skills lib.rs:125 + library.rs:133 |
+| V-12 | S3 | `network_access=false` is ignored whenever a proxy is configured | phoenix-sandbox policy.rs:206-212 |
+| V-13 | S3 | Shell stem matching admits any extension (cargo admits cargo.cmd/.bat/.ps1) and `shell_allowlist` has no runtime consumer | phoenix-sandbox policy.rs:149-161 |
+| V-14 | S3 | Engaged kill switch with an unparseable `changed_at` silently drops `engaged_at` | phoenix-bot storage/surrealdb.rs:888-901 |
+| V-15 | S3 | Handler maps 500 to 404 when the store error text contains the substring "not found" | phoenix-bot api/handlers.rs:67-73 |
+| V-16 | S3 | `id = $id OR name = $name LIMIT 1` is ambiguous when one bot's name equals another bot's id (same owner scope) | phoenix-storage-swarm-repos bot_repository.rs:424 |
+| TRU2-6 | - | QUESTION: `requested_capabilities == capabilities` is still two clones of the declared list, and the regression test locks the clone in (effective/denied are honestly None) | phoenix-bot bot_service.rs:1923 |
+
+Stale-test verdict (V1, manager.rs): `an_enabled_channel_with_an_empty_allowlist_answers_nobody` is stale as written because `register_as` merges an existing allowlist; a truly empty allowlist does answer nobody. The merge behavior itself is V-10.

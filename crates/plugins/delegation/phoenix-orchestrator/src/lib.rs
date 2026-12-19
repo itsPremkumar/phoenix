@@ -19,6 +19,7 @@ pub mod consensus;
 pub mod contrast;
 pub mod control_plane;
 pub mod decisions;
+pub mod delegation_policy;
 pub mod enterprise;
 pub mod execution_hooks;
 pub mod flow;

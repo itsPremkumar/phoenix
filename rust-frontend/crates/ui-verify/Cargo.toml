@@ -6,10 +6,17 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# Development-only MCP inspection bridge; see `src/mcp.rs`.
+mcp = ["dep:egui_inspection", "dep:egui_mcp"]
+
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 egui = { workspace = true, features = ["serde"] }
+egui_inspection = { version = "0.38.1", features = ["plugin"], optional = true }
 egui_kittest = { workspace = true, features = ["wgpu"] }
+egui_mcp = { version = "0.4.0", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"] }
 regex = "1"
 serde = { workspace = true }

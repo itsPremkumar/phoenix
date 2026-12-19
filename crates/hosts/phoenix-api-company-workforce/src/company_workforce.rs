@@ -181,7 +181,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/subagents/control/{subagent_id}/result",
-            get(subagent_result),
+            get(subagent_result).post(record_subagent_result),
         )
 }
 
@@ -2886,7 +2886,10 @@ async fn swarm_task_graph(
 }
 
 fn swarm_task_terminal(state_word: &str) -> bool {
-    matches!(state_word, "completed" | "failed" | "cancelled" | "skipped")
+    // One source of truth: the kernel transition table decides terminality,
+    // so a state with no outgoing transitions (e.g. blocked) can never be
+    // omitted from a hand-written list again.
+    TaskState::parse(state_word).is_some_and(|state| state.is_terminal())
 }
 
 async fn swarm_supervisor_tick(
@@ -2981,20 +2984,30 @@ async fn swarm_supervisor_tick(
         .filter(|row| row.state == TaskState::Failed.as_str())
         .count();
     if max_failures > 0 && failed_count as u64 >= max_failures {
+        // A worker-owned task cannot be forced to `cancelled` by a plain state
+        // write; the task repository's cancellation path is the one that owns
+        // the transition (and cascades to descendants). Successes and refusals
+        // are both reported instead of the refusal being dropped.
         let mut cancelled = Vec::new();
+        let mut cancel_failed = Vec::new();
         for row in &rows {
             if matches!(
                 row.state.as_str(),
                 "pending" | "ready" | "waiting_dependency" | "retrying"
             ) {
-                if let Ok(task_id) = TaskId::from_str(&row.id) {
-                    if tasks
-                        .update_task_state(task_id, TaskState::Cancelled)
-                        .await
-                        .is_ok()
-                    {
-                        cancelled.push(row.id.clone());
-                    }
+                let Ok(task_id) = TaskId::from_str(&row.id) else {
+                    cancel_failed.push(json!({
+                        "task_id": row.id,
+                        "error": "the task id is not canonical",
+                    }));
+                    continue;
+                };
+                match tasks.request_task_cancellation(task_id).await {
+                    Ok(_status) => cancelled.push(row.id.clone()),
+                    Err(error) => cancel_failed.push(json!({
+                        "task_id": row.id,
+                        "error": error.public_message(),
+                    })),
                 }
             }
         }
@@ -3009,17 +3022,34 @@ async fn swarm_supervisor_tick(
             )
             .await
             .map_err(phoenix_error)?;
-        tasks
-            .update_goal_state(goal_id, GoalState::Failed)
-            .await
-            .map_err(phoenix_error)?;
+        // The swarm transition above is the authoritative settlement. The goal
+        // projection can still be refused by the storage layer (its state
+        // whitelist does not accept `failed`); that refusal is reported, never
+        // turned into a 500 that hides the settled cancellations.
+        let goal_update = match tasks.update_goal_state(goal_id, GoalState::Failed).await {
+            Ok(()) => json!({"requested": "failed", "applied": true}),
+            Err(error) => {
+                tracing::warn!(
+                    swarm_id = %swarm.id,
+                    %error,
+                    "the budget-exhausted swarm's goal could not be marked failed"
+                );
+                json!({
+                    "requested": "failed",
+                    "applied": false,
+                    "error": error.public_message(),
+                })
+            }
+        };
         return Ok(json!({
             "status": "budget_exhausted",
             "swarm_id": swarm.id,
             "dispatched": [],
             "cancelled": cancelled,
+            "cancel_failed": cancel_failed,
             "failed_tasks": failed_count,
             "max_consecutive_failures": max_failures,
+            "goal": goal_update,
         }));
     }
 
@@ -3040,6 +3070,7 @@ async fn swarm_supervisor_tick(
     let now = chrono::Utc::now();
     let mut stragglers = Vec::new();
     let mut requeued: Vec<Value> = Vec::new();
+    let mut requeue_refused: Vec<Value> = Vec::new();
     for row in &rows {
         if row.state != TaskState::Running.as_str() {
             continue;
@@ -3062,31 +3093,59 @@ async fn swarm_supervisor_tick(
                 && (row.attempts as u64) < (row.max_attempts as u64)
                 && swarm_plan_bool(&plan, "auto_replan")
             {
-                if let Ok(task_id) = TaskId::from_str(&row.id) {
-                    match tasks.update_task_state(task_id, TaskState::Pending).await {
-                        Ok(()) => {
-                            requeued.push(json!({
-                                "task_id": row.id,
-                                "title": row.title,
-                                "detail": "speculatively requeued for a second attempt; the original worker is still live and the first terminal result wins",
-                            }));
-                            let _ = swarms
-                                .record_swarm_task_checkpoint(
-                                    &swarm.id,
-                                    &row.id,
-                                    "supervisor",
-                                    &format!(
-                                        "speculative requeue: task {} straggled {:.0}s (threshold {:.0}s); requeued for a racing second attempt",
-                                        row.id, elapsed, threshold
-                                    ),
-                                    &json!({"task_id": row.id, "elapsed_seconds": (elapsed * 1000.0).round() / 1000.0}),
-                                )
-                                .await;
-                        }
-                        Err(error) => {
-                            tracing::debug!(swarm_id = %swarm.id, task_id = %row.id, %error, "speculative requeue refused by the storage layer");
+                // Running -> Pending is not a legal transition; the
+                // lease-fenced worker path returns the claim to the queue
+                // (Running -> Retrying, or Cancelled when a cancellation was
+                // requested). The outcome is reported either way.
+                let lease_owner = row
+                    .owner_agent
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|owner| !owner.is_empty());
+                let outcome = match (TaskId::from_str(&row.id), lease_owner) {
+                    (Ok(task_id), Some(lease_owner)) => {
+                        tasks.release_task_claim(task_id, lease_owner).await
+                    }
+                    (Ok(_), None) => Err(phoenix_core::PhoenixError::Invalid(
+                        "the running task carries no lease owner, so its claim cannot be released"
+                            .into(),
+                    )),
+                    (Err(error), _) => Err(phoenix_core::PhoenixError::Invalid(error.to_string())),
+                };
+                match outcome {
+                    Ok(()) => {
+                        requeued.push(json!({
+                            "task_id": row.id,
+                            "title": row.title,
+                            "state": "retrying",
+                            "detail": "the claim was released through the lease-fenced worker path; the task is retrying for a second attempt and the first terminal result wins",
+                        }));
+                        if let Err(error) = swarms
+                            .record_swarm_task_checkpoint(
+                                &swarm.id,
+                                &row.id,
+                                "supervisor",
+                                &format!(
+                                    "speculative requeue: task {} straggled {:.0}s (threshold {:.0}s); its claim was released and the task is retrying",
+                                    row.id, elapsed, threshold
+                                ),
+                                &json!([{"task_id": row.id, "elapsed_seconds": (elapsed * 1000.0).round() / 1000.0}]),
+                            )
+                            .await
+                        {
+                            tracing::warn!(
+                                swarm_id = %swarm.id,
+                                task_id = %row.id,
+                                %error,
+                                "the speculative-requeue checkpoint could not be recorded"
+                            );
                         }
                     }
+                    Err(error) => requeue_refused.push(json!({
+                        "task_id": row.id,
+                        "title": row.title,
+                        "error": error.public_message(),
+                    })),
                 }
             }
         }
@@ -3260,27 +3319,51 @@ async fn swarm_supervisor_tick(
         } else {
             SwarmState::PartialSuccess
         };
-        let _ = state
-            .swarms()
-            .record_swarm_task_checkpoint(
-                &swarm.id,
-                swarm.id.as_str(),
-                "supervisor",
-                &format!(
-                    "swarm finished: {} completed, {} failed/cancelled of {} task(s)",
-                    completed.len(),
-                    rows.len() - completed.len(),
-                    rows.len()
-                ),
-                &json!({"completed": completed.len(), "total": rows.len()}),
-            )
-            .await;
+        // The checkpoint journal requires a task that is actually assigned to
+        // this swarm, so it is recorded against the first completed task (or
+        // the first task when none completed) - never the swarm id. Its
+        // outcome is reported instead of being discarded.
+        let checkpoint_task_id = completed
+            .first()
+            .map(|row| row.id.clone())
+            .or_else(|| rows.first().map(|row| row.id.clone()));
+        let checkpoint_recorded = match checkpoint_task_id {
+            Some(task_id) => match swarms
+                .record_swarm_task_checkpoint(
+                    &swarm.id,
+                    &task_id,
+                    "supervisor",
+                    &format!(
+                        "swarm finished: {} completed, {} failed/cancelled of {} task(s)",
+                        completed.len(),
+                        rows.len() - completed.len(),
+                        rows.len()
+                    ),
+                    &json!([{"completed": completed.len(), "total": rows.len()}]),
+                )
+                .await
+            {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(
+                        swarm_id = %swarm.id,
+                        task_id = %task_id,
+                        %error,
+                        "the finished-swarm checkpoint could not be recorded"
+                    );
+                    false
+                }
+            },
+            None => false,
+        };
         let goal_state = if outcome == SwarmState::Failed {
             GoalState::Failed
         } else {
             GoalState::Completed
         };
-        let _ = tasks.update_goal_state(goal_id, goal_state).await;
+        if let Err(error) = tasks.update_goal_state(goal_id, goal_state).await {
+            tracing::warn!(swarm_id = %swarm.id, %error, "the finished swarm's goal state could not be updated");
+        }
         let settled = swarms
             .transition_swarm_state(
                 &swarm.id,
@@ -3301,6 +3384,7 @@ async fn swarm_supervisor_tick(
             "result": aggregate,
             "task_total": rows.len(),
             "task_completed": completed.len(),
+            "checkpoint_recorded": checkpoint_recorded,
             "swarm": swarm_json_route(&settled),
         }));
     }
@@ -3330,6 +3414,7 @@ async fn swarm_supervisor_tick(
         "lease_recovered": lease_recovered,
         "stragglers": stragglers,
         "speculatively_requeued": requeued,
+        "requeue_refused": requeue_refused,
         "straggler_threshold_seconds": (threshold * 1000.0).round() / 1000.0,
         "measured_completed_duration_seconds": (measured_avg * 1000.0).round() / 1000.0,
         "declared_duration_seconds": SWARM_DEFAULT_DECLARED_SECONDS,
@@ -3726,11 +3811,20 @@ async fn swarm_recover(
     }
 }
 
+/// One supervision sweep page: at most this many running swarms are ticked.
+/// The response discloses the cap so a full page is never mistaken for a
+/// complete sweep.
+const SWARM_SUPERVISION_PAGE: usize = 32;
+
 async fn swarm_supervise(State(state): State<AppState>, principal: crate::Principal) -> Response {
     let owner = crate::memory_owner_for_principal(&principal);
     let swarms = state.swarms().scoped_to(&owner);
     let running = match swarms
-        .list_swarms(None, Some(SwarmState::Running.as_str()), 32)
+        .list_swarms(
+            None,
+            Some(SwarmState::Running.as_str()),
+            SWARM_SUPERVISION_PAGE,
+        )
         .await
     {
         Ok(running) => running,
@@ -3750,6 +3844,9 @@ async fn swarm_supervise(State(state): State<AppState>, principal: crate::Princi
     }
     Json(json!({
         "swept": running.len(),
+        "cap": SWARM_SUPERVISION_PAGE,
+        // A full page means older running swarms may exist beyond it.
+        "truncated": running.len() >= SWARM_SUPERVISION_PAGE,
         "results": results,
         "note": "no internal background loop runs supervision; schedule this endpoint through a durable scheduled job to make it continuous",
     }))
@@ -4196,9 +4293,25 @@ async fn swarm_leader(
         Ok(members) => members,
         Err(error) => return phoenix_error(error),
     };
+    let owner = crate::memory_owner_for_principal(&principal);
+    let bots = match state.bots().scoped_to(&owner).list_bots(None, None, 1000).await {
+        Ok(bots) => bots,
+        Err(error) => return phoenix_error(error),
+    };
+    // Membership order is preserved, but a member is only the leader when its
+    // bot row exists and is dispatchable: an archived or paused member was
+    // still named because only the membership state was read.
     let leader = members
         .iter()
-        .find(|member| member.state == "active")
+        .filter(|member| member.state == "active")
+        .find(|member| {
+            bots.iter().any(|bot| {
+                bot.id == member.bot_id
+                    && bot.state != "archived"
+                    && bot.archived_at.is_none()
+                    && bot.paused_at.is_none()
+            })
+        })
         .map(|member| member.bot_id.clone());
     Json(json!({"swarm_id": swarm.id, "leader": leader})).into_response()
 }
@@ -4599,24 +4712,24 @@ async fn create_subagent(
     store_new_subagent(&state, subagent).await
 }
 
-async fn get_subagent(State(state): State<AppState>, Path(key): Path<String>) -> Response {
+/// Resolve a subagent reference the way the control routes document it: the
+/// canonical `subagent_id` first (that is what the create route returns), then
+/// the name alias the name-keyed routes still accept.
+async fn resolve_subagent(
+    state: &AppState,
+    key: &str,
+) -> phoenix_core::Result<Option<ManagedSubagentRow>> {
     let repository = state.managed_subagents();
-    match repository.get(&key).await {
+    if let Some(subagent) = repository.get_by_id(key).await? {
+        return Ok(Some(subagent));
+    }
+    repository.get(key).await
+}
+
+async fn get_subagent(State(state): State<AppState>, Path(key): Path<String>) -> Response {
+    match resolve_subagent(&state, &key).await {
         Ok(Some(subagent)) => Json(subagent_json(&subagent)).into_response(),
-        Ok(None) => {
-            // The documented route accepts a subagent id; the repository is
-            // keyed by name. Resolve ids from the same list the UI uses.
-            match repository.list().await {
-                Ok(rows) => {
-                    if let Some(subagent) = rows.into_iter().find(|row| row.id == key) {
-                        Json(subagent_json(&subagent)).into_response()
-                    } else {
-                        api_error(StatusCode::NOT_FOUND, "subagent not found")
-                    }
-                }
-                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-            }
-        }
+        Ok(None) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
@@ -4796,12 +4909,18 @@ async fn cancel_subagent(
     State(state): State<AppState>,
     Path(subagent_id): Path<String>,
 ) -> Response {
+    let Some(subagent) = (match resolve_subagent(&state, &subagent_id).await {
+        Ok(subagent) => subagent,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }) else {
+        return api_error(StatusCode::NOT_FOUND, "subagent not found");
+    };
     match state
         .managed_subagents()
-        .set_state(&subagent_id, "cancelled")
+        .set_state_by_id(&subagent.id, "cancelled")
         .await
     {
-        Ok(true) => Json(json!({"id": subagent_id, "state": "cancelled"})).into_response(),
+        Ok(true) => Json(json!({"id": subagent.id, "state": "cancelled"})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -4812,13 +4931,19 @@ async fn checkpoint_subagent(
     Path(subagent_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    let Some(subagent) = (match resolve_subagent(&state, &subagent_id).await {
+        Ok(subagent) => subagent,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }) else {
+        return api_error(StatusCode::NOT_FOUND, "subagent not found");
+    };
     let checkpoint = body.to_string();
     match state
         .managed_subagents()
-        .set_checkpoint(&subagent_id, &checkpoint)
+        .set_checkpoint_by_id(&subagent.id, &checkpoint)
         .await
     {
-        Ok(true) => Json(json!({"id": subagent_id, "checkpointed": true})).into_response(),
+        Ok(true) => Json(json!({"id": subagent.id, "checkpointed": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -4828,20 +4953,17 @@ async fn heartbeat_subagent(
     State(state): State<AppState>,
     Path(subagent_id): Path<String>,
 ) -> Response {
-    let Some(mut subagent) = state
-        .managed_subagents()
-        .get(&subagent_id)
-        .await
-        .ok()
-        .flatten()
-    else {
+    let Some(mut subagent) = (match resolve_subagent(&state, &subagent_id).await {
+        Ok(subagent) => subagent,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }) else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
     subagent.last_heartbeat_at = Some(chrono::Utc::now().to_rfc3339());
     if let Err(error) = state.managed_subagents().upsert(&subagent).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    Json(json!({"id": subagent_id, "heartbeat": true})).into_response()
+    Json(json!({"id": subagent.id, "heartbeat": true})).into_response()
 }
 
 async fn replace_subagent(
@@ -4849,13 +4971,10 @@ async fn replace_subagent(
     Path(subagent_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(mut subagent) = state
-        .managed_subagents()
-        .get(&subagent_id)
-        .await
-        .ok()
-        .flatten()
-    else {
+    let Some(mut subagent) = (match resolve_subagent(&state, &subagent_id).await {
+        Ok(subagent) => subagent,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }) else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
     if let Some(bot_name) = body.get("bot_name").and_then(Value::as_str) {
@@ -4867,18 +4986,69 @@ async fn replace_subagent(
     Json(subagent_json(&subagent)).into_response()
 }
 
+/// Decode a stored JSON string back to the value the writer recorded.
+///
+/// The result/checkpoint columns are strings, so a writer that stored plain
+/// text must read back as that text instead of a fabricated null.
+fn stored_json(raw: &str) -> Value {
+    serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_owned()))
+}
+
 async fn subagent_result(
     State(state): State<AppState>,
     Path(subagent_id): Path<String>,
 ) -> Response {
-    match state.managed_subagents().get(&subagent_id).await {
-        Ok(Some(subagent)) => Json(json!({
+    let Some(subagent) = (match resolve_subagent(&state, &subagent_id).await {
+        Ok(subagent) => subagent,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }) else {
+        return api_error(StatusCode::NOT_FOUND, "subagent not found");
+    };
+    Json(json!({
+        "id": subagent.id,
+        "state": subagent.state,
+        "result": stored_json(&subagent.result),
+    }))
+    .into_response()
+}
+
+/// Record a managed subagent result: `{"result": <string or JSON value>}`,
+/// or a bare string/JSON body.
+///
+/// The column is a string and the GET route parses it as JSON, so a JSON value
+/// is serialized and a string is stored verbatim (a string that is itself JSON
+/// reads back as that JSON, which is the documented round trip).
+async fn record_subagent_result(
+    State(state): State<AppState>,
+    Path(subagent_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Some(subagent) = (match resolve_subagent(&state, &subagent_id).await {
+        Ok(subagent) => subagent,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }) else {
+        return api_error(StatusCode::NOT_FOUND, "subagent not found");
+    };
+    let stored = match body.get("result") {
+        Some(Value::String(text)) => text.clone(),
+        Some(value) => value.to_string(),
+        None => match &body {
+            Value::String(text) => text.clone(),
+            value => value.to_string(),
+        },
+    };
+    match state
+        .managed_subagents()
+        .set_result_by_id(&subagent.id, &stored)
+        .await
+    {
+        Ok(true) => Json(json!({
             "id": subagent.id,
-            "state": subagent.state,
-            "result": serde_json::from_str::<Value>(&subagent.result).unwrap_or(Value::Null),
+            "recorded": true,
+            "result": stored_json(&stored),
         }))
         .into_response(),
-        Ok(None) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
@@ -5565,8 +5735,11 @@ async fn remove_authored_skill(
             .cloned()
             .collect();
         if filtered != selection {
-            if let Err(response) =
-                patch_bot_skills(&state, &principal, &bot.id, filtered.clone()).await
+            // The failure is still a response: the archive above succeeded, so
+            // the error must say the selection entry could not be removed.
+            if patch_bot_skills(&state, &principal, &bot.id, filtered.clone())
+                .await
+                .is_err()
             {
                 return api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -6056,5 +6229,45 @@ mod managed_subagent_tests {
             .unwrap_or_else(|error| panic!("{state} is declared valid: {error}"));
             assert_eq!(subagent.state, *state);
         }
+    }
+}
+
+#[cfg(test)]
+mod supervisor_tests {
+    use super::*;
+
+    /// The supervisor decides "settled" from one transition table: a state is
+    /// terminal exactly when `TaskState::is_terminal` says so. `blocked` has no
+    /// outgoing transitions and used to be missing from a hand-written list,
+    /// so a blocked task kept its swarm running forever.
+    #[test]
+    fn terminal_task_states_follow_the_transition_table() {
+        for state in [
+            TaskState::Completed,
+            TaskState::Failed,
+            TaskState::Cancelled,
+            TaskState::Skipped,
+            TaskState::Blocked,
+        ] {
+            assert!(
+                swarm_task_terminal(state.as_str()),
+                "{state:?} is terminal"
+            );
+        }
+        for state in [
+            TaskState::Pending,
+            TaskState::Ready,
+            TaskState::Running,
+            TaskState::WaitingDependency,
+            TaskState::Retrying,
+            TaskState::Verifying,
+        ] {
+            assert!(
+                !swarm_task_terminal(state.as_str()),
+                "{state:?} is not terminal"
+            );
+        }
+        // An unreadable state is not silently treated as terminal.
+        assert!(!swarm_task_terminal("not-a-state"));
     }
 }

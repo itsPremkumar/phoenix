@@ -16,8 +16,8 @@ use phoenix_supervisor::state::{
     stop_requested, PidRecord, ProcessIdentity, ServicePaths,
 };
 use phoenix_supervisor::{
-    HealthProbe, HealthState, ServiceReport, ServiceState, Supervisor, SupervisorConfig,
-    SupervisorOutcome,
+    HealthProbe, HealthReport, HealthState, ServiceReport, ServiceState, Supervisor,
+    SupervisorConfig, SupervisorOutcome,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -144,7 +144,7 @@ async fn supervisor_config(config: &Config, program: PathBuf) -> Result<Supervis
         args: vec!["serve".to_string()],
         env: environment,
         current_dir: std::env::current_dir().ok(),
-        health_base_url: format!("http://{}:{}", config.server.bind, config.server.port),
+        health_base_url: crate::config::server_base_url(config),
         api_token: token,
         database_path: if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
             let local = config.database.surreal.path.as_deref().map(str::to_string);
@@ -712,11 +712,12 @@ fn install(
             println!("the notification-area tray is only available on Windows");
         }
     }
-    if no_start {
+    if no_start && !registers_windows_autostart_without_start(registration.manager) {
         println!("to activate it: {}", registration.activation);
         return Ok(0);
     }
-    if let Err(error) = activate(&registration, true) {
+    let start_now = !no_start;
+    if let Err(error) = activate(&registration, start_now) {
         if !system {
             return Err(error);
         }
@@ -749,7 +750,7 @@ fn install(
         spec = fallback_spec;
         registration = fallback_registration;
         watchdog_spec = fallback_watchdog_spec;
-        activate(&registration, true)?;
+        activate(&registration, start_now)?;
     }
     // SL-14: after activation, only the launchers referenced by the active
     // tasks are valid. Older digest-named copies are dead weight and can point
@@ -762,7 +763,13 @@ fn install(
         keep.push(launcher);
     }
     prune_stale_launchers(&paths, &keep);
-    println!("{}", activation_summary(registration.manager));
+    if no_start {
+        println!(
+            "the service startup task was registered; the install command did not directly launch Phoenix"
+        );
+    } else {
+        println!("{}", activation_summary(registration.manager));
+    }
     Ok(0)
 }
 
@@ -1018,20 +1025,40 @@ async fn status(json: bool) -> Result<i32> {
                 .to_string(),
         );
     }
-    if let Ok(probe) = health_probe(&config) {
-        let health = probe.probe().await;
-        report.health = Some(health);
+    match health_probe(&config) {
+        Ok(probe) => report.health = Some(probe.probe().await),
+        // Keep the failure visible in the report instead of silently
+        // attaching no health at all.
+        Err(error) => {
+            report.health = Some(HealthReport::unreachable(
+                "/api/ready",
+                format!("the health probe could not be built: {error}"),
+            ));
+        }
     }
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         print!("{}", report.render());
     }
-    Ok(if hung || report.state.needs_attention() {
+    Ok(status_exit_code(
+        &report.state,
+        hung,
+        report.health.as_ref(),
+    ))
+}
+
+/// Exit code of `service status`: a running supervisor whose API is not
+/// healthy is a failure even though the process is alive. A stopped or
+/// registered service is not failed merely because nothing answers the probe.
+fn status_exit_code(state: &ServiceState, hung: bool, health: Option<&HealthReport>) -> i32 {
+    let unhealthy_while_running = *state == ServiceState::Running
+        && health.is_some_and(|report| !phoenix_supervisor::report::health_is_healthy(report));
+    if hung || state.needs_attention() || unhealthy_while_running {
         1
     } else {
         0
-    })
+    }
 }
 
 fn logs(lines: usize) -> Result<i32> {
@@ -1348,7 +1375,7 @@ fn health_probe(config: &Config) -> Result<HealthProbe> {
         .as_ref()
         .map(|token| token.expose().to_string());
     HealthProbe::new(
-        &format!("http://{}:{}", config.server.bind, config.server.port),
+        &crate::config::server_base_url(config),
         Duration::from_secs(config.service.health_check_timeout_seconds.max(1)),
         token,
     )
@@ -1359,6 +1386,16 @@ fn health_probe(config: &Config) -> Result<HealthProbe> {
 /// never start a process. Callers must not report "starting" for those hosts.
 fn activation_starts_service(manager: ServiceManager) -> bool {
     !matches!(manager, ServiceManager::Container | ServiceManager::Manual)
+}
+
+/// Windows task activation creates an ONSTART/ONLOGON registration without
+/// launching Phoenix. `--no-start` must still run that activation so the task
+/// exists for the next boot or login.
+fn registers_windows_autostart_without_start(manager: ServiceManager) -> bool {
+    matches!(
+        manager,
+        ServiceManager::WindowsTaskScheduler | ServiceManager::WindowsOnStartTask
+    )
 }
 
 fn activation_summary(manager: ServiceManager) -> &'static str {
@@ -1561,6 +1598,60 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TeeWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn health_report(state: HealthState) -> HealthReport {
+        HealthReport {
+            state,
+            checked_at: chrono::Utc::now(),
+            latency_ms: 1,
+            status_code: None,
+            route: "/api/ready".to_string(),
+            detail: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_running_service_with_an_unhealthy_api_fails_status() {
+        assert_eq!(
+            status_exit_code(
+                &ServiceState::Running,
+                false,
+                Some(&health_report(HealthState::Healthy))
+            ),
+            0
+        );
+        for state in [HealthState::Degraded, HealthState::Unreachable] {
+            assert_eq!(
+                status_exit_code(&ServiceState::Running, false, Some(&health_report(state))),
+                1,
+                "{state:?} must not exit 0 while the process runs"
+            );
+        }
+        assert_eq!(
+            status_exit_code(
+                &ServiceState::Running,
+                true,
+                Some(&health_report(HealthState::Healthy))
+            ),
+            1,
+            "a hung supervisor still fails"
+        );
+    }
+
+    #[test]
+    fn a_stopped_service_is_not_failed_by_an_unreachable_health_probe() {
+        assert_eq!(
+            status_exit_code(
+                &ServiceState::Stopped,
+                false,
+                Some(&health_report(HealthState::Unreachable))
+            ),
+            0
+        );
+        assert_eq!(status_exit_code(&ServiceState::Registered, false, None), 0);
+        assert_eq!(status_exit_code(&ServiceState::Unknown, false, None), 1);
+        assert_eq!(status_exit_code(&ServiceState::CrashLooped, false, None), 1);
+    }
 
     #[test]
     fn system_scope_uses_shared_state_home_but_explicit_home_wins() {
@@ -1781,5 +1872,21 @@ mod tests {
                 "{manager:?}"
             );
         }
+    }
+
+    #[test]
+    fn no_start_still_activates_windows_autostart_registration() {
+        assert!(registers_windows_autostart_without_start(
+            ServiceManager::WindowsTaskScheduler
+        ));
+        assert!(registers_windows_autostart_without_start(
+            ServiceManager::WindowsOnStartTask
+        ));
+        assert!(!registers_windows_autostart_without_start(
+            ServiceManager::SystemdSystem
+        ));
+        assert!(!registers_windows_autostart_without_start(
+            ServiceManager::Launchd
+        ));
     }
 }

@@ -94,8 +94,8 @@ export function AppRail({
     const items = [...railRef.current.querySelectorAll<HTMLButtonElement>("[data-rail-item]")];
     if (items.length === 0) return;
     event.preventDefault();
-    const active = document.activeElement;
-    const current = items.findIndex((item) => item === active);
+    const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+    const current = active ? items.indexOf(active) : -1;
     const next =
       current === -1
         ? 0
