@@ -257,7 +257,7 @@ mod tests {
 
         let toolchain_text = fs::read_to_string(workspace.join("rust-toolchain.toml"))
             .expect("read rust-toolchain.toml");
-        let toolchain: toml::Value = toolchain_text.parse().expect("parse rust-toolchain.toml");
+        let toolchain: toml::Value = toml::from_str(&toolchain_text).expect("parse rust-toolchain.toml");
         let channel = toolchain
             .get("toolchain")
             .and_then(|section| section.get("channel"))
@@ -270,7 +270,7 @@ mod tests {
 
         let manifest_text =
             fs::read_to_string(workspace.join("Cargo.toml")).expect("read root Cargo.toml");
-        let manifest: toml::Value = manifest_text.parse().expect("parse root Cargo.toml");
+        let manifest: toml::Value = toml::from_str(&manifest_text).expect("parse root Cargo.toml");
         let floor = manifest
             .get("workspace")
             .and_then(|section| section.get("package"))

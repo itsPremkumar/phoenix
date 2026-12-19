@@ -470,21 +470,10 @@ async fn run_startup(
     process_started: std::time::Instant,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut surreal_sidecar: Option<super::surreal_sidecar::SurrealSidecar> = None;
-    // `startup_phase!(completed, next)` logs `completed` with
-    // `outcome = "ok"` through the tracker and records `next` as the phase
-    // in progress, so a startup failure anywhere below (any `?` or early
-    // `return Err`) is logged by `run` with `outcome = "failed"`.
-    macro_rules! startup_phase {
-        ($completed:literal, $next:literal) => {{
-            startup.complete_phase($completed, $next);
-            if !ensure_startup_active(&cancellation, &server_task)? {
-                if let Some(sidecar) = surreal_sidecar.take() {
-                    sidecar.shutdown().await;
-                }
-                return Ok(());
-            }
-        }};
-    }
+    // `startup_phase!(completed, next)` is defined after the cancellation
+    // token and the server task exist: a macro_rules body is hygienic for
+    // locals, so it can only name variables already in scope at its
+    // definition.
     // Some networking clients (Phoenix Link relays, surreal over ws, HTTP
     // clients) use rustls from background tasks. Select the process crypto
     // provider once up front so the first TLS connection cannot panic when
@@ -539,6 +528,21 @@ async fn run_startup(
         cancellation.clone().cancelled_owned(),
     );
     let mut server_task = tokio::spawn(server);
+    // `startup_phase!(completed, next)` logs `completed` with
+    // `outcome = "ok"` through the tracker and records `next` as the phase
+    // in progress, so a startup failure anywhere below (any `?` or early
+    // `return Err`) is logged by `run` with `outcome = "failed"`.
+    macro_rules! startup_phase {
+        ($completed:literal, $next:literal) => {{
+            startup.complete_phase($completed, $next);
+            if !ensure_startup_active(&cancellation, &server_task)? {
+                if let Some(sidecar) = surreal_sidecar.take() {
+                    sidecar.shutdown().await;
+                }
+                return Ok(());
+            }
+        }};
+    }
     startup_phase!("API listener bound", "SurrealDB sidecar startup");
     // The managed sidecar clears `database.surreal.path` once it starts; keep
     // the real data directory for the Vitals disk probe below.
@@ -1230,7 +1234,7 @@ async fn run_startup(
         ));
     }
     host_plugins.push(Arc::new(
-        phoenix_security::plugin::SecurityPlugin::with_egress(config.security.egress_policy()),
+        phoenix_security::plugin::SecurityPlugin::with_egress(config.egress_policy()),
     ));
     host_plugins.push(governance_plugin.clone());
     host_plugins.push(workforce_plugin.clone());
@@ -1748,13 +1752,15 @@ async fn run_startup(
         ));
     }
     tracing::info!("startup checkpoint 2: automation service built");
-    let automation_worker = automation_plugin_enabled.then(|| {
+    let automation_worker = if automation_plugin_enabled {
         spawn_automation_scheduler(
             automation_service.as_ref().clone(),
             config.automations.tick_seconds,
             cancellation.clone(),
         )
-    });
+    } else {
+        None
+    };
     tracing::info!(
         enabled = automation_plugin_enabled,
         "startup checkpoint 3: automation scheduler initialization completed"

@@ -745,12 +745,15 @@ cargo test -p phoenix-plugins -j 1
 cargo test -p phoenix-config -j 1
 cargo test -p phoenix-host-composition -j 1
 cargo test -p phoenix-hooks -j 1
-cargo check --workspace --all-targets -j 1
-cargo rustc --workspace --all-targets -j 1 -- -D warnings
+$env:CARGO_BUILD_WARNINGS='deny'
+cargo check --workspace --all-targets --locked -j 1
 cargo clippy --workspace --all-targets -j 1 -- -D warnings
-$env:RUSTDOCFLAGS='-D warnings'; cargo doc --workspace --no-deps -j 1
-cargo check -p phoenix-cli --no-default-features -j 1
+$env:RUSTDOCFLAGS='-D warnings'
+cargo doc --workspace --no-deps --locked -j 1
+cargo check -p phoenix-cli --no-default-features --locked -j 1
 ```
+
+`CARGO_BUILD_WARNINGS=deny` is Cargo's warning-denial setting: it applies to workspace crates while dependency lints stay capped. `cargo rustc` is package/target scoped and does not accept `--workspace`, so the workspace `cargo check` above is the supported warning-denying rustc gate.
 
 Report each command with its exit code. A partial run is never reported as a full build. No test in this plan needs the database; if one starts to, use the isolated external SurrealDB test service via `powershell/tests/Run-IsolatedDbTests.ps1` instead of embedded storage.
 

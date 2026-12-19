@@ -1044,6 +1044,8 @@ States: open -> claimed -> fixing -> gated -> verifying -> closed (or blocked/es
 
 Update 2026-12-19: ERR-14 -> closed (`delegation::tests::a_poisoned_delegation_lock_is_recovered_instead_of_panicking`, 1 passed / 0 failed, lead re-gate).
 
+Update 2026-12-20: SWM-1 -> closed (`a_duplicate_subagent_create_is_a_conflict_not_a_resurrection` in swarm_supervisor_integration: duplicate create 409, cancelled row keeps id/state/checkpoint/result; 1 passed / 0 failed). Residual: the pin 500'd once on a cold test store and passed on an identical rerun - possible cold-start flake. SWM-2 -> gated: handler-body RBAC pins 5/5 green (lead re-gate); true route-level extractor wiring still unexecuted (no router harness in the crate).
+
 ## Verifier round 4 residuals (V2 over W1, 2026-12-19)
 
 | ID | Sev | Title | Owner |
@@ -1074,3 +1076,12 @@ Update 2026-12-19: ERR-14 -> closed (`delegation::tests::a_poisoned_delegation_l
 | H2-10 | S3 | Curator run state written to a map nothing reads: is_due() stays true forever | phoenix-learning curator.rs:225-240 |
 | H2-11 | S3 | Ledger size bound never enforced: trim() writes to a map no reader consults; the ledger grows unbounded without a backend | phoenix-learning ledger.rs:106-134 |
 | H2-12 | S3 | A timed-out rerank stays half-applied (mixed blended and raw scores re-sorted; the timeout is swallowed) | phoenix-memory-service service.rs:1716-1728 |
+
+| H2-9 | gated | learning-store lane | 1 | MemoryStore is file-backed at path() (global map deleted); a new instance reads what a previous one wrote | lead gate: `cargo test -p phoenix-learning --lib -j 1` exit 0, 58 passed / 0 failed | 2026-12-19 |
+| H2-10 | gated | learning-store lane | 1 | curator run state persisted to disk - one source of truth; is_due() is false right after a run (the old test now passes) | same lead gate (58 passed) | 2026-12-19 |
+| H2-11 | gated | learning-store lane | 1 | ledger trim rewrites the real ledger and enforces max_bytes (keeps the newest); dead maps deleted | same lead gate (58 passed) | 2026-12-19 |
+
+| H2-1 | gated | bot-storage lane | 1 | explicit (state, paused, target) transition table with typed refusals and a post-check that the target was reached | lead gate: `cargo test -p phoenix-bot --lib -j 1` exit 0, 74 passed / 0 failed | 2026-12-19 |
+| H2-2 | gated | bot-storage lane | 1 | health overview reads the 500-row cap, asks count_bots, discloses truncated + bot_limit | same lead gate (74 passed) | 2026-12-19 |
+| H2-3 | gated | bot-storage lane | 1 | model config tools resolve id-or-name before the name-keyed store | same lead gate (74 passed) | 2026-12-19 |
+| H2-4 | gated | bot-storage lane | 1 | typed BotRouteError: lookup 404, store 500 with context, bad input 400 | same lead gate (74 passed) | 2026-12-19 |

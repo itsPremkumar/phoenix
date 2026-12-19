@@ -1689,8 +1689,7 @@ impl Config {
         options: &ConfigLoadOptions,
     ) -> Result<Config, ConfigError> {
         let value: toml::Value =
-            contents
-                .parse::<toml::Value>()
+            toml::from_str(contents)
                 .map_err(|e| ConfigError::Parse {
                     path: path.display().to_string(),
                     message: e.to_string(),
@@ -1791,8 +1790,7 @@ impl Config {
         contents: &str,
     ) -> Result<(), ConfigError> {
         let value: toml::Value =
-            contents
-                .parse::<toml::Value>()
+            toml::from_str(contents)
                 .map_err(|e| ConfigError::Parse {
                     path: path.display().to_string(),
                     message: e.to_string(),
@@ -3224,8 +3222,7 @@ fn parse_llm_document(path: &Path, contents: &str) -> Result<JsonValue, ConfigEr
             message: error.to_string(),
         }),
         "toml" => {
-            let value = contents
-                .parse::<toml::Value>()
+            let value = toml::from_str::<toml::Value>(contents)
                 .map_err(|error| ConfigError::Parse {
                     path: path.display().to_string(),
                     message: error.to_string(),
@@ -4650,7 +4647,7 @@ fn unescape_double_quoted(value: &str) -> String {
 
 fn parse_override_value(raw: &str) -> toml::Value {
     let wrapped = format!("x = {raw}");
-    if let Ok(toml::Value::Table(table)) = wrapped.parse::<toml::Value>() {
+    if let Ok(toml::Value::Table(table)) = toml::from_str::<toml::Value>(&wrapped) {
         if let Some(value) = table.get("x") {
             return value.clone();
         }

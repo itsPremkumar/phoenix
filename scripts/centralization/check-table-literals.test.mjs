@@ -37,6 +37,26 @@ test('a line continuation does not turn following code into a literal', () => {
   assert.equal(tableReferences(source, new Map([['SESSION_TABLE', 'session']])).total, 0);
 });
 
+test('prose and route strings containing a generic table word are not references', () => {
+  // "session" is both a table and an ordinary English word.
+  const source = [
+    'let e = "the session name must not be empty";',
+    'let r = "/session/snapshot";',
+    'let id = "continuity.session.handoff";',
+  ].join('\n');
+  assert.equal(tableReferences(source, new Map([['SESSION_TABLE', 'session']])).total, 0);
+});
+
+test('an exact table-name literal is a reference', () => {
+  const source = 'let t = "session";';
+  assert.equal(tableReferences(source, new Map([['SESSION_TABLE', 'session']])).total, 1);
+});
+
+test('a table name inside SQL is a reference', () => {
+  const source = 'let q = "SELECT * FROM session WHERE id = $id";';
+  assert.equal(tableReferences(source, new Map([['SESSION_TABLE', 'session']])).total, 1);
+});
+
 test('reports per-file regressions against a baseline', () => {
   const current = { 'a.rs': 2, 'b.rs': 1 };
   const baseline = { 'a.rs': 2 };

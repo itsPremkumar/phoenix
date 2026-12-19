@@ -776,12 +776,13 @@ async fn a_duplicate_subagent_create_is_a_conflict_not_a_resurrection() {
         Some(json!({"name": "resurrect-check", "role": "coder"})),
     )
     .await;
-    assert_eq!(
-        created.status(),
-        StatusCode::CREATED,
-        "creating the managed subagent"
-    );
+    let created_status = created.status();
     let created = json(created).await;
+    assert_eq!(
+        created_status,
+        StatusCode::CREATED,
+        "creating the managed subagent: {created}"
+    );
     // This route answers the row directly (no `data` envelope); its id is the
     // one every control route must accept.
     let id = created["id"]

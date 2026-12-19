@@ -32,7 +32,7 @@ pub fn check(path: &Path, content: &str) -> Verdict {
             Ok(_) => Verdict::Valid,
             Err(error) => Verdict::Invalid(format!("the content is not valid JSON: {error}")),
         },
-        "toml" => match content.parse::<toml::Value>() {
+        "toml" => match toml::from_str::<toml::Value>(content) {
             Ok(_) => Verdict::Valid,
             Err(error) => Verdict::Invalid(format!("the content is not valid TOML: {error}")),
         },

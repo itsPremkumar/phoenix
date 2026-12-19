@@ -104,7 +104,7 @@ fn load_from_dir(dir: &Path) -> HashMap<String, toml::Value> {
                 continue;
             }
         };
-        match contents.parse::<toml::Value>() {
+        match toml::from_str::<toml::Value>(&contents) {
             Ok(toml::Value::Table(table)) => flatten("", &table, &mut values),
             Ok(_) => {
                 tracing::warn!(file = %path.display(), "default file is not a TOML table; skipping")

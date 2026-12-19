@@ -20,6 +20,9 @@ import { testRanges } from './inventory-literals.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCHEMA_FILE = 'crates/platform/storage/phoenix-storage-schema/src/schema/mod.rs';
+// Append-only migration history: checksum-verified and never edited, so
+// scanning it would only create pressure to rewrite immutable SQL.
+const MIGRATIONS_FILE = 'crates/platform/storage/phoenix-storage-schema/src/migrations.rs';
 const BASELINE_PATH = 'config/table-literal-baseline.json';
 const SCAN_DIR = 'crates/platform/storage';
 
@@ -39,12 +42,16 @@ export function tableReferences(source, tables) {
   const byTable = {};
   let total = 0;
   for (const match of source.matchAll(/"(?:[^"\\]|\\.)*"/gs)) {
+    const literal = match[0].slice(1, -1);
+    const sql = /\b(?:SELECT|FROM|UPDATE|INSERT|DELETE|DEFINE|CREATE|TABLE|INTO|JOIN|WHERE|UPSERT|RELATE)\b/i.test(literal);
     for (const [constant, table] of tables) {
-      const count = [...match[0].matchAll(new RegExp(`\\b${table}\\b`, 'g'))].length;
-      if (count) {
-        byTable[constant] = (byTable[constant] ?? 0) + count;
-        total += count;
-      }
+      const occurrences = [...literal.matchAll(new RegExp(`\\b${table}\\b`, 'g'))].length;
+      if (!occurrences) continue;
+      // A generic table word ("session") also appears in prose and routes;
+      // count it only when the literal IS the table name or looks like SQL.
+      if (literal.trim() !== table && !sql) continue;
+      byTable[constant] = (byTable[constant] ?? 0) + occurrences;
+      total += occurrences;
     }
   }
   return { total, byTable };
@@ -88,7 +95,7 @@ function main() {
 
   const current = {};
   let total = 0;
-  for (const rel of walk(SCAN_DIR, (p) => p.endsWith('.rs') && p !== SCHEMA_FILE)) {
+  for (const rel of walk(SCAN_DIR, (p) => p.endsWith('.rs') && p !== SCHEMA_FILE && p !== MIGRATIONS_FILE)) {
     const source = maskTestRanges(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
     const { total: count } = tableReferences(source, tables);
     if (count) {

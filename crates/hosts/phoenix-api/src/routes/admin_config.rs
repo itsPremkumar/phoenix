@@ -1287,6 +1287,7 @@ mod tests {
             config.providers = vec![phoenix_config::ProviderConfig {
                 id: "openai".into(),
                 enabled: true,
+                base_url: "http://127.0.0.1:1/v1".into(),
                 ..Default::default()
             }];
             let models =

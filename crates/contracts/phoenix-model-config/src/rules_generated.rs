@@ -1,6 +1,6 @@
 //! GENERATED FILE - DO NOT EDIT.
 //! Produced by scripts/generate-model-rules.mjs from
-//! config/spec/model-config-invariants.json (SHA-256: 49ec094d41b088147f41da5379d83076b514c18d7cc0ea204e4fb67ee5c0ec79).
+//! config/spec/model-config-invariants.json (SHA-256: dd11fff0c4625bb48b101db9b23556b00ae4575a6c59e52706022a78985c28b5).
 //! Regenerate with `node scripts/generate-model-rules.mjs`; CI enforces --check.
 
 pub const ENV_NAME_PATTERN: &str = "^[A-Z0-9][A-Z0-9_]*$";
