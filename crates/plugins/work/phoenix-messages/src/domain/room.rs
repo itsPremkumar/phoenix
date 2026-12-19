@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -75,6 +76,10 @@ impl Default for RoomMode {
 pub struct GroupRoom {
     pub name: String,
     pub members: Vec<String>,
+    /// Member -> role, read from the room's member rows. The member rows are
+    /// the source of truth; this view never rewrites them.
+    #[serde(default)]
+    pub roles: BTreeMap<String, String>,
     pub status: RoomStatus,
     pub mode: RoomMode,
     pub category: Option<String>,
@@ -90,6 +95,7 @@ impl GroupRoom {
         Self {
             name: name.into(),
             members,
+            roles: BTreeMap::new(),
             status: RoomStatus::Active,
             mode: RoomMode::Mention,
             category: Some("general".into()),

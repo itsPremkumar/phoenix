@@ -221,6 +221,59 @@ impl PendingRequest {
     }
 }
 
+/// How long a request waits for its response before the call fails.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Owns one pending-map entry and removes it when dropped, so a timed-out,
+/// failed, or cancelled call never leaves a dead entry behind.
+struct PendingGuard {
+    pending: Arc<Mutex<HashMap<Value, PendingRequest>>>,
+    id: Value,
+    armed: bool,
+}
+
+impl PendingGuard {
+    async fn register(
+        pending: Arc<Mutex<HashMap<Value, PendingRequest>>>,
+        id: Value,
+        request: PendingRequest,
+    ) -> Self {
+        pending.lock().await.insert(id.clone(), request);
+        Self {
+            pending,
+            id,
+            armed: true,
+        }
+    }
+
+    /// Remove the entry now; the transport reader may already have removed it.
+    async fn finish(mut self) {
+        let mut pending = self.pending.lock().await;
+        pending.remove(&self.id);
+        self.armed = false;
+    }
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Ok(mut pending) = self.pending.try_lock() {
+            pending.remove(&self.id);
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let pending = self.pending.clone();
+        let id = self.id.clone();
+        handle.spawn(async move {
+            pending.lock().await.remove(&id);
+        });
+    }
+}
+
 /// Fail every call still waiting for a response so its caller sees the
 /// transport cause instead of a generic timeout.
 async fn fail_pending_requests(pending: &Mutex<HashMap<Value, PendingRequest>>, reason: &str) {
@@ -427,42 +480,30 @@ impl McpClient {
     }
 
     async fn send(&self, request: JsonRpcRequest) -> Result<Value, McpError> {
+        let line = serde_json::to_string(&request)?;
         let (tx, rx) = oneshot::channel();
-        {
-            let mut pending = self.pending.lock().await;
-            pending.insert(
-                request.id.clone(),
-                PendingRequest {
-                    sender: tx,
-                    method: request.method.clone(),
-                },
-            );
-        }
-        let mut stdin = self.stdin.lock().await;
-        if let Some(stdin) = stdin.as_mut() {
-            let line = serde_json::to_string(&request)?;
-            stdin.write_all(line.as_bytes()).await?;
-            stdin.write_all(b"\n").await?;
-            stdin.flush().await?;
-        } else {
-            return Err(McpError::NotRunning(self.config.id.clone()));
-        }
-        match tokio::time::timeout(Duration::from_secs(30), rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(McpError::Protocol("response channel closed".into())),
-            Err(_) => {
-                let method = {
-                    let pending = self.pending.lock().await;
-                    pending.values().next().map(|req| req.method().to_string())
-                };
-                match method {
-                    Some(method) => {
-                        Err(McpError::Protocol(format!("the `{method}` call timed out")))
-                    }
-                    None => Err(McpError::Timeout),
-                }
+        let method = request.method.clone();
+        let pending = PendingGuard::register(
+            self.pending.clone(),
+            request.id,
+            PendingRequest {
+                sender: tx,
+                method: method.clone(),
+            },
+        )
+        .await;
+        let write_result = {
+            let mut stdin = self.stdin.lock().await;
+            match stdin.as_mut() {
+                Some(stdin) => write_request(stdin, &line).await,
+                None => Err(McpError::NotRunning(self.config.id.clone())),
             }
+        };
+        if let Err(error) = write_result {
+            pending.finish().await;
+            return Err(error);
         }
+        await_response(pending, rx, &method, REQUEST_TIMEOUT).await
     }
 
     async fn initialize(&self) -> Result<(), McpError> {
@@ -561,6 +602,32 @@ impl McpClient {
         self.stdin.lock().await.take();
         let _ = self.child.lock().await.kill().await;
     }
+}
+
+async fn write_request(stdin: &mut ChildStdin, line: &str) -> Result<(), McpError> {
+    stdin.write_all(line.as_bytes()).await?;
+    stdin.write_all(b"\n").await?;
+    stdin.flush().await?;
+    Ok(())
+}
+
+/// Wait for the response while owning the pending entry, so the entry is gone
+/// whether the call answered, failed, or timed out.
+async fn await_response(
+    pending: PendingGuard,
+    rx: oneshot::Receiver<Result<Value, McpError>>,
+    method: &str,
+    timeout: Duration,
+) -> Result<Value, McpError> {
+    let outcome = match tokio::time::timeout(timeout, rx).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err(McpError::Protocol("response channel closed".into())),
+        Err(_) => Err(McpError::Protocol(format!(
+            "the `{method}` call timed out"
+        ))),
+    };
+    pending.finish().await;
+    outcome
 }
 
 pub struct McpRegistry {
@@ -980,6 +1047,50 @@ mod tests {
             },
             receiver,
         )
+    }
+
+    #[tokio::test]
+    async fn a_finished_call_removes_its_pending_entry() {
+        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let (request, _response) = pending_call("tools/call");
+        let guard = PendingGuard::register(pending.clone(), Value::Number(7.into()), request).await;
+        assert_eq!(pending.lock().await.len(), 1);
+
+        guard.finish().await;
+
+        assert!(pending.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_dropped_call_removes_its_pending_entry() {
+        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let (request, _response) = pending_call("tools/call");
+        let guard = PendingGuard::register(pending.clone(), Value::Number(8.into()), request).await;
+
+        drop(guard);
+
+        assert!(
+            pending.lock().await.is_empty(),
+            "a cancelled call must not leak its pending entry"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_call_removes_its_pending_entry_and_names_its_method() {
+        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let (request, response) = pending_call("tools/call");
+        let guard = PendingGuard::register(pending.clone(), Value::Number(9.into()), request).await;
+
+        let error = await_response(guard, response, "tools/call", Duration::from_millis(10))
+            .await
+            .expect_err("no response arrives before the timeout");
+
+        assert!(error.to_string().contains("tools/call"), "{error}");
+        assert!(error.to_string().contains("timed out"), "{error}");
+        assert!(
+            pending.lock().await.is_empty(),
+            "a timed-out call must not leave a dead entry"
+        );
     }
 
     #[test]

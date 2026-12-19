@@ -298,13 +298,18 @@ impl PhoenixPlugin for ProactivePlugin {
             engine.load_learned_state().await;
         }
 
+        // One lock shared by the background loop and the HTTP tick route: a
+        // tick is a read-modify-write pass over counters, trust and the
+        // anomaly detector, so two of them must never interleave.
+        let tick_lock = Arc::new(tokio::sync::Mutex::new(()));
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),
-                crate::router::create_router_with_engine_and_readiness(
+                crate::router::create_router_with_tick_lock(
                     Arc::clone(&inbox),
                     Some(Arc::clone(&engine)),
                     readiness.clone(),
+                    Arc::clone(&tick_lock),
                 ),
             )
             .map_err(|error| error.to_string())?;
@@ -364,7 +369,12 @@ impl PhoenixPlugin for ProactivePlugin {
                                     Err(error) => tracing::warn!(%error, "proactive signal processing failed"),
                                 }
                             }
-                            let _report = loop_engine.tick_full(TickInput::default()).await;
+                            let _report = crate::router::serialized_tick(
+                                &loop_engine,
+                                &tick_lock,
+                                TickInput::default(),
+                            )
+                            .await;
                         }
                     }
                 }

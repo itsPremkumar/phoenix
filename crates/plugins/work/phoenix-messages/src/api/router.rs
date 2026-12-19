@@ -7,7 +7,8 @@ use std::sync::Arc;
 use super::handlers::{
     create_group, delete_group, delete_message, edit_message, forward_message, get_group,
     get_plugin_info, list_activity, list_dm_threads, list_groups, list_messages, list_presence,
-    pin_message, post_dm, post_message, react_to_message, unpin_message, MessagesApiState,
+    pin_message, post_dm, post_message, preview_mentions, react_to_message, unpin_message,
+    MessagesApiState,
 };
 use crate::services::MessagesService;
 
@@ -22,6 +23,7 @@ pub fn create_messages_router(service: Arc<MessagesService>) -> Router {
             "/groups/{name}/messages",
             get(list_messages).post(post_message),
         )
+        .route("/groups/{name}/mentions/preview", post(preview_mentions))
         .route(
             "/groups/{name}/messages/{message_id}",
             patch(edit_message).delete(delete_message),

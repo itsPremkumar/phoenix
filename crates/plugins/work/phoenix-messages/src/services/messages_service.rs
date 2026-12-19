@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::domain::{
-    ChatMessage, DmThread, ForwardedFrom, GroupRoom, MemberPresence, RoomActivity,
+    ChatMessage, DmThread, ForwardedFrom, GroupRoom, MemberPresence, MentionPlan, RoomActivity,
+    RoomStatus, RoomTranscript, SystemNotice, MAX_SHARE_ALL_TARGETS,
 };
 use crate::storage::MessagesPluginRepository;
 
@@ -13,6 +14,11 @@ pub struct PostMessageParams {
     pub content: String,
     pub intent: Option<String>,
     pub reply_to: Option<String>,
+    /// Optional client retry key. The same key in the same room from the same
+    /// sender addresses the same source message, so a retried request cannot
+    /// start a second run.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
 }
 
 pub type MentionHandler = Arc<dyn Fn(MentionDispatch) + Send + Sync>;
@@ -97,15 +103,57 @@ impl MessagesService {
     }
 
     pub async fn list_messages(&self, room: &str, limit: usize) -> Result<Vec<ChatMessage>> {
-        self.repository.list_room_messages(room, limit).await
+        Ok(self.room_transcript(room, limit).await?.messages)
+    }
+
+    /// The room read split into chat messages and compact system notices.
+    pub async fn room_transcript(&self, room: &str, limit: usize) -> Result<RoomTranscript> {
+        let rows = self.repository.list_room_messages(room, limit).await?;
+        Ok(RoomTranscript::partition(rows))
+    }
+
+    /// The room's system notices (ACKs, pause notices, turn failures).
+    pub async fn list_notices(&self, room: &str, limit: usize) -> Result<Vec<SystemNotice>> {
+        Ok(self.room_transcript(room, limit).await?.notices)
+    }
+
+    /// Resolution preview for a message's mentions: who would answer, which
+    /// roles resolve (and to whom), and what named nobody.
+    pub async fn preview_mentions(
+        &self,
+        room: &str,
+        sender: &str,
+        content: &str,
+    ) -> Result<MentionPlan> {
+        let room_view = self.get_room(room).await?;
+        Ok(MentionPlan::resolve(
+            &room_view.members,
+            &room_view.roles,
+            sender,
+            content,
+            MAX_SHARE_ALL_TARGETS,
+        ))
     }
 
     pub async fn post_message(&self, room: &str, params: PostMessageParams) -> Result<ChatMessage> {
         let room_view = self.get_room(room).await?;
-        let id = format!("msg-{}", uuid::Uuid::new_v4());
-        let intent = params.intent.unwrap_or_else(|| "discussion".into());
+        // A retry key addresses one source message: the id is derived, so a
+        // repeated request upserts the same row instead of minting a new one.
+        let id = match params
+            .idempotency_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+        {
+            Some(key) => source_message_id(room, &params.sender, key),
+            None => format!("msg-{}", uuid::Uuid::new_v4()),
+        };
+        let intent = params
+            .intent
+            .clone()
+            .unwrap_or_else(|| "discussion".into());
         let mut msg = ChatMessage::new(&id, &params.sender, &params.content, intent).in_room(room);
-        if let Some(reply) = params.reply_to {
+        if let Some(reply) = params.reply_to.clone() {
             msg = msg.with_reply_to(reply);
         }
 
@@ -122,30 +170,82 @@ impl MessagesService {
         }
 
         if let Some(handler) = &self.mention_handler {
-            // An explicit share-all request (`@all` / `@everyone`) dispatches
-            // to the whole room; every other message stays mention-only.
-            let targets = if crate::domain::share_all_requested(&params.content) {
-                crate::domain::share_all_targets(
-                    &room_view.members,
-                    &params.sender,
-                    crate::domain::MAX_SHARE_ALL_TARGETS,
-                )
-            } else {
-                crate::domain::mentioned_handles(&params.content)
-            };
-            for bot in targets {
-                handler(MentionDispatch {
-                    repository: self.repository.clone(),
-                    room: room.to_string(),
-                    sender: params.sender.clone(),
-                    bot,
-                    content: params.content.clone(),
-                    message_id: msg.id.clone(),
-                });
+            let plan = MentionPlan::resolve(
+                &room_view.members,
+                &room_view.roles,
+                &params.sender,
+                &params.content,
+                MAX_SHARE_ALL_TARGETS,
+            );
+            if room_view.status == RoomStatus::Active {
+                self.dispatch_mentions(handler, room, &params, &msg.id, &plan.targets)
+                    .await?;
+            } else if !plan.targets.is_empty() {
+                self.post_pause_notice(room, &msg.id, &room_view.status)
+                    .await?;
             }
         }
 
         Ok(msg)
+    }
+
+    /// Invoke the mention handler once per resolved target.
+    ///
+    /// A target whose reply admission already holds a durable claim is a
+    /// replayed mention (retry or reconnect): it is not run again.
+    async fn dispatch_mentions(
+        &self,
+        handler: &MentionHandler,
+        room: &str,
+        params: &PostMessageParams,
+        message_id: &str,
+        targets: &[String],
+    ) -> Result<()> {
+        for bot in targets {
+            if self
+                .repository
+                .bot_reply_admitted(room, message_id, bot)
+                .await?
+            {
+                tracing::debug!(
+                    room,
+                    bot = %bot,
+                    source = %message_id,
+                    "the mention was already answered; not starting a second run"
+                );
+                continue;
+            }
+            handler(MentionDispatch {
+                repository: self.repository.clone(),
+                room: room.to_string(),
+                sender: params.sender.clone(),
+                bot: bot.clone(),
+                content: params.content.clone(),
+                message_id: message_id.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Say out loud that a non-active room takes no bot work. The notice id is
+    /// derived from the source message, so a replay upserts one notice.
+    async fn post_pause_notice(
+        &self,
+        room: &str,
+        source_id: &str,
+        status: &RoomStatus,
+    ) -> Result<()> {
+        let notice = ChatMessage::new(
+            format!("notice-paused-{source_id}"),
+            "system",
+            format!(
+                "No bot work will run in #{room}: the room is {}.",
+                status.as_str()
+            ),
+            "system_notice",
+        )
+        .in_room(room);
+        self.repository.save_message(&notice).await
     }
 
     pub async fn edit_message(
@@ -278,5 +378,34 @@ impl MessagesService {
 
     pub async fn list_activity(&self, room: &str, limit: usize) -> Result<Vec<RoomActivity>> {
         self.repository.list_activity(room, limit).await
+    }
+}
+
+/// Deterministic source message id for one `(room, sender, retry key)`: a
+/// retried request addresses the row it already wrote.
+fn source_message_id(room: &str, sender: &str, key: &str) -> String {
+    let seed = format!(
+        "messages:source:{}:{}:{}",
+        room.trim(),
+        sender.trim(),
+        key.trim()
+    );
+    let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, seed.as_bytes());
+    format!("msg-{}", id.simple())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retry_key_addresses_one_source_message() {
+        let first = source_message_id("general", "operator", "retry-1");
+        assert_eq!(first, source_message_id("general", "operator", "retry-1"));
+        assert_eq!(first, source_message_id(" general ", " operator ", " retry-1 "));
+        assert_ne!(first, source_message_id("general", "operator", "retry-2"));
+        assert_ne!(first, source_message_id("other", "operator", "retry-1"));
+        assert_ne!(first, source_message_id("general", "alice", "retry-1"));
+        assert!(first.starts_with("msg-"));
     }
 }

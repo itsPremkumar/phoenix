@@ -6243,6 +6243,25 @@ impl Config {
         }
         policy
     }
+
+    /// The outbound egress policy described by the `[security] egress_*`
+    /// settings.
+    ///
+    /// This is the single reader of those fields. A deny entry always wins,
+    /// an allow list only restricts when it is non-empty, and private
+    /// addresses stay blocked unless `egress_allow_private` allows them.
+    pub fn egress_policy(&self) -> phoenix_security::EgressPolicy {
+        phoenix_security::EgressPolicy {
+            allow_private_networks: self.security.egress_allow_private,
+            allowed_hosts: self
+                .security
+                .egress_allowed_hosts
+                .clone()
+                .filter(|hosts| !hosts.is_empty()),
+            denied_hosts: self.security.egress_denied_hosts.clone(),
+            ..phoenix_security::EgressPolicy::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -7928,6 +7947,38 @@ auto_review_max_attempts = 10
             toml::from_str::<Config>("[security]\nprocess_sandox = 'trusted_local'\n").is_err()
         );
         assert!(toml::from_str::<Config>("[tools]\nshell_allowlilst = ['echo']\n").is_err());
+    }
+
+    #[test]
+    fn egress_policy_reads_the_configured_allow_deny_and_private_settings() {
+        let default_policy = Config::default().egress_policy();
+        assert!(!default_policy.allow_private_networks);
+        assert!(default_policy.allowed_hosts.is_none());
+        assert!(default_policy.denied_hosts.is_empty());
+        assert!(default_policy.allow_http);
+
+        let configured: Config = toml::from_str(
+            r#"
+[security]
+egress_allow_private = true
+egress_allowed_hosts = ["api.example.com"]
+egress_denied_hosts = ["blocked.example.com"]
+"#,
+        )
+        .unwrap();
+        let policy = configured.egress_policy();
+        assert!(policy.allow_private_networks);
+        assert_eq!(
+            policy.allowed_hosts.as_deref(),
+            Some(["api.example.com".to_string()].as_slice())
+        );
+        assert_eq!(policy.denied_hosts, ["blocked.example.com"]);
+
+        let empty_allow: Config = toml::from_str("[security]\negress_allowed_hosts = []\n").unwrap();
+        assert!(
+            empty_allow.egress_policy().allowed_hosts.is_none(),
+            "an empty allow list means no allow-list restriction"
+        );
     }
 
     #[test]

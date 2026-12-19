@@ -183,17 +183,26 @@ impl SurrealMessagesStore {
     }
 
     async fn room_from_group(&self, group: &GroupRow) -> Result<GroupRoom> {
-        let members = self
-            .store
-            .list_group_members(&group.id)
-            .await?
-            .into_iter()
+        let member_rows = self.store.list_group_members(&group.id).await?;
+        let members = member_rows
+            .iter()
             .filter(|member| member.state == "active")
-            .map(|member| member.bot_name)
+            .map(|member| member.bot_name.clone())
+            .collect();
+        let roles = member_rows
+            .iter()
+            .filter(|member| member.state == "active")
+            .filter_map(|member| {
+                member
+                    .role
+                    .as_ref()
+                    .map(|role| (member.bot_name.clone(), role.clone()))
+            })
             .collect();
         Ok(GroupRoom {
             name: group.name.clone(),
             members,
+            roles,
             status: RoomStatus::parse(&group.state),
             mode: Self::policy_mode(&group.policy),
             category: Self::policy_category(&group.policy),
@@ -517,6 +526,20 @@ impl MessagesPluginRepository for SurrealMessagesStore {
         .await
     }
 
+    async fn bot_reply_admitted(
+        &self,
+        room: &str,
+        source_message_id: &str,
+        bot_target: &str,
+    ) -> Result<bool> {
+        let (group_id, store) = self.room_scope(room).await?;
+        let admission = BotReplyAdmission::new(group_id, source_message_id, bot_target);
+        Ok(store
+            .admission_get(&admission.ledger_key())
+            .await?
+            .is_some())
+    }
+
     async fn delete_message(&self, room: &str, message_id: &str) -> Result<bool> {
         self.migrate_once().await?;
         let (group_id, store) = self.room_scope(room).await?;
@@ -588,12 +611,43 @@ impl MessagesPluginRepository for SurrealMessagesStore {
         };
         let store = self.store.scoped_to(&self.room_owner(&group));
         let members = store.list_group_members(&group.id).await?;
+        let heartbeats = store.list_group_presence(&group.id).await?;
+        // The newest rows only, ordered by the storage layer's descending
+        // index query: any reply found here is genuinely the member's newest.
+        // A member outside the window is not-reported, never shown with a
+        // stale older reply (V-26).
+        let rows = store
+            .list_group_messages(&group.id, crate::domain::ROSTER_REPLY_WINDOW)
+            .await?;
+        let mut last_replies: std::collections::BTreeMap<String, crate::domain::MemberLastReply> =
+            std::collections::BTreeMap::new();
+        for row in rows.iter().filter(|row| row.kind == "bot_reply") {
+            // Oldest-first page: a later row overwrites an earlier one.
+            last_replies.insert(
+                row.from_bot.clone(),
+                crate::domain::MemberLastReply {
+                    message_id: row.id.clone(),
+                    content: row.content.clone(),
+                    at: Self::timestamp(&row.created_at),
+                },
+            );
+        }
         Ok(members
             .into_iter()
             .filter(|member| member.state == "active")
             .map(|member| {
-                let mut presence = MemberPresence::new(member.bot_name);
-                presence.status = crate::domain::PresenceState::Active;
+                let mut presence = MemberPresence::new(member.bot_name.clone());
+                if let Some(beat) = heartbeats
+                    .iter()
+                    .find(|beat| beat.bot_name == member.bot_name)
+                {
+                    presence.apply_heartbeat(
+                        &beat.status,
+                        beat.note.as_deref(),
+                        Self::timestamp(&beat.last_seen_at),
+                    );
+                }
+                presence.last_reply = last_replies.get(&member.bot_name).cloned();
                 presence
             })
             .collect())

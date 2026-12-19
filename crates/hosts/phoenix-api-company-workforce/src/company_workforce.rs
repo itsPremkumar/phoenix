@@ -185,12 +185,46 @@ pub fn router() -> Router<AppState> {
         )
 }
 
+/// One bot lookup answered honestly: only `Ok(None)` is a 404.
+///
+/// A failed read is not evidence that the bot is absent. It keeps its own
+/// message and is answered as a server failure, so an operator never sees
+/// "bot not found" for a store that was simply unreachable.
+fn bot_lookup_answer(
+    handle: &str,
+    lookup: phoenix_core::Result<Option<BotRow>>,
+) -> Result<BotRow, Response> {
+    match lookup {
+        Ok(Some(bot)) => Ok(bot),
+        Ok(None) => Err(api_error(
+            StatusCode::NOT_FOUND,
+            format!("bot `{handle}` not found"),
+        )),
+        Err(error) => Err(api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            error.public_message(),
+        )),
+    }
+}
+
+/// Resolve one bot handle (id first, then name) for a route.
+///
+/// The single resolver for the bot routes in this file: every caller gets the
+/// same rule - a storage error is a 500, never a 404.
+async fn bot_or_error(state: &AppState, bot_id: &str) -> Result<BotRow, Response> {
+    match state.bots().get_bot(bot_id).await {
+        Ok(Some(bot)) => Ok(bot),
+        Ok(None) => bot_lookup_answer(bot_id, state.bots().get_bot_by_name(bot_id).await),
+        Err(error) => bot_lookup_answer(bot_id, Err(error)),
+    }
+}
+
 async fn bot_companies(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
     principal: crate::Principal,
 ) -> Response {
-    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+    let bot = match bot_or_error(&state, &bot_id).await {
         Ok(bot) => bot,
         Err(response) => return response,
     };
@@ -233,7 +267,7 @@ async fn bot_projects(
     Path(bot_id): Path<String>,
     principal: crate::Principal,
 ) -> Response {
-    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+    let bot = match bot_or_error(&state, &bot_id).await {
         Ok(bot) => bot,
         Err(response) => return response,
     };
@@ -362,8 +396,8 @@ async fn set_bot_capabilities(
     Path(bot_id): Path<String>,
     Json(body): Json<Capabilities>,
 ) -> Response {
-    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    if let Err(response) = bot_or_error(&state, &bot_id).await {
+        return response;
     }
     let patch = phoenix_core::BotPatch {
         capabilities: Some(body.capabilities),
@@ -1051,7 +1085,7 @@ fn resolve_model_config_envelope(
 }
 
 async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+    let bot = match bot_or_error(&state, &bot_id).await {
         Ok(bot) => bot,
         Err(response) => return response,
     };
@@ -1091,7 +1125,7 @@ async fn set_bot_model_config(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+    let bot = match bot_or_error(&state, &bot_id).await {
         Ok(bot) => bot,
         Err(response) => return response,
     };
@@ -1163,15 +1197,17 @@ async fn clear_bot_model_config(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
 ) -> Response {
-    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
-        Some(b) => b,
-        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
-            Some(b) => b,
-            None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-        },
+    let bot = match bot_or_error(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
-    let _ = state.bot_config().delete_model_config(&bot.id).await;
-    let _ = state.bot_config().delete_model_config(&bot.name).await;
+    // Both keys are deleted because older rows were stored under either; a
+    // failed delete is answered, never discarded.
+    for key in [&bot.id, &bot.name] {
+        if let Err(error) = state.bot_config().delete_model_config(key).await {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+        }
+    }
     Json(json!({
         "name": bot.name,
         "config": json!({}),
@@ -1185,7 +1221,7 @@ async fn preview_bot_model_config(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+    let bot = match bot_or_error(&state, &bot_id).await {
         Ok(bot) => bot,
         Err(response) => return response,
     };
@@ -1213,7 +1249,7 @@ async fn preview_bot_model_config(
 }
 
 async fn bot_routines(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    if let Err(response) = super::workforce::bot_or_404(&state, &bot_id).await {
+    if let Err(response) = bot_or_error(&state, &bot_id).await {
         return response;
     }
     let routines = state
@@ -1393,7 +1429,7 @@ async fn bot_routines_due(
     Path(bot_id): Path<String>,
     Query(query): Query<super::workforce::LimitQuery>,
 ) -> Response {
-    if let Err(response) = super::workforce::bot_or_404(&state, &bot_id).await {
+    if let Err(response) = bot_or_error(&state, &bot_id).await {
         return response;
     }
     let routines = state
@@ -1432,14 +1468,20 @@ async fn run_bot_routine(
     State(state): State<AppState>,
     Path((bot_id, routine_name)): Path<(String, String)>,
 ) -> Response {
-    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match bot_or_error(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
-    let routine = match state
-        .bot_config()
-        .list_routines(&bot.name)
-        .await
-        .unwrap_or_default()
+    let routines = match state.bot_config().list_routines(&bot.name).await {
+        Ok(routines) => routines,
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error.public_message(),
+            )
+        }
+    };
+    let routine = match routines
         .into_iter()
         .find(|routine| routine.name == routine_name)
     {
@@ -1457,7 +1499,15 @@ async fn run_bot_routine(
             format!("routine '{routine_name}' is {} and cannot run", routine.state),
         );
     }
-    let steps: Value = serde_json::from_str(&routine.steps).unwrap_or(json!([]));
+    let steps: Value = match serde_json::from_str(&routine.steps) {
+        Ok(steps) => steps,
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("routine '{}' has unreadable steps: {error}", routine.name),
+            )
+        }
+    };
     let delivered = match state
         .store
         .send_agent_message(
@@ -1487,57 +1537,94 @@ async fn run_bot_routine(
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let bound_channels: Vec<String> = state
+    // The routine itself has already run; a channel-notification failure is
+    // reported beside the success, never turned into a false "not delivered"
+    // and never silently dropped.
+    let mut channel_warnings: Vec<String> = Vec::new();
+    let bound_channels: Vec<String> = match state
         .store
         .kv_get(&format!("bot.channels.v1:{}", bot.id))
         .await
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
+    {
+        Ok(Some(raw)) => match serde_json::from_str(&raw) {
+            Ok(channels) => channels,
+            Err(error) => {
+                channel_warnings.push(format!(
+                    "the bot's bound channels are unreadable: {error}"
+                ));
+                Vec::new()
+            }
+        },
+        Ok(None) => Vec::new(),
+        Err(error) => {
+            channel_warnings.push(format!(
+                "the bot's bound channels could not be read: {}",
+                error.public_message()
+            ));
+            Vec::new()
+        }
+    };
     if !bound_channels.is_empty() {
         let manager = state.channels.read().await;
         for channel_id in &bound_channels {
             let binding_key = format!("channel.bot_binding.v1:{channel_id}");
-            if let Ok(Some(raw)) = state.store.kv_get(&binding_key).await {
-                if let Ok(binding) =
-                    serde_json::from_str::<crate::routes::parity::channels_ext::ChannelBotBinding>(&raw)
-                {
-                    if let Some(chat_id) = binding.default_thread_id.as_deref() {
-                        let target = phoenix_channels::ChannelTarget::new(
-                            channel_id.clone(),
-                            chat_id.to_string(),
-                        );
-                        let _ = manager
-                            .enqueue(
-                                &target,
-                                &phoenix_channels::OutboundMessage::Text {
-                                    text: format!(
-                                        "[{}] Routine '{}' ran at {}",
-                                        bot.name, routine.name, ran_at
-                                    ),
-                                },
-                                Some(&format!("routine:{}:{}", bot.id, delivered.id)),
-                            )
-                            .await;
-                    }
+            let raw = match state.store.kv_get(&binding_key).await {
+                Ok(raw) => raw,
+                Err(error) => {
+                    channel_warnings.push(format!(
+                        "the binding for channel `{channel_id}` could not be read: {}",
+                        error.public_message()
+                    ));
+                    continue;
                 }
+            };
+            let Some(binding) = raw.and_then(|raw| {
+                serde_json::from_str::<crate::routes::parity::channels_ext::ChannelBotBinding>(&raw)
+                    .ok()
+            }) else {
+                continue;
+            };
+            let Some(chat_id) = binding.default_thread_id.as_deref() else {
+                continue;
+            };
+            let target =
+                phoenix_channels::ChannelTarget::new(channel_id.clone(), chat_id.to_string());
+            if let Err(error) = manager
+                .enqueue(
+                    &target,
+                    &phoenix_channels::OutboundMessage::Text {
+                        text: format!(
+                            "[{}] Routine '{}' ran at {}",
+                            bot.name, routine.name, ran_at
+                        ),
+                    },
+                    Some(&format!("routine:{}:{}", bot.id, delivered.id)),
+                )
+                .await
+            {
+                channel_warnings.push(format!(
+                    "the routine notice for channel `{channel_id}` was not queued: {error}"
+                ));
             }
         }
-        let _ = manager.flush_outbox().await;
+        if let Err(error) = manager.flush_outbox().await {
+            channel_warnings.push(format!("the channel outbox could not be flushed: {error}"));
+        }
     }
     Json(json!({
         "delivered": delivered.id,
         "bot": bot.name,
         "routine": routine.name,
         "ran_at": ran_at,
+        "channel_warnings": channel_warnings,
     }))
     .into_response()
 }
 
 async fn bot_state(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match bot_or_error(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
     Json(json!({
         "bot_id": bot.id,
@@ -1589,7 +1676,7 @@ async fn bot_performance(State(state): State<AppState>, Path(bot_id): Path<Strin
 async fn bot_groups(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     // Unknown handles are a 404 here like every other per-bot read. Group
     // membership is keyed by the bot's canonical name, so resolve first.
-    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+    let bot = match bot_or_error(&state, &bot_id).await {
         Ok(bot) => bot,
         Err(response) => return response,
     };
@@ -1620,8 +1707,9 @@ async fn bot_groups(State(state): State<AppState>, Path(bot_id): Path<String>) -
 }
 
 async fn bot_working(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match bot_or_error(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
     Json(json!({
         "bot_id": bot.id,
@@ -1634,8 +1722,9 @@ async fn bot_working(State(state): State<AppState>, Path(bot_id): Path<String>) 
 }
 
 async fn bot_smoke(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match bot_or_error(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
     let checks = vec![
         json!({"check": "has_soul", "ok": bot.soul.as_deref().is_some_and(|soul| !soul.trim().is_empty())}),
@@ -1653,6 +1742,21 @@ async fn bot_smoke(State(state): State<AppState>, Path(bot_id): Path<String>) ->
     .into_response()
 }
 
+/// The answer to a bot control verb.
+///
+/// The success body is only built from the value the verb actually produced.
+/// A failed verb answers its own error and can never carry the success claim
+/// (`escalated`, `takeover_active`, ...) that the operator would act on.
+fn control_verb_answer<T>(
+    outcome: phoenix_core::Result<T>,
+    success: impl FnOnce(&T) -> Value,
+) -> Response {
+    match outcome {
+        Ok(value) => Json(success(&value)).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
 async fn bot_escalate(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
@@ -1665,17 +1769,18 @@ async fn bot_escalate(
     // Escalation is only real once the bot is actually paused: answering
     // `escalated: true` after a discarded pause would tell the operator a
     // runaway bot was stopped while it keeps running.
-    match state.bots().pause_bot(&bot_id, reason, "operator").await {
-        Ok(bot) => Json(json!({
-            "bot_id": bot.id,
-            "escalated": true,
-            "reason": reason,
-            "bot_state": bot.state,
-            "paused_at": bot.paused_at,
-        }))
-        .into_response(),
-        Err(error) => phoenix_error(error),
-    }
+    control_verb_answer(
+        state.bots().pause_bot(&bot_id, reason, "operator").await,
+        |bot| {
+            json!({
+                "bot_id": bot.id,
+                "escalated": true,
+                "reason": reason,
+                "bot_state": bot.state,
+                "paused_at": bot.paused_at,
+            })
+        },
+    )
 }
 
 async fn bot_evolve(
@@ -1683,8 +1788,9 @@ async fn bot_evolve(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match bot_or_error(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
 
     let usage = state
@@ -1831,8 +1937,9 @@ async fn clone_bot(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match bot_or_error(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
     let name = body
         .get("name")
@@ -1893,8 +2000,9 @@ async fn clone_bot_engine(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match bot_or_error(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
     let count = body
         .get("count")
@@ -1951,8 +2059,8 @@ async fn bot_route_task(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    if let Err(response) = bot_or_error(&state, &bot_id).await {
+        return response;
     }
     let role = body.get("role").and_then(Value::as_str).unwrap_or("");
     Json(json!({
@@ -1968,8 +2076,8 @@ async fn bot_record_task(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    if let Err(response) = bot_or_error(&state, &bot_id).await {
+        return response;
     }
     let title = body.get("title").and_then(Value::as_str).unwrap_or("");
     if title.trim().is_empty() {
@@ -1983,8 +2091,8 @@ async fn bot_workflow(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    if let Err(response) = bot_or_error(&state, &bot_id).await {
+        return response;
     }
     let steps = body
         .get("steps")
@@ -1995,8 +2103,9 @@ async fn bot_workflow(
 }
 
 async fn bot_soul_backfill(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match bot_or_error(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
     let has_soul = bot
         .soul
@@ -2015,8 +2124,8 @@ async fn bot_handoff(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    if let Err(response) = bot_or_error(&state, &bot_id).await {
+        return response;
     }
     let to_bot = body.get("to_bot").and_then(Value::as_str).unwrap_or("");
     if to_bot.trim().is_empty() {
@@ -2156,25 +2265,32 @@ async fn bot_chat(
     principal: crate::Principal,
     Query(query): Query<super::workforce::LimitQuery>,
 ) -> Response {
-    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
-        Some(b) => b,
-        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
-            Some(b) => b,
-            None => {
-                let all_bots = state
-                    .store
-                    .list_bots(None, None, 1000)
-                    .await
-                    .unwrap_or_default();
-                match all_bots
-                    .into_iter()
-                    .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
-                {
-                    Some(b) => b,
-                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-                }
+    let bot = match bot_or_error(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => {
+            // The exact handle did not resolve. A case-insensitive handle is
+            // still tried, but only for a real not-found: a storage failure
+            // keeps its own answer.
+            if response.status() != StatusCode::NOT_FOUND {
+                return response;
             }
-        },
+            let all_bots = match state.store.list_bots(None, None, 1000).await {
+                Ok(bots) => bots,
+                Err(error) => {
+                    return api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        error.public_message(),
+                    )
+                }
+            };
+            match all_bots
+                .into_iter()
+                .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
+            {
+                Some(b) => b,
+                None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+            }
+        }
     };
     let canonical_thread = match ensure_canonical_bot_thread(&state, &bot).await {
         Ok(thread_id) => thread_id,
@@ -2512,8 +2628,9 @@ async fn bot_quality_gate_verify(
     Json(body): Json<Value>,
 ) -> Response {
     let bot_id = body.get("bot_id").and_then(Value::as_str).unwrap_or("");
-    let Some(bot) = state.bots().get_bot(bot_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match bot_or_error(&state, bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
     let checks = vec![
         json!({"check": "has_soul", "ok": bot.soul.as_deref().is_some_and(|soul| !soul.trim().is_empty())}),
@@ -4346,11 +4463,22 @@ async fn swarm_memory(
 #[derive(Deserialize)]
 struct SwarmEventsStreamQuery {
     timeout_seconds: Option<u64>,
+    /// Resume cursor alias for clients that cannot set headers (the browser
+    /// `EventSource` API): the same `<swarm_id>:<seq>` value as `Last-Event-ID`.
+    #[serde(default, alias = "lastEventId")]
+    last_event_id: Option<String>,
 }
 
 const SWARM_EVENT_STREAM_POLL_MS: u64 = 500;
 
 const SWARM_EVENT_STREAM_WINDOW_SECONDS: u64 = 60;
+
+/// How many events one reconnect may replay.
+///
+/// The repository answers the newest events up to this bound, so a cursor
+/// older than the window cannot be reached; that case is labelled instead of
+/// silently resuming in the middle of the journal.
+const SWARM_EVENT_STREAM_REPLAY_LIMIT: usize = 500;
 
 /// The SSE event id of the swarm event stream: `<swarm_id>:<seq>`.
 ///
@@ -4370,6 +4498,21 @@ fn parse_swarm_event_cursor(swarm_id: &str, value: &str) -> Option<i64> {
     let (cursor_swarm, seq) = value.rsplit_once(':')?;
     let seq = seq.parse::<i64>().ok()?;
     (cursor_swarm == swarm_id && seq >= 0).then_some(seq)
+}
+
+/// The number of events a bounded replay cannot reach, or `None` when the
+/// window covers the cursor.
+///
+/// The repository answers the newest [`SWARM_EVENT_STREAM_REPLAY_LIMIT`]
+/// events. A full window whose oldest event is past `cursor + 1` has dropped
+/// the events in between; the stream then says so instead of pretending the
+/// replay was complete.
+fn swarm_replay_gap(cursor: i64, returned: usize, oldest_seq: Option<i64>) -> Option<i64> {
+    if returned < SWARM_EVENT_STREAM_REPLAY_LIMIT {
+        return None;
+    }
+    let oldest = oldest_seq?;
+    (oldest > cursor.saturating_add(1)).then(|| oldest - cursor - 1)
 }
 
 async fn swarm_metrics(
@@ -4402,11 +4545,12 @@ async fn swarm_events_stream(
     }
     // A reconnect resumes after the last frame it saw instead of replaying
     // the whole journal. The id is bound to this swarm; a cursor from another
-    // stream is a client error, never a silent skip.
-    let resume_after = match headers
+    // stream is a client error, never a silent skip. The header is the SSE
+    // standard; the query alias serves clients that cannot set headers.
+    let header_cursor = headers
         .get("last-event-id")
-        .and_then(|value| value.to_str().ok())
-    {
+        .and_then(|value| value.to_str().ok());
+    let resume_after = match header_cursor.or(query.last_event_id.as_deref()) {
         Some(raw) => match parse_swarm_event_cursor(&swarm_id, raw) {
             Some(seq) => seq,
             None => {
@@ -4428,10 +4572,30 @@ async fn swarm_events_stream(
         let poll = std::time::Duration::from_millis(SWARM_EVENT_STREAM_POLL_MS);
         let deadline = tokio::time::Instant::now() + window;
         let mut cursor: i64 = resume_after;
+        let mut first_poll = true;
         loop {
-            match repository.swarm_events(&swarm_id, 500).await {
+            match repository.swarm_events(&swarm_id, SWARM_EVENT_STREAM_REPLAY_LIMIT).await {
                 Ok(mut events) => {
                     events.sort_by_key(|event| event.seq);
+                    if first_poll {
+                        first_poll = false;
+                        let oldest = events.first().map(|event| event.seq);
+                        if let Some(skipped) = swarm_replay_gap(cursor, events.len(), oldest) {
+                            // The bounded replay cannot reach the cursor:
+                            // say how much of the journal the client did not
+                            // see instead of resuming silently mid-journal.
+                            yield Ok::<Event, std::convert::Infallible>(
+                                Event::default().event("gap").data(
+                                    json!({
+                                        "resumed_after": cursor,
+                                        "oldest_replayed": oldest,
+                                        "skipped": skipped,
+                                    })
+                                    .to_string(),
+                                ),
+                            );
+                        }
+                    }
                     for event in events.iter() {
                         let sequence = event.seq;
                         if sequence <= cursor {
@@ -4604,8 +4768,12 @@ async fn swarm_task_claim(
     State(state): State<AppState>,
     Path((swarm_id, _task_id)): Path<(String, String)>,
 ) -> Response {
-    let Some(swarm) = state.store.get_swarm(&swarm_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "swarm not found");
+    let swarm = match state.store.get_swarm(&swarm_id).await {
+        Ok(Some(swarm)) => swarm,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "swarm not found"),
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     };
     if swarm.state != "running" {
         return api_error(
@@ -4627,10 +4795,13 @@ async fn swarm_task_complete(
     State(state): State<AppState>,
     Path((swarm_id, _task_id)): Path<(String, String)>,
 ) -> Response {
-    let Some(swarm) = state.store.get_swarm(&swarm_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "swarm not found");
-    };
-    let _ = swarm;
+    match state.store.get_swarm(&swarm_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "swarm not found"),
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
+    }
     // This parity route used to return {"completed":true} without persisting a
     // result or terminal state, so completed work was never recorded and the
     // DAG never advanced. Real completion goes through the worker/task claim
@@ -4734,6 +4905,24 @@ async fn get_subagent(State(state): State<AppState>, Path(key): Path<String>) ->
     }
 }
 
+/// Resolve a managed subagent for a mutating route.
+///
+/// Same rule as the bot resolver: `Ok(None)` is the only 404. A failed read
+/// keeps its own answer instead of claiming the subagent does not exist.
+async fn managed_subagent_or_error(
+    state: &AppState,
+    key: &str,
+) -> Result<ManagedSubagentRow, Response> {
+    match resolve_subagent(state, key).await {
+        Ok(Some(subagent)) => Ok(subagent),
+        Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "subagent not found")),
+        Err(error) => Err(api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            error.public_message(),
+        )),
+    }
+}
+
 const SUBAGENT_STATES: &[&str] = &[
     "active",
     "running",
@@ -4777,8 +4966,9 @@ async fn update_subagent(
     Path(name): Path<String>,
     Json(body): Json<UpdateSubagent>,
 ) -> Response {
-    let Some(mut subagent) = state.managed_subagents().get(&name).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "subagent not found");
+    let mut subagent = match managed_subagent_or_error(&state, &name).await {
+        Ok(subagent) => subagent,
+        Err(response) => return response,
     };
     if let Err(message) = apply_subagent_update(&mut subagent, body) {
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, &message);
@@ -4801,29 +4991,88 @@ async fn cancel_managed_subagent(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Response {
-    match state
-        .managed_subagents()
-        .set_state(&name, "cancelled")
-        .await
-    {
+    managed_subagent_cancel_answer(
+        &name,
+        state
+            .managed_subagents()
+            .set_state(&name, "cancelled")
+            .await,
+    )
+}
+
+/// The answer to a managed-subagent cancel.
+///
+/// `Ok(false)` is the only "not found": the store reached a verdict. A failed
+/// write is a server error and keeps its own message.
+fn managed_subagent_cancel_answer(
+    name: &str,
+    outcome: phoenix_core::Result<bool>,
+) -> Response {
+    match outcome {
         Ok(true) => Json(json!({"id": name, "state": "cancelled"})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
 
-async fn plan_subagents(State(_state): State<AppState>, Json(body): Json<Value>) -> Response {
-    let count = body
-        .get("count")
-        .and_then(Value::as_i64)
-        .unwrap_or(3)
-        .clamp(1, 20);
-    Json(json!({
+/// The roles the stub planner distributes over the planned helpers.
+const PLAN_SUBAGENT_ROLES: &[&str] = &["researcher", "coder", "reviewer"];
+
+/// The only request field the stub planner reads.
+const PLAN_SUBAGENT_FIELDS: &[&str] = &["count"];
+
+const PLAN_SUBAGENT_MIN: u64 = 1;
+const PLAN_SUBAGENT_MAX: u64 = 20;
+const PLAN_SUBAGENT_DEFAULT: u64 = 3;
+
+/// Resolve a plan request against what the stub planner can actually honor.
+///
+/// It plans a fixed advisory shape and dispatches nothing, so an input it
+/// cannot honor (`prompt`, `objective`, `roles`, a budget, a scenario, ...) is
+/// refused with the field named - never accepted and silently ignored while
+/// the answer looks as if it had been considered.
+fn plan_subagents_answer(body: &Value) -> Result<Value, String> {
+    if let Some(object) = body.as_object() {
+        if let Some(field) = object
+            .keys()
+            .find(|key| !PLAN_SUBAGENT_FIELDS.contains(&key.as_str()))
+        {
+            return Err(format!(
+                "`{field}` cannot be honored by this planner: it reads only `count` and returns a fixed advisory stub. Send only `count`, or resolve the plan through the swarm/delegation routes."
+            ));
+        }
+    } else {
+        return Err("the plan request must be a JSON object".into());
+    }
+    let count = match body.get("count") {
+        None => PLAN_SUBAGENT_DEFAULT,
+        Some(value) => match value.as_u64() {
+            Some(count) if (PLAN_SUBAGENT_MIN..=PLAN_SUBAGENT_MAX).contains(&count) => count,
+            _ => {
+                return Err(format!(
+                    "`count` must be an integer from {PLAN_SUBAGENT_MIN} to {PLAN_SUBAGENT_MAX}"
+                ))
+            }
+        },
+    };
+    let roles: Vec<&str> = PLAN_SUBAGENT_ROLES
+        .iter()
+        .copied()
+        .cycle()
+        .take(usize::try_from(count).unwrap_or_default())
+        .collect();
+    Ok(json!({
         "planned": count,
         "spawned": false,
-        "roles": ["researcher", "coder", "reviewer"],
+        "roles": roles,
     }))
-    .into_response()
+}
+
+async fn plan_subagents(State(_state): State<AppState>, Json(body): Json<Value>) -> Response {
+    match plan_subagents_answer(&body) {
+        Ok(answer) => Json(answer).into_response(),
+        Err(message) => api_error(StatusCode::BAD_REQUEST, message),
+    }
 }
 
 async fn subagent_control(State(state): State<AppState>) -> Response {
@@ -4842,8 +5091,9 @@ async fn adopt_subagent(State(state): State<AppState>, Json(body): Json<Value>) 
     if name.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the subagent name is required");
     }
-    let Some(mut subagent) = state.managed_subagents().get(name).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "subagent not found");
+    let mut subagent = match managed_subagent_or_error(&state, name).await {
+        Ok(subagent) => subagent,
+        Err(response) => return response,
     };
     subagent.state = "active".into();
     if let Err(error) = state.managed_subagents().upsert(&subagent).await {
@@ -4854,8 +5104,9 @@ async fn adopt_subagent(State(state): State<AppState>, Json(body): Json<Value>) 
 
 async fn promote_subagent(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     let name = body.get("name").and_then(Value::as_str).unwrap_or("");
-    let Some(mut subagent) = state.managed_subagents().get(name).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "subagent not found");
+    let mut subagent = match managed_subagent_or_error(&state, name).await {
+        Ok(subagent) => subagent,
+        Err(response) => return response,
     };
     subagent.role = body
         .get("role")
@@ -5093,13 +5344,82 @@ fn incident_json(incident: &SwarmIncidentRow) -> Value {
     })
 }
 
+/// How long a managed subagent's heartbeat stays evidence of a live worker.
+///
+/// The stored state is only the last word written; the heartbeat is the one
+/// measurement that the worker is still reporting. One window for every
+/// reader (API and UI) so they cannot disagree about who is running.
+const SUBAGENT_HEARTBEAT_WINDOW_SECONDS: i64 = 300;
+
+/// What a managed subagent row's heartbeat says about the worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubagentLiveness {
+    /// A heartbeat inside the window: the worker is reporting.
+    Live,
+    /// The newest heartbeat is older than the window.
+    Stale,
+    /// The row claims to run but has no readable heartbeat at all.
+    Unknown,
+    /// The row is not claiming to run, so liveness is not its question.
+    Settled,
+}
+
+fn subagent_liveness(
+    state_word: &str,
+    last_heartbeat_at: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> SubagentLiveness {
+    if !matches!(state_word, "active" | "running") {
+        return SubagentLiveness::Settled;
+    }
+    let Some(raw) = last_heartbeat_at else {
+        return SubagentLiveness::Unknown;
+    };
+    let Ok(beat) = chrono::DateTime::parse_from_rfc3339(raw) else {
+        return SubagentLiveness::Unknown;
+    };
+    let age = now.signed_duration_since(beat.with_timezone(&chrono::Utc));
+    if age.num_seconds() <= SUBAGENT_HEARTBEAT_WINDOW_SECONDS {
+        SubagentLiveness::Live
+    } else {
+        SubagentLiveness::Stale
+    }
+}
+
+fn subagent_liveness_label(liveness: SubagentLiveness) -> &'static str {
+    match liveness {
+        SubagentLiveness::Live => "live",
+        SubagentLiveness::Stale => "stale",
+        SubagentLiveness::Unknown => "unknown",
+        SubagentLiveness::Settled => "settled",
+    }
+}
+
 fn subagent_json(subagent: &ManagedSubagentRow) -> Value {
     // The frontend reads a nested `contract`, plus `status`/`parent_agent_id`/
     // `subagent_id` mirrors. Emitting only the legacy flat keys made every live
     // row render "Objective not reported by the server" and an unknown status.
-    let status = match subagent.state.as_str() {
-        "active" => "running",
-        other => other,
+    let now = chrono::Utc::now();
+    let liveness = subagent_liveness(
+        &subagent.state,
+        subagent.last_heartbeat_at.as_deref(),
+        now,
+    );
+    let heartbeat_age_seconds = subagent
+        .last_heartbeat_at
+        .as_deref()
+        .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+        .map(|beat| {
+            now.signed_duration_since(beat.with_timezone(&chrono::Utc))
+                .num_seconds()
+        });
+    // `running` is a claim about now, so it needs the heartbeat that measures
+    // now. A row whose heartbeat is missing or old is reported as stalled:
+    // its stored state is history, not evidence that the worker is alive.
+    let status = match (subagent.state.as_str(), liveness) {
+        ("active" | "running", SubagentLiveness::Live) => "running",
+        ("active" | "running", SubagentLiveness::Stale | SubagentLiveness::Unknown) => "stalled",
+        (other, _) => other,
     };
     json!({
         "id": subagent.id,
@@ -5121,6 +5441,10 @@ fn subagent_json(subagent: &ManagedSubagentRow) -> Value {
         "checkpoint": serde_json::from_str::<Value>(&subagent.checkpoint).unwrap_or(Value::Null),
         "result": serde_json::from_str::<Value>(&subagent.result).unwrap_or(Value::Null),
         "last_heartbeat_at": subagent.last_heartbeat_at,
+        // Freshness is published beside the raw stamp: a client can render
+        // "stalled" without re-implementing the window.
+        "liveness": subagent_liveness_label(liveness),
+        "heartbeat_age_seconds": heartbeat_age_seconds,
         "created_at": subagent.created_at,
     })
 }
@@ -5882,6 +6206,79 @@ mod hermes_parity_tests {
     }
 
     #[test]
+    fn the_resume_cursor_query_alias_is_accepted() {
+        // EventSource cannot set headers, so the cursor is also a query field.
+        let aliased: SwarmEventsStreamQuery =
+            serde_json::from_value(json!({"lastEventId": "swm_a:7"})).expect("camelCase alias");
+        assert_eq!(aliased.last_event_id.as_deref(), Some("swm_a:7"));
+        let canonical: SwarmEventsStreamQuery =
+            serde_json::from_value(json!({"last_event_id": "swm_a:8"})).expect("canonical name");
+        assert_eq!(canonical.last_event_id.as_deref(), Some("swm_a:8"));
+        let none: SwarmEventsStreamQuery =
+            serde_json::from_value(json!({})).expect("an absent cursor is no cursor");
+        assert_eq!(none.last_event_id, None);
+    }
+
+    #[test]
+    fn a_replay_that_cannot_reach_the_cursor_is_labelled() {
+        // A short journal reaches any cursor: nothing was skipped.
+        assert_eq!(swarm_replay_gap(3, 2, Some(4)), None);
+        // A full window that starts right after the cursor is a complete replay.
+        assert_eq!(
+            swarm_replay_gap(10, SWARM_EVENT_STREAM_REPLAY_LIMIT, Some(11)),
+            None
+        );
+        // A full window that starts later has dropped the events between:
+        // name how many instead of silently resuming mid-journal.
+        assert_eq!(
+            swarm_replay_gap(10, SWARM_EVENT_STREAM_REPLAY_LIMIT, Some(600)),
+            Some(589)
+        );
+        // A first connection (cursor 0) over a full window is a gap too.
+        assert_eq!(
+            swarm_replay_gap(0, SWARM_EVENT_STREAM_REPLAY_LIMIT, Some(2)),
+            Some(1)
+        );
+        // No events at all: nothing to label.
+        assert_eq!(swarm_replay_gap(10, 0, None), None);
+    }
+
+    #[test]
+    fn the_plan_route_refuses_inputs_it_cannot_honor() {
+        let honored = plan_subagents_answer(&json!({"count": 2}))
+            .expect("count is the one input this planner reads");
+        assert_eq!(honored["planned"], json!(2));
+        assert_eq!(
+            honored["roles"].as_array().map(Vec::len),
+            Some(2),
+            "the role list matches the planned count: {honored}"
+        );
+        assert_eq!(honored["spawned"], json!(false));
+        let default = plan_subagents_answer(&json!({})).expect("an empty body plans the default");
+        assert_eq!(default["planned"], json!(3));
+        for field in [
+            "prompt",
+            "objective",
+            "roles",
+            "budget",
+            "scenario",
+            "delegation_enabled",
+        ] {
+            let mut body = serde_json::Map::new();
+            body.insert(field.to_owned(), json!("x"));
+            let error = plan_subagents_answer(&Value::Object(body))
+                .expect_err("an input the stub cannot honor is refused");
+            assert!(error.contains(field), "the refusal names {field}: {error}");
+        }
+        let bad_count = plan_subagents_answer(&json!({"count": "four"}))
+            .expect_err("a malformed count is refused, not defaulted");
+        assert!(bad_count.contains("count"), "{bad_count}");
+        let out_of_range = plan_subagents_answer(&json!({"count": 21}))
+            .expect_err("an out-of-range count is refused, not clamped");
+        assert!(out_of_range.contains("count"), "{out_of_range}");
+    }
+
+    #[test]
     fn distilled_skill_markdown_has_valid_frontmatter_and_steps() {
         let md = format_distilled_skill_md(
             "triage-prs",
@@ -6149,6 +6546,64 @@ mod bot_surface_honesty_tests {
         assert_eq!(fields["message"]["aliases"][0], json!("content"));
         assert_eq!(fields["to"]["aliases"][0], json!("target"));
     }
+
+    #[tokio::test]
+    async fn a_failed_control_verb_is_never_reported_as_success() {
+        let failed = control_verb_answer::<()>(
+            Err(phoenix_core::PhoenixError::Invalid(
+                "the bot cannot be paused".into(),
+            )),
+            |_| json!({"escalated": true}),
+        );
+        assert_eq!(failed.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(failed.into_body(), usize::MAX)
+            .await
+            .expect("the error body is readable");
+        let body: Value = serde_json::from_slice(&body).expect("the error body is JSON");
+        assert!(
+            body["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("cannot be paused")),
+            "the real error is answered: {body}"
+        );
+        assert!(
+            body.get("escalated").is_none(),
+            "a failed verb must not carry the success claim: {body}"
+        );
+
+        let succeeded = control_verb_answer(Ok(7u8), |n| json!({"escalated": true, "n": n}));
+        assert_eq!(succeeded.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_bot_storage_error_is_a_server_error_not_a_missing_bot() {
+        let missing = bot_lookup_answer("alpha", Ok(None))
+            .expect_err("Ok(None) is the only not-found");
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        let failure = bot_lookup_answer(
+            "alpha",
+            Err(phoenix_core::PhoenixError::Storage(
+                "the bot index is unreadable".into(),
+            )),
+        )
+        .expect_err("a storage error is answered as itself");
+        assert_eq!(failure.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = axum::body::to_bytes(failure.into_body(), usize::MAX)
+            .await
+            .expect("the error body is readable");
+        let body: Value = serde_json::from_slice(&body).expect("the error body is JSON");
+        assert!(
+            !body["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("not found")),
+            "a storage error must not read as a missing bot: {body}"
+        );
+
+        let found = bot_lookup_answer("alpha", Ok(Some(bot("bot-1", "alpha"))))
+            .expect("a stored bot resolves");
+        assert_eq!(found.id, "bot-1");
+    }
 }
 
 #[cfg(test)]
@@ -6229,6 +6684,95 @@ mod managed_subagent_tests {
             .unwrap_or_else(|error| panic!("{state} is declared valid: {error}"));
             assert_eq!(subagent.state, *state);
         }
+    }
+
+    #[tokio::test]
+    async fn a_cancel_answers_what_the_store_said() {
+        let cancelled = managed_subagent_cancel_answer("worker-a", Ok(true));
+        assert_eq!(cancelled.status(), StatusCode::OK);
+
+        let missing = managed_subagent_cancel_answer("worker-a", Ok(false));
+        assert_eq!(
+            missing.status(),
+            StatusCode::NOT_FOUND,
+            "Ok(false) is the only not-found"
+        );
+
+        let failed = managed_subagent_cancel_answer(
+            "worker-a",
+            Err(phoenix_core::PhoenixError::Storage(
+                "the subagent table is unreadable".into(),
+            )),
+        );
+        assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn a_subagent_is_only_running_while_its_heartbeat_is_fresh() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T12:00:00Z")
+            .expect("a fixed clock")
+            .with_timezone(&chrono::Utc);
+        let fresh = (now - chrono::Duration::seconds(SUBAGENT_HEARTBEAT_WINDOW_SECONDS - 1))
+            .to_rfc3339();
+        let stale = (now - chrono::Duration::seconds(SUBAGENT_HEARTBEAT_WINDOW_SECONDS + 1))
+            .to_rfc3339();
+        assert_eq!(
+            subagent_liveness("active", Some(&fresh), now),
+            SubagentLiveness::Live
+        );
+        assert_eq!(
+            subagent_liveness("active", Some(&stale), now),
+            SubagentLiveness::Stale
+        );
+        assert_eq!(
+            subagent_liveness("active", None, now),
+            SubagentLiveness::Unknown,
+            "no heartbeat is not evidence of life"
+        );
+        assert_eq!(
+            subagent_liveness("active", Some("not a timestamp"), now),
+            SubagentLiveness::Unknown
+        );
+        // A settled row makes no liveness claim, whatever its old heartbeat says.
+        assert_eq!(
+            subagent_liveness("cancelled", Some(&stale), now),
+            SubagentLiveness::Settled
+        );
+    }
+
+    #[test]
+    fn a_stale_row_is_not_reported_as_running() {
+        let mut subagent = row();
+        subagent.state = "active".into();
+        // One window and a minute past it: stale whatever the wall clock says.
+        subagent.last_heartbeat_at = Some(
+            (chrono::Utc::now() - chrono::Duration::seconds(SUBAGENT_HEARTBEAT_WINDOW_SECONDS + 60))
+                .to_rfc3339(),
+        );
+        let stale = subagent_json(&subagent);
+        assert_eq!(stale["status"], json!("stalled"));
+        assert_eq!(stale["liveness"], json!("stale"));
+        assert!(stale["heartbeat_age_seconds"].as_i64().unwrap_or(0) > 0);
+
+        let mut fresh = subagent.clone();
+        fresh.last_heartbeat_at = Some(chrono::Utc::now().to_rfc3339());
+        let live = subagent_json(&fresh);
+        assert_eq!(live["status"], json!("running"));
+        assert_eq!(live["liveness"], json!("live"));
+
+        let mut unmeasured = subagent;
+        unmeasured.last_heartbeat_at = None;
+        let unknown = subagent_json(&unmeasured);
+        assert_eq!(unknown["status"], json!("stalled"));
+        assert_eq!(unknown["liveness"], json!("unknown"));
+        assert_eq!(unknown["heartbeat_age_seconds"], Value::Null);
+
+        // A cancelled row keeps its stored state, not a fabricated stall.
+        let mut cancelled = row();
+        cancelled.state = "cancelled".into();
+        let settled = subagent_json(&cancelled);
+        assert_eq!(settled["status"], json!("cancelled"));
+        assert_eq!(settled["liveness"], json!("settled"));
     }
 }
 

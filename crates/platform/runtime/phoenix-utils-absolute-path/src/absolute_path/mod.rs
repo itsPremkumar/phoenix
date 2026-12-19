@@ -403,11 +403,12 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[ignore]
+    #[ignore = "child-process helper: spawned by absolute_paths_do_not_read_current_dir"]
     fn absolute_paths_with_removed_current_dir_child() {
-        if std::env::var_os("CODEX_ABSOLUTE_PATH_REMOVED_CWD_CHILD").is_none() {
-            return;
-        }
+        assert!(
+            std::env::var_os("CODEX_ABSOLUTE_PATH_REMOVED_CWD_CHILD").is_some(),
+            "this test only runs as a child of absolute_paths_do_not_read_current_dir"
+        );
 
         let original_cwd = std::env::current_dir().expect("original cwd");
         let temp_dir = tempdir().expect("temp dir");

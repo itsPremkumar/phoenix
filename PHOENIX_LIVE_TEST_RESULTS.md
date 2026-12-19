@@ -198,3 +198,19 @@ Checkout moved during the round: another agent made bulk commits (`91c6e276 "hfj
 | Frontend full suite | `node --test tests/unit/*.test.mjs` | exit 0; 4698 passed / 0 failed |
 
 BLOCKED / unrun: render-level proof for the Team Ops controls (no section render harness; source pins only); runtime verification of SWM-1/SWM-2/SWM-5/SWM-15 (source-verified HOLD by an independent verifier, tests unrun); host SWM-3/4/6/8/9/10/11/12 and SWM-14 gates were still in flight at this entry and are recorded in `.superpowers/sdd/PHOENIX_SUBAGENTS_SWARM_ARCHITECTURE_PLAN/progress.md`.
+
+## 2026-12-19 (later) - subagents/swarms consolidation: lead re-gates
+
+Same tree policy as the entry above (`fd7f4137` + local lane diffs; HEAD moved to `0bf2b4a5` during the round). Cargo serialized through the slot wrapper (`CARGO_TARGET_DIR=C:\phx-t`, `-j 1`, sccache); DB-backed runs through `Run-IsolatedDbTests.ps1` (external store on 127.0.0.1:18000).
+
+| Gate | Command | Result |
+|---|---|---|
+| Host supervisor unit | `cargo test -p phoenix-api-company-workforce --lib supervisor_tests -j 1` | 1 passed / 0 failed (36 filtered) - `terminal_task_states_follow_the_transition_table` |
+| Host/workforce lib | `cargo test -p phoenix-api-company-workforce --lib -j 1` | exit 0; 44 passed / 0 failed (pins for SWM-3, SWM-4, SWM-6 leader, SWM-8, SWM-9, SWM-10, SWM-11, SWM-12, LIF3-6, ERR-1, ERR-7, TRU-3, RT-10, CTR7-3 included) |
+| Supervisor + harness pins | `Run-IsolatedDbTests.ps1` -> `cargo test -p phoenix-api --test subagent_swarm_batch_harness --test swarm_supervisor_integration -j 1` | harness 1 passed / 0 failed (93.50s); supervisor 9 passed / 0 failed (119.20s) |
+| Batch lane | `cargo test -p phoenix-api-collaboration --lib subagent_batches -j 1` | exit 0; 28 passed / 0 failed (SWM-13, LIF4-2 remainder) |
+| Batch repository | `Run-IsolatedDbTests.ps1` -> `cargo test -p phoenix-storage-work-repos --lib batch_repository -j 1` | test result ok; 6 passed / 0 failed (LIF3-14 regression pins; no production change - already fixed at HEAD) |
+| SWM-14 delegation batch | `cargo test -p phoenix-agent --lib batch -j 1` | 10 passed / 1 failed; the 4 batch-output pins are green, the failure is `multi_call_batches_run_safe_calls_and_defer_the_rest_when_one_parks`, a DB-backed test run without the isolated store (unrelated, unrun there) |
+| Next-wave frontend | `node --test` on 5 subagent/swarm unit files | exit 0; 49 passed / 0 failed |
+
+Notes: several outer PowerShell pipelines report exit 1 because cargo's "Blocking waiting for file lock" stderr line becomes a NativeCommandError record in PowerShell 5.1; every row above quotes the test runner's own result line instead. Clippy `-D warnings` remains RED on pre-existing debt (11 `too_many_arguments` in `phoenix-storage-facade`; ~70 ratchet warnings in `phoenix-api-company-workforce`), not introduced by this scope. BLOCKED: the DB-backed workforce integration test; render-level proof for the Team Ops/Subagents UI; an SWM-2 route-level RBAC test. Docs updated: `docs/architecture/MULTI_AGENT.md` ("Subagent and swarm pool rules").

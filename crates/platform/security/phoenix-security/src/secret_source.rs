@@ -317,6 +317,23 @@ pub struct SecretCache {
     in_flight: Mutex<HashMap<SecretRef, Arc<tokio::sync::Mutex<()>>>>,
 }
 
+/// Removes its reference from the in-flight map when dropped, so a resolved,
+/// failed, or cancelled resolution never leaves an entry behind.
+struct InFlightGuard<'a> {
+    cache: &'a SecretCache,
+    reference: SecretRef,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        let mut in_flight = match self.cache.in_flight.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        in_flight.remove(&self.reference);
+    }
+}
+
 impl SecretCache {
     pub fn new(source: Arc<dyn SecretSource>) -> Self {
         Self::with_ttl(source, DEFAULT_TTL)
@@ -353,6 +370,10 @@ impl SecretCache {
             )
         };
         let _guard = key_lock.lock().await;
+        let _in_flight = InFlightGuard {
+            cache: self,
+            reference: reference.clone(),
+        };
         if let Some(secret) = self.cached(reference) {
             return Ok(secret);
         }
@@ -380,12 +401,24 @@ impl SecretCache {
         let mut state = self.state.lock().expect("secret cache lock poisoned");
         state.entries.remove(reference);
         state.generation = state.generation.wrapping_add(1);
+        drop(state);
+        let mut in_flight = match self.in_flight.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        in_flight.remove(reference);
     }
 
     pub fn invalidate_all(&self) {
         let mut state = self.state.lock().expect("secret cache lock poisoned");
         state.entries.clear();
         state.generation = state.generation.wrapping_add(1);
+        drop(state);
+        let mut in_flight = match self.in_flight.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        in_flight.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -788,6 +821,58 @@ mod tests {
         let secret = cache.get_or_resolve(&reference).await.unwrap();
         assert_eq!(secret.expose_secret(), "recovered");
         assert_eq!(source.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn in_flight_entries_are_removed_after_resolution() {
+        let source = Arc::new(CountingSource::default());
+        let cache = SecretCache::new(source.clone());
+        let reference = SecretRef::env("IN_FLIGHT");
+
+        cache.get_or_resolve(&reference).await.unwrap();
+
+        assert!(
+            cache.in_flight.lock().unwrap().is_empty(),
+            "a finished resolution must not leave an in-flight entry behind"
+        );
+    }
+
+    #[tokio::test]
+    async fn in_flight_entries_are_removed_after_a_failed_resolution() {
+        let source = Arc::new(FlakySource::default());
+        let cache = SecretCache::new(source.clone());
+        let reference = SecretRef::env("IN_FLIGHT_FAILED");
+
+        assert!(cache.get_or_resolve(&reference).await.is_err());
+
+        assert!(
+            cache.in_flight.lock().unwrap().is_empty(),
+            "a failed resolution must not leave an in-flight entry behind"
+        );
+    }
+
+    #[tokio::test]
+    async fn invalidation_clears_the_in_flight_entry() {
+        let source = Arc::new(SlowCountingSource::default());
+        let cache = Arc::new(SecretCache::new(source.clone()));
+        let reference = SecretRef::env("IN_FLIGHT_ROTATED");
+
+        let resolving = {
+            let cache = Arc::clone(&cache);
+            let reference = reference.clone();
+            tokio::spawn(async move { cache.get_or_resolve(&reference).await.unwrap() })
+        };
+        tokio::task::yield_now().await;
+        assert_eq!(cache.in_flight.lock().unwrap().len(), 1);
+
+        cache.invalidate(&reference);
+        assert!(cache.in_flight.lock().unwrap().is_empty());
+
+        cache.invalidate_all();
+        assert!(cache.in_flight.lock().unwrap().is_empty());
+
+        resolving.await.unwrap();
+        assert!(cache.in_flight.lock().unwrap().is_empty());
     }
 
     #[test]

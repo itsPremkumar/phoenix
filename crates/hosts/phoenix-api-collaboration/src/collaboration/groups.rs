@@ -53,6 +53,30 @@ const OPEN_TASK_STATES: &[&str] = &[
     "blocked",
 ];
 
+/// Message kinds the messages plugin records as compact system notices,
+/// never as chat transcript messages.
+///
+/// Keep in sync with `phoenix_messages::SYSTEM_NOTICE_KINDS`
+/// (`crates/plugins/work/phoenix-messages/src/domain/message.rs`): a host
+/// route crate cannot depend on the plugin, so both sides pin the list in
+/// tests. An ACK (or a pause notice, or a bot-turn failure) is a notice: it
+/// stays stored but is never served as a message and never counts as a reply.
+const SYSTEM_NOTICE_KINDS: &[&str] = &["system_ack", "system_notice", "bot_turn_failed"];
+
+/// Whether a stored row is a compact system notice rather than a chat message.
+fn is_system_notice(message: &GroupMessageRow) -> bool {
+    SYSTEM_NOTICE_KINDS.contains(&message.kind.as_str())
+}
+
+/// The chat transcript of a page: notices stay stored but are never served as
+/// messages.
+fn transcript_rows(messages: Vec<GroupMessageRow>) -> Vec<GroupMessageRow> {
+    messages
+        .into_iter()
+        .filter(|message| !is_system_notice(message))
+        .collect()
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/groups", get(list_groups).post(create_group))
@@ -247,6 +271,10 @@ pub struct PostMessage {
     pub correlation_id: Option<String>,
     #[serde(default, alias = "sender", alias = "from")]
     pub from_bot: Option<String>,
+    /// Client retry key: a resent request addresses the same source message,
+    /// so its acknowledgements and bot turns are admitted once.
+    #[serde(default, alias = "client_message_id", alias = "message_id")]
+    pub idempotency_key: Option<String>,
     #[serde(default)]
     pub metadata: Option<Value>,
 }
@@ -481,27 +509,37 @@ async fn get_group(State(state): State<AppState>, principal: Principal, Path(nam
         .iter()
         .map(|m| m.bot_name.clone())
         .collect::<Vec<_>>();
-    let messages = match state.groups().list_group_messages(&group.id, 100).await {
-        Ok(messages) => messages,
+    // Read the room whole: once notices share the message table, neither a
+    // bounded page nor the storage row count can say how many chat messages
+    // the room holds. The repository caps this read at its own maximum.
+    let mut rows = match state.groups().list_group_messages(&group.id, usize::MAX).await {
+        Ok(rows) => rows,
         Err(error) => {
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
         }
     };
-    // The transcript above is the newest 100 messages, so its length is not
-    // the room total; read the count separately instead of echoing the page.
-    let message_count = match state.groups().count_group_messages(&group.id).await {
-        Ok(count) => count,
-        Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-        }
-    };
-    let message_views: Vec<Value> = messages.iter().map(message_json).collect();
+    let message_count = rows.iter().filter(|message| !is_system_notice(message)).count();
+    // The published page is the newest 100 rows, split exactly like the
+    // messages plugin serves a room: chat messages in `messages`, compact
+    // system rows in `notices`.
+    let newest = rows.split_off(rows.len().saturating_sub(100));
+    let message_views: Vec<Value> = newest
+        .iter()
+        .filter(|message| !is_system_notice(message))
+        .map(message_json)
+        .collect();
+    let notice_views: Vec<Value> = newest
+        .iter()
+        .filter(|message| is_system_notice(message))
+        .map(notice_json)
+        .collect();
     let mut obj = group_json(&group);
     if let Value::Object(ref mut map) = obj {
         map.insert("members".into(), json!(member_names));
         map.insert("status".into(), json!(group.state));
         map.insert("messages".into(), json!(message_views.clone()));
         map.insert("recent_messages".into(), json!(message_views));
+        map.insert("notices".into(), json!(notice_views));
         map.insert("message_count".into(), json!(message_count));
     }
     Json(obj).into_response()
@@ -876,7 +914,8 @@ async fn list_messages(
     };
     let limit = query.limit.unwrap_or(200).clamp(1, 1000);
     match state.groups().list_group_messages(&group.id, limit).await {
-        Ok(messages) => {
+        Ok(rows) => {
+            let messages = transcript_rows(rows);
             let message_views: Vec<Value> = messages.iter().map(message_json).collect();
             Json(json!({
                 "messages": message_views.clone(),
@@ -899,23 +938,7 @@ async fn list_threads(State(state): State<AppState>, principal: Principal, Path(
         Ok(messages) => messages,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let mut replies = HashMap::<String, usize>::new();
-    for message in &messages {
-        if let Some(root_id) = message.reply_to.as_deref() {
-            *replies.entry(root_id.to_owned()).or_default() += 1;
-        }
-    }
-    let threads = messages
-        .iter()
-        .filter_map(|message| {
-            let reply_count = replies.get(&message.id).copied().unwrap_or_default();
-            (message.reply_to.is_none() && reply_count > 0).then(|| {
-                let mut value = message_json(message);
-                value["reply_count"] = json!(reply_count);
-                value
-            })
-        })
-        .collect::<Vec<_>>();
+    let threads = thread_summaries(&messages);
     Json(json!({"room": group.name, "threads": threads, "count": threads.len()})).into_response()
 }
 
@@ -963,7 +986,18 @@ async fn post_message(
         }
     }
     let message = GroupMessageRow {
-        id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
+        id: match body
+            .idempotency_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+        {
+            // A retry key addresses one source message: the derived id makes a
+            // resent request upsert the same row, so its acknowledgements and
+            // bot turns hit the same admission triples instead of running twice.
+            Some(key) => source_message_id(&group.name, &from_bot, key),
+            None => format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
+        },
         group_id: group.id.clone(),
         from_bot,
         to_bot: body.to_bot.clone(),
@@ -1067,36 +1101,43 @@ async fn post_message(
         .iter()
         .any(|token| content.to_uppercase().contains(token));
     if !silence_requested && (message.from_bot == "operator" || message.from_bot == "user") {
-        for bot_target in &next_speakers {
-            // The acknowledgement has its own ledger namespace: it is not a
-            // bot reply, so it must never consume the reply admission of the
-            // real bot for the same `(group, source message, bot)`.
-            let ack_key = system_ack_admission_key(&group.id, &message.id, bot_target);
-            // The ledger read in `admit_system_ack` is not atomic; the
-            // in-process claim makes check-and-write exclusive.
-            if !claim_admission(&ack_key) {
-                continue;
+        if !room_is_active(&group) {
+            // A non-active room takes no bot work: no acknowledgements and no
+            // durable turns, just one honest notice (deterministic id, so a
+            // replay upserts the same row instead of stacking notices).
+            post_room_pause_notice(&state, &group, &message).await;
+        } else {
+            for bot_target in &next_speakers {
+                // The acknowledgement has its own ledger namespace: it is not a
+                // bot reply, so it must never consume the reply admission of the
+                // real bot for the same `(group, source message, bot)`.
+                let ack_key = system_ack_admission_key(&group.id, &message.id, bot_target);
+                // The ledger read in `admit_system_ack` is not atomic; the
+                // in-process claim makes check-and-write exclusive.
+                if !claim_admission(&ack_key) {
+                    continue;
+                }
+                if let Err(error) =
+                    admit_system_ack(&state, &group, &message, bot_target, &ack_key).await
+                {
+                    tracing::warn!(%error, group = %group.id, "could not admit the system acknowledgement");
+                }
+                release_admission(&ack_key);
             }
-            if let Err(error) =
-                admit_system_ack(&state, &group, &message, bot_target, &ack_key).await
-            {
-                tracing::warn!(%error, group = %group.id, "could not admit the system acknowledgement");
-            }
-            release_admission(&ack_key);
+            // An explicit mention or share-all request is real work: queue one
+            // durable turn per targeted bot. Messages without either keep the
+            // acknowledgement-only behavior and never spend tokens.
+            enqueue_group_bot_turns(
+                &state,
+                &group,
+                &message,
+                &members,
+                &owner,
+                share_all,
+                &share_all_targets,
+            )
+            .await;
         }
-        // An explicit mention or share-all request is real work: queue one
-        // durable turn per targeted bot. Messages without either keep the
-        // acknowledgement-only behavior and never spend tokens.
-        enqueue_group_bot_turns(
-            &state,
-            &group,
-            &message,
-            &members,
-            &owner,
-            share_all,
-            &share_all_targets,
-        )
-        .await;
     }
 
     crate::collaboration::live::publish_group_event(
@@ -1159,6 +1200,23 @@ const SYSTEM_ACK_ADMISSION_KEY_PREFIX: &str = "plugin.system_ack.admission.v1:";
 
 fn bot_reply_admission_key(group_id: &str, message_id: &str, bot_target: &str) -> String {
     format!("{REPLY_ADMISSION_KEY_PREFIX}{group_id}:{message_id}:{bot_target}")
+}
+
+/// Deterministic source message id for one `(room, sender, retry key)`.
+///
+/// Mirrors `phoenix_messages::source_message_id` so a resent request addresses
+/// the same row - and therefore the same acknowledgement and bot reply
+/// admission triples - whichever route serves the retry. The id is derived,
+/// never taken from the client, so a caller cannot overwrite another row.
+fn source_message_id(room: &str, sender: &str, key: &str) -> String {
+    let seed = format!(
+        "messages:source:{}:{}:{}",
+        room.trim(),
+        sender.trim(),
+        key.trim()
+    );
+    let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, seed.as_bytes());
+    format!("msg-{}", id.simple())
 }
 
 fn system_ack_admission_key(group_id: &str, message_id: &str, bot_target: &str) -> String {
@@ -1350,6 +1408,70 @@ fn room_dispatches_turns(policy: &str) -> bool {
     {
         None => true,
         Some(mode) => mode.eq_ignore_ascii_case("mention"),
+    }
+}
+
+/// Whether a room may dispatch any bot work.
+///
+/// Only the literal `active` state is active. Paused, archived and any state
+/// this build does not know are conservatively refused: an unknown state is
+/// never read as active. Keep in sync with the same check in
+/// `phoenix-cli/src/server/serve.rs` (the runner).
+fn room_is_active(group: &GroupRow) -> bool {
+    group.archived_at.is_none() && room_state_is_active(&group.state)
+}
+
+fn room_state_is_active(state: &str) -> bool {
+    state.trim().eq_ignore_ascii_case("active")
+}
+
+/// Human label for a non-active room; an unknown state is reported raw.
+fn room_state_label(state: &str) -> String {
+    let raw = state.trim();
+    match raw.to_ascii_lowercase().as_str() {
+        "paused" => "paused".into(),
+        "archived" => "archived".into(),
+        "" => "not active (no state recorded)".into(),
+        _ => format!("not active (state: {raw})"),
+    }
+}
+
+/// One honest pause notice for a source message.
+///
+/// The id is derived from the source message, so every refused dispatch of
+/// that message upserts the same row: one notice, never a stack.
+fn room_pause_notice(group: &GroupRow, source: &GroupMessageRow) -> GroupMessageRow {
+    let state = if group.archived_at.is_some() {
+        "archived"
+    } else {
+        group.state.as_str()
+    };
+    GroupMessageRow {
+        id: format!("notice-paused-{}", source.id),
+        group_id: group.id.clone(),
+        from_bot: "system".into(),
+        to_bot: Some(source.from_bot.clone()),
+        kind: "system_notice".into(),
+        content: format!(
+            "No bot work will run in #{}: the room is {}.",
+            group.name,
+            room_state_label(state)
+        ),
+        payload: json!({ "system": true, "room_state": state }).to_string(),
+        correlation_id: source.correlation_id.clone(),
+        reply_to: Some(source.id.clone()),
+        status: "unread".into(),
+        pinned: false,
+        read_at: None,
+        acked_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+async fn post_room_pause_notice(state: &AppState, group: &GroupRow, source: &GroupMessageRow) {
+    let notice = room_pause_notice(group, source);
+    if let Err(error) = state.groups().insert_group_message(&notice).await {
+        tracing::warn!(%error, group = %group.id, "could not post the room pause notice");
     }
 }
 
@@ -1707,7 +1829,7 @@ async fn project_context_for_room(
     let crew = project_crew_names(state, group).await;
     let tasks = open_task_summaries(state, project_id, owner).await;
     let messages = match state.groups().list_group_messages(&group.id, 40).await {
-        Ok(rows) => rows,
+        Ok(rows) => transcript_rows(rows),
         Err(error) => {
             tracing::warn!(%error, group = %group.id, "could not read the room messages for the bot turn context");
             return project_context_value(&project, &crew, &tasks, &[]);
@@ -1991,7 +2113,7 @@ async fn message_thread(
         Err(response) => return response,
     };
     let messages = match state.groups().list_group_messages(&group.id, 1000).await {
-        Ok(messages) => messages,
+        Ok(messages) => transcript_rows(messages),
         Err(error) => {
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
         }
@@ -2126,7 +2248,7 @@ async fn pinned_messages(State(state): State<AppState>, principal: Principal, Pa
         Err(response) => return response,
     };
     let messages = match state.groups().list_group_messages(&group.id, 1000).await {
-        Ok(messages) => messages,
+        Ok(messages) => transcript_rows(messages),
         Err(error) => {
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
         }
@@ -3518,6 +3640,7 @@ async fn search(
         .groups()
         .list_group_messages(&group.id, 1000)
         .await
+        .map(transcript_rows)
         .unwrap_or_default();
     let data = messages
         .iter()
@@ -3790,6 +3913,47 @@ fn message_json(message: &GroupMessageRow) -> Value {
         "timestamp": message.created_at,
         "at": message.created_at,
     })
+}
+
+/// A compact system notice (ACK, pause notice, bot-turn failure), shaped like
+/// `phoenix_messages::SystemNotice` without ever entering the transcript.
+fn notice_json(message: &GroupMessageRow) -> Value {
+    json!({
+        "id": message.id,
+        "kind": message.kind,
+        "content": message.content,
+        "reply_to": message.reply_to,
+        "to": message.to_bot,
+        "at": message.created_at,
+    })
+}
+
+/// Thread roots of the chat transcript with their reply counts.
+///
+/// Notices are excluded from both sides: an ACK that points at a root is not
+/// a reply, so it must neither create a thread nor inflate one.
+fn thread_summaries(messages: &[GroupMessageRow]) -> Vec<Value> {
+    let messages: Vec<&GroupMessageRow> = messages
+        .iter()
+        .filter(|message| !is_system_notice(message))
+        .collect();
+    let mut replies = HashMap::<String, usize>::new();
+    for message in &messages {
+        if let Some(root_id) = message.reply_to.as_deref() {
+            *replies.entry(root_id.to_owned()).or_default() += 1;
+        }
+    }
+    messages
+        .iter()
+        .filter_map(|message| {
+            let reply_count = replies.get(&message.id).copied().unwrap_or_default();
+            (message.reply_to.is_none() && reply_count > 0).then(|| {
+                let mut value = message_json(message);
+                value["reply_count"] = json!(reply_count);
+                value
+            })
+        })
+        .collect()
 }
 
 fn presence_json(presence: &GroupPresenceRow) -> Value {
@@ -4770,5 +4934,156 @@ mod share_all_and_project_context_tests {
             context["description"].as_str().map(str::len),
             Some(CONTEXT_MAX_DESCRIPTION_CHARS)
         );
+    }
+}
+
+#[cfg(test)]
+mod notice_partition_and_room_state_tests {
+    use super::{
+        room_pause_notice, room_state_is_active, room_state_label, source_message_id,
+        thread_summaries, transcript_rows, SYSTEM_NOTICE_KINDS,
+    };
+    use phoenix_storage_surrealdb::{GroupMessageRow, GroupRow};
+
+    fn message(id: &str, kind: &str, reply_to: Option<&str>) -> GroupMessageRow {
+        GroupMessageRow {
+            id: id.into(),
+            group_id: "grp_room".into(),
+            from_bot: "operator".into(),
+            to_bot: None,
+            kind: kind.into(),
+            content: format!("row {id}"),
+            payload: "{}".into(),
+            correlation_id: None,
+            reply_to: reply_to.map(str::to_owned),
+            status: "unread".into(),
+            pinned: false,
+            read_at: None,
+            acked_at: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    fn room(state: &str) -> GroupRow {
+        GroupRow {
+            id: "grp_room".into(),
+            name: "war-room".into(),
+            parent_id: None,
+            project_id: None,
+            description: None,
+            state: state.into(),
+            policy: "{}".into(),
+            owner_id: Some("owner-1".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+        }
+    }
+
+    /// The kind list is pinned across crates: the messages plugin classifies
+    /// exactly these rows as notices, so the host must not drift.
+    #[test]
+    fn the_system_notice_kinds_are_pinned_across_crates() {
+        assert_eq!(
+            SYSTEM_NOTICE_KINDS,
+            &["system_ack", "system_notice", "bot_turn_failed"]
+        );
+    }
+
+    /// V-21: an ACK (and every other system row) is a notice, never a
+    /// transcript message; ordinary rows keep their order.
+    #[test]
+    fn an_ack_is_a_notice_and_never_a_transcript_message() {
+        let rows = vec![
+            message("m1", "note", None),
+            message("ack", "system_ack", Some("m1")),
+            message("paused", "system_notice", Some("m1")),
+            message("failed", "bot_turn_failed", Some("m1")),
+            message("m2", "bot_reply", Some("m1")),
+            message("evt", "system_event", None),
+        ];
+        let ids: Vec<String> = transcript_rows(rows)
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(ids, vec!["m1", "m2", "evt"]);
+    }
+
+    /// V-21: a notice that points at a thread root is not a reply and must not
+    /// inflate the thread's reply count.
+    #[test]
+    fn a_notice_reply_does_not_inflate_a_thread_count() {
+        let rows = vec![
+            message("root", "note", None),
+            message("ack", "system_ack", Some("root")),
+            message("answer", "bot_reply", Some("root")),
+        ];
+        let threads = thread_summaries(&rows);
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0]["id"], "root");
+        assert_eq!(threads[0]["reply_count"], 1);
+    }
+
+    /// V-23: only the literal active state dispatches; an unknown state is
+    /// conservatively refused and reported raw instead of read as active.
+    #[test]
+    fn only_the_literal_active_state_is_active() {
+        assert!(room_state_is_active("active"));
+        assert!(room_state_is_active(" Active "));
+        for state in ["paused", "archived", "hyperdrive", ""] {
+            assert!(!room_state_is_active(state), "{state}");
+        }
+        assert_eq!(room_state_label("paused"), "paused");
+        assert_eq!(room_state_label("archived"), "archived");
+        assert_eq!(
+            room_state_label("hyperdrive"),
+            "not active (state: hyperdrive)"
+        );
+    }
+
+    /// V-23: one honest notice per source message; a replay upserts the same
+    /// row instead of stacking notices.
+    #[test]
+    fn a_pause_notice_is_one_honest_row_per_source_message() {
+        let paused_room = room("paused");
+        let source = message("gmsg_1", "note", None);
+        let first = room_pause_notice(&paused_room, &source);
+        let replay = room_pause_notice(&paused_room, &source);
+        assert_eq!(first.id, "notice-paused-gmsg_1");
+        assert_eq!(first.id, replay.id);
+        assert_eq!(first.kind, "system_notice");
+        assert_eq!(first.reply_to.as_deref(), Some("gmsg_1"));
+        assert!(
+            first.content.contains("paused"),
+            "the notice must state the pause: {}",
+            first.content
+        );
+
+        let unknown = room_pause_notice(&room("hyperdrive"), &source);
+        assert!(
+            unknown.content.contains("hyperdrive"),
+            "an unknown state must be reported raw: {}",
+            unknown.content
+        );
+        assert!(
+            !unknown.content.to_lowercase().contains("is active"),
+            "an unknown state must never be announced as active: {}",
+            unknown.content
+        );
+    }
+
+    /// V-22: a retry key addresses one source message, so the ACK and reply
+    /// admissions of the retry collapse onto the same triple.
+    #[test]
+    fn a_retry_key_addresses_one_source_message() {
+        let first = source_message_id("war-room", "operator", "retry-1");
+        assert_eq!(
+            first,
+            source_message_id(" war-room ", " operator ", " retry-1 ")
+        );
+        assert_ne!(first, source_message_id("war-room", "operator", "retry-2"));
+        assert_ne!(first, source_message_id("war-room", "alice", "retry-1"));
+        assert_ne!(first, source_message_id("other-room", "operator", "retry-1"));
+        assert!(first.starts_with("msg-"));
     }
 }

@@ -58,6 +58,15 @@ impl Default for MessageIntent {
     }
 }
 
+/// Message kinds a room records as compact system notices, never as chat
+/// messages.
+///
+/// `system_ack` is the host acknowledgement of a mention, `system_notice` is
+/// an honest state notice (a paused room), and `bot_turn_failed` is the
+/// failure notice of a bot turn. Keep in sync with
+/// `phoenix_groupchat::bot_turns::SYSTEM_NOTICE_KINDS`.
+pub const SYSTEM_NOTICE_KINDS: &[&str] = &["system_ack", "system_notice", "bot_turn_failed"];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ForwardedFrom {
     pub room: String,
@@ -151,5 +160,33 @@ impl ChatMessage {
         } else {
             actors.push(actor.to_string());
         }
+    }
+
+    /// Whether this row is a compact system notice rather than a chat message.
+    pub fn is_system_notice(&self) -> bool {
+        SYSTEM_NOTICE_KINDS.contains(&self.kind.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_system_notice_kinds_are_pinned_across_crates() {
+        assert_eq!(
+            SYSTEM_NOTICE_KINDS,
+            &["system_ack", "system_notice", "bot_turn_failed"]
+        );
+    }
+
+    #[test]
+    fn a_system_row_is_a_notice_and_a_chat_row_is_not() {
+        assert!(ChatMessage::new("m1", "system", "ack", "system_ack").is_system_notice());
+        assert!(ChatMessage::new("m2", "system", "paused", "system_notice").is_system_notice());
+        assert!(ChatMessage::new("m3", "system", "failed", "bot_turn_failed").is_system_notice());
+        assert!(!ChatMessage::new("m4", "alice", "hello", "note").is_system_notice());
+        assert!(!ChatMessage::new("m5", "alice", "answer", "bot_reply").is_system_notice());
+        assert!(!ChatMessage::new("m6", "alice", "event", "system_event").is_system_notice());
     }
 }

@@ -97,6 +97,33 @@ flowchart TB
   SUPER[Superagent] -->|scoped turn| PARENT
 ```
 
+## Subagent and swarm pool rules
+
+The subagent/swarm consolidation keeps one rule per concept instead of each
+surface re-deriving it:
+
+- **Identity.** A managed subagent's canonical id is the row's `subagent_id`.
+  Every `/api/subagents/control/{subagent_id}` route resolves the id first and
+  the name only as an alias at the boundary; a result is recorded through the
+  same route and read back parsed, not fabricated as null.
+- **One member limit.** `MAX_SWARM_MEMBERS` lives once in
+  `phoenix-storage-records` (32); the swarm projection advertises it and the
+  membership transaction enforces it.
+- **One transition table.** The supervisor asks `TaskState::is_terminal`, so
+  `blocked` settles its swarm exactly like `failed`/`cancelled`.
+- **Worker-owned transitions.** Budget exhaustion requests cancellation
+  (`request_task_cancellation`); a straggler releases its lease
+  (`release_task_claim`, Running -> Retrying). Both report successes and
+  refusals instead of writing an illegal state and dropping the error.
+- **Batch honesty.** Counts include `cancelling`, a succeeded batch is never
+  relabelled cancelled, completion with open items is refused (and stays
+  reopenable), and an admission rate limit is requeued as backpressure, never
+  recorded as a permanent failure.
+- **Liveness over stored words.** A member bot is leader only if it exists and
+  is dispatchable (not archived, not paused); a managed subagent is running
+  only while its heartbeat is inside one named window, otherwise it reports
+  `stalled`. The supervision sweep discloses its 32-swarm page cap.
+
 ## Maturity
 
 | Mechanism | Classification | Evidence |

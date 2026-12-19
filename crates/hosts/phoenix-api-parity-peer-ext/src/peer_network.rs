@@ -2153,6 +2153,48 @@ fn frame_peer_text(text: &str) -> String {
     format!("<untrusted-peer-message>\n{escaped}\n</untrusted-peer-message>")
 }
 
+/// One admitted peer agent turn. The slot is released on drop, so a handler
+/// future that is cancelled mid-flight (or an error path that returns early)
+/// cannot leak capacity until the process restarts.
+struct PeerAgentTurnGuard {
+    admission: std::sync::Arc<tokio::sync::Mutex<usize>>,
+}
+
+impl PeerAgentTurnGuard {
+    async fn acquire(
+        admission: std::sync::Arc<tokio::sync::Mutex<usize>>,
+        capacity: usize,
+    ) -> Result<Self, String> {
+        let mut in_flight = admission.lock().await;
+        if *in_flight >= capacity {
+            return Err("peer agent turn capacity is exhausted".to_owned());
+        }
+        *in_flight += 1;
+        // End the mutex borrow before the counter is moved into the guard:
+        // the guard's Drop is what releases the slot from here on.
+        drop(in_flight);
+        Ok(Self { admission })
+    }
+}
+
+impl Drop for PeerAgentTurnGuard {
+    fn drop(&mut self) {
+        if let Ok(mut in_flight) = self.admission.try_lock() {
+            *in_flight = in_flight.saturating_sub(1);
+            return;
+        }
+        // The counter is busy: hand the release to the runtime rather than
+        // blocking (or panicking) inside Drop.
+        let admission = std::sync::Arc::clone(&self.admission);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let mut in_flight = admission.lock().await;
+                *in_flight = in_flight.saturating_sub(1);
+            });
+        }
+    }
+}
+
 async fn dispatch_peer_agent_turn(
     state: &AppState,
     owner_id: String,
@@ -2259,18 +2301,18 @@ async fn dispatch_peer_agent_turn(
             .map_err(|error| error.to_string())?;
         return Ok(Some(run_id.to_string()));
     }
-    let admission = state.peer_agent_turn_admission.clone();
-    let mut admission_guard = admission.lock().await;
     let capacity = state
         .config
         .peer_network
         .max_agent_turns_in_flight
         .clamp(1, 64);
-    if *admission_guard >= capacity {
-        return Err("peer agent turn capacity is exhausted".to_owned());
-    }
-    *admission_guard += 1;
-    drop(admission_guard);
+    // Held until this turn settles (or this future is dropped): the monitor
+    // task below owns the guard, every early return releases it.
+    let admission_guard = PeerAgentTurnGuard::acquire(
+        std::sync::Arc::clone(&state.peer_agent_turn_admission),
+        capacity,
+    )
+    .await?;
     let claim_body = json!({
         "peer_id": peer_id,
         "conversation_id": conversation_id,
@@ -2292,8 +2334,6 @@ async fn dispatch_peer_agent_turn(
     {
         Ok(claim) => claim,
         Err(error) => {
-            let mut in_flight = state.peer_agent_turn_admission.lock().await;
-            *in_flight = in_flight.saturating_sub(1);
             if let Ok(Some(existing)) = turn_ledger.get("peer_agent_turn", &entry_id).await {
                 return Ok(existing
                     .body
@@ -2324,8 +2364,6 @@ async fn dispatch_peer_agent_turn(
                     Some(claim.version),
                 )
                 .await;
-            let mut in_flight = state.peer_agent_turn_admission.lock().await;
-            *in_flight = in_flight.saturating_sub(1);
             return Err(error.to_string());
         }
     };
@@ -2345,8 +2383,6 @@ async fn dispatch_peer_agent_turn(
                     Some(claim.version),
                 )
                 .await;
-            let mut in_flight = state.peer_agent_turn_admission.lock().await;
-            *in_flight = in_flight.saturating_sub(1);
             return Err(error.to_string());
         }
     }
@@ -2373,8 +2409,6 @@ async fn dispatch_peer_agent_turn(
                     Some(claim.version),
                 )
                 .await;
-            let mut in_flight = state.peer_agent_turn_admission.lock().await;
-            *in_flight = in_flight.saturating_sub(1);
             return Err(error.to_string());
         }
     };
@@ -2419,8 +2453,8 @@ async fn dispatch_peer_agent_turn(
                 _ => tokio::time::sleep(std::time::Duration::from_secs(2)).await,
             }
         }
-        let mut in_flight = admission.lock().await;
-        *in_flight = in_flight.saturating_sub(1);
+        // The run settled (or the monitor gave up): release the admission slot.
+        drop(admission_guard);
     });
     Ok(Some(run_id.to_string()))
 }
@@ -2479,6 +2513,51 @@ mod peer_turn_tests {
         )));
         assert!(!peer_trust_is_blocked(None));
         assert!(!peer_trust_is_blocked(Some(&json!({"trust": null}))));
+    }
+
+    #[tokio::test]
+    async fn a_dropped_turn_guard_releases_its_admission_slot() {
+        let admission = std::sync::Arc::new(tokio::sync::Mutex::new(0usize));
+        let guard = PeerAgentTurnGuard::acquire(std::sync::Arc::clone(&admission), 1)
+            .await
+            .expect("the first turn is admitted");
+        assert_eq!(*admission.lock().await, 1);
+        drop(guard);
+        assert_eq!(
+            *admission.lock().await,
+            0,
+            "a dropped turn must not leak capacity"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dropped_turn_guard_releases_a_slot_the_counter_was_busy_with() {
+        let admission = std::sync::Arc::new(tokio::sync::Mutex::new(0usize));
+        let guard = PeerAgentTurnGuard::acquire(std::sync::Arc::clone(&admission), 1)
+            .await
+            .expect("the first turn is admitted");
+        // Hold the counter while the guard drops: the release must be
+        // deferred to the runtime, not skipped.
+        let held = admission.lock().await;
+        drop(guard);
+        drop(held);
+        tokio::task::yield_now().await;
+        assert_eq!(*admission.lock().await, 0);
+    }
+
+    #[tokio::test]
+    async fn turn_admission_is_bounded_by_capacity() {
+        let admission = std::sync::Arc::new(tokio::sync::Mutex::new(0usize));
+        let first = PeerAgentTurnGuard::acquire(std::sync::Arc::clone(&admission), 1)
+            .await
+            .expect("the first turn is admitted");
+        let second = PeerAgentTurnGuard::acquire(std::sync::Arc::clone(&admission), 1).await;
+        assert!(
+            second.is_err(),
+            "a turn beyond capacity must be refused"
+        );
+        drop(first);
+        assert_eq!(*admission.lock().await, 0);
     }
 }
 

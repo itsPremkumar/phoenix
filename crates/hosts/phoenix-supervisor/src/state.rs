@@ -133,10 +133,48 @@ impl PidRecord {
     }
 }
 
+/// A takeover of a stale lock can be contended by many starters; each
+/// attempt either claims the file or observes a fresh one, so a handful of
+/// retries is plenty before giving up instead of spinning.
+const LOCK_ACQUIRE_ATTEMPTS: u32 = 16;
+
 #[derive(Debug)]
 pub struct InstanceLock {
     path: PathBuf,
+    pid: u32,
     _file: std::fs::File,
+}
+
+/// Remove the lock at `path` only if it still holds exactly `expected`.
+///
+/// The file is first renamed to a unique claim name: a rename is atomic, so of
+/// several contenders that judged the same lock stale exactly one can win, and
+/// the contents of the claimed file prove whether it was still the stale lock
+/// (and not a fresh lock published after the decision). Returns `true` when
+/// the stale lock was claimed and removed.
+fn reclaim_stale_lock(path: &Path, expected: &[u8]) -> std::io::Result<bool> {
+    let claim = path.with_extension(format!(
+        "lock.stale-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    match std::fs::rename(path, &claim) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    let unchanged = std::fs::read(&claim).is_ok_and(|claimed| claimed == expected);
+    if unchanged {
+        let _ = std::fs::remove_file(&claim);
+        return Ok(true);
+    }
+    // A live acquirer replaced the stale lock between our read and the claim.
+    // Restore its lock without clobbering anyone else's, then drop the claim.
+    if std::fs::hard_link(&claim, path).is_err() && !path.exists() {
+        let _ = std::fs::rename(&claim, path);
+    }
+    let _ = std::fs::remove_file(&claim);
+    Ok(false)
 }
 
 impl InstanceLock {
@@ -146,38 +184,56 @@ impl InstanceLock {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        match options.open(path) {
-            Ok(mut file) => {
-                use std::io::Write;
-                let _ = writeln!(file, "{}", std::process::id());
-                let _ = file.sync_all();
-                Ok(Self {
-                    path: path.to_path_buf(),
-                    _file: file,
-                })
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let holder_pid = std::fs::read_to_string(path)
-                    .ok()
-                    .and_then(|contents| contents.trim().parse::<u32>().ok());
-                if let Some(pid) = holder_pid {
-                    if process_is_stale(pid) {
-                        let _ = std::fs::remove_file(path);
-                        return Self::acquire(path);
-                    }
+        for _ in 0..LOCK_ACQUIRE_ATTEMPTS {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            match options.open(path) {
+                Ok(mut file) => {
+                    use std::io::Write;
+                    let pid = std::process::id();
+                    let _ = writeln!(file, "{pid}");
+                    let _ = file.sync_all();
+                    return Ok(Self {
+                        path: path.to_path_buf(),
+                        pid,
+                        _file: file,
+                    });
                 }
-                let holder = holder_pid
-                    .map(|pid| format!("the supervisor {pid} is already running"))
-                    .unwrap_or_else(|| "another supervisor is already running".to_string());
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    format!("{holder} (lock: {})", path.display()),
-                ))
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let contents = match std::fs::read(path) {
+                        Ok(contents) => contents,
+                        // The holder released it between our create and read.
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(error) => return Err(error),
+                    };
+                    let holder_pid = std::str::from_utf8(&contents)
+                        .ok()
+                        .and_then(|text| text.trim().parse::<u32>().ok());
+                    let stale = holder_pid.is_some_and(process_is_stale);
+                    if stale {
+                        // Only one contender can claim this exact file; losing
+                        // the claim means the winner published a fresh lock.
+                        reclaim_stale_lock(path, &contents)?;
+                        continue;
+                    }
+                    let holder = holder_pid
+                        .map(|pid| format!("the supervisor {pid} is already running"))
+                        .unwrap_or_else(|| "another supervisor is already running".to_string());
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        format!("{holder} (lock: {})", path.display()),
+                    ));
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => Err(error),
         }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!(
+                "the instance lock at {} kept changing hands; giving up",
+                path.display()
+            ),
+        ))
     }
 
     pub fn path(&self) -> &Path {
@@ -187,7 +243,16 @@ impl InstanceLock {
 
 impl Drop for InstanceLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        // Only remove the lock while it still names this process: a
+        // contender that judged it stale may have taken it over, and
+        // unlinking the new holder's lock would let two supervisors run.
+        let owned = std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|contents| contents.trim().parse::<u32>().ok())
+            == Some(self.pid);
+        if owned {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -542,6 +607,96 @@ mod tests {
         let error =
             InstanceLock::acquire(&paths.lock_file).expect_err("a second lock must be refused");
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn dropping_an_owned_lock_removes_it() {
+        let (_dir, paths) = paths();
+        let lock = InstanceLock::acquire(&paths.lock_file).expect("lock");
+        assert!(paths.lock_file.exists());
+        drop(lock);
+        assert!(!paths.lock_file.exists());
+    }
+
+    #[test]
+    fn dropping_a_lock_that_was_taken_over_leaves_the_new_holder() {
+        let (_dir, paths) = paths();
+        let old = InstanceLock::acquire(&paths.lock_file).expect("first lock");
+        // Simulate a takeover: the lock file now names another process.
+        let other = std::process::id().wrapping_add(1);
+        std::fs::write(&paths.lock_file, format!("{other}\n")).expect("write the new holder");
+        drop(old);
+        assert_eq!(
+            std::fs::read_to_string(&paths.lock_file)
+                .expect("the new holder's lock survives")
+                .trim(),
+            other.to_string()
+        );
+    }
+
+    #[test]
+    fn a_second_acquirer_cannot_unlink_a_lock_published_after_its_stale_read() {
+        let (_dir, paths) = paths();
+        std::fs::write(&paths.lock_file, "0\n").expect("write a stale lock");
+        let stale_contents = std::fs::read(&paths.lock_file).expect("read the stale lock");
+        // The other contender wins the takeover first and publishes a live lock.
+        std::fs::remove_file(&paths.lock_file).expect("the winner removes the stale lock");
+        let winner = InstanceLock::acquire(&paths.lock_file).expect("the winner acquires");
+        // The loser still holds the stale contents it read earlier.
+        let reclaimed =
+            reclaim_stale_lock(&paths.lock_file, &stale_contents).expect("reclaim attempt");
+        assert!(!reclaimed, "a changed lock must not be reclaimed");
+        assert!(paths.lock_file.exists(), "the winner's lock must survive");
+        assert_eq!(
+            std::fs::read_to_string(&paths.lock_file)
+                .expect("read the winner's lock")
+                .trim(),
+            std::process::id().to_string()
+        );
+        drop(winner);
+    }
+
+    #[test]
+    fn two_contended_acquirers_never_hold_the_lock_at_the_same_time() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier};
+
+        let (_dir, paths) = paths();
+        std::fs::write(&paths.lock_file, "0\n").expect("write a stale lock");
+        let barrier = Arc::new(Barrier::new(2));
+        let holders = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let mut threads = Vec::new();
+        for _ in 0..2 {
+            let lock_path = paths.lock_file.clone();
+            let barrier = Arc::clone(&barrier);
+            let holders = Arc::clone(&holders);
+            let peak = Arc::clone(&peak);
+            threads.push(std::thread::spawn(move || {
+                barrier.wait();
+                for _ in 0..25 {
+                    if let Ok(lock) = InstanceLock::acquire(&lock_path) {
+                        let now = holders.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(now, Ordering::SeqCst);
+                        std::thread::yield_now();
+                        holders.fetch_sub(1, Ordering::SeqCst);
+                        drop(lock);
+                    }
+                }
+            }));
+        }
+        for thread in threads {
+            thread.join().expect("contending acquirer");
+        }
+        assert_eq!(
+            peak.load(Ordering::SeqCst),
+            1,
+            "two supervisors held the lock at once"
+        );
+        assert!(
+            !paths.lock_file.exists(),
+            "every acquired lock is released"
+        );
     }
 
     #[test]

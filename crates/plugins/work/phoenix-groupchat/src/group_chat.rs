@@ -176,12 +176,20 @@ async fn list_rooms(groups: &Arc<dyn GroupGraphRepository>, owner: &str) -> Resu
             .list_group_members(&room.id)
             .await
             .map_err(storage_error)?;
+        // Notices (ACKs, pause notices, failures) are not chat messages and
+        // must not inflate the room's message count.
+        let (messages, _notices) = split_notices(
+            groups
+                .list_group_messages(&room.id, 1000)
+                .await
+                .map_err(storage_error)?,
+        );
         rooms.push(json!({
             "name":room.name,
             "id":room.id,
             "mode":room_mode(&room),
             "members":members.iter().filter(|member| member.state == "active").map(|member| member.bot_name.clone()).collect::<Vec<_>>(),
-            "message_count":groups.list_group_messages(&room.id, 1000).await.map_err(storage_error)?.len()
+            "message_count":messages.len()
         }));
     }
     Ok(json!({"rooms":rooms}))
@@ -291,11 +299,32 @@ async fn history(
     limit: usize,
 ) -> Result<Value, String> {
     let room = owner_room(groups, owner, name).await?;
-    let messages = groups
+    let rows = groups
         .list_group_messages(&room.id, limit.clamp(1, MAX_HISTORY))
         .await
         .map_err(storage_error)?;
-    Ok(json!({"room":room.name,"messages":messages}))
+    let (messages, notices) = split_notices(rows);
+    let notices = notices
+        .iter()
+        .map(|row| {
+            json!({
+                "id": row.id,
+                "kind": row.kind,
+                "content": row.content,
+                "to": row.to_bot,
+                "reply_to": row.reply_to,
+                "at": row.created_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"room":room.name,"messages":messages,"notices":notices}))
+}
+
+/// Split stored room rows into the chat transcript and its system notices
+/// (ACKs, pause notices, turn failures). A notice is never a chat message.
+fn split_notices(rows: Vec<GroupMessageRow>) -> (Vec<GroupMessageRow>, Vec<GroupMessageRow>) {
+    rows.into_iter()
+        .partition(|row| !crate::bot_turns::is_system_notice(&row.kind))
 }
 
 async fn propose_vote(
@@ -704,4 +733,53 @@ fn event_payload(event: &GroupEventRow) -> Value {
 }
 fn storage_error(error: PhoenixError) -> String {
     format!("group chat storage operation failed: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: &str, kind: &str) -> GroupMessageRow {
+        GroupMessageRow {
+            id: id.into(),
+            group_id: "grp_a".into(),
+            from_bot: "system".into(),
+            to_bot: None,
+            kind: kind.into(),
+            content: format!("{kind} row"),
+            payload: "{}".into(),
+            correlation_id: None,
+            reply_to: None,
+            status: "unread".into(),
+            pinned: false,
+            read_at: None,
+            acked_at: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn system_notices_are_split_out_of_the_history() {
+        let (messages, notices) = split_notices(vec![
+            row("m1", "note"),
+            row("ack", "system_ack"),
+            row("fail", "bot_turn_failed"),
+            row("state", "system_notice"),
+            row("m2", "bot_reply"),
+        ]);
+        assert_eq!(
+            messages
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["m1", "m2"]
+        );
+        assert_eq!(
+            notices
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ack", "fail", "state"]
+        );
+    }
 }

@@ -59,14 +59,8 @@ impl EgressPolicy {
     }
 
     pub fn check_host(&self, host: &str) -> Result<(), EgressError> {
+        self.check_denied(host)?;
         let host_lower = host.to_ascii_lowercase();
-        if self
-            .denied_hosts
-            .iter()
-            .any(|d| host_matches(&host_lower, d))
-        {
-            return Err(EgressError::DeniedHost(host.to_string()));
-        }
         if let Some(allow) = &self.allowed_hosts {
             if !allow.iter().any(|a| host_matches(&host_lower, a)) {
                 return Err(EgressError::HostNotAllowed(host.to_string()));
@@ -107,6 +101,22 @@ impl EgressPolicy {
                     addr.to_string(),
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// Refuses `host` when it matches the deny list, ignoring every allow.
+    ///
+    /// The deny list is the operator's hard stop, so it is checked before the
+    /// allow list and before any private-network allowance.
+    pub fn check_denied(&self, host: &str) -> Result<(), EgressError> {
+        let host_lower = host.to_ascii_lowercase();
+        if self
+            .denied_hosts
+            .iter()
+            .any(|denied| host_matches(&host_lower, denied))
+        {
+            return Err(EgressError::DeniedHost(host.to_string()));
         }
         Ok(())
     }
@@ -218,6 +228,47 @@ mod tests {
             policy.check_host("evil.test"),
             Err(EgressError::HostNotAllowed(_))
         ));
+    }
+
+    #[test]
+    fn deny_list_wins_over_the_allow_list() {
+        let policy = EgressPolicy {
+            allowed_hosts: Some(vec!["*.example.com".into()]),
+            denied_hosts: vec!["secret.example.com".into()],
+            ..Default::default()
+        };
+        assert!(policy.check_host("api.example.com").is_ok());
+        assert!(matches!(
+            policy.check_host("secret.example.com"),
+            Err(EgressError::DeniedHost(_))
+        ));
+    }
+
+    #[test]
+    fn private_addresses_are_refused_unless_explicitly_allowed() {
+        let refused = EgressPolicy::default();
+        assert!(matches!(
+            refused.check_host("10.0.0.4"),
+            Err(EgressError::BlockedAddress(..))
+        ));
+        let allowed = EgressPolicy {
+            allow_private_networks: true,
+            ..Default::default()
+        };
+        assert!(allowed.check_host("10.0.0.4").is_ok());
+    }
+
+    #[test]
+    fn the_deny_check_is_available_without_the_allow_list() {
+        let policy = EgressPolicy {
+            denied_hosts: vec!["blocked.example".into()],
+            ..Default::default()
+        };
+        assert!(matches!(
+            policy.check_denied("blocked.example"),
+            Err(EgressError::DeniedHost(_))
+        ));
+        assert!(policy.check_denied("other.example").is_ok());
     }
 
     #[test]

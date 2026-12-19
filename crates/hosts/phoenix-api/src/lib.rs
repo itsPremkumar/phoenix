@@ -6096,10 +6096,12 @@ async fn saved_model_runtime(
                 || profile
                     .as_ref()
                     .is_some_and(|profile| profile.auth_type == phoenix_config::AuthType::None);
+            let egress = config.security.egress_policy();
             let (hostname, addresses) =
                 routes::parity::surfaces::resolve_provider_runtime_addresses(
                     &base_url,
                     allow_local,
+                    &egress,
                 )
                 .await
                 .map_err(|error| api_error(StatusCode::BAD_REQUEST, error))?;

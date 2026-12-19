@@ -2,7 +2,10 @@ use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::domain::{Project, ProjectDecision, ProjectEvent, ProjectLock, ProjectMember};
+use crate::domain::{
+    HomeProject, HomeProjectResolution, Project, ProjectDecision, ProjectEvent, ProjectLock,
+    ProjectMember,
+};
 use crate::storage::ProjectPluginRepository;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -328,5 +331,60 @@ impl ProjectService {
             let _ = self.repository.log_event(&event).await;
         }
         Ok(ok)
+    }
+
+    /// Assign or reassign a bot's home project.
+    ///
+    /// The project must exist under the caller's owner before it can become a
+    /// home project, so an assignment never dangles from the start. Reassigning
+    /// is the same explicit call with another project id; no other bot's
+    /// assignment is touched.
+    pub async fn assign_home_project(
+        &self,
+        owner_id: &str,
+        bot_id: &str,
+        project_id: &str,
+    ) -> Result<HomeProject> {
+        let project = self.get_project(owner_id, project_id).await?;
+        self.repository.set_home_project(bot_id, project_id).await?;
+        Ok(HomeProject {
+            bot_id: bot_id.to_string(),
+            project_id: project.id,
+            folder: project.folder,
+            instructions: project.instructions,
+        })
+    }
+
+    /// Resolve a bot's home project, exact-keyed by the bot id.
+    ///
+    /// An unassigned bot gets [`HomeProjectResolution::NoHomeProject`], and a
+    /// bot whose assigned project no longer exists gets the same typed answer:
+    /// another bot's project is never substituted.
+    pub async fn resolve_home_project(
+        &self,
+        owner_id: &str,
+        bot_id: &str,
+    ) -> Result<HomeProjectResolution> {
+        let Some(project_id) = self.repository.get_home_project(bot_id).await? else {
+            return Ok(HomeProjectResolution::NoHomeProject {
+                bot_id: bot_id.to_string(),
+            });
+        };
+        match self.repository.get_project(owner_id, &project_id).await? {
+            Some(project) => Ok(HomeProjectResolution::Assigned(HomeProject {
+                bot_id: bot_id.to_string(),
+                project_id: project.id,
+                folder: project.folder,
+                instructions: project.instructions,
+            })),
+            None => Ok(HomeProjectResolution::NoHomeProject {
+                bot_id: bot_id.to_string(),
+            }),
+        }
+    }
+
+    /// Clear a bot's home project. Returns whether an assignment existed.
+    pub async fn clear_home_project(&self, bot_id: &str) -> Result<bool> {
+        self.repository.clear_home_project(bot_id).await
     }
 }

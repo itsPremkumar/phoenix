@@ -5,10 +5,10 @@ use axum::{
 use std::sync::Arc;
 
 use super::handlers::{
-    acquire_lock, archive_project, create_decision, create_project, delete_project,
-    get_plugin_info, get_project, heartbeat, join_project, leave_project, list_decisions,
-    list_events, list_locks, list_members, list_projects, patch_project, release_lock,
-    restore_project, ProjectsApiState,
+    acquire_lock, archive_project, assign_home_project, clear_home_project, create_decision,
+    create_project, delete_project, get_home_project, get_plugin_info, get_project, heartbeat,
+    join_project, leave_project, list_decisions, list_events, list_locks, list_members,
+    list_projects, patch_project, release_lock, restore_project, ProjectsApiState,
 };
 use crate::services::ProjectService;
 
@@ -39,5 +39,11 @@ pub fn create_projects_router(service: Arc<ProjectService>) -> Router {
             get(list_locks).post(acquire_lock),
         )
         .route("/projects/{project_id}/locks/{lock_id}", post(release_lock))
+        .route(
+            "/bots/{bot_id}/home-project",
+            get(get_home_project)
+                .put(assign_home_project)
+                .delete(clear_home_project),
+        )
         .with_state(state)
 }

@@ -1318,19 +1318,26 @@ fn evaluate_auto_test_receipt(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum RetryRefusal {
     BatchCancelling,
+    /// The batch already reached a terminal state; retrying would resurrect it.
+    BatchTerminal(String),
     ItemNotFailed,
 }
 
 /// Re-queues one failed item without touching the batch's operator controls:
 /// a cancelled batch is never resurrected and a paused batch stays paused.
+/// A finished batch is terminal, so it is refused too: only an explicit
+/// reopen operation could legitimately revive it, and none exists.
 fn prepare_item_retry(body: &mut Value, task_id: &str) -> Result<(), RetryRefusal> {
-    if body.get("cancel_requested").and_then(Value::as_bool) == Some(true)
-        || derived_batch_status(body) == "cancelled"
+    let status = derived_batch_status(body);
+    if body.get("cancel_requested").and_then(Value::as_bool) == Some(true) || status == "cancelled"
     {
         return Err(RetryRefusal::BatchCancelling);
+    }
+    if batch_is_finished(&status) {
+        return Err(RetryRefusal::BatchTerminal(status));
     }
     let mut was_failed = false;
     update_item(body, task_id, |item| {
@@ -2771,6 +2778,10 @@ async fn retry_item(
                 StatusCode::CONFLICT,
                 "a cancelling or cancelled batch cannot retry items",
             ),
+            RetryRefusal::BatchTerminal(terminal) => phoenix_api_kernel::api_error(
+                StatusCode::CONFLICT,
+                format!("a {terminal} batch is finished and cannot retry items"),
+            ),
             RetryRefusal::ItemNotFailed => phoenix_api_kernel::api_error(
                 StatusCode::CONFLICT,
                 "only a failed item can be retried",
@@ -3412,7 +3423,10 @@ mod tests {
         let mut body = json!({
             "cancel_requested": true,
             "paused": true,
-            "items": [{"id": "a", "status": "failed", "attempt_count": 2}]
+            "items": [
+                {"id": "a", "status": "failed", "attempt_count": 2},
+                {"id": "b", "status": "pending"}
+            ]
         });
         assert_eq!(
             prepare_item_retry(&mut body, "a"),
@@ -3436,6 +3450,44 @@ mod tests {
         assert_eq!(
             prepare_item_retry(&mut body, "a"),
             Err(RetryRefusal::ItemNotFailed)
+        );
+    }
+
+    #[test]
+    fn retrying_an_item_in_a_terminal_batch_is_refused() {
+        let mut failed = json!({
+            "items": [
+                {"id": "a", "status": "failed", "attempt_count": 2},
+                {"id": "b", "status": "succeeded"}
+            ]
+        });
+        assert_eq!(derived_batch_status(&failed), "failed");
+        assert_eq!(
+            prepare_item_retry(&mut failed, "a"),
+            Err(RetryRefusal::BatchTerminal("failed".to_owned()))
+        );
+        assert_eq!(
+            failed["items"][0]["status"], "failed",
+            "a terminal batch is never resurrected by an item retry"
+        );
+
+        let mut completed = json!({"items": [{"id": "a", "status": "succeeded"}]});
+        assert_eq!(
+            prepare_item_retry(&mut completed, "a"),
+            Err(RetryRefusal::BatchTerminal("completed".to_owned()))
+        );
+
+        let mut cancelled = json!({
+            "cancel_requested": true,
+            "items": [{"id": "a", "status": "cancelled"}]
+        });
+        assert_eq!(
+            prepare_item_retry(&mut cancelled, "a"),
+            Err(RetryRefusal::BatchCancelling)
+        );
+        assert_eq!(
+            cancelled["items"][0]["status"], "cancelled",
+            "a cancelled batch stays refused"
         );
     }
 

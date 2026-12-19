@@ -141,6 +141,25 @@ async fn run_admitted<T>(
     }
 }
 
+/// Answer one mention under the canonical reply admission.
+///
+/// The admission is claimed before `answer` runs: a concurrent retry of the
+/// same `(room, source message, bot)` is refused with `Ok(None)` instead of
+/// running the model twice and only then discovering the duplicate. A failed
+/// answer releases the claim so the turn can be retried.
+async fn answer_mention_once<L, A, Fut>(
+    ledger: &L,
+    admission: &phoenix_messages::BotReplyAdmission,
+    answer: A,
+) -> phoenix_core::Result<Option<phoenix_messages::ChatMessage>>
+where
+    L: phoenix_messages::ReplyAdmissionLedger + ?Sized,
+    A: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = phoenix_core::Result<phoenix_messages::ChatMessage>>,
+{
+    phoenix_messages::admit_reply_once(ledger, admission, answer).await
+}
+
 /// Why a mention reply fell back to a non-model answer. A closed set so the
 /// WARN log and the room-visible fallback name the same failure instead of
 /// claiming the mention is being processed.
@@ -681,110 +700,172 @@ async fn run_startup(
     let models_for_mentions = models.clone();
     let mention_admission = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_MENTION_REPLIES));
     let mention_timeout = Duration::from_secs(config.agent.request_timeout_seconds.max(1));
+    // The mention reply is admitted through the same durable exactly-once
+    // ledger as the plugin path; the store handle is already owner-scoped.
+    let mention_ledger = store.clone();
+    let mention_groups = repos.group_graph();
     let mention_handler: phoenix_messages::MentionHandler = Arc::new(
         move |dispatch: phoenix_messages::MentionDispatch| {
             let bots = bot_service_for_mentions.clone();
             let router = models_for_mentions.clone();
             let admission = mention_admission.clone();
+            let ledger = mention_ledger.clone();
+            let groups = mention_groups.clone();
             tokio::spawn(async move {
                 let room = dispatch.room;
                 let sender = dispatch.sender;
                 let bot = dispatch.bot;
                 let content = dispatch.content;
-                let bot_profile = bots.get_bot(&bot).await.ok().flatten();
-                let persona = bot_profile
-                    .as_ref()
-                    .map(|p| format!("{} ({})", p.name, p.role))
-                    .unwrap_or_else(|| bot.clone());
-                let model_id = router.default_model().unwrap_or_default().to_string();
-                let mut reply_text = String::new();
-                let mut failure = None;
-                if model_id.is_empty() {
-                    failure = Some(MentionFailure::NoModel);
-                    log_mention_failure(
-                        MentionFailure::NoModel,
-                        None,
-                        &model_id,
+                let source_id = dispatch.message_id;
+                let repository = dispatch.repository;
+                // The admission triple names the stored room id, exactly as
+                // `SurrealMessagesStore::admit_room_bot_reply` resolves it.
+                let group_id = match groups
+                    .get_group_by_name_for_owner(
                         &room,
-                        &bot,
-                        &dispatch.message_id,
-                    );
-                } else {
-                    let prompt = format!(
-                        "You are specialist bot {persona} in room #{room}. {sender} mentioned you with:\n\"{content}\"\n\nWrite a concise, helpful response (under 100 words)."
-                    );
-                    let req = phoenix_models::ChatRequest::new(
-                        model_id.clone(),
-                        vec![phoenix_core::Message::user(prompt)],
+                        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
                     )
-                    .with_max_tokens(512);
-                    match run_admitted(
-                        admission,
-                        mention_timeout,
-                        router.complete_auxiliary(&req, Some(model_id.as_str())),
-                    )
-                    .await
-                    {
-                        AdmittedCall::Ran(Ok(resp)) => {
-                            reply_text = resp.content.trim().to_string();
-                            if reply_text.is_empty() {
-                                failure = Some(MentionFailure::EmptyResponse);
-                                log_mention_failure(
-                                    MentionFailure::EmptyResponse,
-                                    None,
-                                    &model_id,
-                                    &room,
-                                    &bot,
-                                    &dispatch.message_id,
-                                );
-                            }
-                        }
-                        AdmittedCall::Ran(Err(error)) => {
-                            log_mention_failure(
-                                MentionFailure::Provider,
-                                Some(&error),
-                                &model_id,
-                                &room,
-                                &bot,
-                                &dispatch.message_id,
-                            );
-                            failure = Some(MentionFailure::Provider);
-                        }
-                        AdmittedCall::TimedOut => {
-                            log_mention_failure(
-                                MentionFailure::TimedOut,
-                                None,
-                                &model_id,
-                                &room,
-                                &bot,
-                                &dispatch.message_id,
-                            );
-                            failure = Some(MentionFailure::TimedOut);
-                        }
-                        AdmittedCall::NotAdmitted => {
-                            log_mention_failure(
-                                MentionFailure::NotAdmitted,
-                                None,
-                                &model_id,
-                                &room,
-                                &bot,
-                                &dispatch.message_id,
-                            );
-                            failure = Some(MentionFailure::NotAdmitted);
-                        }
-                    }
-                }
-                if let Some(failure) = failure {
-                    reply_text = mention_fallback_reply(&sender, &persona, failure);
-                }
-                let msg = phoenix_messages::ChatMessage::new("pending", &bot, &reply_text, "bot_reply")
-                    .in_room(&room);
-                use phoenix_messages::MessagesPluginRepository;
-                match dispatch
-                    .repository
-                    .admit_room_bot_reply(&room, &dispatch.message_id, &bot, msg)
                     .await
                 {
+                    Ok(Some(group)) => group.id,
+                    Ok(None) => room.clone(),
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            room = %room,
+                            bot = %bot,
+                            "could not resolve the room for the mention admission"
+                        );
+                        return;
+                    }
+                };
+                let reply_admission = phoenix_messages::BotReplyAdmission::new(
+                    group_id,
+                    source_id.clone(),
+                    bot.clone(),
+                );
+                let room_for_answer = room.clone();
+                let bot_for_answer = bot.clone();
+                let sender_for_answer = sender.clone();
+                let content_for_answer = content.clone();
+                let source_for_answer = source_id.clone();
+                let outcome = answer_mention_once(&ledger, &reply_admission, move |reply_id| {
+                    let bots = bots.clone();
+                    let router = router.clone();
+                    let admission = admission.clone();
+                    let repository = repository.clone();
+                    async move {
+                        let bot_profile = match bots.get_bot(&bot_for_answer).await {
+                            Ok(profile) => profile,
+                            Err(error) => {
+                                tracing::warn!(
+                                    %error,
+                                    bot = %bot_for_answer,
+                                    "could not read the bot profile for the mention"
+                                );
+                                None
+                            }
+                        };
+                        let persona = bot_profile
+                            .as_ref()
+                            .map(|p| format!("{} ({})", p.name, p.role))
+                            .unwrap_or_else(|| bot_for_answer.clone());
+                        let model_id = router.default_model().unwrap_or_default().to_string();
+                        let mut reply_text = String::new();
+                        let mut failure = None;
+                        if model_id.is_empty() {
+                            failure = Some(MentionFailure::NoModel);
+                            log_mention_failure(
+                                MentionFailure::NoModel,
+                                None,
+                                &model_id,
+                                &room_for_answer,
+                                &bot_for_answer,
+                                &source_for_answer,
+                            );
+                        } else {
+                            let prompt = format!(
+                                "You are specialist bot {persona} in room #{room_for_answer}. {sender_for_answer} mentioned you with:\n\"{content_for_answer}\"\n\nWrite a concise, helpful response (under 100 words)."
+                            );
+                            let req = phoenix_models::ChatRequest::new(
+                                model_id.clone(),
+                                vec![phoenix_core::Message::user(prompt)],
+                            )
+                            .with_max_tokens(512);
+                            match run_admitted(
+                                admission,
+                                mention_timeout,
+                                router.complete_auxiliary(&req, Some(model_id.as_str())),
+                            )
+                            .await
+                            {
+                                AdmittedCall::Ran(Ok(resp)) => {
+                                    reply_text = resp.content.trim().to_string();
+                                    if reply_text.is_empty() {
+                                        failure = Some(MentionFailure::EmptyResponse);
+                                        log_mention_failure(
+                                            MentionFailure::EmptyResponse,
+                                            None,
+                                            &model_id,
+                                            &room_for_answer,
+                                            &bot_for_answer,
+                                            &source_for_answer,
+                                        );
+                                    }
+                                }
+                                AdmittedCall::Ran(Err(error)) => {
+                                    log_mention_failure(
+                                        MentionFailure::Provider,
+                                        Some(&error),
+                                        &model_id,
+                                        &room_for_answer,
+                                        &bot_for_answer,
+                                        &source_for_answer,
+                                    );
+                                    failure = Some(MentionFailure::Provider);
+                                }
+                                AdmittedCall::TimedOut => {
+                                    log_mention_failure(
+                                        MentionFailure::TimedOut,
+                                        None,
+                                        &model_id,
+                                        &room_for_answer,
+                                        &bot_for_answer,
+                                        &source_for_answer,
+                                    );
+                                    failure = Some(MentionFailure::TimedOut);
+                                }
+                                AdmittedCall::NotAdmitted => {
+                                    log_mention_failure(
+                                        MentionFailure::NotAdmitted,
+                                        None,
+                                        &model_id,
+                                        &room_for_answer,
+                                        &bot_for_answer,
+                                        &source_for_answer,
+                                    );
+                                    failure = Some(MentionFailure::NotAdmitted);
+                                }
+                            }
+                        }
+                        if let Some(failure) = failure {
+                            reply_text =
+                                mention_fallback_reply(&sender_for_answer, &persona, failure);
+                        }
+                        let reply = phoenix_messages::ChatMessage::new(
+                            reply_id,
+                            &bot_for_answer,
+                            &reply_text,
+                            "bot_reply",
+                        )
+                        .in_room(&room_for_answer);
+                        use phoenix_messages::MessagesPluginRepository;
+                        repository.save_message(&reply).await?;
+                        Ok(reply)
+                    }
+                })
+                .await;
+                match outcome {
                     Ok(Some(reply)) => tracing::info!(
                         room = %room,
                         sender = %sender,
@@ -792,11 +873,13 @@ async fn run_startup(
                         reply = %reply.id,
                         "bot mentioned in messages room; posted autonomous bot reply"
                     ),
-                    Ok(None) => tracing::debug!(
+                    // The admission is claimed before the model call: a
+                    // concurrent retry is refused here instead of spending.
+                    Ok(None) => tracing::info!(
                         room = %room,
                         bot = %bot,
-                        source = %dispatch.message_id,
-                        "duplicate bot reply admission ignored"
+                        source = %source_id,
+                        "mention reply refused: this mention was already admitted"
                     ),
                     Err(error) => tracing::warn!(
                         %error,
@@ -961,7 +1044,9 @@ async fn run_startup(
             ),
         ));
     }
-    host_plugins.push(Arc::new(phoenix_security::plugin::SecurityPlugin::new()));
+    host_plugins.push(Arc::new(
+        phoenix_security::plugin::SecurityPlugin::with_egress(config.security.egress_policy()),
+    ));
     host_plugins.push(governance_plugin.clone());
     host_plugins.push(workforce_plugin.clone());
     host_plugins.push(bot_plugin);
@@ -3032,6 +3117,32 @@ fn spawn_capability_ledger_worker(
     });
 }
 
+/// Whether a room may dispatch bot work.
+///
+/// Keep in sync with `room_is_active` in
+/// `phoenix-api-collaboration/src/collaboration/groups.rs`: only the literal
+/// `active` state is active. Paused, archived and any state this build does
+/// not know are conservatively refused; an unknown state is never read as
+/// active, and the raw value is reported in the notice.
+fn room_is_active(room: &phoenix_storage_surrealdb::GroupRow) -> bool {
+    room.archived_at.is_none() && room_state_is_active(&room.state)
+}
+
+fn room_state_is_active(state: &str) -> bool {
+    state.trim().eq_ignore_ascii_case("active")
+}
+
+/// Human label for a non-active room; an unknown state is reported raw.
+fn room_state_label(state: &str) -> String {
+    let raw = state.trim();
+    match raw.to_ascii_lowercase().as_str() {
+        "paused" => "paused".into(),
+        "archived" => "archived".into(),
+        "" => "not active (no state recorded)".into(),
+        _ => format!("not active (state: {raw})"),
+    }
+}
+
 /// Concrete dependencies one queued group bot turn needs. The decision rules
 /// themselves live in `phoenix_groupchat::bot_turns`.
 struct GroupTurnDeps {
@@ -3228,6 +3339,21 @@ async fn run_claimed_group_bot_turn(
     source: &phoenix_storage_surrealdb::GroupMessageRow,
     turn: &phoenix_groupchat::BotTurn,
 ) {
+    // The room decides before the bot does: a paused or archived room takes no
+    // work even for an eligible bot. One deterministic notice says so, and the
+    // turn is settled instead of staying queued forever.
+    if !room_is_active(room) {
+        post_room_pause_notice(deps, room, source).await;
+        settle_group_bot_turn(
+            ledger,
+            claimed,
+            phoenix_groupchat::BotTurnOutcome::Skipped {
+                reason: format!("the room is {}", room_state_label(&room.state)),
+            },
+        )
+        .await;
+        return;
+    }
     let members = match deps.groups.list_group_members(&room.id).await {
         Ok(members) => members,
         Err(error) => {
@@ -3532,6 +3658,45 @@ async fn post_group_turn_notice(
         .await
     {
         tracing::warn!(%error, room = %room.id, "could not append the group bot turn failure event");
+    }
+}
+
+/// One honest pause notice for a refused room dispatch.
+///
+/// The id is derived from the source message, so every refused turn of that
+/// message upserts the same row: one notice, never a stack.
+async fn post_room_pause_notice(
+    deps: &GroupTurnDeps,
+    room: &phoenix_storage_surrealdb::GroupRow,
+    source: &phoenix_storage_surrealdb::GroupMessageRow,
+) {
+    let state = if room.archived_at.is_some() {
+        "archived"
+    } else {
+        room.state.as_str()
+    };
+    let notice = phoenix_storage_surrealdb::GroupMessageRow {
+        id: format!("notice-paused-{}", source.id),
+        group_id: room.id.clone(),
+        from_bot: "system".into(),
+        to_bot: Some(source.from_bot.clone()),
+        kind: "system_notice".into(),
+        content: format!(
+            "No bot work will run in #{}: the room is {}.",
+            room.name,
+            room_state_label(state)
+        ),
+        payload: serde_json::json!({ "system": true, "room_state": state }).to_string(),
+        correlation_id: source.correlation_id.clone(),
+        reply_to: Some(source.id.clone()),
+        status: "unread".into(),
+        pinned: false,
+        read_at: None,
+        acked_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = deps.groups.insert_group_message(&notice).await {
+        tracing::warn!(%error, room = %room.id, "could not post the room pause notice");
     }
 }
 
@@ -5226,5 +5391,92 @@ mod scheduled_jobs_worker_tests {
             .run_id
             .as_deref()
             .is_some_and(|run_id| !run_id.is_empty()));
+    }
+}
+
+#[cfg(test)]
+mod mention_admission_tests {
+    use super::{answer_mention_once, room_state_is_active, room_state_label};
+    use async_trait::async_trait;
+    use phoenix_core::Result;
+    use phoenix_messages::{BotReplyAdmission, ChatMessage, ReplyAdmissionLedger};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct MemoryLedger {
+        entries: Mutex<HashMap<String, String>>,
+    }
+
+    #[async_trait]
+    impl ReplyAdmissionLedger for MemoryLedger {
+        async fn admission_get(&self, key: &str) -> Result<Option<String>> {
+            Ok(self
+                .entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(key)
+                .cloned())
+        }
+
+        async fn admission_set(&self, key: &str, value: &str) -> Result<()> {
+            self.entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(key.to_owned(), value.to_owned());
+            Ok(())
+        }
+
+        async fn admission_delete(&self, key: &str) -> Result<()> {
+            self.entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(key);
+            Ok(())
+        }
+    }
+
+    /// V-22: the admission is claimed before the model call, so a retried
+    /// mention is refused instead of spending a second model call and only
+    /// then being skipped as a duplicate.
+    #[tokio::test]
+    async fn a_second_mention_run_is_refused_before_the_model_call() {
+        let ledger = MemoryLedger::default();
+        let admission = BotReplyAdmission::new("grp_a", "gmsg_1", "alice");
+        let runs = Arc::new(AtomicUsize::new(0));
+
+        let first_runs = runs.clone();
+        let first = answer_mention_once(&ledger, &admission, move |reply_id| async move {
+            first_runs.fetch_add(1, Ordering::SeqCst);
+            Ok(ChatMessage::new(reply_id, "alice", "answer", "bot_reply"))
+        })
+        .await
+        .expect("the first run is admitted");
+        assert!(first.is_some(), "the first run must answer");
+
+        let retry_runs = runs.clone();
+        let retry = answer_mention_once(&ledger, &admission, move |reply_id| async move {
+            retry_runs.fetch_add(1, Ordering::SeqCst);
+            Ok(ChatMessage::new(reply_id, "alice", "answer", "bot_reply"))
+        })
+        .await
+        .expect("a replay is refused, not failed");
+        assert!(retry.is_none(), "the replay must not answer twice");
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "the model must run once");
+    }
+
+    /// V-23: only the literal active state dispatches; an unknown state is
+    /// conservatively refused and reported raw instead of read as active.
+    #[test]
+    fn only_the_literal_active_state_dispatches() {
+        assert!(room_state_is_active("active"));
+        assert!(!room_state_is_active("paused"));
+        assert!(!room_state_is_active("archived"));
+        assert!(!room_state_is_active("hyperdrive"));
+        assert_eq!(
+            room_state_label("hyperdrive"),
+            "not active (state: hyperdrive)"
+        );
     }
 }

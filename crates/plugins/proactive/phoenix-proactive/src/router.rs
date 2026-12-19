@@ -27,6 +27,8 @@ pub struct ProactiveApiState {
     pub inbox: Arc<SuggestionInbox>,
     pub engine: Option<Arc<ProactiveEngine>>,
     pub readiness: ProactiveReadiness,
+    /// Serializes full ticks between the HTTP route and the background loop.
+    pub tick_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Deserialize)]
@@ -95,10 +97,27 @@ pub fn create_router_with_engine_and_readiness(
     engine: Option<Arc<ProactiveEngine>>,
     readiness: ProactiveReadiness,
 ) -> Router {
+    // A standalone router has no background loop to contend with. Callers that
+    // own a loop share its lock through `create_router_with_tick_lock`.
+    create_router_with_tick_lock(
+        inbox,
+        engine,
+        readiness,
+        Arc::new(tokio::sync::Mutex::new(())),
+    )
+}
+
+pub fn create_router_with_tick_lock(
+    inbox: Arc<SuggestionInbox>,
+    engine: Option<Arc<ProactiveEngine>>,
+    readiness: ProactiveReadiness,
+    tick_lock: Arc<tokio::sync::Mutex<()>>,
+) -> Router {
     let state = ProactiveApiState {
         inbox,
         engine,
         readiness,
+        tick_lock,
     };
 
     Router::new()
@@ -137,6 +156,22 @@ impl IntoResponse for EngineUnavailable {
 
 fn engine_or_503(state: &ProactiveApiState) -> Result<Arc<ProactiveEngine>, EngineUnavailable> {
     state.engine.clone().ok_or(EngineUnavailable)
+}
+
+/// Runs one full tick while holding the shared tick lock.
+///
+/// A tick is a read-modify-write pass over the daily counters, the trust
+/// ladder, the attention ledger and the anomaly detector. The background loop
+/// and the HTTP route must therefore never run two of them at once, or both
+/// can spend the same budget, lose a counter update or learn one anomaly
+/// twice.
+pub(crate) async fn serialized_tick(
+    engine: &ProactiveEngine,
+    tick_lock: &tokio::sync::Mutex<()>,
+    input: TickInput,
+) -> crate::engine::TickReport {
+    let _tick = tick_lock.lock().await;
+    engine.tick_full(input).await
 }
 
 /// A proactive route that cannot enforce approval, deduplication and quiet
@@ -539,13 +574,16 @@ async fn post_tick(
     }
     match engine_or_503(&state) {
         Ok(engine) => {
-            let report = engine
-                .tick_full(TickInput {
+            let report = serialized_tick(
+                &engine,
+                &state.tick_lock,
+                TickInput {
                     signals: req.signals,
                     metrics: req.metrics.unwrap_or_default(),
                     source_id: req.source_id,
-                })
-                .await;
+                },
+            )
+            .await;
             Json(json!(report)).into_response()
         }
         Err(response) => response.into_response(),
@@ -561,6 +599,7 @@ mod tests {
             inbox: Arc::new(SuggestionInbox::new()),
             engine: None,
             readiness,
+            tick_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -580,5 +619,49 @@ mod tests {
         ));
         assert!(controls_gate(&state).is_err());
         assert_eq!(state.readiness.state(), "unavailable");
+    }
+
+    fn ready_state_with_engine() -> ProactiveApiState {
+        let repository: Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository> =
+            Arc::new(crate::test_support::FakeCandidateRepository::new());
+        let readiness =
+            ProactiveReadiness::evaluate(Some(&repository), Some("owner-a"), Some("workspace-a"));
+        assert!(readiness.mutation_allowed());
+        let inbox = Arc::new(SuggestionInbox::new());
+        let engine = Arc::new(ProactiveEngine::new(
+            Arc::clone(&inbox),
+            Arc::new(tokio::sync::RwLock::new(ProactiveConfig::default())),
+            Arc::new(tokio::sync::RwLock::new(
+                crate::feedback::SensitivityModel::default(),
+            )),
+        ));
+        ProactiveApiState {
+            inbox,
+            engine: Some(engine),
+            readiness,
+            tick_lock: Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_http_tick_waits_for_the_shared_tick_lock() {
+        let state = ready_state_with_engine();
+        let held = state.tick_lock.lock().await;
+        let handle = tokio::spawn(post_tick(
+            State(state.clone()),
+            Json(ApiTickRequest {
+                signals: Vec::new(),
+                metrics: None,
+                source_id: None,
+            }),
+        ));
+        tokio::task::yield_now().await;
+        assert!(
+            !handle.is_finished(),
+            "a tick must not run while the shared tick lock is held"
+        );
+        drop(held);
+        let response = handle.await.expect("the tick completes");
+        assert_eq!(response.status(), StatusCode::OK);
     }
 }

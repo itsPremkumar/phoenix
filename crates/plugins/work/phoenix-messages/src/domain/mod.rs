@@ -1,5 +1,7 @@
 pub mod activity;
+pub mod mention;
 pub mod message;
+pub mod notice;
 pub mod presence;
 pub mod reply;
 pub mod room;
@@ -7,8 +9,10 @@ pub mod share;
 pub mod thread;
 
 pub use activity::RoomActivity;
-pub use message::{ChatMessage, ForwardedFrom, MessageIntent};
-pub use presence::{MemberPresence, PresenceState};
+pub use mention::{MentionPlan, ROLE_MENTION_PREFIX};
+pub use message::{ChatMessage, ForwardedFrom, MessageIntent, SYSTEM_NOTICE_KINDS};
+pub use notice::{RoomTranscript, SystemNotice};
+pub use presence::{MemberLastReply, MemberPresence, PresenceState, ROSTER_REPLY_WINDOW};
 pub use reply::{admit_reply_once, BotReplyAdmission, ReplyAdmissionLedger};
 pub use room::{GroupRoom, RoomMode, RoomStatus};
 pub use share::{

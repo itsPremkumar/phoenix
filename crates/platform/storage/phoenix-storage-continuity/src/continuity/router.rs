@@ -56,7 +56,10 @@ pub fn create_router(
     Router::new()
         .route("/identity/resolve", post(resolve_identity))
         .route("/context/assemble", post(assemble_context))
-        .route("/session/snapshot", post(save_session_snapshot))
+        .route(
+            "/session/snapshot",
+            post(save_session_snapshot).delete(delete_session_snapshot),
+        )
         .route("/session/restore", get(restore_session))
         .with_state(state)
 }
@@ -105,5 +108,20 @@ async fn restore_session(
             Json(json!({ "error": "Session snapshot not found" })),
         )
             .into_response(),
+    }
+}
+
+async fn delete_session_snapshot(
+    State(state): State<ContinuityApiState>,
+    Query(params): Query<RestoreSessionParams>,
+) -> Response {
+    if state.handoff.remove_session(&params.session_id).await {
+        Json(json!({ "status": "removed" })).into_response()
+    } else {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Session snapshot not found" })),
+        )
+            .into_response()
     }
 }

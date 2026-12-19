@@ -168,22 +168,42 @@ pub(crate) async fn swarm_view_tasks(
     let assigned = swarm_repository(state, principal)
         .list_swarm_tasks(&row.id)
         .await?;
+    let mut goal_tasks = HashMap::new();
+    swarm_view_tasks_from(state, principal, row, goal_id, assigned, &mut goal_tasks).await
+}
+
+/// Picks the task rows one swarm projects from an assignment read already made:
+/// its own assignments when it has any, otherwise the goal's task list while
+/// the swarm is still planning. The planning fallback is cached by goal id, so
+/// a page of swarms bound to one goal reads that list at most once.
+async fn swarm_view_tasks_from(
+    state: &AppState,
+    principal: &Principal,
+    row: &phoenix_storage_surrealdb::SwarmRow,
+    goal_id: GoalId,
+    assigned: Vec<SwarmTaskRow>,
+    goal_tasks: &mut HashMap<String, Vec<SwarmTaskRow>>,
+) -> phoenix_core::Result<Vec<SwarmTaskRow>> {
     if !assigned.is_empty() {
         return Ok(assigned);
     }
     if SwarmState::parse(&row.state) != Some(SwarmState::Planning) {
         return Ok(Vec::new());
     }
+    if let Some(tasks) = goal_tasks.get(&row.goal_id) {
+        return Ok(tasks.clone());
+    }
     let tasks = task_repository(state, principal)
         .list_tasks_by_goal(goal_id)
-        .await?;
-    Ok(tasks
+        .await?
         .into_iter()
         .map(|task| SwarmTaskRow {
             task,
             assigned_bot: None,
         })
-        .collect())
+        .collect::<Vec<_>>();
+    goal_tasks.insert(row.goal_id.clone(), tasks.clone());
+    Ok(tasks)
 }
 
 pub(crate) fn task_repository(
@@ -512,12 +532,25 @@ pub(crate) async fn alpha_swarm_view(
     Ok(alpha_swarm_view_from(row, &goal, &tasks, &dependencies))
 }
 
-fn alpha_swarm_view_from(
+struct AlphaSwarmCommon {
+    plan_doc: Value,
+    objective: String,
+    mode: String,
+    progress: Value,
+    terminal_reason: Value,
+    legacy: Value,
+}
+
+/// The parts of one swarm's projection every answer shares.
+///
+/// The list answer returns only [`AlphaSwarmCommon::legacy`], while the
+/// per-swarm routes also build a plan from the same goal, mode, progress and
+/// terminal reason. Deriving them once keeps the two answers identical.
+fn alpha_swarm_common(
     row: &phoenix_storage_surrealdb::SwarmRow,
     goal: &GoalRow,
     tasks: &[SwarmTaskRow],
-    dependency_edges: &[(String, String)],
-) -> AlphaSwarmView {
+) -> AlphaSwarmCommon {
     let objective = goal
         .description
         .as_deref()
@@ -538,6 +571,36 @@ fn alpha_swarm_view_from(
             _ => "auto".to_owned(),
         });
     let progress = swarm_progress_json(tasks);
+    let terminal_reason = row
+        .terminal_reason
+        .as_ref()
+        .map_or(Value::Null, |reason| json!(reason));
+    let mut legacy = swarm_json(row);
+    legacy["swarm_id"] = json!(row.id.clone());
+    legacy["status"] = json!(row.state.clone());
+    legacy["goal"] = json!(objective.clone());
+    legacy["objective"] = json!(objective.clone());
+    legacy["mode"] = json!(mode.clone());
+    legacy["progress"] = progress.clone();
+    legacy["quality_score"] = Value::Null;
+    legacy["terminal_reason"] = terminal_reason.clone();
+    AlphaSwarmCommon {
+        plan_doc,
+        objective,
+        mode,
+        progress,
+        terminal_reason,
+        legacy,
+    }
+}
+
+fn alpha_swarm_view_from(
+    row: &phoenix_storage_surrealdb::SwarmRow,
+    goal: &GoalRow,
+    tasks: &[SwarmTaskRow],
+    dependency_edges: &[(String, String)],
+) -> AlphaSwarmView {
+    let common = alpha_swarm_common(row, goal, tasks);
 
     let mut dependencies: HashMap<&str, Vec<String>> = HashMap::new();
     for (task_id, depends_on) in dependency_edges {
@@ -566,31 +629,16 @@ fn alpha_swarm_view_from(
     let acceptance = alpha_swarm_acceptance(tasks);
     let telemetry = alpha_swarm_telemetry(tasks);
     let budget = swarm_budget_value(row);
-    let terminal_reason = row
-        .terminal_reason
-        .as_ref()
-        .map_or(Value::Null, |reason| json!(reason));
-    let objective_value = json!(objective);
-
-    let mut legacy = swarm_json(row);
-    legacy["swarm_id"] = json!(row.id.clone());
-    legacy["status"] = json!(row.state.clone());
-    legacy["goal"] = objective_value.clone();
-    legacy["objective"] = objective_value.clone();
-    legacy["mode"] = json!(mode.clone());
-    legacy["progress"] = progress.clone();
-    legacy["quality_score"] = Value::Null;
-    legacy["terminal_reason"] = terminal_reason.clone();
 
     let mut plan = serde_json::Map::new();
     plan.insert("swarm_id".into(), json!(row.id.clone()));
     plan.insert("status".into(), json!(row.state.clone()));
     plan.insert("state".into(), json!(row.state.clone()));
-    plan.insert("goal".into(), objective_value.clone());
-    plan.insert("objective".into(), objective_value);
-    plan.insert("mode".into(), json!(mode));
+    plan.insert("goal".into(), json!(common.objective.clone()));
+    plan.insert("objective".into(), json!(common.objective.clone()));
+    plan.insert("mode".into(), json!(common.mode.clone()));
     plan.insert("tasks".into(), Value::Object(task_map));
-    plan.insert("progress".into(), progress);
+    plan.insert("progress".into(), common.progress.clone());
     plan.insert(
         "metrics".into(),
         json!({
@@ -605,17 +653,17 @@ fn alpha_swarm_view_from(
     plan.insert("completed_at".into(), json!(row.ended_at.clone()));
     plan.insert("final_result".into(), json!(row.result.clone()));
     plan.insert("plan_summary".into(), json!(row.plan_summary.clone()));
-    plan.insert("terminal_reason".into(), terminal_reason);
+    plan.insert("terminal_reason".into(), common.terminal_reason.clone());
     plan.insert("quality_score".into(), Value::Null);
     for flag in ["auto_replan", "requires_consensus"] {
-        if let Some(value) = plan_doc.get(flag).and_then(Value::as_bool) {
+        if let Some(value) = common.plan_doc.get(flag).and_then(Value::as_bool) {
             plan.insert(flag.into(), json!(value));
         }
     }
 
     AlphaSwarmView {
         plan: Value::Object(plan),
-        legacy,
+        legacy: common.legacy,
         task_summary: swarm_task_summary(tasks),
     }
 }
@@ -701,12 +749,80 @@ pub async fn alpha_swarm_metrics(
     }))
 }
 
-async fn alpha_swarm_projection(
+/// Reads the goals of one swarm page: one bounded owner-scoped listing covers
+/// the whole page, and only a goal outside that window is read individually.
+async fn load_page_goals(
     state: &AppState,
     principal: &Principal,
-    row: &phoenix_storage_surrealdb::SwarmRow,
-) -> phoenix_core::Result<Value> {
-    Ok(alpha_swarm_view(state, principal, row).await?.legacy)
+    goal_ids: &[String],
+) -> phoenix_core::Result<HashMap<String, GoalRow>> {
+    let repository = task_repository(state, principal);
+    let wanted = goal_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::HashSet<_>>();
+    let mut goals = HashMap::with_capacity(goal_ids.len());
+    for goal in repository.list_goals(MAX_QUERY_LIMIT).await? {
+        if wanted.contains(goal.id.as_str()) {
+            goals.insert(goal.id.clone(), goal);
+        }
+    }
+    for goal_id in goal_ids {
+        if goals.contains_key(goal_id) {
+            continue;
+        }
+        let id = GoalId::from_str(goal_id)
+            .map_err(|error| phoenix_core::PhoenixError::Invalid(error.to_string()))?;
+        if let Some(goal) = repository.get_goal(id).await? {
+            goals.insert(goal_id.clone(), goal);
+        }
+    }
+    Ok(goals)
+}
+
+/// One `/api/swarms` page projected for the list answer.
+///
+/// The list answer is the legacy projection: it reads each swarm's goal and
+/// task set but never the task graph, which only the per-swarm plan view needs.
+/// Goals are therefore read once for the whole page, the planning fallback task
+/// list at most once per goal, and the per-swarm assignment read keeps the same
+/// bounded concurrency as before.
+async fn alpha_swarm_page(
+    state: &AppState,
+    principal: &Principal,
+    rows: &[phoenix_storage_surrealdb::SwarmRow],
+) -> phoenix_core::Result<Vec<Value>> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let goals = load_page_goals(state, principal, &page_goal_ids(rows)).await?;
+    let repository = swarm_repository(state, principal);
+    let swarm_ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+    let assignments = futures_util::stream::iter(swarm_ids)
+        .map(|swarm_id| {
+            let repository = repository.clone();
+            async move { repository.list_swarm_tasks(&swarm_id).await }
+        })
+        .buffered(8)
+        .collect::<Vec<_>>()
+        .await;
+    let mut goal_tasks: HashMap<String, Vec<SwarmTaskRow>> = HashMap::new();
+    let mut data = Vec::with_capacity(rows.len());
+    for (row, assigned) in rows.iter().zip(assignments) {
+        let Some(goal) = goals.get(&row.goal_id) else {
+            return Err(phoenix_core::PhoenixError::NotFound {
+                entity: "goal",
+                id: row.goal_id.clone(),
+            });
+        };
+        let goal_id = GoalId::from_str(&row.goal_id)
+            .map_err(|error| phoenix_core::PhoenixError::Invalid(error.to_string()))?;
+        let tasks =
+            swarm_view_tasks_from(state, principal, row, goal_id, assigned?, &mut goal_tasks)
+                .await?;
+        data.push(alpha_swarm_common(row, goal, &tasks).legacy);
+    }
+    Ok(data)
 }
 
 fn message_json(row: &AgentMessageRow) -> Value {
@@ -2885,6 +3001,19 @@ struct ListSwarmsQuery {
     limit: Option<usize>,
 }
 
+/// The distinct goal ids one `/api/swarms` page projects, in page order: a
+/// goal shared by several swarms is read once for the page, not once per row.
+fn page_goal_ids(rows: &[phoenix_storage_surrealdb::SwarmRow]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut ids = Vec::new();
+    for row in rows {
+        if seen.insert(row.goal_id.as_str()) {
+            ids.push(row.goal_id.clone());
+        }
+    }
+    ids
+}
+
 async fn list_swarms(
     State(state): State<AppState>,
     principal: Principal,
@@ -2905,25 +3034,10 @@ async fn list_swarms(
         )
         .await
     {
-        Ok(rows) => {
-            let projections = futures_util::stream::iter(rows)
-                .map(|row| {
-                    let state = &state;
-                    let principal = &principal;
-                    async move { alpha_swarm_projection(state, principal, &row).await }
-                })
-                .buffered(8)
-                .collect::<Vec<_>>()
-                .await;
-            let mut data = Vec::with_capacity(projections.len());
-            for projection in projections {
-                match projection {
-                    Ok(projection) => data.push(projection),
-                    Err(error) => return phoenix_error(error),
-                }
-            }
-            Json(json!({"data": data})).into_response()
-        }
+        Ok(rows) => match alpha_swarm_page(&state, &principal, &rows).await {
+            Ok(data) => Json(json!({"data": data})).into_response(),
+            Err(error) => phoenix_error(error),
+        },
         Err(error) => phoenix_error(error),
     }
 }
@@ -4329,5 +4443,39 @@ mod tests {
         assert!(body["reply"]
             .as_str()
             .is_some_and(|reply| !reply.contains("activated")));
+    }
+
+    fn page_swarm(id: &str, goal_id: &str) -> phoenix_storage_surrealdb::SwarmRow {
+        phoenix_storage_surrealdb::SwarmRow {
+            id: id.to_owned(),
+            goal_id: goal_id.to_owned(),
+            name: None,
+            state: "running".to_owned(),
+            strategy: "goal_dag".to_owned(),
+            max_concurrency: 1,
+            budget: None,
+            plan_summary: None,
+            result: None,
+            error: None,
+            terminal_reason: None,
+            created_at: "2026-12-19T00:00:00Z".to_owned(),
+            updated_at: None,
+            started_at: None,
+            ended_at: None,
+        }
+    }
+
+    #[test]
+    fn a_swarm_page_reads_each_shared_goal_once() {
+        let rows = vec![
+            page_swarm("swarm-1", "goal-1"),
+            page_swarm("swarm-2", "goal-1"),
+            page_swarm("swarm-3", "goal-2"),
+        ];
+        assert_eq!(
+            page_goal_ids(&rows),
+            vec!["goal-1", "goal-2"],
+            "a goal shared by two swarms must be read once for the page, not once per row"
+        );
     }
 }

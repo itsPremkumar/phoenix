@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 
 import Link from "@/components/Link";
 import { Button } from "@/components/primitives/Button";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { botFaceDataUrl } from "@/lib/bot-face";
 import { workspaceViewUrl } from "@/lib/workspace-view";
 import { botDisplayName, type BotProfile } from "@/types/bots";
@@ -59,10 +60,10 @@ export interface AgentHubHeaderProps {
   onRunSmoke: () => void;
   onRefresh: () => void;
   onRequestDelete: () => void;
-  onConfirmDelete: () => void;
+  onConfirmDelete: () => void | Promise<void>;
   onCancelDelete: () => void;
   onRequestArchive: () => void;
-  onConfirmArchive: () => void;
+  onConfirmArchive: () => void | Promise<void>;
   onCancelArchive: () => void;
 }
 
@@ -123,15 +124,12 @@ export function AgentHubHeader({
 
   // Opening the menu moves focus into it, the way a menu button is expected
   // to behave; closing returns focus to the trigger so a keyboard user is
-  // never dropped on <body> when the menu unmounts. When a confirmation block
-  // replaces an action, focus follows it into the block (and back out again on
-  // cancel) instead of being lost with the button that was removed.
+  // never dropped on <body> when the menu unmounts. A destructive action is
+  // confirmed in its own dialog (below), whose focus trap takes over, so the
+  // menu only ever focuses its own first enabled item.
   useEffect(() => {
     if (!menuOpen) return;
-    const target =
-      menuListRef.current?.querySelector<HTMLElement>("[data-menu-confirm]") ??
-      menuListRef.current?.querySelector<HTMLElement>("button:not([disabled])");
-    target?.focus();
+    menuListRef.current?.querySelector<HTMLElement>("button:not([disabled])")?.focus();
   }, [menuOpen]);
 
   const close = () => {
@@ -270,69 +268,51 @@ export function AgentHubHeader({
 
                 <hr className="my-1 border-t border-border/60" />
 
-                {confirmingArchive ? (
-                  <div className="space-y-1 px-1 py-1">
-                    <p className="text-xs text-muted-foreground">
-                      Archive keeps the profile and history. Continue?
-                    </p>
-                    <div className="flex gap-1">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={onConfirmArchive}
-                        loading={archiveBusy}
-                        data-menu-confirm
-                      >
-                        {archiveBusy ? "Archiving…" : "Confirm archive"}
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={onCancelArchive} disabled={archiveBusy}>
-                        Keep
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <MenuItem
-                    icon={<Archive className="size-3.5" aria-hidden="true" />}
-                    label="Archive…"
-                    onClick={onRequestArchive}
-                    disabled={!bot || archiveBusy}
-                  />
-                )}
+                <MenuItem
+                  icon={<Archive className="size-3.5" aria-hidden="true" />}
+                  label="Archive…"
+                  onClick={() => {
+                    onRequestArchive();
+                    close();
+                  }}
+                  disabled={!bot || archiveBusy}
+                />
 
-                {confirmingDelete ? (
-                  <div className="space-y-1 px-1 py-1">
-                    <p className="text-xs text-destructive">
-                      Delete removes the bot, its model config and routines permanently.
-                    </p>
-                    <div className="flex gap-1">
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        onClick={onConfirmDelete}
-                        loading={deleteBusy}
-                        data-menu-confirm
-                      >
-                        {deleteBusy ? "Deleting…" : "Confirm delete"}
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={onCancelDelete} disabled={deleteBusy}>
-                        Keep
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <MenuItem
-                    icon={<Trash2 className="size-3.5" aria-hidden="true" />}
-                    label="Delete…"
-                    onClick={onRequestDelete}
-                    disabled={!bot}
-                    destructive
-                  />
-                )}
+                <MenuItem
+                  icon={<Trash2 className="size-3.5" aria-hidden="true" />}
+                  label="Delete…"
+                  onClick={() => {
+                    onRequestDelete();
+                    close();
+                  }}
+                  disabled={!bot || deleteBusy}
+                  destructive
+                />
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {/* Destructive actions confirm in the shared dialog, which owns the
+          pending state and prints a refusal inline instead of closing. */}
+      <ConfirmDialog
+        open={confirmingArchive}
+        onCancel={onCancelArchive}
+        onConfirm={onConfirmArchive}
+        title={`Archive ${displayName}?`}
+        description="Archive keeps the profile and its history and stops the bot taking new work. It is reversible."
+        confirmLabel="Archive bot"
+      />
+      <ConfirmDialog
+        open={confirmingDelete}
+        onCancel={onCancelDelete}
+        onConfirm={onConfirmDelete}
+        title={`Delete ${displayName}?`}
+        description="This removes the bot, its model config and routines permanently. It cannot be undone."
+        confirmLabel="Delete bot"
+        destructive
+      />
     </header>
   );
 }

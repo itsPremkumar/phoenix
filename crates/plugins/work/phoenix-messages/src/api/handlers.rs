@@ -71,6 +71,15 @@ pub struct PostMessageRequest {
     pub content: String,
     pub intent: Option<String>,
     pub reply_to: Option<String>,
+    /// Client retry key: a retried request must not start a second bot run.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MentionPreviewRequest {
+    pub sender: String,
+    pub content: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -169,23 +178,49 @@ pub async fn get_group(
 ) -> Response {
     let service = scoped_service(&state, &caller.0);
     match service.get_room(&name).await {
-        Ok(room) => {
-            let messages = service
-                .list_messages(&name, 100)
-                .await
-                .unwrap_or_default();
-            Json(json!({
+        Ok(room) => match service.room_transcript(&name, 100).await {
+            Ok(transcript) => Json(json!({
                 "name": room.name,
                 "members": room.members,
+                "roles": room.roles,
                 "status": room.status,
-                "messages": messages,
-                "recent_messages": messages
+                "messages": &transcript.messages,
+                "recent_messages": &transcript.messages,
+                "notices": &transcript.notices
             }))
-            .into_response()
-        }
+            .into_response(),
+            // A failed read is reported, never shown as an empty room.
+            Err(err) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": err.to_string()})),
+            )
+                .into_response(),
+        },
         Err(_) => (
             StatusCode::NOT_FOUND,
             Json(json!({"error": format!("Room '{name}' not found")})),
+        )
+            .into_response(),
+    }
+}
+
+/// Resolution preview for a message's mentions: who would answer, which roles
+/// resolve (and to whom), and what named nobody.
+pub async fn preview_mentions(
+    State(state): State<MessagesApiState>,
+    caller: Caller,
+    Path(name): Path<String>,
+    Json(body): Json<MentionPreviewRequest>,
+) -> Response {
+    let service = scoped_service(&state, &caller.0);
+    match service
+        .preview_mentions(&name, &body.sender, &body.content)
+        .await
+    {
+        Ok(plan) => Json(plan).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": err.to_string()})),
         )
             .into_response(),
     }
@@ -239,6 +274,7 @@ pub async fn post_message(
         content: body.content,
         intent: body.intent,
         reply_to: body.reply_to,
+        idempotency_key: body.idempotency_key,
     };
     match service.post_message(&name, params).await {
         Ok(msg) => (StatusCode::CREATED, Json(msg)).into_response(),

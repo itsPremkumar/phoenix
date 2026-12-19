@@ -420,6 +420,72 @@ pub async fn release_lock(
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub struct AssignHomeProjectRequest {
+    pub project_id: String,
+}
+
+pub async fn get_home_project(
+    State(state): State<ProjectsApiState>,
+    Path(bot_id): Path<String>,
+) -> Response {
+    match state
+        .service
+        .resolve_home_project(&local_owner(), &bot_id)
+        .await
+    {
+        Ok(resolution) => Json(resolution).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn assign_home_project(
+    State(state): State<ProjectsApiState>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<AssignHomeProjectRequest>,
+) -> Response {
+    match state
+        .service
+        .assign_home_project(&local_owner(), &bot_id, &body.project_id)
+        .await
+    {
+        Ok(home) => Json(home).into_response(),
+        Err(err @ phoenix_core::PhoenixError::NotFound { .. }) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn clear_home_project(
+    State(state): State<ProjectsApiState>,
+    Path(bot_id): Path<String>,
+) -> Response {
+    match state.service.clear_home_project(&bot_id).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": format!("Bot '{bot_id}' has no home project")})),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

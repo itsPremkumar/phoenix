@@ -47,8 +47,50 @@ pub use structures::{agent_from_spec, SwarmContext, SwarmStructure};
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::swarms::agent::SwarmAgent;
+    use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::types::SwarmType;
+
+    fn agent(name: &str) -> Arc<SwarmAgent> {
+        Arc::new(SwarmAgent::new(
+            name,
+            Arc::new(ScriptedLlm::from_texts(Vec::new())),
+        ))
+    }
+
     #[test]
-    fn workspace_compiles() {
-        assert!(true);
+    fn build_structure_returns_the_requested_structure() {
+        let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(Vec::new())));
+        let structure = build_structure(
+            &ctx,
+            "unit-swarm",
+            SwarmType::SequentialWorkflow,
+            vec![agent("worker")],
+            &SwarmRouterSettings::new(),
+        )
+        .expect("a one-agent sequential structure builds");
+
+        assert_eq!(structure.name(), "unit-swarm");
+        assert_eq!(structure.swarm_type(), SwarmType::SequentialWorkflow);
+    }
+
+    #[test]
+    fn build_structure_rejects_a_swarm_without_agents() {
+        let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(Vec::new())));
+        let result = build_structure(
+            &ctx,
+            "empty-swarm",
+            SwarmType::SequentialWorkflow,
+            Vec::new(),
+            &SwarmRouterSettings::new(),
+        );
+
+        assert!(
+            result.is_err(),
+            "a swarm with no agents must be rejected instead of built"
+        );
     }
 }

@@ -158,6 +158,7 @@ impl PhoenixTool for MessagesRoomTool {
                             content: content.to_string(),
                             intent: Some("agent_update".into()),
                             reply_to: None,
+                            idempotency_key: None,
                         },
                     )
                     .await

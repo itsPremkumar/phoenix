@@ -12,8 +12,10 @@ path = "./src/bin/bwrap.rs"
 
 # `harness = false` so `main` runs on the initial thread: the environment
 # hardening under test is only sound before the process spawns threads.
+# The hardening it covers only exists on unix, so the target name says so:
+# a green run on Windows is not coverage.
 [[test]]
-name = "premain_hardening"
+name = "premain_hardening_unix"
 path = "tests/premain_hardening.rs"
 harness = false
 

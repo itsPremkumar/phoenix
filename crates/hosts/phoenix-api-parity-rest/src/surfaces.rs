@@ -1623,10 +1623,14 @@ async fn configure_provider(
     };
     let base_url = match body.get("base_url") {
         None | Some(Value::Null) => None,
-        Some(Value::String(url)) => match validate_provider_base_url(url, kind == "local").await {
-            Ok(url) => Some(url),
-            Err(message) => return bad(message),
-        },
+        Some(Value::String(url)) => {
+            match validate_provider_base_url(url, kind == "local", &state.config.egress_policy())
+                .await
+            {
+                Ok(url) => Some(url),
+                Err(message) => return bad(message),
+            }
+        }
         Some(_) => return bad("base_url must be a string"),
     };
     let model_id = match body.get("model_id") {
@@ -1776,7 +1780,11 @@ async fn configure_provider(
     }
 }
 
-async fn validate_provider_base_url(value: &str, allow_local: bool) -> Result<String, String> {
+async fn validate_provider_base_url(
+    value: &str,
+    allow_local: bool,
+    egress: &phoenix_security::EgressPolicy,
+) -> Result<String, String> {
     if value.trim() != value
         || value.is_empty()
         || value.len() > 2048
@@ -1807,11 +1815,16 @@ async fn validate_provider_base_url(value: &str, allow_local: bool) -> Result<St
         || host.ends_with(".localhost")
         || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
     if loopback && allow_local {
+        // An explicitly local provider may target loopback, but an operator
+        // deny entry still wins over that allowance.
+        egress
+            .check_denied(&host)
+            .map_err(|error| format!("provider base_url refused by egress policy: {error}"))?;
         return Ok(value.to_owned());
     }
     let egress = phoenix_security::EgressPolicy {
         allow_http: false,
-        ..phoenix_security::EgressPolicy::default()
+        ..egress.clone()
     };
     egress
         .check_url(&parsed)
@@ -1827,15 +1840,16 @@ async fn validate_provider_base_url(value: &str, allow_local: bool) -> Result<St
     if resolved.is_empty() {
         return Err("provider base_url host resolved to no addresses".into());
     }
-    validate_provider_resolved_addresses(&host, &resolved)?;
+    validate_provider_resolved_addresses(&host, &resolved, &egress)?;
     Ok(value.to_owned())
 }
 
 pub async fn resolve_provider_runtime_addresses(
     value: &str,
     allow_local: bool,
+    egress: &phoenix_security::EgressPolicy,
 ) -> Result<(String, Vec<std::net::SocketAddr>), String> {
-    let value = validate_provider_base_url(value, allow_local).await?;
+    let value = validate_provider_base_url(value, allow_local, egress).await?;
     let parsed = url::Url::parse(&value).map_err(|_| "provider base_url is invalid".to_owned())?;
     let host = parsed
         .host_str()
@@ -1866,16 +1880,20 @@ pub async fn resolve_provider_runtime_addresses(
             return Err("local provider base_url resolved outside loopback".into());
         }
     } else {
-        validate_provider_resolved_addresses(&host, &ips)?;
+        validate_provider_resolved_addresses(&host, &ips, egress)?;
     }
     Ok((host, addresses))
 }
 
-fn validate_provider_resolved_addresses(host: &str, addresses: &[IpAddr]) -> Result<(), String> {
+fn validate_provider_resolved_addresses(
+    host: &str,
+    addresses: &[IpAddr],
+    egress: &phoenix_security::EgressPolicy,
+) -> Result<(), String> {
     if addresses.is_empty() {
         return Err("provider base_url host resolved to no addresses".into());
     }
-    phoenix_security::EgressPolicy::default()
+    egress
         .check_resolved(host, addresses)
         .map_err(|error| format!("provider base_url refused by egress policy: {error}"))
 }
@@ -2981,42 +2999,133 @@ mod background_job_tests {
 
     #[tokio::test]
     async fn provider_endpoint_policy_allows_https_and_explicit_localhost_only() {
+        let egress = phoenix_security::EgressPolicy::default();
+        assert!(super::validate_provider_base_url(
+            &format!("{}/v1", ports::ollama_base_url()),
+            true,
+            &egress
+        )
+        .await
+        .is_ok());
+        assert!(super::validate_provider_base_url(
+            &format!("{}/v1", ports::ollama_base_url()),
+            false,
+            &egress
+        )
+        .await
+        .is_err());
         assert!(
-            super::validate_provider_base_url(&format!("{}/v1", ports::ollama_base_url()), true)
-                .await
-                .is_ok()
-        );
-        assert!(
-            super::validate_provider_base_url(&format!("{}/v1", ports::ollama_base_url()), false)
-                .await
-                .is_err()
-        );
-        assert!(
-            super::validate_provider_base_url("http://10.0.0.4/v1", true)
-                .await
-                .is_err()
-        );
-        assert!(
-            super::validate_provider_base_url("https://169.254.169.254/latest", false)
-                .await
-                .is_err()
-        );
-        assert!(
-            super::validate_provider_base_url("https://user:pass@api.example.com/v1", false)
+            super::validate_provider_base_url("http://10.0.0.4/v1", true, &egress)
                 .await
                 .is_err()
         );
+        assert!(super::validate_provider_base_url(
+            "https://169.254.169.254/latest",
+            false,
+            &egress
+        )
+        .await
+        .is_err());
+        assert!(super::validate_provider_base_url(
+            "https://user:pass@api.example.com/v1",
+            false,
+            &egress
+        )
+        .await
+        .is_err());
         assert!(super::validate_provider_resolved_addresses(
             "api.example.com",
-            &["8.8.8.8".parse().unwrap()]
+            &["8.8.8.8".parse().unwrap()],
+            &egress
         )
         .is_ok());
         assert!(super::validate_provider_resolved_addresses(
             "rebind.example",
-            &["10.0.0.2".parse().unwrap()]
+            &["10.0.0.2".parse().unwrap()],
+            &egress
         )
         .is_err());
-        assert!(super::validate_provider_resolved_addresses("empty.example", &[]).is_err());
+        assert!(super::validate_provider_resolved_addresses("empty.example", &[], &egress).is_err());
+    }
+
+    #[tokio::test]
+    async fn configured_egress_policy_restricts_provider_endpoints() {
+        use phoenix_security::EgressPolicy;
+
+        let deny_wins = EgressPolicy {
+            allowed_hosts: Some(vec!["api.example.com".into()]),
+            denied_hosts: vec!["api.example.com".into()],
+            ..Default::default()
+        };
+        let error =
+            super::validate_provider_base_url("https://api.example.com/v1", false, &deny_wins)
+                .await
+                .unwrap_err();
+        assert!(error.contains("explicitly denied"), "{error}");
+
+        let allow_only = EgressPolicy {
+            allowed_hosts: Some(vec!["allowed.example".into()]),
+            ..Default::default()
+        };
+        let error =
+            super::validate_provider_base_url("https://other.example/v1", false, &allow_only)
+                .await
+                .unwrap_err();
+        assert!(error.contains("not in the allow-list"), "{error}");
+
+        let private_refused = EgressPolicy::default();
+        assert!(
+            super::validate_provider_base_url("http://10.0.0.4/v1", false, &private_refused)
+                .await
+                .is_err()
+        );
+        let private_allowed = EgressPolicy {
+            allow_private_networks: true,
+            ..Default::default()
+        };
+        assert!(
+            super::validate_provider_base_url("http://10.0.0.4/v1", false, &private_allowed)
+                .await
+                .is_ok(),
+            "an explicit private-network allowance admits a private endpoint"
+        );
+
+        // A local provider keeps its loopback allowance, but a deny entry wins.
+        let local_denied = EgressPolicy {
+            denied_hosts: vec!["127.0.0.1".into()],
+            ..Default::default()
+        };
+        assert!(super::validate_provider_base_url(
+            &format!("{}/v1", ports::ollama_base_url()),
+            true,
+            &local_denied
+        )
+        .await
+        .is_err());
+
+        assert!(super::validate_provider_resolved_addresses(
+            "private.example",
+            &["10.0.0.2".parse().unwrap()],
+            &EgressPolicy::default()
+        )
+        .is_err());
+        assert!(super::validate_provider_resolved_addresses(
+            "private.example",
+            &["10.0.0.2".parse().unwrap()],
+            &private_allowed
+        )
+        .is_ok());
+
+        assert!(
+            super::resolve_provider_runtime_addresses("http://10.0.0.4/v1", false, &private_refused)
+                .await
+                .is_err()
+        );
+        assert!(
+            super::resolve_provider_runtime_addresses("http://10.0.0.4/v1", false, &private_allowed)
+                .await
+                .is_ok()
+        );
     }
 
     #[test]

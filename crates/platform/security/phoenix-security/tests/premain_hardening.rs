@@ -5,6 +5,10 @@
 //! thread. This target therefore uses `harness = false`: `main` runs on the
 //! initial thread and exercises the hardening exactly as production does,
 //! before any thread is spawned.
+//!
+//! The target is registered as `premain_hardening_unix`: the hardening it
+//! covers only exists on unix. On Windows it prints that limit and does
+//! nothing, so a green run there is not mistaken for coverage.
 
 #[cfg(unix)]
 fn main() {
@@ -36,4 +40,8 @@ fn main() {
 }
 
 #[cfg(not(unix))]
-fn main() {}
+fn main() {
+    eprintln!(
+        "premain_hardening_unix: skipped on this platform; the pre-main hardening it covers is unix-only"
+    );
+}

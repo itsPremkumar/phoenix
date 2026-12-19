@@ -44,6 +44,16 @@ pub trait MessagesPluginRepository: Send + Sync {
         message: ChatMessage,
     ) -> Result<Option<ChatMessage>>;
 
+    /// Whether a reply for `(room, source message, bot target)` was already
+    /// admitted. A retried or reconnected mention checks this before starting
+    /// another run.
+    async fn bot_reply_admitted(
+        &self,
+        room: &str,
+        source_message_id: &str,
+        bot_target: &str,
+    ) -> Result<bool>;
+
     async fn list_dm_threads(&self, participant: &str) -> Result<Vec<DmThread>>;
     async fn save_dm_message(&self, message: &ChatMessage) -> Result<()>;
 

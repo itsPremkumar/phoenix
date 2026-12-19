@@ -38,6 +38,17 @@ pub const MAX_CONCURRENT_SPEAKERS: usize = 8;
 /// always means the whole room. Ordinary messages never fan out.
 pub const SHARE_ALL_HANDLES: &[&str] = &["all", "everyone"];
 
+/// Message kinds the room records as compact system notices, never as chat
+/// messages: a mention ACK, an honest state notice, a failed bot turn.
+///
+/// Keep in sync with `phoenix_messages::SYSTEM_NOTICE_KINDS`.
+pub const SYSTEM_NOTICE_KINDS: &[&str] = &["system_ack", "system_notice", "bot_turn_failed"];
+
+/// Whether a stored room row kind is a system notice rather than a message.
+pub fn is_system_notice(kind: &str) -> bool {
+    SYSTEM_NOTICE_KINDS.iter().any(|notice| *notice == kind)
+}
+
 /// Whether the message explicitly asks to share with every active member.
 pub fn share_all_requested(content: &str) -> bool {
     mentioned_handles(content).iter().any(|handle| {
@@ -600,6 +611,14 @@ mod tests {
     }
 
     #[test]
+    fn a_system_ack_never_spawns_turns() {
+        let ack = "@operator Acknowledged by @architect. Inspecting group context in #general and standing by.";
+        let plan = plan_bot_turns("{}", "system", ack, &members(&["architect"]));
+        assert!(plan.is_empty(), "an ACK is a notice, not a mention: {plan:?}");
+        assert_eq!(plan.suppressed, Some(TurnSuppression::NonHumanSender));
+    }
+
+    #[test]
     fn the_speaker_cap_follows_the_room_policy() {
         let room = members(&["a", "b", "c", "d"]);
         let uncapped = plan_bot_turns("{}", "operator", "@a @b @c @d", &room);
@@ -654,6 +673,17 @@ mod tests {
         assert!(!share_all_requested("@allison hi"));
         assert!(share_all_requested("@ALL hi"));
         assert!(share_all_requested("@everyone hi"));
+    }
+
+    #[test]
+    fn the_system_notice_kinds_are_pinned_across_crates() {
+        assert_eq!(
+            SYSTEM_NOTICE_KINDS,
+            &["system_ack", "system_notice", "bot_turn_failed"]
+        );
+        assert!(is_system_notice("system_ack"));
+        assert!(!is_system_notice("note"));
+        assert!(!is_system_notice("bot_reply"));
     }
 
     #[test]

@@ -10,6 +10,7 @@ export {
   HUB_TABS,
   SECTION_TABS,
   SECTION_TITLES,
+  TAB_SOURCES,
   buildAgentSummary,
   readableTimestamp,
   tabId,

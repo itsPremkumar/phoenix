@@ -77,6 +77,7 @@ export const SECTION_TITLES = {
   groupsSubgroups: "Groups & subgroups",
   fleetContext: "Fleet context",
   organizationEvents: "Organization events",
+  swarms: "Swarms",
   // Access
   capabilities: "Capabilities",
   mcpGrants: "MCP grants",
@@ -123,6 +124,7 @@ export const SECTION_TABS: Readonly<Record<HubSectionKey, HubTabId>> = {
   groupsSubgroups: "organization",
   fleetContext: "organization",
   organizationEvents: "organization",
+  swarms: "organization",
   capabilities: "access",
   mcpGrants: "access",
   sandboxPolicy: "access",
@@ -150,6 +152,25 @@ export function tabId(id: HubTabId): string {
 export function tabPanelId(id: HubTabId): string {
   return `agent-hub-panel-${id}`;
 }
+
+/**
+ * The Gateway routes each tab renders, named so every panel says where its
+ * data is from. One table, so a tab cannot drift from the reads it shows.
+ */
+export const TAB_SOURCES: Readonly<Record<HubTabId, string>> = {
+  overview: "GET /api/bots/{name} · /performance · /working · /kill-switch",
+  chats: "GET /api/bots/{name}/chat",
+  work: "GET /api/bots/{name}/routines · /inbox · the fleet board (exact assignee match)",
+  organization:
+    "GET /api/bots/{name}/projects · /groups · /companies · /bots/organization-chart · /bots/health/overview · /bots/events?actor={name}",
+  access:
+    "GET/PUT /api/bots/{name}/capabilities · GET /channels + /channels/{channel}/bind-bot",
+  memory: "GET/DELETE /api/bots/{name}/memory · POST /memory/cognitive/recall (this bot's scope)",
+  skills: "GET /api/bots/{name} · GET /api/bots/{name}/skills",
+  learning: "GET /api/bots/{name}/profile/proposals · /profile/revisions",
+  settings:
+    "GET/PATCH /api/bots/{name} · /settings/* · /model-config · /screen · /logs · /subagent-preset · /presets",
+};
 
 /** One tile in the summary strip. */
 export interface AgentSummaryItem {

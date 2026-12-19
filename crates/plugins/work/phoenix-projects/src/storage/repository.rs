@@ -24,4 +24,15 @@ pub trait ProjectPluginRepository: Send + Sync {
     async fn list_locks(&self, project_id: &str) -> Result<Vec<ProjectLock>>;
     async fn acquire_lock(&self, lock: &ProjectLock) -> Result<()>;
     async fn release_lock(&self, project_id: &str, lock_id: &str) -> Result<bool>;
+
+    /// The project id assigned as this bot's home project, if any.
+    ///
+    /// The bot id is the whole key: a lookup can only ever read the
+    /// assignment of the bot it names.
+    async fn get_home_project(&self, bot_id: &str) -> Result<Option<String>>;
+    /// Assign or reassign this bot's home project. An assignment is
+    /// per bot, so other bots keep theirs.
+    async fn set_home_project(&self, bot_id: &str, project_id: &str) -> Result<()>;
+    /// Clear this bot's home project. Returns whether an assignment existed.
+    async fn clear_home_project(&self, bot_id: &str) -> Result<bool>;
 }

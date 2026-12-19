@@ -456,6 +456,7 @@ Extensions: LIF-8 (thread DELETE leaves ~12 dependent tables behind), BND2-4 (du
 | DOC-17 | S3 | Middleware order documented reversed (CORS vs catch-panic) | docs/user/API_REFERENCE.md |
 | DOC-18 | S3 | MODEL_PROVIDERS says README/llms counts are stale; they are current | docs/user/MODEL_PROVIDERS.md |
 | DOC-19 | S3 | "phoenix.toml.example is 1,184 annotated lines" - it is 1,216 | docs/user/CONFIGURATION.md |
+| DOC-20 | S3 | `FRONTEND_OPTIMIZATION_PLAN_ADVANCED.md` has a malformed link (`?:react|react-dom|...`) that fails `check-docs.mjs` for the whole repo | FRONTEND_OPTIMIZATION_PLAN_ADVANCED.md |
 
 ## Contract hunter round 5 (supervisor, external phoenix, protocols, files, sentinel)
 
@@ -864,6 +865,78 @@ Coverage: harness/skills/subagents core register no HTTP surface; workforce.core
 | SEC-9 | S3 | TOML parse error Display quotes the offending source line, printed to stderr (may contain a credential) | phoenix-cli |
 | SEC-10 | S2 | The same URL-in-error leak remains in phoenix-channels `discord_slack.rs` and `adapters.rs` (webhook tokens in URL paths) - outside the SEC-1/2 lane's paths | phoenix-channels |
 
+## Resource-limits hunter
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| RES-1 | S2 | The process-wide durable Harness keeps the whole workspace in RAM: append-only `entries` and `doc_history` (each row a full doc payload), no eviction, even deleted conversations stay | phoenix-durable-core harness.rs |
+| RES-2 | S2 | SessionHandoffManager retains one full snapshot (scratchpad, subagent ids, approvals, device info) per session id forever; no TTL, cap or removal after restore | phoenix-storage-continuity handoff.rs |
+| RES-3 | S3 | MCP `pending` map entries are never removed on the 30s timeout branch or the early return - one dead entry per timed-out call forever | phoenix-mcp lib.rs |
+| RES-4 | S3 | Admission claim sets are released only on the normal path - a dropped handler leaks the key and permanently suppresses a retry | groups.rs + messages reply.rs |
+| RES-5 | S3 | Process-global APEX `taken_names`/`LOCKS` never prune; names are never released | apex.rs + orchestrator |
+| RES-6 | S3 | SecretCache `in_flight` entries never removed | phoenix-security secret_source.rs |
+| RES-7 | S3 | ApprovalStore grants are never cleared at thread/session end | phoenix-agent approvals.rs |
+| RES-8 | S3 | `task_goal_budgets` map entries never removed | phoenix-agent lib.rs |
+| RES-9 | S3 | Superagent watchdog history keeps a key per ticket forever | phoenix-superagent watchdog.rs |
+| RES-10 | S3 | Evolution scheduler keeps every job record forever | phoenix-evolution scheduler.rs |
+| RES-11 | S3 | CheckpointStore keeps the latest checkpoint per run forever, loaded from the whole table | phoenix-storage-persistence |
+| RES-12 | S3 | IdempotencyLedger keeps every key (with response payload) forever, rebuilt from the whole table | phoenix-storage-persistence |
+| RES-13 | S3 | Dream route spawns an unbounded full agent run per request, handle dropped, errors invisible | phoenix-api-cognitive letta.rs |
+| RES-14 | S3 | ACP outbound queue is unbounded; inbound lines buffer whole before the size limit is checked | phoenix-acp transport.rs |
+| RES-15 | S3 | TUI daemon reader forwards into unbounded channels with a render-speed consumer | phoenix-tui-daemon-client |
+
+## Config-surface hunter
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| CFG-1 | S2 | `[security] egress_*` allow/deny/private lists have NO reader - EgressPolicy is always Default, so a deny list blocks nothing and an allow list restricts nothing | phoenix-config + phoenix-security router + parity-rest surfaces |
+| CFG-2 | S2 | `[memory.cognition]` subsystem switches (zettel, blackboard, working, handoff, dreaming…) have no reader; plugins mount unconditionally | phoenix-memory-cognition-engine |
+| CFG-3 | S2 | `PHOENIX_DEFAULT_MODEL` / `PHOENIX_ENABLE_PLUGINS` / `PHOENIX_DISABLE_PLUGINS` are documented env overrides but only the runtime-config snapshot reads them - composition and model choice use boot values | phoenix-config runtime_config + composition |
+| CFG-4 | S2 | Topology precedence is inverted vs the docs: PHOENIX_HOST/PORT override `server.bind/port` (the example says the TOML pins win) - a leftover env var silently changes the bind | phoenix-config apply_topology_env_overrides |
+| CFG-5 | S2 | `[delegation] max_spawn_depth` is never read; the enforced limit is `orchestrator.max_delegation_depth` - the documented knob silently loses | phoenix-config + phoenix-agent |
+| CFG-6 | S2 | `[delegation] child_timeout_seconds` is never read - no timeout wraps child runs (validation rejects small values, reinforcing the belief it is enforced) | phoenix-agent delegation |
+| CFG-7 | S3 | `[ui]` table is not a Config field - silently ignored (or rejected in strict mode); page size/refresh/theme/locale in phoenix.toml do nothing | phoenix-config |
+| CFG-8 | S3 | `[memory] conflict_detection` never read - the heuristic runs regardless | phoenix-config + memory consumers |
+| CFG-9 | S3 | `[learning] curator_archive_after_days` / `curator_backup_keep` never read - compiled defaults always used | phoenix-cli curator |
+| CFG-10 | S3 | `[service] vacuum_interval_seconds` validated but inert | phoenix-config + storage facade |
+| CFG-11 | S3 | `[agent] max_steps`: struct default 60, but phoenix.toml.example ships an active `max_steps = 6` - copying the template cuts the budget 10x | phoenix.toml.example (operator config) |
+| CFG-12 | S3 | `[delegation] oneshot_max_children` never read | phoenix-agent |
+| CFG-13 | S3 | Whole sections ([phoenix_link], [graph], [brain], [commands], [observability], [python], [[model_catalog]]) are absent from the templates despite live readers | phoenix.toml.example |
+| CFG-14 | S3 | `[observability] log_level/log_format/metrics_interval_sec` never feed tracing or metrics | phoenix-config + serve |
+| CFG-15 | S3 | `[agent] verifier_enabled` never read | phoenix-agent |
+
+## Test-quality hunter
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| TQ-1 | S2 | 880 test functions repo-wide are dead source: whole test files have no `[[test]]` target (phoenix-api 46 files, terminal-ui 50, storage-surrealdb 33, +12 more) | per-crate Cargo.toml - needs an operator decision (register or delete) |
+| TQ-2 | S2 | Three src files with `#[cfg(test)]` modules (catalog.rs, cli.rs, tool_progress.rs - 18 tests) are never declared as modules, so they never compile | phoenix-tools, phoenix-models, phoenix-agent |
+| TQ-3 | S2 | The vitest suites (tests/render 6 files, tests/property 3 files) never run in CI: `verify` omits vitest and CI runs only `verify` | frontend/package.json |
+| TQ-4 | S3 | 13 scripts test files run in neither CI nor the verification flow (including the unsafe/suppression ratchet's own tests) | CI + CONTRIBUTING |
+| TQ-5 | S3 | `workspace_compiles` is `assert!(true)` - cannot fail | phoenix-swarm swarms/mod.rs |
+| TQ-6 | S3 | A `#[ignore]` with no reason plus a silent env-guard return - a double skip | phoenix-utils-absolute-path |
+| TQ-7 | S3 | Doctests marked `ignore` are never compiled | 3 crates |
+| TQ-8 | S3 | A registered harness=false test target whose Windows body is `fn main() {}` - a green no-op | phoenix-security premain_hardening.rs |
+
+## Concurrency hunter (races and idempotency)
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| RACE-1 | S2 | InstanceLock race on a stale pid: two supervisors can both hold the lock, and A's Drop unlinks B's lock | phoenix-supervisor state.rs |
+| RACE-2 | S2 | Two submits for one conversation both pass the active-generation check: interleaved entries, overwritten inbox item | durable conversation.rs + harness.rs |
+| RACE-3 | S2 | The capability-ledger loop runs queued work with no claim and discards the settle result - a failed settle repeats the whole agent turn | serve.rs |
+| RACE-4 | S2 | Company-document mutations are read-modify-upsert with no revision predicate: one hire/settings/approval change silently lost; hire_employee discards its save error | company_os.rs + facade |
+| RACE-5 | S2 | Peer in-flight counter is a bare usize under a tokio Mutex with no RAII guard - a dropped future leaks it permanently and capacity is exhausted until restart | peer_network.rs |
+| RACE-6 | S2 | Two company loop ticks load the same doc, both execute and both save: one tick's approvals/outcomes/no-progress counter vanish | companies.rs |
+| RACE-7 | S2 | Revise-contract: the CAS retry re-applies a closure computed from the stale record - one revision lost with a duplicate revision number | completion.rs |
+| RACE-8 | S3 | Scheduler settle and operator pause/resume write state with no predicate vs the transactional claim | phoenix-scheduler + scheduled_repository |
+| RACE-9 | S3 | A failed terminal settle leaves a group bot turn "running" forever (worker lists only queued; no recovery) | serve.rs |
+| RACE-10 | S3 | Outbox fetch has no claim/lease: overlapping ticks deliver twice or resend forever after a failed mark | phoenix-superagent delivery.rs |
+| RACE-11 | S3 | Pin/delete whole-row replace reverts a concurrent ack | agent_message_repository + messages |
+| RACE-12 | S3 | A terminal run transition that exhausts its retries is discarded - a resumed run re-executes a turn whose tools already ran | phoenix-agent lib.rs |
+| RACE-13 | S3 | create_project answers 201 while crew writes are discarded (`let _ =`) | projects.rs |
+| RACE-14 | S3 | Proactive tick loop and HTTP tick run `tick_full` concurrently - lost counters, exceeded daily budget, duplicate anomaly learn | phoenix-proactive plugin.rs/router.rs |
+
 ## Fix lanes dispatched from this register
 
 - Rust bot backend: BOT-3, BOT-5, BOT-6, BOT-13, BOT-16, BOT-17
@@ -902,6 +975,11 @@ States: `open -> claimed -> fixing -> gated -> verifying -> closed`, or `regress
 | V-13 | gated | sandbox-paths lane | 1 | shell allowlist matches exact name + platform-native extension only; runtime consumer still cross-lane (phoenix-tools wrap, host-composition) | same lead gate (51 passed) | 2026-12-19 |
 | V-14 | gated | bot-boundary lane | 1 | engaged kill switch with unreadable changed_at carries `engaged_at_error` + a warn line instead of silently dropping the date | lead gate: `cargo test -p phoenix-bot -j 1` exit 0, 61 passed / 0 failed | 2026-12-19 |
 | V-15 | gated | bot-boundary lane | 1 | 404 only from a typed `Ok(None)`; a store failure naming "not found" keeps its status | same lead gate (61 passed) | 2026-12-19 |
+| V-19 | gated | UI lane | 1 | stale assertion corrected: the view renders no tabpanel tabindex because every panel has focusable controls (WAI-ARIA rule documented); aria wiring stays asserted | lead gate: `node --test tests/unit/bot-detail-nine-tabs.test.mjs` exit 0, 23/23 | 2026-12-19 |
+| V-20 | gated | UI lane | 1 | assertions pinned to the honest current contract: retry via `readToken` monotonic guard, `fetchBotChannelBindings(botId)`, error keeps its reason (never an empty list) | same lead gate (23/23) | 2026-12-19 |
+| V-27 | gated | UI lane | 1 | delete/archive open the shared ConfirmDialog (dialog owns pending + inline refusal); a refused action rethrows so the dialog stays open with the server reason; stale `[data-menu-confirm]` pin updated | same lead gate (23/23) | 2026-12-19 |
+| BOT-22 | gated | gallery lane | 1 | per-card "Project" button removed - it duplicated the card's own select action; Chat + Details remain and inner controls still own their clicks | lead gate: `node --test` 7 targeted suites exit 0, 54/54 | 2026-12-19 |
+| V-25 | gated | delegation lane | 1 | checked arithmetic: child-count overflow refused (never admitted at max cap), unrepresentable budget sums -> UsageOverflow, indeterminate cost refused, empty bot id -> InvalidBotId at registration and lookup | lead gate: `cargo test -p phoenix-orchestrator delegation_policy -j 1` exit 0, 9 passed / 0 failed | 2026-12-19 |
 | LOG-12 | gated | mcp-grants lane | 1 | MCP transport reader logs exactly one structured warn and drains pending calls on transport error/EOF | lead gate: `cargo test -p phoenix-mcp -j 1` exit 0, 21 passed / 0 failed | 2026-12-19 |
 | DOC-2 | closed | docs lane | 1 | already correct at HEAD - CONFIGURATION.md:119 names `[database.surreal.tuning]`, no "not yet exposed" text | lead spot-check of the doc line + B17 source evidence (config.rs, phoenix-config) | 2026-12-19 |
 | DOC-17 | closed | docs lane | 1 | already correct at HEAD - API_REFERENCE.md:97 states correlation -> catch-panic -> CORS, matching lib.rs layer order | lead spot-check of the doc line + B17 source evidence (phoenix-api lib.rs) | 2026-12-19 |
@@ -926,3 +1004,56 @@ V1 re-checked the bot-mode backend wave read-only: HOLD for skills workspace iso
 | TRU2-6 | - | QUESTION: `requested_capabilities == capabilities` is still two clones of the declared list, and the regression test locks the clone in (effective/denied are honestly None) | phoenix-bot bot_service.rs:1923 |
 
 Stale-test verdict (V1, manager.rs): `an_enabled_channel_with_an_empty_allowlist_answers_nobody` is stale as written because `register_as` merges an existing allowlist; a truly empty allowlist does answer nobody. The merge behavior itself is V-10.
+
+## Queue state - subagents/swarms consolidation (lead, 2026-12-19)
+
+States: open -> claimed -> fixing -> gated -> verifying -> closed (or blocked/escalated). Evidence commands and exit codes are in `PHOENIX_LIVE_TEST_RESULTS.md`; per-row detail is in `.superpowers/sdd/PHOENIX_SUBAGENTS_SWARM_ARCHITECTURE_PLAN/progress.md`. Never re-file these ids.
+
+| ID | State | Evidence / residual |
+|---|---|---|
+| SWM-3 | closed | control routes resolve the server-returned canonical id (get_by_id first, name alias at the boundary); isolated supervisor pin green (9/9) |
+| SWM-4 | closed | POST `/control/{id}/result` writes through `set_result_by_id`, GET reads it back parsed; same pin run |
+| SWM-6 | closed | bot-delete cascade (lead gate 1 passed) and leader liveness join (archived/paused never leader) both pinned; residual: schema `REFERENCE ON DELETE UNSET` on `task.assigned_bot` can clear a foreign owner's assignment |
+| SWM-7 | closed | one `MAX_SWARM_MEMBERS` = 32 advertised and enforced; pin green |
+| SWM-8 | closed | budget exhaustion cancels through `request_task_cancellation`, reports `cancel_failed`; pin green |
+| SWM-9 | closed | straggler releases its lease (`release_task_claim` -> retrying), refusals reported; pin green |
+| SWM-10 | closed | finished checkpoint recorded against a real task id with `checkpoint_recorded` reported; pin green |
+| SWM-11 | closed | `swarm_task_terminal` derives from `TaskState::is_terminal` (blocked settles); repo gate, unit pin and integration pin green |
+| SWM-12 | closed | supervision sweep discloses `cap: 32` and `truncated`; pin green |
+| SWM-13 | closed | capacity denial requeued as backpressure; lead gate 28/28 |
+| SWM-14 | gated | all-failed batch is an error, panics counted; 4 batch-output pins green. One unrelated DB-backed test unrun without the isolated store |
+| SWM-15 | closed | `a_cancelling_batch_summary_accounts_for_every_item` green in the batch lane suite (counts include cancelling) |
+| SWM-1 | verifying | source-verified fix; runtime pin still missing; residual: two concurrent name upserts can both miss (TOCTOU) |
+| SWM-2 | verifying | fixed at HEAD; route-level RBAC test still missing |
+| SWM-5 | closed | `a_rejected_update_writes_nothing` green in the host lib suite (44/44) |
+| ERR-1 | closed | already fixed at HEAD; failed control verb never reported as success (pin green) |
+| ERR-7 | closed | one bot resolver: 404 only for Ok(None), storage errors 500 (pin green) |
+| ERR-14 | verifying | fixed at HEAD `c2b9d900` with `a_poisoned_delegation_lock_is_recovered_instead_of_panicking`; not run this round |
+| TRU-3 | gated | heartbeat-window liveness, `stalled` reported; residual: SubagentsSection "Running now (N)" header counts every row (file owned elsewhere) |
+| TRU4-2 | gated | deny_unknown_fields + one window constant; backend pins green (44/44). No rendered-behavior harness |
+| TRU4-4 | gated | client field mapping fixed; frontend pins green (49/49). No rendered-behavior harness |
+| RT-10 | closed | Last-Event-ID header + query alias, named replay limit, labelled gap frame; server pins + client 3/3 |
+| CTR7-3 | closed | plan refuses fields it cannot honor with a named 400, count validated 1-20; pin green |
+| LIF4-2 | closed | plan reachability, cancel runs, then persist; 503 without a run repository; lead gate 28/28 |
+| LIF4-3 | closed | `retrying_a_failed_item_keeps_operator_cancellation_and_pause` green |
+| LIF4-4 | verifying | reads no longer spawn workers (fixed in tree); no dedicated runtime pin yet |
+| LIF4-5 | closed | cancelled last task ends the batch as cancelled; residual: no `cancelled` counter (needs a migration) |
+| LIF3-6 | closed | already fixed at HEAD (DELETE route removed; explicit POST cancel answers 404 for unknown); Rust + frontend regression pins |
+| LIF3-14 | closed | verified fixed at HEAD (completion with open items refused and reopenable); regression pins green (6/6) |
+| PERF-8 | claimed | `/api/swarms` N+1 in `workforce.rs` (the file is clean again; a fixer lane now owns it) |
+
+Update 2026-12-19: ERR-14 -> closed (`delegation::tests::a_poisoned_delegation_lock_is_recovered_instead_of_panicking`, 1 passed / 0 failed, lead re-gate).
+
+## Verifier round 4 residuals (V2 over W1, 2026-12-19)
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| V-19 | S2 | `bot-detail-nine-tabs.test.mjs:118` asserts a tabpanel `tabIndex={0}` the view never renders - the suite fails standalone | frontend/tests/unit |
+| V-20 | S2 | `bot-detail-nine-tabs.test.mjs:290` asserts `setAttempt` in BotAccessTab; the implementation uses `readToken`/`readChannels` | frontend/tests/unit |
+| V-21 | S2 | Host group routes still serve system ACK rows as transcript messages and count them as replies (groups.rs:878, also 484, 898) | phoenix-api-collaboration groups.rs |
+| V-22 | S2 | Bot reply admission happens AFTER the model call (serve.rs:785), so a concurrent mention retry runs the bot twice; the host group route has no idempotency key (groups.rs:965) | serve.rs + groups.rs |
+| V-23 | S2 | A paused room still enqueues ACKs and bot turns (groups.rs:1090, 1459) and the runner checks the bot, not the room; `RoomStatus::parse` maps unknown states to Active | groups.rs + serve.rs |
+| V-24 | S2 | Retrying a failed item re-spawns workers for a terminal batch (subagent_batches.rs:1329; `batch_is_finished` includes failed at 1581) | subagent_batches.rs |
+| V-25 | S3 | `admit` uses saturating arithmetic: `active_children + requested` can overflow past `max_children` (delegation_policy.rs:174); `cost_indeterminate` is ignored | phoenix-orchestrator |
+| V-26 | S3 | The "last reply" read is oldest-first capped at 5000, so a stale reply can be reported as last (messages storage surrealdb.rs:618) | phoenix-messages |
+| V-27 | S3 | Bot delete/archive are destructive but use an inline menu confirm, not ConfirmDialog (AgentHubHeader.tsx:273) | frontend bots |

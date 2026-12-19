@@ -23,6 +23,13 @@ impl SurrealProjectStore {
     const EVENTS_KEY: &'static str = "plugin.projects.events.v1";
     const LOCKS_KEY: &'static str = "plugin.projects.locks.v1";
     const MIGRATED_KEY: &'static str = "plugin.projects.migrated.v2";
+    /// KV prefix for per-bot home project assignments.
+    ///
+    /// The bot id completes the key. Bot ids are Surreal record keys
+    /// (`record_id` on the bot row), unique per table, so one key names one
+    /// bot and a lookup can never read another bot's assignment. The prefix
+    /// is plugin-owned, like the migration keys above.
+    const HOME_PROJECT_KEY_PREFIX: &'static str = "plugin.projects.home.v1.";
 
     pub fn new(store: Store) -> Self {
         let projects = store.repositories().projects.clone();
@@ -59,6 +66,11 @@ impl SurrealProjectStore {
     fn aggregate_projects(&self) -> Arc<dyn ProjectRepository> {
         self.projects_for(&self.aggregate_owner)
     }
+
+    fn home_project_key(bot_id: &str) -> String {
+        format!("{}{bot_id}", Self::HOME_PROJECT_KEY_PREFIX)
+    }
+
     pub async fn hydrate(&self) -> Result<()> {
         use std::sync::atomic::Ordering;
         if self.migrated.load(Ordering::Acquire) {
@@ -425,11 +437,223 @@ impl ProjectPluginRepository for SurrealProjectStore {
             .remove_domain_row("locks", project_id, lock_id)
             .await
     }
+
+    async fn get_home_project(&self, bot_id: &str) -> Result<Option<String>> {
+        self.store.kv_get(&Self::home_project_key(bot_id)).await
+    }
+
+    async fn set_home_project(&self, bot_id: &str, project_id: &str) -> Result<()> {
+        self.store
+            .kv_set(&Self::home_project_key(bot_id), project_id)
+            .await
+    }
+
+    async fn clear_home_project(&self, bot_id: &str) -> Result<bool> {
+        self.store.kv_del(&Self::home_project_key(bot_id)).await
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::HomeProjectResolution;
+    use crate::services::ProjectService;
+
+    fn home_project_service() -> (ProjectService, String) {
+        let store = Store::new(std::path::Path::new(":memory:")).expect("isolated store opens");
+        let plugin = SurrealProjectStore::new(store);
+        let owner = plugin.aggregate_owner.clone();
+        (ProjectService::new(Arc::new(plugin)), owner)
+    }
+
+    async fn create_home_project_fixture(
+        service: &ProjectService,
+        owner: &str,
+        name: &str,
+        folder: &str,
+    ) -> Project {
+        service
+            .create_project_in(
+                owner,
+                name,
+                "Shared instructions",
+                None,
+                None,
+                Some(folder),
+            )
+            .await
+            .expect("fixture project creates")
+    }
+
+    async fn resolved_project_id(service: &ProjectService, owner: &str, bot_id: &str) -> String {
+        match service
+            .resolve_home_project(owner, bot_id)
+            .await
+            .expect("home project resolves")
+        {
+            HomeProjectResolution::Assigned(home) => home.project_id,
+            HomeProjectResolution::NoHomeProject { bot_id } => {
+                panic!("expected a home project for '{bot_id}', found none")
+            }
+        }
+    }
+
+    async fn crew_of(service: &ProjectService, project_id: &str) -> Vec<(String, String)> {
+        let mut crew: Vec<(String, String)> = service
+            .list_members(project_id)
+            .await
+            .expect("crew lists")
+            .into_iter()
+            .map(|member| (member.bot_name, member.role_in_project))
+            .collect();
+        crew.sort();
+        crew
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn home_project_is_exact_per_bot() {
+        let (service, owner) = home_project_service();
+        let project =
+            create_home_project_fixture(&service, &owner, "Shared project", "C:/work/shared").await;
+
+        let assigned = service
+            .assign_home_project(&owner, "bot-a", &project.id)
+            .await
+            .expect("bot A's home project assigns");
+        assert_eq!(assigned.bot_id, "bot-a");
+        assert_eq!(assigned.project_id, project.id);
+        assert_eq!(assigned.folder.as_deref(), Some("C:/work/shared"));
+        assert_eq!(assigned.instructions, "Shared instructions");
+
+        assert_eq!(
+            resolved_project_id(&service, &owner, "bot-a").await,
+            project.id,
+            "bot A resolves the project it was assigned"
+        );
+        assert_eq!(
+            service
+                .resolve_home_project(&owner, "bot-b")
+                .await
+                .expect("bot B resolves"),
+            HomeProjectResolution::NoHomeProject {
+                bot_id: "bot-b".to_string()
+            },
+            "an unassigned bot gets a typed no-home answer, never another bot's project"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reassigning_a_home_project_leaves_other_bots_untouched() {
+        let (service, owner) = home_project_service();
+        let first =
+            create_home_project_fixture(&service, &owner, "First project", "C:/work/first").await;
+        let second =
+            create_home_project_fixture(&service, &owner, "Second project", "C:/work/second").await;
+        let third =
+            create_home_project_fixture(&service, &owner, "Third project", "C:/work/third").await;
+
+        service
+            .assign_home_project(&owner, "bot-a", &first.id)
+            .await
+            .expect("bot A assigns the first project");
+        service
+            .assign_home_project(&owner, "bot-b", &second.id)
+            .await
+            .expect("bot B assigns the second project");
+
+        service
+            .assign_home_project(&owner, "bot-a", &third.id)
+            .await
+            .expect("bot A reassigns the third project");
+
+        assert_eq!(resolved_project_id(&service, &owner, "bot-a").await, third.id);
+        assert_eq!(
+            resolved_project_id(&service, &owner, "bot-b").await,
+            second.id,
+            "reassigning bot A must leave bot B's home project untouched"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn clearing_a_home_project_cannot_resurrect_the_old_assignment() {
+        let (service, owner) = home_project_service();
+        let project =
+            create_home_project_fixture(&service, &owner, "Cleared project", "C:/work/cleared").await;
+
+        service
+            .assign_home_project(&owner, "bot-a", &project.id)
+            .await
+            .expect("the home project assigns");
+        assert!(
+            service
+                .clear_home_project("bot-a")
+                .await
+                .expect("the home project clears"),
+            "clearing an existing assignment reports the removal"
+        );
+        assert_eq!(
+            service
+                .resolve_home_project(&owner, "bot-a")
+                .await
+                .expect("the cleared bot resolves"),
+            HomeProjectResolution::NoHomeProject {
+                bot_id: "bot-a".to_string()
+            },
+            "a cleared assignment must not come back on the next lookup"
+        );
+        assert!(
+            !service
+                .clear_home_project("bot-a")
+                .await
+                .expect("a second clear runs"),
+            "a cleared assignment is gone, not a tombstone that can be re-cleared"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn assigning_a_home_project_keeps_shared_project_crew() {
+        let (service, owner) = home_project_service();
+        let project =
+            create_home_project_fixture(&service, &owner, "Shared crew", "C:/work/crew").await;
+        service
+            .join(&owner, &project.id, "bot-a", "lead")
+            .await
+            .expect("bot A joins");
+        service
+            .join(&owner, &project.id, "bot-b", "worker")
+            .await
+            .expect("bot B joins");
+
+        let crew_before = crew_of(&service, &project.id).await;
+        assert_eq!(
+            crew_before,
+            vec![
+                ("bot-a".to_string(), "lead".to_string()),
+                ("bot-b".to_string(), "worker".to_string())
+            ]
+        );
+
+        service
+            .assign_home_project(&owner, "bot-a", &project.id)
+            .await
+            .expect("bot A's home project assigns");
+
+        assert_eq!(
+            crew_of(&service, &project.id).await,
+            crew_before,
+            "assigning a home project must not change the shared project's crew"
+        );
+
+        service
+            .clear_home_project("bot-a")
+            .await
+            .expect("bot A's home project clears");
+        assert_eq!(
+            crew_of(&service, &project.id).await,
+            crew_before,
+            "clearing a home project must not change the shared project's crew"
+        );
+    }
 
     #[test]
     fn constitution_and_phase_survive_a_domain_row_round_trip() {
