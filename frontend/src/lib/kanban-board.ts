@@ -373,6 +373,11 @@ export function mergeServerCards(local: Card[], server: ServerTask[]): Card[] {
     const existing = byServer.get(durable);
     if (existing) {
       const serverStatus = normalizeStatus(t.status);
+      const canonical = t.source === "kanban";
+      // The card contract spells "none" as "" for text fields. A canonical
+      // row that sent null cleared the field; that is a value, not a miss.
+      const textField = (server: string | null | undefined, local: string): string =>
+        canonical && server !== undefined ? (server ?? "") : (server ?? local);
       out.push({
         ...existing,
         // The row read from the store is the card's canonical spelling, and
@@ -405,21 +410,33 @@ export function mergeServerCards(local: Card[], server: ServerTask[]): Card[] {
           t.source === "kanban"
             ? t.openSessionFor
             : (t.openSessionFor ?? existing.openSessionFor),
-        estimateHours: t.estimateHours ?? existing.estimateHours,
+        estimateHours:
+          canonical && t.estimateHours !== undefined
+            ? t.estimateHours
+            : (t.estimateHours ?? existing.estimateHours),
         dependencies:
           t.source === "kanban"
             ? t.dependencies
             : Array.isArray(t.dependencies) && t.dependencies.length
               ? t.dependencies
               : existing.dependencies,
-        // Content fields the row carries. The server's value wins when it
-        // sent one; a field it does not model keeps the operator's edit.
-        progress: t.progress ?? existing.progress ?? null,
-        deadline: t.deadline ?? existing.deadline,
-        evidence: t.evidence ?? existing.evidence,
-        tests: t.tests ?? existing.tests,
-        files: Array.isArray(t.files) && t.files.length ? t.files : existing.files,
-        acceptance: t.acceptance ?? existing.acceptance,
+        // Content fields the row carries. For a canonical row an explicit
+        // ""/[]/null is the server's "cleared" and wins, like dependencies
+        // and the timer above; the aggregate does not model them, so its
+        // absent values keep the operator's edit.
+        progress:
+          canonical && t.progress !== undefined
+            ? t.progress
+            : (t.progress ?? existing.progress ?? null),
+        deadline: textField(t.deadline, existing.deadline),
+        evidence: textField(t.evidence, existing.evidence),
+        tests: textField(t.tests, existing.tests),
+        files: canonical
+          ? (t.files ?? existing.files)
+          : Array.isArray(t.files) && t.files.length
+            ? t.files
+            : existing.files,
+        acceptance: textField(t.acceptance, existing.acceptance),
         // The server's own clock, when it sent one. Never `new Date()`.
         updatedAt:
           t.updatedAt != null ? new Date(t.updatedAt * 1000).toISOString() : existing.updatedAt,

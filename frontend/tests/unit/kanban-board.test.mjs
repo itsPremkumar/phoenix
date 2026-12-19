@@ -262,3 +262,94 @@ test("an existing mirror adopts the server's content fields on the next sync", (
   assert.deepEqual(merged[0].files, ["x.rs"]);
   assert.equal(merged[0].acceptance, "ship it");
 });
+
+/* ── V-5: a canonical row's clear is a value for every field it models ────── */
+
+test("a canonical server row's empty file list clears the local one", () => {
+  const local = [localCard("m", { serverId: "srv-1", files: ["old.ts"] })];
+  const merged = board.mergeServerCards(local, [
+    serverTask("srv-1", { source: "kanban", files: [] }),
+  ]);
+
+  assert.deepEqual(
+    merged[0].files,
+    [],
+    "an empty list from the owner is 'cleared', not 'keep the old one'",
+  );
+});
+
+test("a canonical server row's null deadline clears the local one", () => {
+  const local = [localCard("m", { serverId: "srv-1", deadline: "2026-06-01" })];
+  const merged = board.mergeServerCards(local, [
+    serverTask("srv-1", { source: "kanban", deadline: null }),
+  ]);
+
+  assert.equal(merged[0].deadline, "", "the card contract spells 'none' as an empty string");
+});
+
+test("a canonical server row's null evidence clears the local one", () => {
+  const local = [localCard("m", { serverId: "srv-1", evidence: "old evidence" })];
+  const merged = board.mergeServerCards(local, [
+    serverTask("srv-1", { source: "kanban", evidence: null }),
+  ]);
+
+  assert.equal(merged[0].evidence, "");
+});
+
+test("a canonical server row's null tests clears the local one", () => {
+  const local = [localCard("m", { serverId: "srv-1", tests: "old tests" })];
+  const merged = board.mergeServerCards(local, [
+    serverTask("srv-1", { source: "kanban", tests: null }),
+  ]);
+
+  assert.equal(merged[0].tests, "");
+});
+
+test("a canonical server row's null progress, acceptance and estimate clear the local ones", () => {
+  const local = [
+    localCard("m", {
+      serverId: "srv-1",
+      progress: 40,
+      acceptance: "old acceptance",
+      estimateHours: 8,
+    }),
+  ];
+  const merged = board.mergeServerCards(local, [
+    serverTask("srv-1", {
+      source: "kanban",
+      progress: null,
+      acceptance: null,
+      estimateHours: null,
+    }),
+  ]);
+
+  assert.equal(merged[0].progress, null, "no recorded progress is not 40");
+  assert.equal(merged[0].acceptance, "");
+  assert.equal(merged[0].estimateHours, null);
+});
+
+test("an aggregate row that does not model the content fields keeps the local values", () => {
+  // The transitional aggregate carries no content fields at all: its absent
+  // values mean "not reported", so they must not clear real ones.
+  const local = [
+    localCard("m", {
+      serverId: "srv-1",
+      files: ["keep.ts"],
+      deadline: "2026-06-01",
+      evidence: "keep evidence",
+      tests: "keep tests",
+      progress: 40,
+      acceptance: "keep acceptance",
+      estimateHours: 8,
+    }),
+  ];
+  const merged = board.mergeServerCards(local, [serverTask("srv-1", { source: "legacy" })]);
+
+  assert.deepEqual(merged[0].files, ["keep.ts"]);
+  assert.equal(merged[0].deadline, "2026-06-01");
+  assert.equal(merged[0].evidence, "keep evidence");
+  assert.equal(merged[0].tests, "keep tests");
+  assert.equal(merged[0].progress, 40);
+  assert.equal(merged[0].acceptance, "keep acceptance");
+  assert.equal(merged[0].estimateHours, 8);
+});
