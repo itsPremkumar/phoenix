@@ -45,10 +45,10 @@ local and associate regression points with redacted trace IDs.
 
 | Date | Command / profile | Scope | Result |
 |---|---|---|---|
-| 2026-12-19 | `cargo check --workspace --all-targets -j 1`; `C:\\phx-t`; default features | Workspace, all targets | Exit 0 after 12m06s. Existing warnings were reported; this was not the warning-denying gate. |
-| 2026-12-19 | `cargo check -p phoenix-cli --no-default-features -j 1`; `C:\\phx-t` | CLI without default features | Exit 0 after 4m47s. |
-| 2026-12-19 | `cargo clippy --workspace --all-targets -j 1 -- -D warnings`; `C:\\phx-t` | Workspace, all targets, default features | Exit 101. Clippy reached `phoenix-storage-facade` and reported 11 `too_many_arguments` findings on existing public wrappers. No lint suppression was added. |
-| 2026-12-19 | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 1`; `C:\\phx-t` | Workspace documentation | A completed attempt exited 101 on a private intra-doc link, which was changed to plain code text. The subsequent run reached `phoenix-projects` but its command session was interrupted and returned `-1`; full rustdoc completion is unverified. |
+| 2026-12-19 | `cargo check --workspace --all-targets -j 1`; `C:\phx-t`; default features | Workspace, all targets | Exit 0 after 12m06s. Existing warnings were reported; this was not the warning-denying gate. |
+| 2026-12-19 | `cargo check -p phoenix-cli --no-default-features -j 1`; `C:\phx-t` | CLI without default features | Exit 0 after 4m47s. |
+| 2026-12-19 | `cargo clippy --workspace --all-targets -j 1 -- -D warnings`; `C:\phx-t` | Workspace, all targets, default features | Exit 101. Clippy reached `phoenix-storage-facade` and reported 11 `too_many_arguments` findings on existing public wrappers. No lint suppression was added. |
+| 2026-12-19 | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 1`; `C:\phx-t` | Workspace documentation | A completed attempt exited 101 on a private intra-doc link, which was changed to plain code text. The subsequent run reached `phoenix-projects` but its command session was interrupted and returned `-1`; full rustdoc completion is unverified. |
 | 2026-12-19 | `cargo rustc --workspace --all-targets -j 1 -- -D warnings` | Workspace rustc warning-denying gate | Cargo rejected the unsupported `--workspace` flag (exit 1). No equivalent full-workspace `cargo rustc` invocation was run. |
 
 These are integration query-count and disk snapshots, not latency or daily-growth
