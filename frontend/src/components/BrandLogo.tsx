@@ -25,6 +25,7 @@ function LogoImage(props: {
         alt={branding.logoAlt}
         width={props.size}
         height={props.size}
+        decoding="async"
         className={props.className}
         style={{ width: props.size, height: props.size }}
       />

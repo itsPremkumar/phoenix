@@ -464,6 +464,12 @@ export default function ChatView({
   // answer rather than disappearing the moment the text settles.
   const [livePlan, setLivePlan] = useState<TodoPlan>(() => emptyTodoPlan());
 
+  // The interval subscribes to wall-clock time, a real external source React
+  // cannot derive from, and the idle branch resets the run-scoped state so the
+  // first frame of the next run never flashes the previous run's numbers (the
+  // status card only mounts while a run is in flight). The reset therefore
+  // belongs to the subscription that owns the clock, not to a render-time
+  // expression.
   useEffect(() => {
     if (!isLoading) {
       runStartedAtRef.current = null;
@@ -989,6 +995,15 @@ export default function ChatView({
   // the sheet on its own — the product of the session deserves to be
   // seen. An explicit close wins permanently for the thread, and a
   // thread switch re-arms the behaviour for the next conversation.
+  //
+  // Kept as an effect, not a derivation: the auto-open is a one-shot
+  // transition, not a value. It must respect the sticky dismissal, record that
+  // the sheet was auto-revealed (`workspaceAutoOpened` is what `toggleInspector`
+  // consults), switch the inspector off and select the Agent tab in the same
+  // commit, and stay quiet while the operator already has either surface open.
+  // A rendered expression can compute what to show but cannot write those four
+  // interdependent states as one transition; `chat-panel-layout.test.mjs`
+  // pins it.
   useEffect(() => {
     if (workspaceContent.total > 0 && !workspaceDismissed && !workspaceOpen) {
       setInspectorOpen(false);
@@ -1940,6 +1955,14 @@ export default function ChatView({
   };
 
   // Fetch the complete message feed + goal + usage when the thread changes.
+  //
+  // The clears below are the invalidation half of that fetch, not a derivable
+  // value: every slice still belongs to the thread that was open a moment ago,
+  // and the new thread's answer replaces them asynchronously. Deriving "show
+  // nothing until loaded" would need a source-thread id threaded through a
+  // dozen independent slices and their setters, and it would still have to
+  // reset in-flight controls (goal editing/details) that no server read owns.
+  // The effect that owns the read also owns its cache clear.
   useEffect(() => {
     if (!activeThreadId) {
       historyLoadGenerationRef.current += 1;
@@ -2538,7 +2561,21 @@ export default function ChatView({
     setInput(prompt);
   };
 
-  /** Owner of a thread: server metadata first, local meta fallback. */
+  /** Owner of a thread: server metadata first, local meta fallback.
+   *
+   * The fallback reads `localThreadMetaRef` during render on purpose. The ref
+   * is an asynchronous cache: it is filled from the local archive and server
+   * reads in effects that already schedule their own renders, and from event
+   * handlers that set state in the same turn. Mirroring it into state would
+   * add a render - and a `setState` inside those effects - for every cache
+   * write, while the next real render already reads the same value from the
+   * ref. The render-time consumers are the roster scope filter and the owner
+   * label below; everything else reads the ref from callbacks or effects.
+   * There is no existing state that carries this owner: the server `Thread`
+   * record and the local `ThreadMeta` store are separate by design, so a
+   * thread assigned to a bot locally has no `botName` in `threads` until the
+   * server records it.
+   */
   const threadOwner = (thread: Thread): string | null => {
     if (thread.botName) return thread.botName;
     return localThreadMetaRef.current[thread.thread_id]?.botName || null;

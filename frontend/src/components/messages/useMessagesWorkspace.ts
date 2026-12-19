@@ -377,9 +377,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     if (!result.ran) throw new Error(POLL_BUSY_REASON);
     if (result.poll) applyPollUpdate(result.poll);
   };
-  /** Live-stream state for the open room. */
-  const [roomLive, setRoomLive] = useState(false);
+  /** Live-stream state for the open room: the status is the single source. */
   const [roomStreamStatus, setRoomStreamStatus] = useState<"connecting" | "online" | "offline">("offline");
+  const roomLive = roomStreamStatus === "online";
   /** The template the new-group dialog will provision from. */
   const [createTemplate, setCreateTemplate] = useState("none");
   const [templates, setTemplates] = useState<RoomTemplateInfo[]>([]);
@@ -804,10 +804,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     }
   }, [loadPresence]);
 
-  // Activity rides the existing 10s poll rather than starting its own timer:
-  // one cadence, one place, and no second interval to leak on unmount. A crash
-  // notice is therefore at most one poll late, which is the same latency the
-  // presence dots already have.
+  // External sync: the open room's activity is read from the Gateway on open
+  // and re-polled every 10s while the workspace is live; the interval is
+  // cleared with the room, so a crash notice is at most one poll late - the
+  // same latency the presence dots already have.
   const activityRoom = sel?.kind === "group" ? sel.name : null;
   useEffect(() => {
     if (!activityRoom || !live) return;
@@ -884,7 +884,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       setPolls([]);
       setPollsError(null);
       setPollsLoading(false);
-      setRoomLive(false);
       return;
     }
     const name = current.name;
@@ -941,10 +940,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         return;
       }
       reloadRoom();
-    }, (status) => {
-      setRoomStreamStatus(status);
-      setRoomLive(status === "online");
-    }, reloadAfterReconnect);
+    }, setRoomStreamStatus, reloadAfterReconnect);
     void loadPolls(name);
     return () => {
       close();
@@ -956,7 +952,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         typingTimer.current = null;
         setTypingWho(null);
       }
-      setRoomLive(false);
       setRoomStreamStatus("offline");
     };
   }, [sel, loadPolls, openRoom]);
@@ -1033,6 +1028,11 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       void setRoomTyping(sel.name, OPERATOR, true).catch(() => undefined);
     }, 1200);
   };
+  // The ping is ref-held like the room's typing auto-clear, so it is released
+  // with the workspace: a pending frame must not fire after it is gone.
+  useEffect(() => () => {
+    if (typingPing.current) window.clearTimeout(typingPing.current);
+  }, []);
 
   /**
    * Presence for EVERY group row, not just the open one.
@@ -2544,7 +2544,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     setPostingVerdict,
     setReactingTo,
     setReplyTo,
-    setRoomLive,
     setRoomMsgs,
     setRoomRead,
     setRoomReadError,
