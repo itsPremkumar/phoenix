@@ -432,11 +432,11 @@ phoenix-messages = { path = "crates/plugins/work/phoenix-messages" }
 phoenix-journal = { path = "crates/plugins/memory/phoenix-journal" }
 phoenix-groupchat = { path = "crates/plugins/work/phoenix-groupchat" }
 phoenix-agent-eye = { path = "crates/plugins/agents/phoenix-agent-eye" }
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "multipart", "ws"] }
-base64 = "0.22"
+base64 = "0.23"
 # The `fuzz` feature is required by phoenix-code-mode's `instructions_remaining`
 # instruction-budget guard (javascript.rs). Removing it breaks the build.
 boa_engine = { version = "0.22", default-features = false, features = ["fuzz"] }
@@ -448,26 +448,25 @@ clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4.6"
 futures-util = "0.3"
 hex = "0.4"
-hmac = "0.12"
-mdns-sd = "0.21.6"
+hmac = "0.13"
+mdns-sd = "0.23.1"
 http = "1"
-parking_lot = "0.12"
+parking_lot = "0.13"
 portable-pty = "0.9"
-rand = "0.8"
+rand = "0.10"
 regex = "1"
 # One rustls crypto provider for the whole workspace: ring (small vendored C
-# build, no CMake/NASM). reqwest 0.12 already selects ring via `__rustls-ring`;
-# reqwest 0.13 consumers use `rustls-no-provider` and the process provider is
-# installed once at startup (phoenix_utils::rustls_provider).
+# build, no CMake/NASM). reqwest uses `rustls-no-provider`; the process
+# provider is installed once at startup (phoenix_utils::rustls_provider).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "gzip", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "gzip", "rustls-no-provider"] }
 async-stream = "0.3"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 subtle = "2.6"
-sha1 = "0.10"
-sha2 = "0.10"
+sha1 = "0.11"
+sha2 = "0.11"
 tempfile = "3"
 # Storage calls use the external SurrealDB WebSocket protocol. Keep embedded
 # key-value storage features disabled in every build profile. `protocol-http`
@@ -482,14 +481,14 @@ console-subscriber = "0.4"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-util = { version = "0.7", features = ["rt"] }
-toml = "0.8"
+toml = "1"
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["trace", "cors", "limit", "catch-panic", "fs"] }
+tower-http = { version = "0.7", features = ["trace", "cors", "limit", "catch-panic", "fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
-walkdir = "2"
+walkdir = "3"
 
 [profile.release]
 opt-level = 3
