@@ -97,3 +97,16 @@ impl BotProfile {
             .map(str::to_string)
     }
 }
+
+/// Refuse a patch the store cannot accept.
+///
+/// One validator for both callers: the service refuses it before writing and
+/// the API route maps the same refusal to 400 instead of blaming the store.
+pub fn validate_bot_patch(patch: &BotPatch) -> Result<(), String> {
+    if let Some(budget) = patch.budget.as_ref() {
+        if budget.is_unlimited() {
+            return Err("a bot budget must set at least one limit".into());
+        }
+    }
+    Ok(())
+}

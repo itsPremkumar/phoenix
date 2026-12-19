@@ -1057,3 +1057,20 @@ Update 2026-12-19: ERR-14 -> closed (`delegation::tests::a_poisoned_delegation_l
 | V-25 | S3 | `admit` uses saturating arithmetic: `active_children + requested` can overflow past `max_children` (delegation_policy.rs:174); `cost_indeterminate` is ignored | phoenix-orchestrator |
 | V-26 | S3 | The "last reply" read is oldest-first capped at 5000, so a stale reply can be reported as last (messages storage surrealdb.rs:618) | phoenix-messages |
 | V-27 | S3 | Bot delete/archive are destructive but use an inline menu confirm, not ConfirmDialog (AgentHubHeader.tsx:273) | frontend bots |
+
+## Hunter H2 residuals (bot plugin crates, 2026-12-19)
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| H2-1 | S2 | `transition_bot` maps the target to the wrong verb: target Sleeping calls wake_bot, target Active calls resume_bot - an active bot asked to sleep answers 200 still active | phoenix-bot storage/surrealdb.rs:448-459 |
+| H2-2 | S3 | Fleet health overview silently capped at 200 bots with no truncation flag (roster uses 1000) | phoenix-bot storage/surrealdb.rs:229 |
+| H2-3 | S3 | Fleet model tools label the key `bot_id` but model stores are name-keyed; passing an id writes/clears a different row than the UI shows | phoenix-bot lib.rs:265-316 |
+| H2-4 | S3 | Every mutating bot route answers 400 for any failure (store error / missing repo / not found alike) | phoenix-bot api/handlers.rs:109-246 |
+| H2-5 | S2 | Telegram poll never advances its offset - the same updates are re-served every poll | phoenix-channels telegram.rs:304-305 |
+| H2-6 | S2 | Telegram mention detection can never fire: refresh_identity never stores the username, mentioned_bot is always false | phoenix-channels telegram.rs:72-80,120-140 |
+| H2-7 | S3 | Channel rate limit is decided then ignored: a Delayed decision still delivers immediately | phoenix-channels manager.rs:461-483 |
+| H2-8 | S3 | `/adapters` returns an invented hardcoded adapter list regardless of registration | phoenix-channels routes.rs:36-41 |
+| H2-9 | S2 | MemoryStore never persists MEMORY.md/USER.md (process-global map only) - entries lost on restart while path() names files | phoenix-learning store.rs:92-187 |
+| H2-10 | S3 | Curator run state written to a map nothing reads: is_due() stays true forever | phoenix-learning curator.rs:225-240 |
+| H2-11 | S3 | Ledger size bound never enforced: trim() writes to a map no reader consults; the ledger grows unbounded without a backend | phoenix-learning ledger.rs:106-134 |
+| H2-12 | S3 | A timed-out rerank stays half-applied (mixed blended and raw scores re-sorted; the timeout is swallowed) | phoenix-memory-service service.rs:1716-1728 |

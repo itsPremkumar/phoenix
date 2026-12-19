@@ -38,4 +38,12 @@ pub struct FleetHealthOverview {
     pub bots: Vec<BotHealthRow>,
     pub stalled_workers: Vec<String>,
     pub kill_switch: bool,
+    /// True when the fleet holds more bots than this overview read: the
+    /// summary and rows then describe a prefix, never the whole fleet.
+    #[serde(default)]
+    pub truncated: bool,
+    /// The most bots one overview read can hold; `summary.total` is a cap
+    /// while `truncated` is true.
+    #[serde(default)]
+    pub bot_limit: usize,
 }

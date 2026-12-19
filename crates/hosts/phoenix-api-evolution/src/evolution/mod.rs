@@ -1,4 +1,5 @@
 pub mod adaptive;
+pub mod bot_learning;
 pub mod evolution;
 pub mod evolution_adaptive;
 pub mod harness;
@@ -57,6 +58,9 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(evolution::router())
         .merge(evolution_adaptive::router())
         .merge(learning::router())
+        .merge(bot_learning::routes(std::sync::Arc::new(
+            bot_learning::BotLearningHub::new(),
+        )))
         .merge(skills::router(state))
         .merge(recipes::router())
         .merge(harness::router())

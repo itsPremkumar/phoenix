@@ -12,6 +12,7 @@ phoenix-api-kernel = { path = "../phoenix-api-kernel" }
 phoenix-agent.workspace = true
 phoenix-core.workspace = true
 phoenix-evolution.workspace = true
+phoenix-learning.workspace = true
 phoenix-memory.workspace = true
 phoenix-orchestrator.workspace = true
 phoenix-plugin-sdk.workspace = true
@@ -25,6 +26,7 @@ chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 url.workspace = true
 

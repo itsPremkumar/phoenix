@@ -357,7 +357,7 @@ mod tests {
     fn sign(d: &mut WebhookDelivery) {
         let mut mac = Hmac::<Sha256>::new_from_slice(VECTOR_KEY).unwrap();
         mac.update(&signed_bytes(d));
-        d.signature = format!("sha256={:x}", mac.finalize().into_bytes());
+        d.signature = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
     }
     fn delivery(id: &str, timestamp_ms: i64) -> WebhookDelivery {
         let mut d = WebhookDelivery {

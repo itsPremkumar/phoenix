@@ -311,6 +311,7 @@ impl BotService {
         patch: BotPatch,
         actor: &str,
     ) -> Result<BotProfile, String> {
+        validate_bot_patch(&patch)?;
         self.repo.patch_bot(id, patch, actor).await
     }
 
@@ -388,22 +389,36 @@ impl BotService {
         self.repo.set_kill_switch(active, reason, actor).await
     }
 
+    /// The bot a model-config call names, resolved to its canonical name: the
+    /// model stores are keyed by name, so an id must never be written as a
+    /// different row than the one the UI reads.
+    async fn model_config_bot(&self, id_or_name: &str) -> Result<BotProfile, String> {
+        self.repo
+            .get_bot(id_or_name)
+            .await?
+            .ok_or_else(|| format!("bot not found: {id_or_name}"))
+    }
+
     pub async fn get_model_config(
         &self,
-        bot_name: &str,
+        id_or_name: &str,
     ) -> Result<Option<BotModelConfig>, String> {
-        self.repo.get_model_config(bot_name).await
+        let bot = self.model_config_bot(id_or_name).await?;
+        self.repo.get_model_config(&bot.name).await
     }
 
     pub async fn set_model_config(
         &self,
-        config: BotModelConfig,
+        mut config: BotModelConfig,
     ) -> Result<BotModelConfig, String> {
+        let bot = self.model_config_bot(&config.bot_name).await?;
+        config.bot_name = bot.name;
         self.repo.set_model_config(config).await
     }
 
-    pub async fn clear_model_config(&self, bot_name: &str) -> Result<bool, String> {
-        self.repo.clear_model_config(bot_name).await
+    pub async fn clear_model_config(&self, id_or_name: &str) -> Result<bool, String> {
+        let bot = self.model_config_bot(id_or_name).await?;
+        self.repo.clear_model_config(&bot.name).await
     }
 
     pub async fn list_routines(&self, bot_name: &str) -> Result<Vec<BotRoutine>, String> {
@@ -549,6 +564,7 @@ impl BotService {
         request: Option<&str>,
     ) -> Result<ResolvedBotModel, String> {
         let configured = self
+            .repo
             .get_model_config(&bot.name)
             .await?
             .map(|config| config.model);
@@ -984,6 +1000,9 @@ mod tests {
     struct SettingsStore {
         rows: BTreeMap<(String, String, String), BotSettingsRow>,
         routines: BTreeMap<(String, String), BotRoutine>,
+        /// Operator model overrides, keyed by bot name exactly like the real
+        /// repository - never by the bot's durable id.
+        models: BTreeMap<String, BotModelConfig>,
     }
 
     /// The backing roster and section rows, keyed like the real repository:
@@ -1214,20 +1233,22 @@ mod tests {
 
         async fn get_model_config(
             &self,
-            _bot_name: &str,
+            bot_name: &str,
         ) -> Result<Option<BotModelConfig>, String> {
-            Err(unused())
+            Ok(self.rows().models.get(bot_name).cloned())
         }
 
         async fn set_model_config(
             &self,
-            _config: BotModelConfig,
+            config: BotModelConfig,
         ) -> Result<BotModelConfig, String> {
-            Err(unused())
+            let mut rows = self.rows();
+            rows.models.insert(config.bot_name.clone(), config.clone());
+            Ok(config)
         }
 
-        async fn clear_model_config(&self, _bot_name: &str) -> Result<bool, String> {
-            Err(unused())
+        async fn clear_model_config(&self, bot_name: &str) -> Result<bool, String> {
+            Ok(self.rows().models.remove(bot_name).is_some())
         }
 
         async fn list_routines(&self, bot_name: &str) -> Result<Vec<BotRoutine>, String> {
@@ -1946,5 +1967,56 @@ mod tests {
             .map(|entry| entry.name.as_str())
             .collect();
         assert!(names.contains(&"code_generation"));
+    }
+
+    #[tokio::test]
+    async fn model_config_tools_reach_the_name_keyed_store_from_an_id(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let store = store();
+        let service = BotService::new(Arc::new(repo("local", store.clone())));
+
+        // The durable id is `bot_local`; the model store is keyed by `ops`.
+        let saved = service
+            .set_model_config(BotModelConfig {
+                bot_name: "bot_local".to_string(),
+                model: "m1".to_string(),
+                ..BotModelConfig::default()
+            })
+            .await?;
+        assert_eq!(saved.bot_name, "ops", "the saved row names the canonical bot");
+        {
+            let rows = store.lock().unwrap_or_else(PoisonError::into_inner);
+            assert_eq!(
+                rows.models.keys().cloned().collect::<Vec<_>>(),
+                vec!["ops".to_string()],
+                "an id must be normalized before it can become a store key"
+            );
+        }
+
+        let read = service.get_model_config("bot_local").await?;
+        assert_eq!(read.map(|config| config.model), Some("m1".to_string()));
+        assert!(service.clear_model_config("bot_local").await?);
+        assert!(service.get_model_config("ops").await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn model_config_tools_refuse_an_unknown_bot() {
+        let service = BotService::new(Arc::new(repo("local", store())));
+
+        let read = service.get_model_config("ghost").await;
+        assert!(
+            read.as_ref().is_err_and(|error| error.contains("not found")),
+            "an unknown bot is named, not silently treated as unconfigured: {read:?}"
+        );
+        assert!(service
+            .set_model_config(BotModelConfig {
+                bot_name: "ghost".to_string(),
+                model: "m".to_string(),
+                ..BotModelConfig::default()
+            })
+            .await
+            .is_err());
+        assert!(service.clear_model_config("ghost").await.is_err());
     }
 }

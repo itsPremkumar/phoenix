@@ -164,9 +164,13 @@ default, never the operator's workspace (`crates/plugins/work/phoenix-bot/src/sc
 
 | Resource | State | Evidence |
 |---|---|---|
-| MCP servers | Declared in `metadata.mcp_servers` and reported under `declared.mcp_servers`; not an enforced per-bot grant. MCP servers are host configuration. | `domain/bot.rs` (`mcp_servers`), `bot_service.rs` (`get_capabilities`) |
-| Sandbox policy | Not a bot field. The scoped turn carries the host policy as `process_policy`; the bot detail page states that no per-bot read is exposed. | `phoenix-agent/src/scoped.rs`, `components/bots/BotAccessTab.tsx` |
-| Channels | Real per-channel bindings: `GET/POST /api/channels/{channel}/bind-bot`. An external identity has at most one owning bot; a second bind is refused and unbind is owner-checked. | `crates/plugins/protocols/phoenix-channels/src/manager.rs` (`bind_bot`, `unbind_bot`, `bound_bot`) |
+| MCP servers | `metadata.mcp_servers` is declared and reported under `declared.mcp_servers` by `GET /api/bots/{bot_id}/capabilities`. The per-bot grant contract exists at the plugin layer - a deny-by-default allowlist where an ungranted server is neither listed nor dispatchable - but bot tool composition does not consume it and no route edits grants. MCP servers remain host configuration. | `crates/plugins/work/phoenix-bot/src/domain/bot.rs` (`mcp_servers`), `.../services/bot_service.rs` (`get_capabilities`), `crates/plugins/tools/phoenix-mcp/src/grants.rs` |
+| Sandbox policy | `SandboxPolicy` models writable roots, denied reads, shell allowlist and network access. `BotSandboxPolicies` keeps one policy per bot id, and `ToolRegistry` authorizes shell programs and shell network against the bot's own policy when a `BotSandbox` is bound; an unregistered bot is refused, never given another bot's policy. No host route exposes a per-bot read or write, and no production caller binds one into the registry in this checkout - the scoped turn still carries the host policy as `process_policy`. | `crates/platform/security/phoenix-sandbox/src/bot.rs`, `.../policy.rs`; `crates/plugins/tools/phoenix-tools/src/lib.rs` (`BotSandbox`, `authorize_shell`, `authorize_shell_network`); `crates/plugins/agents/phoenix-agent/src/scoped.rs`; `frontend/src/components/bots/BotAccessTab.tsx` |
+| Channels | The plugin keeps a per-identity binding table: one bot owns an external identity, a second bot's bind is refused, unbind is owner-checked, inbound routing resolves the owning bot, and `deliver_for_bot` refuses a target bound to another bot. The host exposes `GET/POST /api/channels/{channel}/bind-bot`, which stores the channel binding (`channel.bot_binding.v1:<channel>`) and the bot's channel list (`bot.channels.v1:<bot id>`); inbound channel messages are attributed to that bot. No HTTP route unbinds a bot from a channel in this build. | `crates/plugins/protocols/phoenix-channels/src/bindings.rs`, `manager.rs`; `crates/hosts/phoenix-api-parity-rest/src/channels_ext.rs`; `crates/hosts/phoenix-api/src/routes/integrations/channels.rs` |
+
+### Notification preferences
+
+The per-bot notification layer is a plugin type: `BotNotificationPreferences` holds the owner defaults plus one preference set per bot id, and resolving a bot overlays its set on the owner defaults (`crates/plugins/proactive/phoenix-proactive/src/bot_preferences.rs`). The owner's master switches are a ceiling - a bot can mute itself but cannot unmute the owner - and an unknown bot is the typed `BotPreferenceError::UnknownBot`, never a silent owner-defaults decision. Owner defaults are served at `GET/PUT /api/proactive/notifications/preferences` (`crates/hosts/phoenix-api-cognitive/src/cognitive/proactive.rs`); no host route reads or writes the per-bot layer in this build.
 
 ### Subagent preset
 
@@ -312,7 +316,15 @@ state (`company_workforce.rs`, `bot_projects`). A project whose crew cannot be
 read is returned under `unreadable` with its reason - absence from the list is
 not proof of non-membership for those.
 
-A per-bot "home project" is **planned** (`PHOENIX_BOT_MODE_ADVANCED_PLAN.md` §3.11), not implemented.
+A per-bot **home project** is implemented in the projects plugin as an optional assignment of one project to one bot:
+
+| Route (plugin-relative) | Action |
+|---|---|
+| `GET /bots/{bot_id}/home-project` | Resolve the assignment: `assigned` with the project id, folder and instructions, or `no_home_project` naming the bot that was asked |
+| `PUT /bots/{bot_id}/home-project` `{"project_id": "..."}` | Assign or reassign; the project must exist under the caller's owner (404 otherwise) |
+| `DELETE /bots/{bot_id}/home-project` | Clear the assignment; 404 when the bot had none |
+
+The projects plugin mounts its router at `/api/plugins/phoenix.projects.core/v1`, so the Gateway paths are `/api/plugins/phoenix.projects.core/v1/bots/{bot_id}/home-project` (`crates/plugins/work/phoenix-projects/src/api/router.rs`, `lib.rs`). The route keys on the bot id directly; it does not resolve a bot name. The assignment is one KV entry per bot, `plugin.projects.home.v1.<bot_id>` - the exact bot id completes the key, so a lookup can never read another bot's assignment (`.../storage/surrealdb.rs`). `HomeProjectResolution` is the typed answer: an unassigned bot, or one whose assigned project no longer exists, gets `NoHomeProject { bot_id }` and never another bot's project (`.../domain/home.rs`, `.../services/project_service.rs`). The assignment is API-level only: no tool action or turn-time code consumes it yet.
 
 ## Routines, inbox and DM
 
@@ -358,8 +370,9 @@ the normal journaled path; a bot never rewrites its own soul without that
 operator decision. The Learning tab renders proposals, review and the revision
 timeline (`components/bots/BotEvolutionPanel.tsx`).
 
-A separate runtime `BotLearningLedger` component exists in `phoenix-learning`; in this checkout it is in-memory with no
-durable store wired, as recorded in
+The durable ledger is keyed by bot id: proposals and revisions are stored as `bot_profile_proposal` / `bot_profile_revision` records carrying the bot id, and the routes above are registered in `crates/hosts/phoenix-api-company-workforce/src/workforce.rs` (`crates/platform/storage/phoenix-storage-swarm-repos/src/repositories/bot_repository.rs`).
+
+A separate runtime `BotLearningLedger` component exists in `crates/plugins/learning/phoenix-learning/src/bot_ledger.rs`. It partitions proposals, revisions and active revisions per bot id (`bots: BTreeMap<bot_id, BotLedger>`); row ids are local to a bot, so the same id in two bots never addresses across, and promote or rollback for one bot leaves another bot's rows and active revision unchanged. In this checkout it is in-memory with no durable store wired and no host route serves it, as recorded in
 [`../architecture/BOT_MODE_OWNERSHIP.md`](../architecture/BOT_MODE_OWNERSHIP.md).
 
 ## Observability
@@ -384,14 +397,14 @@ do them in this build:
 
 | Gap | What exists | Evidence |
 |---|---|---|
-| Authored skills are not injected into a turn | Workspace management, enable/disable, proposals; turn-time discovery reads only the global skill dirs | `phoenix-agent/src/lib.rs` skill discovery; `phoenix-skills/src/workspace.rs` |
-| Per-bot MCP grants | `metadata.mcp_servers` is declared and reported; MCP servers are host-configured | `bot_service.rs` `get_capabilities`; `BOT_MODE_OWNERSHIP.md` |
-| Per-bot sandbox policy | None; the host policy applies to the turn | `phoenix-agent/src/scoped.rs`; `BotAccessTab.tsx` |
+| Authored skills are not injected into a turn | Workspace management, enable/disable, proposals; turn-time discovery reads only the global skill dirs | `phoenix-agent/src/lib.rs` skill discovery; `crates/plugins/tools/phoenix-skills/src/workspace.rs` |
+| Per-bot MCP grants are not wired into the runtime | The deny-by-default grant contract (allowlist, exposure, gated dispatch) exists in `phoenix-mcp`; `metadata.mcp_servers` is declared and reported; no route edits grants and bot tool composition does not consume them | `crates/plugins/tools/phoenix-mcp/src/grants.rs`; `bot_service.rs` `get_capabilities` |
+| Per-bot sandbox policy is not bound by the host | `BotSandboxPolicies` and tool-runtime shell/network enforcement exist; no route exposes them and no production caller calls `with_bot_sandbox` | `crates/platform/security/phoenix-sandbox/src/bot.rs`; `crates/plugins/tools/phoenix-tools/src/lib.rs`; `BotAccessTab.tsx` |
+| Per-bot notification preferences are not exposed | The owner-over-bot overlay type and typed unknown-bot error exist; only the owner-level route is served | `crates/plugins/proactive/phoenix-proactive/src/bot_preferences.rs`; `crates/hosts/phoenix-api-cognitive/src/cognitive/proactive.rs` |
 | Unarchive | `archived` is terminal | `BotState::allowed_targets` |
-| Home project per bot | Project crew membership only | plan §3.11 |
 | Per-bot budget meter | Budget is applied; no spent-vs-cap meter route | plan §3.2 |
 | Per-bot delegation policy editor | Subagent allowlist and preset exist; no policy editor | plan §3.10 |
-| Durable runtime learning ledger | In-memory `BotLearningLedger` | `BOT_MODE_OWNERSHIP.md` |
+| Durable runtime learning ledger | In-memory `BotLearningLedger`, partitioned by bot id | `crates/plugins/learning/phoenix-learning/src/bot_ledger.rs`; `BOT_MODE_OWNERSHIP.md` |
 | Per-bot run concurrency semaphore | `max_concurrency` stored, shown, used as team load | plan §3.2, §3.10 |
 
 ## How to verify
@@ -405,8 +418,8 @@ do them in this build:
 | Selected skills | Skills tab → Selected skills | State per skill: enabled, disabled or missing |
 | Authored skills | Skills tab → Authored skills; `GET /api/bots/{bot_id}/skills` | This bot's workspace rows and pending proposals only |
 | Toolsets and capabilities | Access tab → Capabilities; `GET /api/bots/{bot_id}/capabilities` | Requested list; `effect: not_measured`; no invented grant |
-| MCP and sandbox | Access tab → MCP grants / Sandbox policy | Declared servers; sandbox says no per-bot read |
-| Channels | Access tab → Channels | Bindings naming this bot's id, or none |
+| MCP and sandbox | Access tab → MCP grants / Sandbox policy | Declared MCP servers; the grant contract is not wired; sandbox says no per-bot read |
+| Channels | Access tab → Channels; `GET/POST /api/channels/{channel}/bind-bot` | Bindings naming this bot's id, or none; bind stores the channel's bot |
 | Memory scope | Memory tab; `GET /api/bots/{bot_id}/memory` | Declared variant, key, origin, item count |
 | Memory clear | Memory tab → Clear, or `DELETE /api/bots/{bot_id}/memory` | Refused for workspace scope or a wrong `confirm` |
 | Subagent preset | Settings tab → Subagent preset; `GET /api/bots/{bot_id}/subagent-preset` | Preset id or null |
@@ -421,10 +434,11 @@ do them in this build:
 | Rooms and mentions | Messages → room, mention a bot | One durable turn per targeted bot; speaker cap disclosed |
 | Swarm membership | Team Ops section, or `POST /api/swarms/{swarm_id}/members` | Member row with role and state |
 | Projects | Organization tab → Projects | Crew memberships with role and state |
+| Home project | `GET/PUT/DELETE /api/plugins/phoenix.projects.core/v1/bots/{bot_id}/home-project` | `assigned` or `no_home_project` naming this bot; reassigning one bot leaves another's entry unchanged |
 | Routines | Work tab → Routines; `/routines` | Routine row plus live task row |
 | Inbox and DM | Work tab → Direct messages; `/inbox` | Messages, unread count, read/ack |
 | Screen takeover | Settings tab → Screen; `/screen` | Takeover pauses first; handback resumes first |
-| Learning | Learning tab; `/profile/proposals`, `/profile/revisions` | Proposal states, review, timeline, rollback |
+| Learning | Learning tab; `/profile/proposals`, `/profile/revisions` | Proposal states, review, timeline, rollback; the runtime bot ledger has no route |
 | Events and logs | Settings tab → Logs; `/events`, `/logs` | Event lines; no invented severity |
 | Performance | Overview tab → Performance; `/performance` | Numbers with the `basis` sentence |
 | Health and kill switch | Bots gallery health strip; `/api/bots/health/overview`, `/api/bots/kill-switch` | Summary counts, fleet score, paused bots with reasons |

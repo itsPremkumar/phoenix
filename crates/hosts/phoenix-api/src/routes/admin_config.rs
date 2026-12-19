@@ -894,4 +894,339 @@ mod tests {
         assert_eq!(body["key_ref"], "prod-key-1");
         assert_eq!(body["operation"], "DELETE");
     }
+
+    // -----------------------------------------------------------------------
+    // Per-bot provider key REFERENCE: DB-backed route tests.
+    //
+    // The reference is bot metadata (`provider_key_ref`) pointing at a
+    // configured provider and secret NAME. These tests drive the real app over
+    // an isolated external SurrealDB database (Run-IsolatedDbTests.ps1); there
+    // is no embedded engine and no fake repository.
+    // -----------------------------------------------------------------------
+
+    struct ProviderKeyFixture {
+        app: axum::Router,
+        repositories: phoenix_storage_surrealdb::SurrealRepositories,
+        database: String,
+    }
+
+    impl ProviderKeyFixture {
+        async fn open() -> Self {
+            let surreal = phoenix_storage_surrealdb::SurrealConfig::isolated_for_tests().expect(
+                "an isolated external SurrealDB test store is required; \
+                 run through powershell/tests/Run-IsolatedDbTests.ps1",
+            );
+            let database = surreal.database.clone();
+            let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(
+                &surreal,
+                phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+            )
+            .await
+            .expect("open the isolated external database");
+            let store =
+                repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+            let mut config = phoenix_config::Config::default();
+            config.providers = vec![phoenix_config::ProviderConfig {
+                id: "openai".into(),
+                enabled: true,
+                ..Default::default()
+            }];
+            let models = phoenix_models::build_router(&config, None, None)
+                .expect("build the model router");
+            let tools = phoenix_tools::ToolRegistry::new(&[], true, &[])
+                .expect("empty tool registry");
+            let app = crate::router_with_extras(
+                store,
+                config,
+                models,
+                tools,
+                Vec::new(),
+                crate::Extras::default(),
+            );
+            Self {
+                app,
+                repositories,
+                database,
+            }
+        }
+
+        async fn cleanup(self) {
+            self.repositories
+                .engine
+                .remove_database(&self.database)
+                .await
+                .expect("remove isolated test database");
+        }
+
+        async fn create_bot(&self, name: &str) -> String {
+            let (status, body) = send(
+                &self.app,
+                "POST",
+                "/api/bots",
+                Some(json!({"name": name, "role": "general"})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "bot {name} must be created: {body}");
+            body["data"]["id"]
+                .as_str()
+                .expect("created bot id")
+                .to_string()
+        }
+
+        async fn bot_metadata(&self, bot_id: &str) -> String {
+            self.repositories
+                .bots
+                .get_bot(bot_id)
+                .await
+                .expect("read the bot")
+                .and_then(|bot| bot.metadata)
+                .unwrap_or_default()
+        }
+    }
+
+    async fn send(
+        app: &axum::Router,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        use tower::ServiceExt as _;
+        let mut builder = axum::http::Request::builder().method(method).uri(path);
+        let body = match body {
+            Some(body) => {
+                builder = builder.header(axum::http::header::CONTENT_TYPE, "application/json");
+                axum::body::Body::from(body.to_string())
+            }
+            None => axum::body::Body::empty(),
+        };
+        let response = app
+            .clone()
+            .oneshot(builder.body(body).expect("valid request"))
+            .await
+            .expect("router responded");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .expect("response body");
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    fn reference_path(bot_id: &str) -> String {
+        format!("/api/admin/bots/{bot_id}/provider-key")
+    }
+
+    /// Negative first: A's reference is never visible through B.
+    #[tokio::test]
+    async fn provider_key_reference_of_one_bot_never_resolves_for_another() {
+        let fixture = ProviderKeyFixture::open().await;
+        let a = fixture.create_bot("key-alpha").await;
+        let b = fixture.create_bot("key-beta").await;
+
+        let (status, body) = send(
+            &fixture.app,
+            "PUT",
+            &reference_path(&a),
+            Some(json!({"provider": "openai", "key_ref": "prod-key-1"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["configured"], true, "{body}");
+        assert_eq!(
+            body["reference"],
+            json!({"provider": "openai", "key_ref": "prod-key-1"})
+        );
+
+        let (status, body) = send(&fixture.app, "GET", &reference_path(&b), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["configured"], false, "B must not see A's reference: {body}");
+        assert_eq!(body["state"], "not_configured");
+        assert_eq!(body["reference"], Value::Null);
+        assert!(
+            !fixture.bot_metadata(&b).await.contains("prod-key-1"),
+            "B's stored metadata must not carry A's reference"
+        );
+
+        let (status, body) = send(&fixture.app, "GET", &reference_path(&a), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["configured"], true, "A's own reference must resolve on a fresh read: {body}");
+        assert_eq!(body["reference"]["key_ref"], "prod-key-1");
+
+        fixture.cleanup().await;
+    }
+
+    /// Unknown provider -> typed 422 naming it, and nothing is persisted.
+    #[tokio::test]
+    async fn an_unknown_provider_is_refused_with_a_typed_422_naming_it() {
+        let fixture = ProviderKeyFixture::open().await;
+        let a = fixture.create_bot("key-unknown-provider").await;
+
+        let (status, body) = send(
+            &fixture.app,
+            "PUT",
+            &reference_path(&a),
+            Some(json!({"provider": "not-a-provider", "key_ref": "prod"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["code"], "unknown_provider");
+        assert_eq!(body["provider"], "not-a-provider");
+        assert!(
+            body["detail"]
+                .as_str()
+                .unwrap()
+                .contains("not-a-provider"),
+            "the refusal must name the provider: {body}"
+        );
+
+        let (status, body) = send(&fixture.app, "GET", &reference_path(&a), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["configured"], false, "a refused provider must not be persisted: {body}");
+
+        fixture.cleanup().await;
+    }
+
+    /// Clear is durable: a fresh read after DELETE sees no reference.
+    #[tokio::test]
+    async fn clearing_the_reference_persists_through_a_fresh_read() {
+        let fixture = ProviderKeyFixture::open().await;
+        let a = fixture.create_bot("key-clear").await;
+        let path = reference_path(&a);
+        let (status, _) = send(
+            &fixture.app,
+            "PUT",
+            &path,
+            Some(json!({"provider": "openai", "key_ref": "prod"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, body) = send(&fixture.app, "DELETE", &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["configured"], false, "{body}");
+        assert_eq!(body["cleared"], true);
+
+        let (status, body) = send(&fixture.app, "GET", &path, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["configured"], false, "the clear must be persisted: {body}");
+        assert!(
+            !fixture.bot_metadata(&a).await.contains("provider_key_ref"),
+            "the bot row must no longer carry a reference"
+        );
+
+        // Clearing an unset reference is idempotent, not an error.
+        let (status, body) = send(&fixture.app, "DELETE", &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["cleared"], false);
+
+        fixture.cleanup().await;
+    }
+
+    /// Unset is a typed state, never an empty string; an unknown bot is 404.
+    #[tokio::test]
+    async fn an_unset_reference_is_typed_not_configured_and_never_an_empty_string() {
+        let fixture = ProviderKeyFixture::open().await;
+        let a = fixture.create_bot("key-unset").await;
+
+        let (status, body) = send(&fixture.app, "GET", &reference_path(&a), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["configured"], false);
+        assert_eq!(body["state"], "not_configured");
+        assert_eq!(body["reference"], Value::Null);
+        assert_ne!(body["reference"], json!(""));
+        assert!(
+            body["reason"]
+                .as_str()
+                .is_some_and(|reason| !reason.trim().is_empty()),
+            "the not-configured state must carry its reason: {body}"
+        );
+
+        let (status, body) = send(&fixture.app, "GET", &reference_path("bot_missing"), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["code"], "bot_not_found");
+
+        fixture.cleanup().await;
+    }
+
+    /// The absent secret store is reported with its reason, never a bare 501
+    /// and never a silent success.
+    #[tokio::test]
+    async fn the_missing_provider_key_store_is_reported_with_its_reason() {
+        let fixture = ProviderKeyFixture::open().await;
+        let a = fixture.create_bot("key-store-status").await;
+
+        let (status, body) = send(&fixture.app, "GET", &reference_path(&a), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_ne!(status, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(body["secret_store"]["available"], false);
+        assert_eq!(body["secret_store"]["missing"], PROVIDER_KEY_STORE);
+        assert!(
+            body["secret_store"]["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("phoenix-storage-contracts")),
+            "the unavailable state must carry its reason: {body}"
+        );
+
+        fixture.cleanup().await;
+    }
+
+    /// Inline key material is refused and never stored, echoed or returned.
+    #[tokio::test]
+    async fn an_inline_secret_is_refused_and_never_stored_or_returned() {
+        let fixture = ProviderKeyFixture::open().await;
+        let a = fixture.create_bot("key-inline-secret").await;
+        let secret = "sk-live-do-not-store-123";
+
+        let (status, body) = send(
+            &fixture.app,
+            "PUT",
+            &reference_path(&a),
+            Some(json!({"provider": "openai", "key_ref": "prod", "key": secret})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            !body.to_string().contains(secret),
+            "the refused secret must not be echoed: {body}"
+        );
+        assert!(
+            !fixture.bot_metadata(&a).await.contains(secret),
+            "the refused secret must never be stored"
+        );
+
+        let (status, body) = send(&fixture.app, "GET", &reference_path(&a), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!body.to_string().contains(secret));
+        assert_eq!(body["configured"], false);
+
+        fixture.cleanup().await;
+    }
+
+    /// Writing the reference preserves the bot's other metadata keys.
+    #[tokio::test]
+    async fn the_reference_merges_with_other_bot_metadata() {
+        let fixture = ProviderKeyFixture::open().await;
+        let (status, body) = send(
+            &fixture.app,
+            "POST",
+            "/api/bots",
+            Some(json!({"name": "key-merge", "role": "general", "metadata": {"avatar": "alpha"}})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let bot = body["data"]["id"].as_str().unwrap().to_string();
+
+        let (status, _) = send(
+            &fixture.app,
+            "PUT",
+            &reference_path(&bot),
+            Some(json!({"provider": "openai", "key_ref": "prod"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let stored = fixture.bot_metadata(&bot).await;
+        assert!(stored.contains("\"avatar\":\"alpha\""), "{stored}");
+        assert!(stored.contains("\"provider_key_ref\""), "{stored}");
+
+        fixture.cleanup().await;
+    }
 }

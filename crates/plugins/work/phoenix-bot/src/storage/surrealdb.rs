@@ -226,23 +226,22 @@ impl BotProfileRepository for SurrealBotStore {
         // "never recorded" instead of reporting both as healthy.
         let rows = self
             .core_repo
-            .list_bots(None, None, 200)
+            .list_bots(None, None, FLEET_HEALTH_BOT_LIMIT)
             .await
             .map_err(|error| error.to_string())?;
-        let now = Utc::now();
-        let mut health_rows = Vec::with_capacity(rows.len());
-        for row in rows {
-            let heartbeat = read_heartbeat(row.last_heartbeat_at.as_deref(), now);
-            let bot = Self::to_domain_bot(row);
-            health_rows.push(classify_health(&bot, heartbeat));
-        }
-        let summary = health_summary(&health_rows);
-        let fleet_health_score = fleet_health_score(&summary);
-        let stalled_workers = health_rows
-            .iter()
-            .filter(|row| row.liveness == "stalled")
-            .map(|row| row.bot_name.clone())
-            .collect();
+        // The list is bounded, so a full page is only known to be the whole
+        // fleet when the store's own count says so. A backend that cannot
+        // count leaves the total unknown and the answer discloses the cap.
+        let total = match self.core_repo.count_bots().await {
+            Ok(total) => Some(total),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "the bot store cannot count the fleet; the health overview reports its read cap instead"
+                );
+                None
+            }
+        };
         // A failed kill-switch read is an error, not "the switch is off".
         let kill_switch = self
             .core_repo
@@ -250,15 +249,13 @@ impl BotProfileRepository for SurrealBotStore {
             .await
             .map_err(|error| error.to_string())?
             .active;
-
-        Ok(FleetHealthOverview {
-            timestamp: now,
-            summary,
-            fleet_health_score,
-            bots: health_rows,
-            stalled_workers,
+        Ok(health_overview_from_rows(
+            rows,
+            total,
+            FLEET_HEALTH_BOT_LIMIT,
             kill_switch,
-        })
+            Utc::now(),
+        ))
     }
 
     async fn get_inbox(
@@ -437,28 +434,46 @@ impl BotProfileRepository for SurrealBotStore {
         let current = self
             .get_bot(id)
             .await?
-            .ok_or_else(|| "bot not found".to_string())?;
-        if !current.state.can_transition_to(target) {
+            .ok_or_else(|| format!("bot not found: {id}"))?;
+        // The explicit table decides which repository verbs reach the target;
+        // a refused pair is an error, never a success that keeps the old state.
+        let verbs = transition_plan(current.state, current.paused, target)?;
+        let mut updated: Option<phoenix_storage_surrealdb::BotRow> = None;
+        for verb in verbs {
+            let row = match verb {
+                BotVerb::Resume => self.core_repo.resume_bot(&current.id, actor).await,
+                BotVerb::Wake => self.core_repo.wake_bot(&current.id, actor).await,
+                BotVerb::Pause => {
+                    self.core_repo
+                        .pause_bot(
+                            &current.id,
+                            reason.unwrap_or("suspended by the operator"),
+                            actor,
+                        )
+                        .await
+                }
+                BotVerb::Archive => {
+                    self.core_repo
+                        .archive_bot(&current.id, reason.unwrap_or("archived by the operator"), actor)
+                        .await
+                }
+            }
+            .map_err(|error| error.to_string())?;
+            updated = Some(row);
+        }
+        let bot = match updated {
+            Some(row) => Self::to_domain_bot(row),
+            None => current,
+        };
+        if !transition_reached(target, &bot) {
             return Err(format!(
-                "illegal bot transition {} -> {}",
-                current.state.as_str(),
-                target.as_str()
+                "the bot store did not reach `{}`: it reports `{}`{}",
+                target.as_str(),
+                bot.state.as_str(),
+                if bot.paused { " while paused" } else { "" }
             ));
         }
-        let row = match target {
-            BotState::Active => self.core_repo.resume_bot(id, actor).await,
-            BotState::Sleeping => self.core_repo.wake_bot(id, actor).await,
-            BotState::Suspended => self
-                .core_repo
-                .pause_bot(id, reason.unwrap_or("suspended"), actor)
-                .await,
-            BotState::Archived => self
-                .core_repo
-                .archive_bot(id, reason.unwrap_or("archived"), actor)
-                .await,
-        }
-        .map_err(|e| e.to_string())?;
-        Ok(Self::to_domain_bot(row))
+        Ok(bot)
     }
 
     async fn heartbeat_bot(
@@ -767,6 +782,62 @@ fn read_heartbeat(raw: Option<&str>, now: chrono::DateTime<Utc>) -> HeartbeatRea
             age_seconds: None,
             parse_error: true,
         },
+    }
+}
+
+/// The most bots one health-overview read can hold.
+///
+/// `BotRepository::list_bots` returns at most 500 rows per call, so a larger
+/// request would be silently clamped anyway; the overview names this cap in
+/// its answer instead of presenting a prefix as the whole fleet.
+const FLEET_HEALTH_BOT_LIMIT: usize = 500;
+
+/// Whether a bounded fleet read is known to be incomplete.
+///
+/// A read shorter than the cap is complete by construction (a `LIMIT` query
+/// returns everything when it returns fewer rows). A full page is complete
+/// only when the store's count proves it; without a count, completeness cannot
+/// be proven and the answer discloses the cap.
+fn fleet_read_is_truncated(read: usize, total: Option<usize>, limit: usize) -> bool {
+    if read < limit {
+        return false;
+    }
+    total.map_or(true, |total| total > read)
+}
+
+/// Build the overview from the rows one bounded read returned, the store's
+/// fleet count when it could answer, and the kill-switch position.
+fn health_overview_from_rows(
+    rows: Vec<phoenix_storage_surrealdb::BotRow>,
+    total: Option<usize>,
+    limit: usize,
+    kill_switch: bool,
+    now: chrono::DateTime<Utc>,
+) -> FleetHealthOverview {
+    let health_rows: Vec<BotHealthRow> = rows
+        .into_iter()
+        .map(|row| {
+            let heartbeat = read_heartbeat(row.last_heartbeat_at.as_deref(), now);
+            classify_health(&SurrealBotStore::to_domain_bot(row), heartbeat)
+        })
+        .collect();
+    let summary = health_summary(&health_rows);
+    let fleet_health_score = fleet_health_score(&summary);
+    let stalled_workers = health_rows
+        .iter()
+        .filter(|row| row.liveness == "stalled")
+        .map(|row| row.bot_name.clone())
+        .collect();
+    let truncated = fleet_read_is_truncated(health_rows.len(), total, limit);
+    FleetHealthOverview {
+        timestamp: now,
+        summary,
+        fleet_health_score,
+        bots: health_rows,
+        stalled_workers,
+        kill_switch,
+        truncated,
+        bot_limit: limit,
     }
 }
 
@@ -1138,5 +1209,77 @@ mod health_tests {
         let row = classify_health(&archived, read_heartbeat(Some(now.to_rfc3339()).as_deref(), now));
         assert_eq!(row.liveness, "archived");
         assert!(!row.is_responsive);
+    }
+
+    fn bot_row(name: &str) -> phoenix_storage_surrealdb::BotRow {
+        phoenix_storage_surrealdb::BotRow {
+            id: format!("bot_{name}"),
+            name: name.to_string(),
+            display_name: None,
+            role: "general".to_string(),
+            state: "active".to_string(),
+            model: None,
+            soul: None,
+            department: String::new(),
+            capabilities: "[]".to_string(),
+            toolsets: "[]".to_string(),
+            skills: "[]".to_string(),
+            budget: None,
+            max_concurrency: 1,
+            paused_reason: None,
+            paused_at: None,
+            last_heartbeat_at: None,
+            heartbeat_task_id: None,
+            heartbeat_details: None,
+            version: 1,
+            metadata: None,
+            created_at: Utc::now().to_rfc3339(),
+            updated_at: None,
+            archived_at: None,
+        }
+    }
+
+    fn rows(count: usize) -> Vec<phoenix_storage_surrealdb::BotRow> {
+        (0..count).map(|index| bot_row(&format!("bot{index}"))).collect()
+    }
+
+    #[test]
+    fn a_short_read_is_complete_even_without_a_count() {
+        assert!(!fleet_read_is_truncated(2, None, 4));
+        let overview = health_overview_from_rows(rows(2), None, 4, false, Utc::now());
+        assert!(!overview.truncated);
+        assert_eq!(overview.summary.total, 2);
+        assert_eq!(overview.bot_limit, 4);
+    }
+
+    #[test]
+    fn a_full_page_without_a_count_discloses_the_cap() {
+        let overview = health_overview_from_rows(rows(4), None, 4, false, Utc::now());
+        assert!(
+            overview.truncated,
+            "a full page without a count cannot claim it read the whole fleet"
+        );
+        assert_eq!(overview.summary.total, 4);
+        assert_eq!(overview.bot_limit, 4);
+    }
+
+    #[test]
+    fn the_store_count_decides_whether_a_full_page_is_the_whole_fleet() {
+        let complete = health_overview_from_rows(rows(4), Some(4), 4, false, Utc::now());
+        assert!(!complete.truncated, "the count proves the page is everything");
+
+        let capped = health_overview_from_rows(rows(4), Some(9), 4, false, Utc::now());
+        assert!(capped.truncated, "nine bots never fit in a four-row page");
+        assert_eq!(
+            capped.summary.total, 4,
+            "the summary counts the rows that were read"
+        );
+    }
+
+    #[test]
+    fn the_kill_switch_position_is_carried_into_the_overview() {
+        let overview = health_overview_from_rows(rows(1), Some(1), 4, true, Utc::now());
+        assert!(overview.kill_switch);
+        assert!(!overview.truncated);
     }
 }
