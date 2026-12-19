@@ -128,7 +128,7 @@ export function BotAccessTab({
                 ))}
               </ul>
             )}
-            <Row label="MCP enforcement" value={scope.enforcement.mcp_servers} />
+            <Row label="MCP enforcement" value={scope.enforcement["mcp_servers"]} />
             <Row
               label="Effective grant"
               value={scope.effective === null ? null : `${scope.effective.length} capabilit${scope.effective.length === 1 ? "y" : "ies"} admitted`}

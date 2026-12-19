@@ -48,9 +48,11 @@ pub fn decrypt_channel_secret(
         .decode(ciphertext)
         .map_err(|_| "encrypted channel credential has invalid ciphertext encoding".to_owned())?;
     let aad = format!("phoenix-channel-credential:v1:{owner_id}:{provider}:{field}");
+    let nonce = Nonce::try_from(&nonce[..])
+        .map_err(|_| "encrypted channel credential nonce has an invalid length".to_owned())?;
     let plaintext = cipher
         .decrypt(
-            Nonce::from_slice(&nonce),
+            &nonce,
             Payload {
                 msg: &ciphertext,
                 aad: aad.as_bytes(),

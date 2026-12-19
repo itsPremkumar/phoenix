@@ -2997,7 +2997,7 @@ impl crate::MemoryRepository for SurrealMemoryStore {
             )
             .collect();
         let owner = self.repository_owner()?.to_string();
-        let owner_hash = format!("{:x}", Sha256::digest(owner.as_bytes()));
+        let owner_hash = hex::encode(Sha256::digest(owner.as_bytes()));
         let mut evidence = Vec::with_capacity(conflicts.len());
         for conflict in conflicts {
             evidence.push(SemanticConflictEvidence {

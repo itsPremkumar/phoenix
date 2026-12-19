@@ -764,7 +764,7 @@ impl Store {
                     self.next_deterministic = Some(next.wrapping_add(1).max(1000));
                     id
                 }
-                None => rand::Rng::gen_range(&mut rand::thread_rng(), 1_000..100_000),
+                None => rand::RngExt::random_range(&mut rand::rng(), 1_000..100_000),
             };
             if !self.reserved.contains(&id) {
                 self.reserved.insert(id);

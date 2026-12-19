@@ -374,7 +374,7 @@ pub fn belief_digest(key: &str, value: &str) -> String {
     hasher.update(key.as_bytes());
     hasher.update(b"\x00");
     hasher.update(value.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 pub fn age_days(belief: &Belief) -> i64 {

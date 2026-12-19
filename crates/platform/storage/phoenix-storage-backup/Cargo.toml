@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+hex.workspace = true
 phoenix-surreal-engine = { workspace = true }
 phoenix-storage-artifacts = { workspace = true }
 surrealdb.workspace = true

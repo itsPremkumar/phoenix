@@ -19,7 +19,7 @@
 //! - An absent or invalid authority leaves `Config` untouched: last-good
 //!   semantics belong to the running service; here we log and continue.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
 use phoenix_model_config::schema::{AuthType, CapabilityLevel, WireProtocol};
@@ -302,8 +302,13 @@ pub(crate) fn apply_authority(config: &mut Config) {
         .iter()
         .map(|provider| provider.id.clone())
         .collect();
+    let configured_provider_ids: HashSet<&str> = config
+        .providers
+        .iter()
+        .map(|provider| provider.id.as_str())
+        .collect();
     for (canonical_id, entry) in catalog.models() {
-        if entry.enabled && configured_providers.contains(&entry.provider) {
+        if entry.enabled && configured_provider_ids.contains(entry.provider.as_str()) {
             wanted_models.insert(canonical_id.clone());
         }
     }
@@ -375,33 +380,36 @@ pub(crate) fn apply_authority(config: &mut Config) {
     }
 
     // ---- model gaps ---------------------------------------------------------
+    let mut reachable_model_ids: HashSet<String> = HashSet::new();
+    for legacy in &config.models {
+        reachable_model_ids.insert(legacy.id.clone());
+        reachable_model_ids.extend(legacy.aliases.iter().cloned());
+    }
+    let mut aliases_by_model: HashMap<&str, Vec<String>> = HashMap::new();
+    for (alias, target) in snapshot.catalog.aliases() {
+        aliases_by_model
+            .entry(target.as_str())
+            .or_default()
+            .push(alias.clone());
+    }
+
     for canonical in &wanted_models {
-        let reachable = config
-            .models
-            .iter()
-            .any(|legacy| legacy.id == *canonical || legacy.aliases.iter().any(|a| a == canonical));
-        if reachable {
+        if reachable_model_ids.contains(canonical) {
             continue;
         }
         let Some(entry) = catalog.model_by_id(canonical) else {
             continue;
         };
-        let exists_provider = config
-            .providers
-            .iter()
-            .any(|legacy| legacy.id == entry.provider);
-        if !exists_provider {
+        if !configured_provider_ids.contains(entry.provider.as_str()) {
             // The model's provider was filtered out (disabled or missing) —
             // skip the model rather than wiring an unconstructible entry.
             continue;
         }
-        let aliases: Vec<String> = snapshot
-            .catalog
-            .aliases()
-            .iter()
-            .filter(|(_, target)| target.as_str() == canonical.as_str())
-            .map(|(alias, _)| alias.clone())
-            .collect();
+        let aliases = aliases_by_model
+            .remove(canonical.as_str())
+            .unwrap_or_default();
+        reachable_model_ids.insert(canonical.clone());
+        reachable_model_ids.extend(aliases.iter().cloned());
         config.models.push(LegacyModel {
             id: canonical.clone(),
             provider: entry.provider.clone(),

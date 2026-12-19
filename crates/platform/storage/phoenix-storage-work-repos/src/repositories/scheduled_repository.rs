@@ -279,7 +279,7 @@ impl SurrealScheduledJobRepository {
         digest.update(job_id.as_bytes());
         digest.update([0]);
         digest.update(instant.as_bytes());
-        format!("scheduled_{:x}", digest.finalize())
+        format!("scheduled_{}", hex::encode(digest.finalize()))
     }
 }
 

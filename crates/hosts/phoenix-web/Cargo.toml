@@ -16,7 +16,7 @@ futures-util.workspace = true
 percent-encoding = "2"
 quick-xml = "0.42"
 regex.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["form"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

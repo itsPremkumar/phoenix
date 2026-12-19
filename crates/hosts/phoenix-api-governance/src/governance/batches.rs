@@ -3,7 +3,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
 use axum::{Json, Router};
-use phoenix_core::GoalId;
+use phoenix_core::{Budget, BudgetSnapshot, GoalId};
+use phoenix_orchestrator::delegation_policy::{
+    BatchAdmission, BatchLifecycle, BotDelegationPolicies, DelegationPolicy, DelegationRefusal,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::str::FromStr;
@@ -34,6 +37,14 @@ pub struct CreateBatchRequest {
     pub goal_id: Option<String>,
     #[serde(default)]
     pub budget: Option<serde_json::Value>,
+    /// The bot delegating this batch. When present, its delegation policy is
+    /// resolved from the bot record and enforced before anything is written.
+    #[serde(default)]
+    pub bot_id: Option<String>,
+    /// An existing batch this create retries. A terminal batch is refused
+    /// before any policy limit, so a cancelled batch is never recreated.
+    #[serde(default)]
+    pub retry_of: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -77,6 +77,13 @@ fn startup_progress_extending(
         && startup_still_progressing(elapsed, grace, log_age, progress_window, progress_max)
 }
 
+/// Readiness may stay pending while the process is completing a slow startup,
+/// but the existing hard progress cap still requires recovery from a wedged
+/// boot.
+fn startup_health_is_pending(state: HealthState, elapsed: Duration) -> bool {
+    state == HealthState::Starting && elapsed < STARTUP_PROGRESS_MAX
+}
+
 /// Whether a `startup.waiting` event may be emitted now: the first time, or
 /// once at least [`STARTUP_WAITING_LOG_INTERVAL`] has passed since the last
 /// one.
@@ -557,7 +564,14 @@ impl Supervisor {
                                 if let Some(probe) = &self.probe {
                                     let report = probe.probe().await;
                                     self.last_health = Some(report.clone());
-                                    if report.state == HealthState::Healthy {
+                                    if startup_health_is_pending(report.state, started_at.elapsed()) {
+                                        unhealthy_streak = 0;
+                                        healthy_streak = 0;
+                                        tracing::debug!(
+                                            detail = %report.detail,
+                                            "the server is live and still initializing"
+                                        );
+                                    } else if report.state == HealthState::Healthy {
                                         unhealthy_streak =
                                             unhealthy_streak_after_probe(unhealthy_streak, true);
                                         healthy_streak = healthy_streak.saturating_add(1);
@@ -761,8 +775,7 @@ impl Supervisor {
                     if exit.is_clean() {
                         failure_streak.reset();
                     } else {
-                        let failures =
-                            failure_streak.record(FailureSignature::from_exit(&exit));
+                        let failures = failure_streak.record(FailureSignature::from_exit(&exit));
                         if failures >= consecutive_failure_limit(&self.config.service) {
                             let crash_loop = self.record_exhausted_restart_budget(
                                 failures,
@@ -1423,6 +1436,22 @@ mod tests {
         assert_eq!(probe_timeout(5), Duration::from_secs(10));
         assert_eq!(probe_timeout(0), Duration::from_secs(6));
         assert_eq!(probe_timeout(600), Duration::from_secs(605));
+    }
+
+    #[test]
+    fn pending_readiness_is_exempt_only_until_the_startup_progress_cap() {
+        assert!(startup_health_is_pending(
+            HealthState::Starting,
+            Duration::from_secs(STARTUP_PROGRESS_MAX.as_secs() - 1),
+        ));
+        assert!(!startup_health_is_pending(
+            HealthState::Starting,
+            STARTUP_PROGRESS_MAX,
+        ));
+        assert!(!startup_health_is_pending(
+            HealthState::Degraded,
+            Duration::ZERO,
+        ));
     }
 
     #[test]

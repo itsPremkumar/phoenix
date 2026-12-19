@@ -37,7 +37,7 @@ impl Default for VoiceTickets {
 
 impl VoiceTickets {
     fn digest(token: &str) -> String {
-        format!("{:x}", Sha256::digest(token.as_bytes()))
+        hex::encode(Sha256::digest(token.as_bytes()))
     }
 
     pub fn with_lifetime(mut self, lifetime: Duration) -> Self {

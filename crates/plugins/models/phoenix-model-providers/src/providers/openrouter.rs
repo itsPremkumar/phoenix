@@ -183,7 +183,7 @@ impl OpenRouterProvider {
         &self,
         model_config: &ModelConfig,
         payload: &Value,
-    ) -> Result<reqwest13::Response, ProviderError> {
+    ) -> Result<reqwest::Response, ProviderError> {
         self.with_retry(|| async {
             let resp = self
                 .api_client

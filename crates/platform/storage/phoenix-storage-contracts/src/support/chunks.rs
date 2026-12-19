@@ -68,7 +68,7 @@ fn chunk(memory_id: &str, position: usize, content: &str) -> Chunk {
 pub fn digest_of(content: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(content.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 pub fn day_of(timestamp: chrono::DateTime<Utc>) -> String {

@@ -511,7 +511,7 @@ impl SkillRepository for SurrealSkillRepository {
         digest.update(to_skill.as_bytes());
         digest.update([0]);
         digest.update(relation.as_bytes());
-        let id = format!("{:x}", digest.finalize());
+        let id = hex::encode(digest.finalize());
         let _: Option<GraphRecord> = self
             .engine
             .db()

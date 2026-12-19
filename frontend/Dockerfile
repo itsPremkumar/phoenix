@@ -10,6 +10,8 @@ COPY frontend/package.json frontend/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY frontend/ ./
 COPY scripts/ /src/scripts/
+# vite.config.ts reads the endpoint authority from the repository config.
+COPY config/ /src/config/
 RUN bun run build
 
 FROM scratch AS assets

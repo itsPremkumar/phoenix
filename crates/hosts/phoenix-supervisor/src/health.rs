@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum HealthState {
     Healthy,
+    Starting,
     Degraded,
     Unreachable,
 }
@@ -14,6 +15,7 @@ impl HealthState {
     pub fn as_str(&self) -> &'static str {
         match self {
             HealthState::Healthy => "healthy",
+            HealthState::Starting => "starting",
             HealthState::Degraded => "degraded",
             HealthState::Unreachable => "unreachable",
         }
@@ -102,11 +104,7 @@ impl HealthProbe {
                 let body = response.text().await.unwrap_or_default();
                 let latency_ms = started.elapsed().as_millis() as u64;
                 let code = status.as_u16();
-                let state = if status.is_success() {
-                    HealthState::Healthy
-                } else {
-                    HealthState::Degraded
-                };
+                let state = response_state(status, &body);
                 HealthReport {
                     state,
                     checked_at: chrono::Utc::now(),
@@ -137,6 +135,21 @@ fn summarize(body: &str, status: &str) -> String {
     format!("{status}: {short}")
 }
 
+fn response_state(status: reqwest::StatusCode, body: &str) -> HealthState {
+    if status.is_success() {
+        return HealthState::Healthy;
+    }
+    if status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+        && serde_json::from_str::<serde_json::Value>(body).is_ok_and(|payload| {
+            payload.get("status").and_then(serde_json::Value::as_str) == Some("starting")
+                && payload.get("ready").and_then(serde_json::Value::as_bool) == Some(false)
+        })
+    {
+        return HealthState::Starting;
+    }
+    HealthState::Degraded
+}
+
 #[cfg(test)]
 mod unit {
     use super::*;
@@ -144,6 +157,7 @@ mod unit {
     #[test]
     fn a_healthy_state_is_the_only_one_that_is_healthy() {
         assert!(HealthState::Healthy.is_healthy());
+        assert!(!HealthState::Starting.is_healthy());
         assert!(!HealthState::Degraded.is_healthy());
         assert!(!HealthState::Unreachable.is_healthy());
     }
@@ -151,6 +165,7 @@ mod unit {
     #[test]
     fn the_labels_are_stable() {
         assert_eq!(HealthState::Healthy.as_str(), "healthy");
+        assert_eq!(HealthState::Starting.as_str(), "starting");
         assert_eq!(HealthState::Degraded.as_str(), "degraded");
         assert_eq!(HealthState::Unreachable.as_str(), "unreachable");
     }
@@ -166,5 +181,27 @@ mod unit {
         let body = "x".repeat(1000);
         let summary = summarize(&body, "503 Service Unavailable");
         assert!(summary.len() < 300);
+    }
+
+    #[test]
+    fn explicit_startup_readiness_is_distinct_from_dependency_failure() {
+        assert_eq!(
+            response_state(
+                reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                r#"{"status":"starting","ready":false}"#,
+            ),
+            HealthState::Starting
+        );
+        assert_eq!(
+            response_state(
+                reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                r#"{"error":"database unavailable"}"#,
+            ),
+            HealthState::Degraded
+        );
+        assert_eq!(
+            response_state(reqwest::StatusCode::OK, r#"{"status":"ok"}"#),
+            HealthState::Healthy
+        );
     }
 }

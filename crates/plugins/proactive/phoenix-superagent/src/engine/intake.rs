@@ -138,7 +138,7 @@ impl TriggerIntake {
 
         let mut hasher = Sha256::new();
         hasher.update(payload.to_string().as_bytes());
-        let payload_hash = format!("{:x}", hasher.finalize());
+        let payload_hash = hex::encode(hasher.finalize());
 
         let admission = self
             .admit(

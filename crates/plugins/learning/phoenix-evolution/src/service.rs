@@ -76,7 +76,7 @@ fn require_expected_digest(expected: Option<&str>, actual: &str) -> Result<()> {
 /// SHA-256 of a version body, recorded when a revert restores it.
 fn content_digest(body: &str) -> String {
     use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(body.as_bytes()))
+    hex::encode(Sha256::digest(body.as_bytes()))
 }
 
 #[derive(Debug, Clone, PartialEq)]

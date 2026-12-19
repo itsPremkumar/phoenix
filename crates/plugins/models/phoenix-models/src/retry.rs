@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use rand::Rng;
+use rand::RngExt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryPolicy {
@@ -59,7 +59,7 @@ impl RetryPolicy {
         }
         let half = exponential / 2;
         let span = exponential.saturating_sub(half).as_millis().max(1) as u64;
-        let offset = rand::thread_rng().gen_range(0..=span);
+        let offset = rand::rng().random_range(0..=span);
         half.saturating_add(Duration::from_millis(offset))
     }
 }

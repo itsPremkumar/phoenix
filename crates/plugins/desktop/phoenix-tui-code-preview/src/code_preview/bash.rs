@@ -15,7 +15,7 @@ pub(crate) enum Rx {
 
 pub(crate) struct Cap<'t> {
     fast: Option<regex::Captures<'t>>,
-    fancy: Option<fancy_regex::Captures<'t>>,
+    fancy: Option<fancy_regex::Captures<'t, str>>,
 }
 
 #[derive(Clone, Copy)]

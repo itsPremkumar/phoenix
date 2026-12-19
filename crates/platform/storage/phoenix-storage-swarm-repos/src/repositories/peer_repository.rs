@@ -45,9 +45,11 @@ fn encrypt_peer_bearer_with_key(
     })?;
     let nonce = *uuid::Uuid::new_v4().as_bytes();
     let aad = format!("phoenix-peer-bearer:v1:{owner_id}:{peer_id}");
+    let nonce_arr = Nonce::try_from(&nonce[..12])
+        .map_err(|_| PhoenixError::Internal("peer bearer nonce has an invalid length".into()))?;
     let ciphertext = cipher
         .encrypt(
-            Nonce::from_slice(&nonce[..12]),
+            &nonce_arr,
             Payload {
                 msg: token.as_bytes(),
                 aad: aad.as_bytes(),
@@ -106,9 +108,11 @@ fn decrypt_peer_bearer_with_key(
         PhoenixError::Internal("could not initialize peer bearer decryption".into())
     })?;
     let aad = format!("phoenix-peer-bearer:v1:{owner_id}:{peer_id}");
+    let nonce_arr = Nonce::try_from(&nonce[..])
+        .map_err(|_| PhoenixError::Invalid("encrypted peer bearer nonce has an invalid length".into()))?;
     let plaintext = cipher
         .decrypt(
-            Nonce::from_slice(&nonce),
+            &nonce_arr,
             Payload {
                 msg: &ciphertext,
                 aad: aad.as_bytes(),
@@ -329,7 +333,7 @@ impl SurrealPeerRepository {
             digest.update((part.len() as u64).to_be_bytes());
             digest.update(part.as_bytes());
         }
-        format!("{:x}", digest.finalize())
+        hex::encode(digest.finalize())
     }
     fn identity(row: Identity) -> PeerIdentityRow {
         PeerIdentityRow {
@@ -620,7 +624,7 @@ impl PeerRepository for SurrealPeerRepository {
         let identity_addresses = (!addresses.is_empty())
             .then(|| serde_json::to_string(addresses).unwrap_or_else(|_| "[]".into()));
         let inbound_token_hash = (!inbound_token.is_empty())
-            .then(|| format!("{:x}", Sha256::digest(inbound_token.trim().as_bytes())));
+            .then(|| hex::encode(Sha256::digest(inbound_token.trim().as_bytes())));
         let outbound_token = if inbound_token.trim().is_empty() {
             None
         } else {
@@ -884,7 +888,7 @@ impl PeerRepository for SurrealPeerRepository {
         let addresses = serde_json::to_string(addresses).map_err(|error| {
             PhoenixError::Internal(format!("could not encode peer addresses: {error}"))
         })?;
-        let digest = format!("{:x}", Sha256::digest(bearer.as_bytes()));
+        let digest = hex::encode(Sha256::digest(bearer.as_bytes()));
         let encrypted_bearer = encrypt_peer_bearer(&owner, &peer_id, bearer)?;
         let identity_key = Self::key(&[&owner, &peer_id]);
         let pairing_key = identity_key.clone();
@@ -978,7 +982,7 @@ impl PeerRepository for SurrealPeerRepository {
             ));
         }
         let encrypted_bearer = encrypt_peer_bearer(&self.owner_id, peer_id, token)?;
-        let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
+        let digest = hex::encode(Sha256::digest(token.as_bytes()));
         let rows: Vec<Pairing> = self.core.engine().query_with(
             "UPDATE phoenix_peer_pairing SET inbound_token_hash=$digest, outbound_token=$bearer WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;",
             vec![
@@ -1001,7 +1005,7 @@ impl PeerRepository for SurrealPeerRepository {
         if token.len() < 16 || token.len() > 256 {
             return Ok(None);
         }
-        let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
+        let digest = hex::encode(Sha256::digest(token.as_bytes()));
         let rows: Vec<Pairing> = self.core.engine().query_with(
             "SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND inbound_token_hash=$digest AND state='paired' LIMIT 2;",
             vec![("owner", value(self.owner_id.clone())), ("digest", value(digest))],

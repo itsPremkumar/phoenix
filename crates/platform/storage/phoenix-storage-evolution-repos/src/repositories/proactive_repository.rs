@@ -615,7 +615,7 @@ impl SurrealProactiveCandidateRepository {
             hash.update(part.as_bytes());
             hash.update([0]);
         }
-        format!("{:x}", hash.finalize())
+        hex::encode(hash.finalize())
     }
 
     fn candidate_key(owner: &str, dedup_key: &str) -> String {
@@ -2906,13 +2906,10 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 "condition": route.condition_json,
             })).collect::<Vec<_>>(),
         });
-        Ok(format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&graph)
-                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
-            )
-        ))
+        Ok(hex::encode(Sha256::digest(
+            serde_json::to_vec(&graph)
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        )))
     }
 
     async fn approve_plan(
@@ -2984,7 +2981,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         });
         let canonical =
             serde_json::to_vec(&graph).map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        let actual_digest = format!("{:x}", Sha256::digest(canonical));
+        let actual_digest = hex::encode(Sha256::digest(canonical));
         if actual_digest != plan_digest {
             return Err(PhoenixError::Invalid(
                 "plan digest does not match the current persisted plan and task graph".into(),
@@ -3102,7 +3099,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 "edges": edges.iter().map(|edge| (Self::key(&edge.task.key), Self::key(&edge.dependency.key))).collect::<Vec<_>>(),
                 "routes": routes.iter().map(|route| serde_json::json!({"source": Self::key(&route.source_task_id.key), "target": Self::key(&route.target_task_id.key), "condition": route.condition_json})).collect::<Vec<_>>(),
             });
-            let transaction_digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&graph).map_err(|error| SurrealError::Record(error.to_string()))?));
+            let transaction_digest = hex::encode(Sha256::digest(serde_json::to_vec(&graph).map_err(|error| SurrealError::Record(error.to_string()))?));
             if transaction_digest != expected_digest || transaction_digest != record_clone.plan_digest {
                 return Err(SurrealError::Record("plan changed during approval; request a new digest".into()));
             }
@@ -3199,13 +3196,10 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 "condition": route.condition_json,
             })).collect::<Vec<_>>(),
         });
-        let actual_digest = format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&graph)
-                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
-            )
-        );
+        let actual_digest = hex::encode(Sha256::digest(
+            serde_json::to_vec(&graph)
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        ));
         if actual_digest != approved.plan_digest || actual_digest != plan_digest {
             return Err(PhoenixError::Invalid(
                 "plan changed after approval; review and approve the new digest".into(),

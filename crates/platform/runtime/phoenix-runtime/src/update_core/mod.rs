@@ -349,7 +349,7 @@ pub fn verify_asset_checksum_text(contents: &str, asset_name: &str, bytes: &[u8]
     let expected = checksums
         .get(asset_name)
         .ok_or_else(|| anyhow::anyhow!("SHA256SUMS does not list {}", asset_name))?;
-    let actual = format!("{:x}", Sha256::digest(bytes));
+    let actual = hex::encode(Sha256::digest(bytes));
     if !actual.eq_ignore_ascii_case(expected) {
         anyhow::bail!(
             "Checksum mismatch for {}: expected {}, got {}",
@@ -559,7 +559,7 @@ mod tests {
     #[test]
     fn checksum_verification_accepts_matching_digest() {
         let bytes = b"hello world";
-        let digest = format!("{:x}", Sha256::digest(bytes));
+        let digest = hex::encode(Sha256::digest(bytes));
         let sums = format!("{}  jcode-linux-x86_64\n", digest);
         verify_asset_checksum_text(&sums, "jcode-linux-x86_64", bytes).unwrap();
     }

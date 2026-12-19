@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use rand::Rng;
+use rand::{Rng, RngExt};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BackoffPolicy {
@@ -61,12 +61,12 @@ impl BackoffPolicy {
         if spread == 0 {
             return Duration::from_millis(fixed);
         }
-        let random = rng.gen_range(0..=spread);
+        let random = rng.random_range(0..=spread);
         Duration::from_millis(fixed + random)
     }
 
     pub fn delay(&self, attempt: u32) -> Duration {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         self.delay_for(attempt, &mut rng)
     }
 }

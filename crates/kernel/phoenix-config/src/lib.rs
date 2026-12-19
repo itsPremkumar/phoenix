@@ -1925,8 +1925,15 @@ impl Config {
                 });
             }
         }
-        let mut model_ids = std::collections::HashSet::new();
-        let mut model_aliases = std::collections::HashSet::new();
+        let mut model_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let model_id_lookup: std::collections::HashSet<&str> =
+            self.models.iter().map(|model| model.id.as_str()).collect();
+        let provider_id_lookup: std::collections::HashSet<&str> = self
+            .providers
+            .iter()
+            .map(|provider| provider.id.as_str())
+            .collect();
+        let mut model_aliases: std::collections::HashSet<&str> = std::collections::HashSet::new();
         errs.extend(self.harness.validate());
         if let Some(raw) = self.permissions.default_mode.as_deref() {
             if phoenix_security::trust::SessionMode::parse(raw).is_none() {
@@ -2131,13 +2138,13 @@ impl Config {
             });
         }
         for m in &self.models {
-            if !model_ids.insert(m.id.clone()) {
+            if !model_ids.insert(m.id.as_str()) {
                 errs.push(ValidationError {
                     path: format!("models.{}", m.id),
                     message: "duplicate model id".into(),
                 });
             }
-            if !self.providers.iter().any(|p| p.id == m.provider) {
+            if !provider_id_lookup.contains(m.provider.as_str()) {
                 errs.push(ValidationError {
                     path: format!("models.{}", m.id),
                     message: format!("references unknown provider `{}`", m.provider),
@@ -2152,14 +2159,14 @@ impl Config {
                     });
                     continue;
                 }
-                if self.models.iter().any(|other| other.id == alias) {
+                if model_id_lookup.contains(alias) {
                     errs.push(ValidationError {
                         path: format!("models.{}.aliases", m.id),
                         message: format!("alias `{alias}` shadows a model id"),
                     });
                     continue;
                 }
-                if !model_aliases.insert(alias.to_string()) {
+                if !model_aliases.insert(alias) {
                     errs.push(ValidationError {
                         path: format!("models.{}.aliases", m.id),
                         message: format!("duplicate model alias `{alias}`"),
@@ -2325,7 +2332,7 @@ impl Config {
                         path: format!("models.{}.fallbacks", model.id),
                         message: "a model cannot fall back to itself".into(),
                     });
-                } else if !self.models.iter().any(|other| &other.id == fallback) {
+                } else if !model_id_lookup.contains(fallback.as_str()) {
                     errs.push(ValidationError {
                         path: format!("models.{}.fallbacks", model.id),
                         message: format!("unknown fallback model `{fallback}`"),

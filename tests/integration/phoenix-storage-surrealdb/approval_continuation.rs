@@ -33,7 +33,7 @@ async fn approval(repositories: &SurrealRepositories) -> (String, RunId) {
         thread_id: Some(thread.to_string()),
         call_id: Some("fixture-write".into()),
         tool: "fs_write".into(),
-        argument_digest: Some(format!("{:x}", Sha256::digest(args.as_bytes()))),
+        argument_digest: Some(hex::encode(Sha256::digest(args.as_bytes()))),
         args_json: Some(args),
         risk: "mutating".into(),
         reason: Some("Review this exact call".into()),

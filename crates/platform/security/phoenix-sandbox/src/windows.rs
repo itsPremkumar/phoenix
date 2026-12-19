@@ -1086,13 +1086,13 @@ pub fn root_key(root: &Path) -> String {
 }
 
 fn random_sid_string() -> String {
-    use rand::Rng;
-    let mut rng = rand::thread_rng();
+    use rand::RngExt;
+    let mut rng = rand::rng();
     let (first, second, third, fourth) = (
-        rng.gen::<u32>(),
-        rng.gen::<u32>(),
-        rng.gen::<u32>(),
-        rng.gen::<u32>(),
+        rng.random::<u32>(),
+        rng.random::<u32>(),
+        rng.random::<u32>(),
+        rng.random::<u32>(),
     );
     format!("S-1-5-21-{first}-{second}-{third}-{fourth}")
 }

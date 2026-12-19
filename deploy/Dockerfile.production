@@ -12,6 +12,8 @@ RUN bun install --frozen-lockfile
 COPY frontend/ ./
 # Vite config imports the artifact helpers; they are not executed for ordinary dist builds.
 COPY scripts/ /src/scripts/
+# vite.config.ts reads the endpoint authority from the repository config.
+COPY config/ /src/config/
 RUN bun run build
 
 FROM rust:${RUST_VERSION}-bookworm AS builder

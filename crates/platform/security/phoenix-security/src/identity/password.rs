@@ -1,5 +1,7 @@
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::phc::PasswordHash;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::{Algorithm, Argon2, Params, Version};
+use rand::RngExt;
 
 pub const MIN_PASSWORD_LEN: usize = 12;
 
@@ -48,7 +50,7 @@ pub fn hash_password(password: &str) -> Result<String, PasswordError> {
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let salt = generate_salt();
     argon2
-        .hash_password(password.as_bytes(), &salt)
+        .hash_password_with_salt(password.as_bytes(), &salt)
         .map(|hash| hash.to_string())
         .map_err(|error| PasswordError::Hashing(error.to_string()))
 }
@@ -71,10 +73,10 @@ pub fn verify_password(stored_hash: &str, password: &str) -> bool {
     argon2.verify_password(password.as_bytes(), &parsed).is_ok()
 }
 
-fn generate_salt() -> SaltString {
+fn generate_salt() -> [u8; 16] {
     let mut bytes = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
-    SaltString::encode_b64(&bytes).expect("base64 salt is always valid")
+    rand::rng().fill(&mut bytes);
+    bytes
 }
 
 #[cfg(test)]

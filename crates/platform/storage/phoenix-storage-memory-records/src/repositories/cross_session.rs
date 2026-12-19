@@ -66,10 +66,9 @@ impl SurrealCrossSessionRepository {
         let key = if self.owner_id == crate::LOCAL_OWNER_SCOPE {
             logical.to_string()
         } else {
-            format!(
-                "{:x}",
-                Sha256::digest(format!("{table}\0{}\0{logical}", self.owner_id).as_bytes())
-            )
+                hex::encode(Sha256::digest(
+                    format!("{table}\0{}\0{logical}", self.owner_id).as_bytes(),
+                ))
         };
         RecordId::new(table, key)
     }

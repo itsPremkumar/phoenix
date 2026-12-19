@@ -99,7 +99,7 @@ async fn logical_snapshot(engine: &SurrealEngine) -> Value {
 }
 
 fn digest(value: &Value) -> String {
-    format!("{:x}", Sha256::digest(serde_json::to_vec(value).unwrap()))
+    hex::encode(Sha256::digest(serde_json::to_vec(value).unwrap()))
 }
 
 struct Fixture {
@@ -410,7 +410,7 @@ async fn a_checksummed_invalid_dump_leaves_an_isolated_non_reusable_destination(
         owner: phoenix_storage_surrealdb::engine::configured_owner(),
         schema_revision: phoenix_storage_surrealdb::schema::SCHEMA_REVISION,
         bytes: data.len() as u64,
-        checksum: format!("{:x}", Sha256::digest(data)),
+        checksum: hex::encode(Sha256::digest(data)),
         created_at: chrono::Utc::now().to_rfc3339(),
         row_counts: Default::default(),
     };

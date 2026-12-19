@@ -66,7 +66,7 @@ pub fn block_key(owner_id: &str, scope: &str, label: &str) -> String {
     hasher.update(scope.as_bytes());
     hasher.update([0x1f]);
     hasher.update(label.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 pub fn block_record_id(owner_id: &str, scope: &str, label: &str) -> String {

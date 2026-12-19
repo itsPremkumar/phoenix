@@ -28,16 +28,6 @@ pub(super) fn classify(error: &CredentialStoreError) -> ErrorKind {
                 _ => {}
             }
         }
-        #[cfg(target_os = "windows")]
-        if let Some(error) = error.downcast_ref::<keyring::windows::Error>() {
-            return match error.0 {
-                1312 => ErrorKind::NotConnected,
-                5 => ErrorKind::PermissionDenied,
-                50 => ErrorKind::Unsupported,
-                1460 => ErrorKind::TimedOut,
-                _ => ErrorKind::Other,
-            };
-        }
         cause = error.source();
     }
     ErrorKind::Other

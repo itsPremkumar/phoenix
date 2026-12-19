@@ -261,7 +261,7 @@ impl JobRepository for SurrealJobRepository {
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let id = RecordId::new(
             "execution_delivery",
-            format!("{:x}", Sha256::digest(identity)),
+            hex::encode(Sha256::digest(identity)),
         );
         let mut attempt = 0;
         loop {

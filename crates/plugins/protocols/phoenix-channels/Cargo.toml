@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+hex.workspace = true
 phoenix-plugins.workspace = true
 phoenix-storage-surrealdb.workspace = true
 async-trait.workspace = true
@@ -15,7 +16,7 @@ base64.workspace = true
 chrono.workspace = true
 hmac.workspace = true
 phoenix-core.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["query"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

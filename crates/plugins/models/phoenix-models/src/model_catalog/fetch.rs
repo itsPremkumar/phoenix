@@ -39,7 +39,7 @@ pub enum FetchOutcome {
 
 #[derive(Debug)]
 pub struct CatalogFetcher {
-    client: OnceLock<reqwest13::Client>,
+    client: OnceLock<reqwest::Client>,
     timeout: Duration,
     max_bytes: usize,
 }
@@ -65,10 +65,10 @@ impl CatalogFetcher {
         }
     }
 
-    fn client(&self) -> &reqwest13::Client {
+    fn client(&self) -> &reqwest::Client {
         self.client.get_or_init(|| {
             phoenix_agent_ai::utils::tls::http_client_builder()
-                .redirect(reqwest13::redirect::Policy::none())
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("catalog reqwest client")
         })
@@ -116,7 +116,7 @@ impl CatalogFetcher {
         }
         if let Some(length) = response
             .headers()
-            .get(reqwest13::header::CONTENT_LENGTH)
+            .get(reqwest::header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<usize>().ok())
         {
@@ -146,7 +146,7 @@ impl CatalogFetcher {
             body,
             etag: response
                 .headers()
-                .get(reqwest13::header::ETAG)
+                .get(reqwest::header::ETAG)
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string),
         })

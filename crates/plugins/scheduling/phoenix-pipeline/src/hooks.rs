@@ -372,7 +372,7 @@ impl LoopDetectionHook {
         hasher.update(tool.as_bytes());
         hasher.update(b":");
         hasher.update(rendered.as_bytes());
-        format!("{tool}:{:x}", hasher.finalize())
+        format!("{tool}:{}", hex::encode(hasher.finalize()))
     }
 }
 

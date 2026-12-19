@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{json, Value};
 use sha2::Sha256;
 
@@ -36,7 +36,7 @@ impl WebhookAdapter {
         let mut mac = Hmac::<Sha256>::new_from_slice(self.secret.as_bytes())
             .expect("an HMAC key accepts any length");
         mac.update(body);
-        format!("sha256={:x}", mac.finalize().into_bytes())
+        format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
     }
 
     pub fn verify(&self, body: &[u8], signature: &str) -> bool {

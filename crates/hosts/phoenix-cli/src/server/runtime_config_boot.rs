@@ -122,9 +122,10 @@ impl RuntimeConfigBoot {
     /// watcher and a warning is emitted
     /// ([`RuntimeConfigBootError::WatcherUnavailable`]).
     pub(crate) async fn start(
-        config: Config,
+        config: impl Into<Arc<Config>>,
         base: &Path,
     ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
+        let config = config.into();
         let targets = watch_targets(&config, base);
         Self::start_with_targets(config, targets).await
     }
@@ -134,7 +135,14 @@ impl RuntimeConfigBoot {
     /// The file targets are injected so tests can watch a tempdir without
     /// touching the operator's real `operator.toml` (read-only to tooling).
     async fn start_with_targets(
-        config: Config,
+        config: impl Into<Arc<Config>>,
+        targets: WatchTargets,
+    ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
+        Self::start_with_shared_config(config.into(), targets).await
+    }
+
+    async fn start_with_shared_config(
+        config: Arc<Config>,
         targets: WatchTargets,
     ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
         let layers = boot_layers(&config);

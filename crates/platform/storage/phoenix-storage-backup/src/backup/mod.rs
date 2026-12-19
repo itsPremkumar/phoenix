@@ -129,7 +129,7 @@ fn hash_snapshot(path: &Path) -> SurrealResult<(u64, String)> {
             "the snapshot changed while it was being verified".into(),
         ));
     }
-    Ok((bytes, format!("{:x}", digest.finalize())))
+    Ok((bytes, hex::encode(digest.finalize())))
 }
 
 #[derive(Debug, surrealdb::types::SurrealValue)]
@@ -689,7 +689,7 @@ mod tests {
     #[test]
     fn verification_requires_snapshot_name_and_exact_size() {
         let data = b"surreal snapshot";
-        let digest = format!("{:x}", Sha256::digest(data));
+        let digest = hex::encode(Sha256::digest(data));
         let wrong_name = fixture(
             &format!(
                 "snapshot=other.dump\ndigest={digest}\nbytes={}\n",
@@ -714,7 +714,7 @@ mod tests {
     #[test]
     fn verification_rejects_a_missing_size_and_duplicate_manifest_fields() {
         let data = b"surreal snapshot";
-        let digest = format!("{:x}", Sha256::digest(data));
+        let digest = hex::encode(Sha256::digest(data));
         let missing_size = fixture(
             &format!("snapshot={SNAPSHOT_NAME}\ndigest={digest}\n"),
             data,
@@ -736,7 +736,7 @@ mod tests {
     #[test]
     fn versioned_manifest_checks_schema_revision_and_rejects_path_traversal() {
         let data = b"surreal snapshot";
-        let checksum = format!("{:x}", Sha256::digest(data));
+        let checksum = hex::encode(Sha256::digest(data));
         let manifest = |snapshot: &str, schema_revision: u32| {
             serde_json::to_string(&BackupManifest {
                 version: MANIFEST_VERSION,
@@ -768,7 +768,7 @@ mod tests {
     #[test]
     fn versioned_manifest_verifies_and_legacy_alpha_manifest_remains_supported() {
         let data = b"surreal snapshot";
-        let digest = format!("{:x}", Sha256::digest(data));
+        let digest = hex::encode(Sha256::digest(data));
         let current = serde_json::to_string(&BackupManifest {
             version: MANIFEST_VERSION,
             snapshot: SNAPSHOT_NAME.to_string(),
@@ -800,7 +800,7 @@ mod tests {
     #[test]
     fn verification_hashes_multiple_chunks_and_rejects_edits() {
         let data = vec![42_u8; HASH_BUFFER_BYTES * 3 + 17];
-        let digest = format!("{:x}", Sha256::digest(&data));
+        let digest = hex::encode(Sha256::digest(&data));
         let directory = fixture(
             &format!(
                 "snapshot={SNAPSHOT_NAME}\ndigest={digest}\nbytes={}\n",
@@ -831,7 +831,7 @@ mod tests {
     #[test]
     fn verification_refuses_a_manifest_target_mismatch() {
         let data = b"surreal snapshot";
-        let checksum = format!("{:x}", Sha256::digest(data));
+        let checksum = hex::encode(Sha256::digest(data));
         let manifest = serde_json::to_string(&BackupManifest {
             version: MANIFEST_VERSION,
             snapshot: SNAPSHOT_NAME.to_string(),
@@ -857,7 +857,7 @@ mod tests {
     #[tokio::test]
     async fn restore_refuses_existing_targets_before_open_or_import() {
         let data = b"not a database dump";
-        let digest = format!("{:x}", Sha256::digest(data));
+        let digest = hex::encode(Sha256::digest(data));
         let manifest = serde_json::to_string(&BackupManifest {
             version: MANIFEST_VERSION,
             snapshot: SNAPSHOT_NAME.to_string(),
@@ -1042,7 +1042,7 @@ mod tests {
             owner: owner.to_string(),
             schema_revision: crate::schema::SCHEMA_REVISION,
             bytes: 1,
-            checksum: format!("{:x}", Sha256::digest(b"x")),
+            checksum: hex::encode(Sha256::digest(b"x")),
             created_at: chrono::Utc::now().to_rfc3339(),
             row_counts: BackupRowCounts::default(),
         })
@@ -1069,7 +1069,7 @@ mod tests {
 
         // A legacy text manifest carries no identity at all: it must be
         // rejected rather than accepted into an empty target datastore.
-        let digest = format!("{:x}", Sha256::digest(data));
+        let digest = hex::encode(Sha256::digest(data));
         let legacy = fixture(
             &format!(
                 "snapshot={SNAPSHOT_NAME}\ndigest={digest}\nbytes={}\n",
@@ -1091,7 +1091,7 @@ mod tests {
         // different owner could be restored into this install. The empty
         // serde default must make the target check reject it instead.
         let data = b"x";
-        let checksum = format!("{:x}", Sha256::digest(data));
+        let checksum = hex::encode(Sha256::digest(data));
         let manifest = format!(
             r#"{{"version":{},"snapshot":"{}","namespace":"phoenix","database":"phoenix","schema_revision":{},"bytes":{},"checksum":"{}","created_at":"2026-01-01T00:00:00Z"}}"#,
             MANIFEST_VERSION,
@@ -1186,7 +1186,7 @@ mod tests {
     #[test]
     fn verification_reports_attestation_state_for_versioned_and_legacy_manifests() {
         let data = b"surreal snapshot";
-        let checksum = format!("{:x}", Sha256::digest(data));
+        let checksum = hex::encode(Sha256::digest(data));
         let manifest = |counts: &BackupRowCounts| {
             serde_json::to_string(&BackupManifest {
                 version: MANIFEST_VERSION,

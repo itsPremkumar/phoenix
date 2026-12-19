@@ -34,7 +34,7 @@ impl WebSocketLiveTransport {
     ) -> Result<Self> {
         let client = ApiClient::http_client_builder(tls_config)?
             .http1_only()
-            .redirect(reqwest13::redirect::Policy::none())
+            .redirect(reqwest::redirect::Policy::none())
             .build()?;
         let mut websocket_request = client.get(request.endpoint);
         for (name, value) in request.headers {

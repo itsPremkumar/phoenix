@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+hex.workspace = true
 phoenix-core.workspace = true
 phoenix-security.workspace = true
 phoenix-storage-contracts = { workspace = true }

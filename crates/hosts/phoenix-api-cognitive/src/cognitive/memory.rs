@@ -2581,7 +2581,7 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
         let identity = format!("{}\0{}\0{}\0{}", scope, record_a, record_b, outcome);
         let digest = Sha256::digest(identity.as_bytes());
         semantic_conflicts.push(SemanticConflictRow {
-            id: format!("semconf_{digest:x}"),
+            id: format!("semconf_{}", hex::encode(digest)),
             scope: scope.clone(),
             subject: state.memory.redact_text(&first.subject),
             predicate: state

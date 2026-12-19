@@ -7508,6 +7508,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tower 0.5.3",
  "tracing",
  "url",
 ]
@@ -7549,16 +7550,21 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum 0.8.9",
+ "phoenix-api",
  "phoenix-api-kernel",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-models",
  "phoenix-orchestrator",
  "phoenix-plugin-sdk",
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage-surrealdb",
+ "phoenix-tools",
  "serde",
  "serde_json",
+ "tokio",
+ "tower 0.5.3",
  "tracing",
 ]
 
@@ -7883,6 +7889,7 @@ dependencies = [
  "axum 0.8.9",
  "base64 0.23.1",
  "chrono",
+ "hex",
  "hmac 0.13.0",
  "phoenix-core",
  "phoenix-plugins",

@@ -664,9 +664,14 @@ mod tests {
     }
 
     #[test]
-    fn a_two_column_cluster_leaves_no_stale_cell_on_a_narrow_measuring_terminal() {
+    fn a_two_column_cluster_leaves_no_stale_cell_on_a_narrow_measuring_terminal(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let bytes = paint_frames(&["abcd", "\u{26a0}\u{fe0f}cd"], 4);
-        let mut parser = vt100::Parser::new(1, 4, 0);
+        let rows = std::num::NonZeroU16::new(1)
+            .ok_or_else(|| std::io::Error::other("rows must be non-zero"))?;
+        let cols = std::num::NonZeroU16::new(4)
+            .ok_or_else(|| std::io::Error::other("cols must be non-zero"))?;
+        let mut parser = vt100::Parser::new(rows, cols, 0);
         parser.process(&bytes);
         let screen = parser.screen();
         assert_eq!(screen.cell(0, 0).unwrap().contents(), "\u{26a0}\u{fe0f}");
@@ -675,6 +680,7 @@ mod tests {
             second.trim().is_empty(),
             "the second cell still shows the previous frame's {second:?}"
         );
+        Ok(())
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 **Scope:** Phoenix server startup, agent first-response latency, streamed output, sustained request throughput, and backend build iteration. This plan does not change the tray or frontend, disable a feature, or replace Phoenix's external SurrealDB service.
 
-**Evidence date:** 2026-12-19. Source references were checked on branch main at HEAD `b4d73fcf4b6f9b18bb6d1da5b6f6fdd83412a1ce`. The shared checkout already had extensive uncommitted work, including `serve.rs`; this document is based on that working tree. Recheck line anchors and reproduce findings on the implementation revision before coding.
+**Evidence date:** 2026-12-19. The intake audit was made against HEAD `b4d73fcf4b6f9b18bb6d1da5b6f6fdd83412a1ce`. The current checkout is at `9e27f8c1ab2e5af1df851ee457cb73e7f4032f9a` with extensive uncommitted work. The intake findings below are historical; the implementation-status section records the current source changes and what still needs verification.
 
 ## Goal
 
@@ -19,9 +19,9 @@ Measure these as separate outcomes:
 
 Agree on numeric service targets before optimizing. Do not claim a speedup without matched before/after measurements.
 
-## Findings from the current code
+## Pre-implementation findings from the intake revision
 
-These are confirmed source paths. Runtime impact depends on the active configuration, database type, plugin set, provider, hardware, and workload. Full server-startup and chat latency have not yet been measured in `PHOENIX_PERFORMANCE_BASELINE.md`.
+These findings describe the source before the speed changes listed below. Runtime impact depends on active configuration, database type, plugin set, provider, hardware, and workload. Full server-startup and chat latency have not yet been measured in `PHOENIX_PERFORMANCE_BASELINE.md`.
 
 | Priority | Confirmed source behavior | What it means |
 |---|---|---|
@@ -39,6 +39,24 @@ These are confirmed source paths. Runtime impact depends on the active configura
 | Existing good behavior | Provider adapters own a reusable HTTP client, and the stable system prompt is assembled once per run rather than rebuilt for every model step ([api_client.rs](crates/plugins/models/phoenix-model-providers/src/providers/api_client.rs#L246), [phoenix-agent lib.rs](crates/plugins/agents/phoenix-agent/src/lib.rs#L7643)). | Preserve connection pooling and the per-run prompt template. Avoid adding one client per request or undoing the prompt-template work. |
 
 The `phoenix-api` router builder already logs elapsed time for API routes, memory routes, agent-runner construction, application state, state attachment, and plugin-route assembly ([lib.rs](crates/hosts/phoenix-api/src/lib.rs#L335), [lib.rs](crates/hosts/phoenix-api/src/lib.rs#L630), [lib.rs](crates/hosts/phoenix-api/src/lib.rs#L878)). Include those measurements in the first baseline before adding duplicate instrumentation.
+
+## Implementation status in the current working tree
+
+These source changes are present but still require the verification and runtime measurements listed below. A source change is not a measured speed win by itself.
+
+| Area | Current implementation | Verification still required |
+|---|---|---|
+| Process and listener startup | The process timer starts before Tokio runtime creation and CLI/config work. The listener starts after bind/config validation; `/api/live` answers during initialization while readiness and business routes return 503 until the full router is published. Startup phase and process-to-router timings are logged. | Exercise a synthetic isolated serve, record cold/warm liveness and readiness, and verify shutdown/failure paths. |
+| Supervisor | A 503 response explicitly marked `starting` is represented as `HealthState::Starting`; the supervisor preserves its existing hard startup-progress cap before recovery. | Run health and supervisor regression tests on the integrated revision. |
+| Managed SurrealDB sidecar | Process launch/status, file operations, cancellation, and readiness polling use async APIs; finite executable/process-table discovery uses `spawn_blocking`. Successful version checks are cached against canonical executable identity, file metadata, and required version. A live PID marker still fails closed instead of adopting an unverified process. | Run sidecar tests and a managed-sidecar startup/shutdown case with an isolated data directory. |
+| Startup dependency order | Runtime-config boot overlaps repository open. Bundled skills still wait for repositories. Model-router construction remains synchronous and separately phased; graph construction remains after its model and repository inputs. Memory expiry and task-lease recovery run concurrently; pending-tool recovery still precedes in-flight-run recovery. | Compile and test the integrated CLI; capture phase timings on an isolated external store. |
+| Optional plugin setup | Expensive optional service construction and workers for cognition, Letta, evolution, proactive work, and automations are activation-gated. Lightweight plugin declarations remain available to the canonical host lifecycle and diagnostics. | Verify enabled and disabled profiles, plugin status, routes, workers, and persisted behavior. |
+| Agent request path | Immutable boot configuration is shared by `Arc`; per-run overrides use clone-on-write. Independent thread lookup/agent selection, history/lineage reads, and memory/cognition context work run concurrently. Timings cover preparation, retrieval, skills, provider chunks/text, stream observation, tools, and terminal persistence. | Run agent tests, then matched streamed turns through the normal client with an isolated provider and store. |
+| Durable stream observation | In-process notifications wake observers after journal commits. The durable journal remains the replay source and the 100 ms poll remains as a recovery path. | Run stream/reconnect/cancellation/database-failure tests and measure first visible text and journal reads. |
+| Database startup queries | `migration_status()` shares one database table-catalog read between both ledger checks. The 12 idempotent migration-ledger DDL statements are sent in one query; product migrations and recovery ordering are unchanged. | Run the isolated external SurrealDB migration/status suite and record request counts and elapsed time. |
+| Model catalog validation | Repeated provider/model/alias scans were replaced with lookups built once per validation/authority pass. | Two 15-sample comparisons on the same host were inconsistent: the first optimized median was 1.95% lower, while the adjacent optimized median was 6.39% slower. No speed win is claimed; keep this change only as a structural scaling candidate and revisit against a representative catalog workload. |
+
+No production database, live provider, or operator config has been used for these changes. The default migration policy and deployment environment are unchanged; production releases still need the documented explicit migration step and `PHOENIX_SCHEMA_MIGRATE_ON_START=validate` policy.
 
 ## Ordered implementation plan
 
@@ -137,8 +155,11 @@ The current baseline records a 12m06s workspace check and a 4m47s no-default-fea
 
 ## Immediate next actions
 
-1. Capture the complete serve phase log with `RUST_LOG=phoenix=info` and record it in `PHOENIX_PERFORMANCE_BASELINE.md`.
-2. Capture a streamed simple-chat baseline and a retrieval/tool baseline through the normal Phoenix API/client, using isolated storage and a controlled provider.
-3. Implement the highest measured contributor first. Likely candidates are early real health serving, managed-sidecar blocking/version spawn (if that branch is active), startup migration work (if pending/auto mode is active), sequential independent initialization, repeated skill scans, and the durable stream observer poll.
+1. Finish the current serialized Rust gates and affected regression tests on the integrated source revision; record exact commands, exits, and test counts.
+2. Use a synthetic isolated config and isolated external SurrealDB namespace to capture cold/warm `RUST_LOG=phoenix=info` phases, liveness, and readiness. Do not inspect or use operator config or the live store.
+3. Run matched streamed chat, retrieval, and tool cases through Phoenix's normal client with an isolated provider. Record first provider text, first client-visible text, terminal result, DB reads, and failures.
+4. Repeat the model catalog benchmark when the host is idle. Keep the change unclaimed as a speedup unless the before/after difference exceeds measurement noise.
+5. Verify the packaged production migration step and environment policy; do not change first-run bootstrap or migration defaults without release-path evidence.
+6. Capture Cargo timings separately after the runtime checks. Do not infer runtime speed from a faster build.
 
-Until those runs exist, the source confirms structural latency contributors but does not identify one measured runtime bottleneck for the operator's active configuration.
+Until those runs exist, the source changes are implementation candidates, not a measured speedup for the operator's active configuration.

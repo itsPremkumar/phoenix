@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+hex.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 phoenix-core.workspace = true

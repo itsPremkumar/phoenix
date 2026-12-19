@@ -71,7 +71,7 @@ impl GoogleProvider {
         &self,
         model_config: &ModelConfig,
         payload: &Value,
-    ) -> Result<reqwest13::Response, ProviderError> {
+    ) -> Result<reqwest::Response, ProviderError> {
         let path = format!(
             "v1beta/models/{}:streamGenerateContent?alt=sse",
             model_config.model_name

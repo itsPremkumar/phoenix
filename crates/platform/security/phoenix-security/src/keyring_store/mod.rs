@@ -126,13 +126,63 @@ impl KeyringStore for DefaultKeyringStore {
 pub mod tests {
     use super::CredentialStoreError;
     use super::KeyringStore;
-    use keyring::credential::CredentialApi as _;
-    use keyring::mock::MockCredential;
     use keyring::Error as KeyringError;
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::sync::PoisonError;
+
+    /// In-memory stand-in for a credential backend. keyring 4 moved its mock
+    /// credential behind keyring-core; keeping the fake here preserves the same
+    /// test surface without depending on keyring internals.
+    #[derive(Default, Debug)]
+    pub struct MockCredential {
+        password: Mutex<Option<String>>,
+        error: Mutex<Option<KeyringError>>,
+    }
+
+    impl MockCredential {
+        fn lock_password(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+            self.password.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        fn lock_error(&self) -> std::sync::MutexGuard<'_, Option<KeyringError>> {
+            self.error.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        fn take_error(&self) -> Option<KeyringError> {
+            self.lock_error().take()
+        }
+
+        pub fn get_password(&self) -> Result<String, KeyringError> {
+            if let Some(error) = self.take_error() {
+                return Err(error);
+            }
+            self.lock_password().clone().ok_or(KeyringError::NoEntry)
+        }
+
+        pub fn set_password(&self, value: &str) -> Result<(), KeyringError> {
+            if let Some(error) = self.take_error() {
+                return Err(error);
+            }
+            *self.lock_password() = Some(value.to_string());
+            Ok(())
+        }
+
+        pub fn delete_credential(&self) -> Result<(), KeyringError> {
+            if let Some(error) = self.take_error() {
+                return Err(error);
+            }
+            self.lock_password()
+                .take()
+                .map(|_| ())
+                .ok_or(KeyringError::NoEntry)
+        }
+
+        pub fn set_error(&self, error: KeyringError) {
+            *self.lock_error() = Some(error);
+        }
+    }
 
     #[derive(Default, Clone, Debug)]
     pub struct MockKeyringStore {

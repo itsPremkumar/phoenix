@@ -7,6 +7,7 @@ license.workspace = true
 description = "Autonomous proactive superagent plugin for Phoenix, backed by SurrealDB"
 
 [dependencies]
+hex.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true

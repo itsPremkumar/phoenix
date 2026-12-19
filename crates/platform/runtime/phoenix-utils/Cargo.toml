@@ -10,12 +10,12 @@ license.workspace = true
 [dependencies]
 phoenix-utils-absolute-path.workspace = true
 # absolute_path module
-dirs = "6"
+dirs = "7"
 dunce = "1"
 schemars = "1"
-ts-rs = { version = "11", features = ["serde-json-impl", "no-serde-warnings"] }
+ts-rs = { version = "12", features = ["serde-json-impl", "no-serde-warnings"] }
 # async_utils module
-rand = "0.9"
+rand = "0.10"
 tokio-util.workspace = true
 # concurrency module
 async-trait.workspace = true

@@ -21,3 +21,14 @@ tracing.workspace = true
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+# Route-level tests compose the real host router in-process against an
+# isolated external SurrealDB database. `phoenix-api` depends on this crate,
+# so the edge is a dev-dependency-only cycle, which Cargo permits because
+# dev-dependencies are not part of the library build graph.
+[dev-dependencies]
+phoenix-api.workspace = true
+phoenix-models.workspace = true
+phoenix-tools.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tower.workspace = true

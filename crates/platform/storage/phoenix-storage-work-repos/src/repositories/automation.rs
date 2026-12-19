@@ -128,7 +128,7 @@ impl SurrealAutomationRepository {
         digest.update(job_id.as_bytes());
         digest.update([0]);
         digest.update(canonical.as_bytes());
-        format!("receipt_{:x}", digest.finalize())
+        format!("receipt_{}", hex::encode(digest.finalize()))
     }
 
     /// Deterministic run id reserved for an occurrence. Deriving it from the
@@ -146,7 +146,7 @@ impl SurrealAutomationRepository {
         digest.update(canonical.as_bytes());
         digest.update([1]);
         digest.update(b"run");
-        format!("run_{:x}", digest.finalize())
+        format!("run_{}", hex::encode(digest.finalize()))
     }
 
     /// Run one statement inside a transaction and decode its first result.

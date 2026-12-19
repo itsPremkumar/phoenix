@@ -1,12 +1,12 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use reqwest13::{
+use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
     redirect::Policy,
     Client, Response, StatusCode,
 };
 #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
-use reqwest13::{Certificate, Identity};
+use reqwest::{Certificate, Identity};
 use serde_json::Value;
 use std::fmt;
 #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
@@ -20,7 +20,7 @@ pub const DEFAULT_PROVIDER_TIMEOUT_SECS: u64 = 600;
 pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 30;
 
 pub type RequestBuilderDecorator =
-    Arc<dyn Fn(reqwest13::RequestBuilder) -> Result<reqwest13::RequestBuilder> + Send + Sync>;
+    Arc<dyn Fn(reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder> + Send + Sync>;
 
 pub struct ApiClient {
     client: Client,
@@ -299,7 +299,7 @@ impl ApiClient {
             .and_then(|value| value.to_str().ok())
     }
 
-    fn client_builder(timeout: Duration) -> reqwest13::ClientBuilder {
+    fn client_builder(timeout: Duration) -> reqwest::ClientBuilder {
         Client::builder()
             .connect_timeout(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS))
             .read_timeout(timeout)
@@ -311,7 +311,7 @@ impl ApiClient {
 
     pub(crate) fn http_client_builder(
         tls_config: Option<&TlsConfig>,
-    ) -> Result<reqwest13::ClientBuilder> {
+    ) -> Result<reqwest::ClientBuilder> {
         let mut client_builder =
             Self::client_builder(Duration::from_secs(DEFAULT_PROVIDER_TIMEOUT_SECS));
         if let Some(tls_config) = tls_config {
@@ -334,9 +334,9 @@ impl ApiClient {
     }
 
     fn configure_transport(
-        client_builder: reqwest13::ClientBuilder,
+        client_builder: reqwest::ClientBuilder,
         transport_policy: &TransportPolicy,
-    ) -> reqwest13::ClientBuilder {
+    ) -> reqwest::ClientBuilder {
         match transport_policy {
             TransportPolicy::Default => client_builder,
             TransportPolicy::HttpsOnly => client_builder.https_only(true),
@@ -380,9 +380,9 @@ impl ApiClient {
 
     #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
     fn configure_tls(
-        mut client_builder: reqwest13::ClientBuilder,
+        mut client_builder: reqwest::ClientBuilder,
         tls_config: &TlsConfig,
-    ) -> Result<reqwest13::ClientBuilder> {
+    ) -> Result<reqwest::ClientBuilder> {
         if tls_config.is_configured() {
             if let Some(identity) = tls_config.load_identity()? {
                 client_builder = client_builder.identity(identity);
@@ -398,9 +398,9 @@ impl ApiClient {
 
     #[cfg(not(any(feature = "rustls-tls", feature = "native-tls")))]
     fn configure_tls(
-        client_builder: reqwest13::ClientBuilder,
+        client_builder: reqwest::ClientBuilder,
         tls_config: &TlsConfig,
-    ) -> Result<reqwest13::ClientBuilder> {
+    ) -> Result<reqwest::ClientBuilder> {
         if tls_config.is_configured() {
             return Err(anyhow::anyhow!(
                 "Custom TLS configuration requires the `rustls-tls` or `native-tls` feature"
@@ -567,7 +567,7 @@ impl<'a> ApiRequestBuilder<'a> {
         ApiResponse::from_response(response).await
     }
 
-    async fn send_bounded(&self, request: reqwest13::RequestBuilder) -> Result<Response> {
+    async fn send_bounded(&self, request: reqwest::RequestBuilder) -> Result<Response> {
         if self.streaming {
             Ok(crate::providers::http_status::send_bounded(request, self.client.timeout).await?)
         } else {
@@ -580,7 +580,7 @@ impl<'a> ApiRequestBuilder<'a> {
         self.send_bounded(request.json(payload)).await
     }
 
-    pub async fn multipart_post(self, form: reqwest13::multipart::Form) -> Result<Response> {
+    pub async fn multipart_post(self, form: reqwest::multipart::Form) -> Result<Response> {
         let request = self.send_request(|url, client| client.post(url)).await?;
         Ok(request.multipart(form).send().await?)
     }
@@ -595,9 +595,9 @@ impl<'a> ApiRequestBuilder<'a> {
         self.send_bounded(request).await
     }
 
-    async fn send_request<F>(&self, request_builder: F) -> Result<reqwest13::RequestBuilder>
+    async fn send_request<F>(&self, request_builder: F) -> Result<reqwest::RequestBuilder>
     where
-        F: FnOnce(url::Url, &Client) -> reqwest13::RequestBuilder,
+        F: FnOnce(url::Url, &Client) -> reqwest::RequestBuilder,
     {
         let url = self.client.build_url(self.path)?;
         let headers = self.headers.clone();
@@ -853,7 +853,7 @@ mod tests {
         client
     }
 
-    async fn drain_counting_data_lines(mut response: Response) -> Result<usize, reqwest13::Error> {
+    async fn drain_counting_data_lines(mut response: Response) -> Result<usize, reqwest::Error> {
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             body.extend_from_slice(&chunk);

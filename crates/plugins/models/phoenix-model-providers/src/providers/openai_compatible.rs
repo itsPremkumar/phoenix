@@ -4,9 +4,9 @@ use crate::providers::images::ImageFormat;
 use anyhow::Error;
 use async_stream::try_stream;
 use futures::TryStreamExt;
-use reqwest13::Response;
+use reqwest::Response;
 #[cfg(test)]
-use reqwest13::StatusCode;
+use reqwest::StatusCode;
 use serde_json::Value;
 use tokio::pin;
 use tokio_stream::StreamExt;
@@ -355,7 +355,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let response = reqwest13::Client::new()
+        let response = reqwest::Client::new()
             .get(server.uri())
             .send()
             .await

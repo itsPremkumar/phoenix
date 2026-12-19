@@ -22,6 +22,7 @@ use clap::{CommandFactory, Parser};
 
 pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
     const STACK_BYTES: usize = 32 * 1024 * 1024;
+    let process_started = std::time::Instant::now();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(STACK_BYTES)
@@ -32,7 +33,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
         .stack_size(STACK_BYTES)
         .spawn(move || {
             handle
-                .block_on(cli_main())
+                .block_on(cli_main(process_started))
                 .map_err(|error| error.to_string())
         })?;
     let result = worker.join();
@@ -70,7 +71,7 @@ fn schema_incompatibility(error: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
-async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
+async fn cli_main(process_started: std::time::Instant) -> Result<(), Box<dyn std::error::Error>> {
     let cli = cli::Cli::parse();
     init_tracing(&cli);
     let env_files = phoenix_config::load_dotenv();
@@ -81,7 +82,11 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
     match cli.command {
         None | Some(cli::Command::Serve(_)) => {
             let config = phoenix_config::Config::load()?;
-            match serve::run(config).await {
+            tracing::info!(
+                process_to_config_ms = process_started.elapsed().as_millis() as u64,
+                "Phoenix serving configuration loaded"
+            );
+            match serve::run_from_process_start(config, process_started).await {
                 Ok(()) => Ok(()),
                 Err(error) if schema_incompatibility(&*error) => {
                     // Terminal: the supervisor must not restart this binary

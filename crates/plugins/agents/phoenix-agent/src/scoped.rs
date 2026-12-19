@@ -85,13 +85,12 @@ impl AgentRunner {
         }
         runner.host_scoped = true;
         runner.host_original_request = Some(Arc::from(request.turn.content.as_str()));
-        runner.host_scope_key = Some(format!(
-            "{:x}",
+        runner.host_scope_key = Some(hex::encode(
             <sha2::Sha256 as sha2::Digest>::digest(
                 serde_json::json!([request.owner_id, request.scope_id, root])
                     .to_string()
                     .as_bytes(),
-            )
+            ),
         ));
         if let Some(scope) = request.scope_id.as_deref() {
             runner.tools = runner
@@ -112,7 +111,7 @@ impl AgentRunner {
                 .with_contained_process_policy(policy.clone())
                 .map_err(PhoenixError::PermissionDenied)?;
         }
-        runner.config.security.workspace_roots = vec![root];
+std::sync::Arc::make_mut(&mut runner.config).security.workspace_roots = vec![root];
         if let Some(reference) = envelope.bot.as_deref() {
             if reference.trim().is_empty() || reference.len() > 256 {
                 return Err(PhoenixError::Invalid("invalid scoped bot reference".into()));
@@ -162,8 +161,7 @@ impl AgentRunner {
         runner = runner.with_autonomous(Some(request.allow_delegation));
         runner.origin = phoenix_tools::Origin::Automation;
         if !request.instructions.trim().is_empty() {
-            let instructions = runner
-                .config
+            let instructions = std::sync::Arc::make_mut(&mut runner.config)
                 .agent
                 .system_prompt
                 .get_or_insert_with(String::new);
@@ -1128,7 +1126,7 @@ mod tests {
     async fn an_unpriced_first_scoped_request_is_refused_before_provider_dispatch() {
         let directory = tempfile::tempdir().unwrap();
         let (mut runner, provider, repositories) = fixture(directory.path(), "fs_read").await;
-        runner.config.models[0].tags.clear();
+std::sync::Arc::make_mut(&mut runner.config).models[0].tags.clear();
         runner.models = ModelRouter::new(
             vec![provider.clone()],
             ModelRegistry::build(&runner.config.models, &runner.config.providers),
@@ -1181,7 +1179,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("proof.txt"), "proof").unwrap();
         let (mut runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
-        runner.config.agent.budget.max_wall_clock_secs = Some(0);
+std::sync::Arc::make_mut(&mut runner.config).agent.budget.max_wall_clock_secs = Some(0);
         let request = request(&repositories, directory.path()).await;
         let result = runner.execute_host_scoped_turn(request).await;
         assert!(

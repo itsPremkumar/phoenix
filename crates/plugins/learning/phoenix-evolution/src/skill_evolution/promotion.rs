@@ -26,7 +26,7 @@ pub async fn approve_candidate(
     candidate_id: &str,
 ) -> Result<(), PromotionError> {
     let candidate = registry.candidate(candidate_id).await?;
-    if format!("{:x}", Sha256::digest(candidate.content.as_bytes())) != candidate.sha256 {
+    if hex::encode(Sha256::digest(candidate.content.as_bytes())) != candidate.sha256 {
         return Err(PromotionError::Stale);
     }
     let report = registry
@@ -53,7 +53,7 @@ pub async fn promote_candidate(
     candidate_id: &str,
 ) -> Result<(), PromotionError> {
     let candidate = registry.candidate(candidate_id).await?;
-    if format!("{:x}", Sha256::digest(candidate.content.as_bytes())) != candidate.sha256 {
+    if hex::encode(Sha256::digest(candidate.content.as_bytes())) != candidate.sha256 {
         return Err(PromotionError::Stale);
     }
     if !candidate.approved {
@@ -61,7 +61,7 @@ pub async fn promote_candidate(
     }
     let (file, _) = resolve_skill_file(skill_root, &candidate.target)?;
     let current = std::fs::read_to_string(&file)?;
-    let current_hash = format!("{:x}", Sha256::digest(current.as_bytes()));
+    let current_hash = hex::encode(Sha256::digest(current.as_bytes()));
     if current_hash != candidate.baseline_sha256 {
         return Err(PromotionError::Stale);
     }
@@ -115,7 +115,7 @@ pub async fn rollback_promotion(
     }
     let (file, _) = resolve_skill_file(skill_root, &candidate.target)?;
     let current = std::fs::read_to_string(&file)?;
-    if format!("{:x}", Sha256::digest(current.as_bytes())) != candidate.sha256 {
+    if hex::encode(Sha256::digest(current.as_bytes())) != candidate.sha256 {
         return Err(PromotionError::Stale);
     }
     let previous = registry.rollback_content(candidate_id).await?;

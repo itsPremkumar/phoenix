@@ -108,7 +108,7 @@ impl SnowflakeProvider {
         let url = sanitize_url(response.url().as_str());
         let is_json = response
             .headers()
-            .get(reqwest13::header::CONTENT_TYPE)
+            .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(|v| v.to_ascii_lowercase())
             .is_some_and(|v| v.contains("json"));

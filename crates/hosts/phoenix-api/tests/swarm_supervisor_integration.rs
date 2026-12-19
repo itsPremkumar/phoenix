@@ -758,3 +758,136 @@ async fn the_supervision_sweep_discloses_its_page_cap() {
 
     cleanup(repositories, database).await;
 }
+
+/// SWM-1: a duplicate managed-subagent create is a conflict, not a
+/// resurrection. The repository is an upsert keyed by owner and name, so a
+/// second create used to rewrite the stored row: a fresh id, an `active` state
+/// bringing a cancelled worker back, and empty checkpoint/result - while
+/// `created_at` stayed the old one and the 201 reported values that were never
+/// kept. The fix is in place; this pins it.
+#[tokio::test]
+async fn a_duplicate_subagent_create_is_a_conflict_not_a_resurrection() {
+    let (app, repositories, database) = external_app().await;
+
+    let created = request(
+        &app,
+        "POST",
+        "/api/subagents",
+        Some(json!({"name": "resurrect-check", "role": "coder"})),
+    )
+    .await;
+    assert_eq!(
+        created.status(),
+        StatusCode::CREATED,
+        "creating the managed subagent"
+    );
+    let created = json(created).await;
+    // This route answers the row directly (no `data` envelope); its id is the
+    // one every control route must accept.
+    let id = created["id"]
+        .as_str()
+        .expect("the subagent response carries its id")
+        .to_owned();
+    let created_at = created["created_at"].clone();
+    assert_eq!(
+        created["state"],
+        json!("active"),
+        "a freshly created subagent is active"
+    );
+
+    // Give the row the history a re-create used to wipe.
+    let checkpoint = request(
+        &app,
+        "POST",
+        &format!("/api/subagents/control/{id}/checkpoint"),
+        Some(json!({"step": 3})),
+    )
+    .await;
+    assert_eq!(
+        checkpoint.status(),
+        StatusCode::OK,
+        "recording a checkpoint, got {}",
+        checkpoint.status()
+    );
+    let result = request(
+        &app,
+        "POST",
+        &format!("/api/subagents/control/{id}/result"),
+        Some(json!({"result": {"done": false}})),
+    )
+    .await;
+    assert_eq!(
+        result.status(),
+        StatusCode::OK,
+        "recording a result, got {}",
+        result.status()
+    );
+
+    let cancelled = request(
+        &app,
+        "POST",
+        &format!("/api/subagents/control/{id}/cancel"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        cancelled.status(),
+        StatusCode::OK,
+        "cancelling the subagent by its canonical id, got {}",
+        cancelled.status()
+    );
+    let cancelled = json(cancelled).await;
+    assert_eq!(cancelled["id"], json!(id), "the cancel answers the same id");
+    assert_eq!(
+        cancelled["state"],
+        json!("cancelled"),
+        "the cancel settles the stored row"
+    );
+
+    let again = request(
+        &app,
+        "POST",
+        "/api/subagents",
+        Some(json!({"name": "resurrect-check", "role": "reviewer"})),
+    )
+    .await;
+    assert_eq!(
+        again.status(),
+        StatusCode::CONFLICT,
+        "a duplicate name is a conflict, not a 201 that resurrects the row"
+    );
+
+    let stored = request(&app, "GET", &format!("/api/subagents/control/{id}"), None).await;
+    assert_eq!(
+        stored.status(),
+        StatusCode::OK,
+        "the canonical id still resolves after the duplicate create"
+    );
+    let stored = json(stored).await;
+    assert_eq!(
+        stored["id"],
+        json!(id),
+        "the stored id survives the re-create"
+    );
+    assert_eq!(
+        stored["state"],
+        json!("cancelled"),
+        "the re-create did not resurrect the cancelled row: {stored}"
+    );
+    assert_eq!(
+        stored["checkpoint"],
+        json!({"step": 3}),
+        "the re-create did not wipe the checkpoint: {stored}"
+    );
+    assert_eq!(
+        stored["result"],
+        json!({"done": false}),
+        "the re-create did not wipe the result: {stored}"
+    );
+    assert_eq!(
+        stored["created_at"], created_at,
+        "the row still reports the timestamp it was stored with"
+    );
+
+    cleanup(repositories, database).await;
+}

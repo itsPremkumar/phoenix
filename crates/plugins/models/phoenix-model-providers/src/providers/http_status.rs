@@ -4,8 +4,8 @@ use crate::providers::errors::ProviderError;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use futures::TryStreamExt;
 use phoenix_security::{redact_json, Redactor};
-use reqwest13::header::{HeaderMap, RETRY_AFTER};
-use reqwest13::{Response, StatusCode};
+use reqwest::header::{HeaderMap, RETRY_AFTER};
+use reqwest::{Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -323,7 +323,7 @@ pub fn set_response_deadline(response: &mut Response, deadline: tokio::time::Ins
 }
 
 pub async fn send_bounded(
-    request: reqwest13::RequestBuilder,
+    request: reqwest::RequestBuilder,
     timeout: Duration,
 ) -> Result<Response, ProviderError> {
     let deadline = tokio::time::Instant::now() + timeout;
@@ -500,7 +500,7 @@ mod tests {
             socket.write_all(&raw_response).await.unwrap();
         });
 
-        reqwest13::Client::new()
+        reqwest::Client::new()
             .get(format!("http://{addr}"))
             .send()
             .await
@@ -629,7 +629,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let response = reqwest13::Client::new()
+        let response = reqwest::Client::new()
             .get(server.uri())
             .send()
             .await
@@ -728,7 +728,7 @@ mod tests {
     }
 
     fn headers_of(pairs: &[(&str, &str)]) -> HeaderMap {
-        use reqwest13::header::HeaderName;
+        use reqwest::header::HeaderName;
         let mut headers = HeaderMap::new();
         for (name, value) in pairs {
             headers.insert(

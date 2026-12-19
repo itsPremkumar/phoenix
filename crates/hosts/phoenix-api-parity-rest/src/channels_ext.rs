@@ -128,9 +128,11 @@ pub(crate) fn encrypt_channel_secret(
         .map_err(|_| "could not initialize the credential encryption key".to_owned())?;
     let nonce = *uuid::Uuid::new_v4().as_bytes();
     let aad = format!("phoenix-channel-credential:v1:{owner_id}:{provider}:{field}");
+    let nonce_arr = Nonce::try_from(&nonce[..12])
+        .map_err(|_| "channel credential nonce has an invalid length".to_owned())?;
     let ciphertext = cipher
         .encrypt(
-            Nonce::from_slice(&nonce[..12]),
+            &nonce_arr,
             Payload {
                 msg: secret.as_bytes(),
                 aad: aad.as_bytes(),

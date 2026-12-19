@@ -1,0 +1,71 @@
+# Kiri container engine
+
+[Kiri](https://runkiri.com) is a Docker-Engine-API-compatible container runtime
+written in Rust (Apache-2.0). On Windows it runs the engine inside WSL2 and
+serves the Docker API on `\\.\pipe\kiri` as the `kiri` Docker context. On macOS
+it runs one lightweight Linux VM; on Linux it runs directly on the host kernel.
+
+The project keeps Docker Desktop as the default engine and makes Kiri opt-in.
+
+## Driving either engine
+
+`powershell/runtime/container-engine.ps1` is the project entry point:
+
+```powershell
+./powershell/runtime/container-engine.ps1 status            # contexts and WSL state
+./powershell/runtime/container-engine.ps1 use -Engine kiri  # switch the active context
+./powershell/runtime/container-engine.ps1 doctor -Engine kiri
+./powershell/runtime/container-engine.ps1 build -Engine kiri
+./powershell/runtime/container-engine.ps1 up -Engine kiri
+./powershell/runtime/container-engine.ps1 down -Engine kiri
+./powershell/runtime/container-engine.ps1 use -Engine docker # back to Docker Desktop
+```
+
+The script passes `--context kiri` or `--context desktop-linux` explicitly, so
+the machine-wide default context does not have to change. Keep Docker Desktop
+stopped while using Kiri on a memory-constrained machine.
+
+Builds have their own switch: `kiri build-with kiri` makes plain
+`docker build` / `docker compose build` use Kiri's BuildKit regardless of the
+active context; `kiri build-with docker` restores Docker Desktop's builder.
+`kiri build-with` with no argument prints the current choice.
+
+## Updating Kiri
+
+Releases: <https://runkiri.com/releases/>. On Windows the update feed is
+`https://download.runkiri.com/latest-windows-x86_64.json`, which publishes the
+version, MSI URL and SHA-256. Install the MSI over the existing copy, then:
+
+```powershell
+kiri engine restart
+docker --context kiri version   # the Kiri component shows the new version
+```
+
+An upgrade stops the Kiri engine (the `kiri` WSL distribution). `kiri engine
+start` brings it back. A stale Windows bridge can keep reporting the previous
+version until the engine is restarted, so always verify with `docker --context
+kiri version` instead of trusting the installer alone.
+
+## Container builds
+
+Both Dockerfiles copy `config/` because `frontend/vite.config.ts` reads
+`config/endpoints.json` at build time.
+
+```powershell
+# frontend assets only (fast gate)
+docker --context kiri build -f frontend/Dockerfile `
+  --build-arg BUN_VERSION=<config/versions.json bun> -t phoenix-frontend-assets:local .
+
+# full Phoenix image (frontend + Rust backend, phoenix:local)
+./powershell/runtime/container-engine.ps1 build -Engine kiri
+```
+
+## Known limits
+
+- Kiri on Windows is beta and runs Linux containers only (inside WSL2).
+- `deploy/docker-compose.yml` is a native-Linux deployment profile
+  (`network_mode: host`); Windows/WSL2 networking is best-effort, not certified.
+- One platform per build; `--add-host name:host-gateway` fails with the
+  `docker-container` BuildKit driver; SMB/CIFS volumes are not supported yet.
+- On Linux, membership of the `kiri` group is root-equivalent, exactly like the
+  `docker` group.

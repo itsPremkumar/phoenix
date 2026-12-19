@@ -471,7 +471,7 @@ impl SwarmAgent {
             for _loop_count in 0..self.max_loops {
                 self.maybe_compress(conversation).await;
                 if self.dynamic_temperature {
-                    let t: f32 = rand::Rng::gen_range(&mut rand::thread_rng(), 0.0..1.0);
+                    let t: f32 = rand::RngExt::random_range(&mut rand::rng(), 0.0..1.0);
                     temperature = Some(t);
                 }
                 let request = self.build_request(conversation, temperature);

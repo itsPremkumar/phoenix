@@ -1,5 +1,11 @@
 {
   "$schema": "./frontend/node_modules/oxlint/configuration_schema.json",
   "plugins": ["eslint", "oxc", "unicorn", "react", "jsx-a11y", "import", "typescript"],
-  "ignorePatterns": ["dist", "node_modules", "test-results"]
+  "ignorePatterns": ["dist", "node_modules", "test-results"],
+  "rules": {
+    "typescript/no-floating-promises": ["warn", { "ignoreVoid": true }],
+    "typescript/no-misused-promises": "warn",
+    "typescript/await-thenable": "warn",
+    "typescript/no-unnecessary-condition": "off"
+  }
 }

@@ -28,7 +28,7 @@ use crate::providers::request_log::{start_log, LoggerHandleExt};
 use crate::providers::thinking::ThinkingEffort;
 use anyhow::Result;
 use async_trait::async_trait;
-use reqwest13::StatusCode;
+use reqwest::StatusCode;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -976,10 +976,10 @@ pub fn from_declarative_config(
     }
 
     if let Some(headers) = &config.headers {
-        let mut header_map = reqwest13::header::HeaderMap::new();
+        let mut header_map = reqwest::header::HeaderMap::new();
         for (key, value) in headers {
-            let header_name = reqwest13::header::HeaderName::from_bytes(key.as_bytes())?;
-            let header_value = reqwest13::header::HeaderValue::from_str(value)?;
+            let header_name = reqwest::header::HeaderName::from_bytes(key.as_bytes())?;
+            let header_value = reqwest::header::HeaderValue::from_str(value)?;
             header_map.insert(header_name, header_value);
         }
         api_client = api_client.with_headers(header_map)?;

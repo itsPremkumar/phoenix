@@ -76,8 +76,8 @@ impl RuntimeConfigHandle {
     /// The value is kept for the process lifetime, exactly like the boot
     /// configuration it shadows, so callers can borrow it without cloning.
     #[must_use]
-    pub fn with_legacy_config(mut self, boot: Config) -> Self {
-        self.legacy = Some(Arc::new(boot));
+    pub fn with_legacy_config(mut self, boot: impl Into<Arc<Config>>) -> Self {
+        self.legacy = Some(boot.into());
         self
     }
 

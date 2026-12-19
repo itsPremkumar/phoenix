@@ -282,8 +282,8 @@ pub async fn run_skill_evolution_with_executor(
         &config.constraints,
     )?;
     let original = std::fs::read_to_string(&file)?;
-    let dataset_hash = format!("{:x}", Sha256::digest(serde_json::to_vec(examples)?));
-    let baseline_hash = format!("{:x}", Sha256::digest(original.as_bytes()));
+    let dataset_hash = hex::encode(Sha256::digest(serde_json::to_vec(examples)?));
+    let baseline_hash = hex::encode(Sha256::digest(original.as_bytes()));
     let run_id = registry
         .create_run(skill_name, config.max_concurrency)
         .await?;

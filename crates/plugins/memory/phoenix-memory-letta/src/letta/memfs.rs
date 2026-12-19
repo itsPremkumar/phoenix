@@ -470,7 +470,7 @@ impl MemFsStore {
             "path": file.path,
             "content": file.content,
             "mode": file.mode,
-            "content_hash": format!("{content_hash:x}"),
+            "content_hash": hex::encode(content_hash),
             "owner_id": owner_id,
             "scope": scope,
             "updated_at": crate::letta::time::now(),

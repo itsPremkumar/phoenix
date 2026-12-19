@@ -9,6 +9,7 @@ publish = false
 test-support = []
 
 [dependencies]
+hex.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true

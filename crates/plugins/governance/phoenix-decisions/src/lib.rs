@@ -63,7 +63,7 @@ impl DecisionKey {
         hasher.update(b"\x00");
         hasher.update(fingerprint.as_bytes());
         Self {
-            digest: format!("{:x}", hasher.finalize()),
+            digest: hex::encode(hasher.finalize()),
             tool: tool.to_string(),
             canonical,
         }

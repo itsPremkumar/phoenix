@@ -37,7 +37,7 @@ impl MemoryBackup {
     pub fn verify(&self) -> bool {
         let mut hasher = Sha256::new();
         hasher.update(self.payload().as_bytes());
-        let expected = format!("{:x}", hasher.finalize());
+        let expected = hex::encode(hasher.finalize());
         expected == self.checksum
     }
 }
@@ -79,7 +79,7 @@ pub async fn export(service: &MemoryService, scope: &str) -> Result<MemoryBackup
     };
     let mut hasher = Sha256::new();
     hasher.update(backup.payload().as_bytes());
-    backup.checksum = format!("{:x}", hasher.finalize());
+    backup.checksum = hex::encode(hasher.finalize());
     Ok(backup)
 }
 
@@ -247,7 +247,7 @@ impl SubstrateBundle {
     pub fn compute_checksum(&self) -> String {
         let mut hasher = Sha256::new();
         hasher.update(self.payload_json().as_bytes());
-        format!("{:x}", hasher.finalize())
+        hex::encode(hasher.finalize())
     }
 
     pub fn verify(&self) -> bool {

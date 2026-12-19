@@ -149,7 +149,7 @@ pub fn candidate_digest(candidate: &Candidate) -> String {
         hasher.update(format!("{}:", field.len()).as_bytes());
         hasher.update(field.as_bytes());
     }
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 pub fn select_best(candidates: &[Candidate]) -> Option<&Candidate> {

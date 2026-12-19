@@ -1,4 +1,4 @@
-use minijinja::{Environment, Error as MiniJinjaError, Value as MJValue};
+use minijinja::{Environment, Error as MiniJinjaError};
 use serde::Serialize;
 
 use std::collections::HashMap;
@@ -55,12 +55,16 @@ fn code_fence(code: String) -> String {
 
 pub fn render<T: Serialize>(template: &str, context: &T) -> Result<String, MiniJinjaError> {
     let mut env = Environment::new();
-    env.set_trim_blocks(true);
-    env.set_lstrip_blocks(true);
+    env.set_syntax(
+        minijinja::syntax::SyntaxConfig::builder()
+            .trim_blocks(true)
+            .lstrip_blocks(true)
+            .build()?,
+    );
     env.add_filter("code_fence", code_fence);
     env.add_template("template", template)?;
     let rendered = env
         .get_template("template")?
-        .render(MJValue::from_serialize(context))?;
+        .render(minijinja::value::Serde(context))?;
     Ok(rendered.trim().to_string())
 }

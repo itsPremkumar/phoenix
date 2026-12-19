@@ -15,6 +15,7 @@ default = ["peer"]
 peer = ["dep:iroh", "dep:iroh-relay"]
 
 [dependencies]
+hex.workspace = true
 phoenix-utils.workspace = true
 phoenix-runtime-install-context.workspace = true
 phoenix-apply-patch.workspace = true
