@@ -20,6 +20,7 @@
 // react-dom/server) so they fail if the mapping regresses.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
@@ -133,11 +134,7 @@ const renderBar = async (health) => {
   const code = transpile(read("../../src/components/bots/FleetHealthBar.tsx"), { jsx: ts.JsxEmit.ReactJSX })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
-    .replace(/from\s+"lucide-react"/, `from "${await (async () => {
-      const { pathToFileURL } = require("node:url");
-      const { fileURLToPath } = require("node:url");
-      return pathToFileURL(fileURLToPath(new URL("../../node_modules/lucide-react/dist/esm/lucide-react.js", import.meta.url))).href;
-    })()}"`);
+    .replace(/from\s+"lucide-react"/, `from "${lucideReactUrl}"`);
   const mod = await load(code);
   const { createElement } = await import(resolveUrl("react"));
   const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));

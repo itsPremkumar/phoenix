@@ -2,6 +2,7 @@
 // No UI stubs: transpile the local module graph and render the real components.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
@@ -9,7 +10,7 @@ import ts from "typescript";
 
 const require = createRequire(import.meta.url);
 const packageUrl = (name) => name === "lucide-react"
-  ? new URL("../../node_modules/lucide-react/dist/esm/lucide-react.js", import.meta.url).href
+  ? lucideReactUrl
   : pathToFileURL(require.resolve(name)).href;
 const root = new URL("../../src/", import.meta.url);
 const modules = new Map();

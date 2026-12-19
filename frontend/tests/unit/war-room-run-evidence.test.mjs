@@ -13,6 +13,7 @@
 // container produced, which is exactly the state that used to be overwritten.
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,7 +53,7 @@ const require = createRequire(import.meta.url);
 const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
 const reactUrl = resolveUrl("react");
 const jsxRuntimeUrl = resolveUrl("react/jsx-runtime");
-const lucideUrl = new URL("../../node_modules/lucide-react/dist/esm/lucide-react.js", import.meta.url).href;
+
 
 /* ── the hooks harness ─────────────────────────────────────────────────────── */
 

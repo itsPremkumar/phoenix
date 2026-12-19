@@ -12,6 +12,7 @@
 //   GET /api/channels -> 10 channels, all {enabled:false, running:false}
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl as lucide } from "../support/lucide-entry.mjs";
 import { readFileSync, writeFileSync, rmSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
@@ -25,7 +26,6 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const transpile = (src, extra = {}) =>
   ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra } }).outputText;
 const load = (code) => import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
-const lucide = pathToFileURL(here("../../node_modules/lucide-react/dist/esm/lucide-react.js")).href;
 // BotOpsSection mounts ConfirmDialog but these markup checks never open it;
 // the shared stub keeps its props contract without react-dom or the a11y hooks.
 const confirmDialog = confirmDialogStubUrl(resolve("react"));

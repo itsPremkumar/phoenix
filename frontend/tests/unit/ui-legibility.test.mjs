@@ -32,6 +32,7 @@
 // shim, because every component here is rendered by the server renderer.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -56,9 +57,7 @@ const transpile = (source, extra = {}) =>
 const load = async (code) =>
   import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
 
-const LUCIDE = pathToFileURL(
-  here("../../node_modules/lucide-react/dist/esm/lucide-react.js"),
-).href;
+
 
 /* ── The real component, rendered for real ──────────────────────────────── */
 

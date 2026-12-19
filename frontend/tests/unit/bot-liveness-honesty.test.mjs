@@ -22,6 +22,7 @@
 //    healthy cell, no 1.00 and no "responsive" claim for that fleet.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
@@ -147,10 +148,7 @@ test("the idle verdict names the task it cannot prove is running", () => {
 
 /* ── 4. The strip, rendered ─────────────────────────────────────────────── */
 
-const lucideUrl = new URL(
-  "../../node_modules/lucide-react/dist/esm/lucide-react.js",
-  import.meta.url,
-).href;
+
 
 const stripCode = transpile(
   read("../../src/components/bots/BotLivenessStrip.tsx"),

@@ -57,6 +57,7 @@
 // browser (every component here is rendered by the server renderer).
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
@@ -97,7 +98,7 @@ const reactRewrites = (code) =>
     .replace(/from "@\/lib\/a11y"/g, `from "${A11Y_URL}"`)
     .replace(/from "@\/lib\/use-notice"/g, `from "${USE_NOTICE_URL}"`)
     .replace(/from "\.\/primitives\/Tabs"/g, `from "${TABS_URL}"`);
-const LUCIDE = pathToFileURL(here("../../node_modules/lucide-react/dist/esm/lucide-react.js")).href;
+
 
 const { createElement } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));

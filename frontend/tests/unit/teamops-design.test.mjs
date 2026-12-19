@@ -14,6 +14,7 @@
 // faithful stubs.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
@@ -57,7 +58,7 @@ const tasksUrl = moduleUrl("tasks", { stubs: { "./http": httpUrl } });
 const progressUrl = toUrl(transpile(read("../../src/lib/teamops-progress.ts")));
 const structureUrl = toUrl(rewriteLibImports(transpile(read("../../src/lib/swarm-structure-view.ts"))));
 const timeUrl = toUrl(transpile(read("../../src/lib/time.ts")));
-const lucideUrl = new URL("../../node_modules/lucide-react/dist/esm/lucide-react.js", import.meta.url).href;
+
 
 const inboxUrl = toUrl(`
 export const fetchRoster = async () => [];

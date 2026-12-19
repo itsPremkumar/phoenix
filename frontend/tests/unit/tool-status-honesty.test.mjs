@@ -20,6 +20,7 @@
 // because the component is rendered with the server renderer.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
@@ -42,7 +43,7 @@ const pillCode = transpile(read("../../src/components/ToolPill.tsx"), { jsx: ts.
   // are pointed at the real packages on disk.
   .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
   .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
-  .replace(/from\s+"lucide-react"/, `from "${pathToFileURL(here("../../node_modules/lucide-react/dist/esm/lucide-react.js")).href}"`)
+  .replace(/from\s+"lucide-react"/, `from "${lucideReactUrl}"`)
   // The status → icon/colour tables moved into lib/ui-catalog. Point the
   // component at the transpiled catalog instead of the bare path alias, which a
   // data-URL module cannot resolve.

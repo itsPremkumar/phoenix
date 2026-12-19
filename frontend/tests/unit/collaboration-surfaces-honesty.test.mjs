@@ -16,6 +16,7 @@
 // and clients run against a stubbed ./http.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
@@ -749,14 +750,7 @@ test("kanbanEvents rejects rather than resolving an empty feed", async () => {
 
 /* ══ 11. The rendered markup, not the source text ═══════════════════════ */
 
-const LUCIDE = pathToFileURL(
-  fileURLToPath(
-    new URL(
-      "../../node_modules/lucide-react/dist/esm/lucide-react.js",
-      import.meta.url,
-    ),
-  ),
-).href;
+
 
 // UI primitives import browser focus/scroll helpers. Server-rendered section
 // tests do not exercise those effects, so supply explicit no-op hooks rather

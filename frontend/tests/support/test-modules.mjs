@@ -1,13 +1,8 @@
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { lucideReactUrl } from "./lucide-entry.mjs";
 
 const urls = new Map();
-
-// The presentation vocabulary is a value module: it imports the Lucide icons it
-// exports, so a data-URL copy cannot leave that bare package specifier in place.
-// Point it at the real ESM bundle on disk — the same thing every component
-// harness in `tests/unit` does — so the URL resolves from nested data URLs.
-const lucideReactUrl = new URL("../../node_modules/lucide-react/dist/esm/lucide-react.js", import.meta.url).href;
 
 const transpile = (source) => ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },

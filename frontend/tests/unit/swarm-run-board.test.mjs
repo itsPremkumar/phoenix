@@ -14,6 +14,7 @@
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import ts from "typescript";
@@ -202,7 +203,7 @@ test("the board renders the banner through the lib projection and stays read-onl
 
 const require = createRequire(import.meta.url);
 const resolveUrl = (specifier) => require("node:url").pathToFileURL(require.resolve(specifier)).href;
-const lucideUrl = new URL("../../node_modules/lucide-react/dist/esm/lucide-react.js", import.meta.url).href;
+
 
 const reactStubUrl = makeStubUrl(`
 import { createElement } from "${resolveUrl("react")}";

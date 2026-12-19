@@ -34,6 +34,7 @@
 // the result — no dev server, no browser, no DOM shim.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl as lucide } from "../support/lucide-entry.mjs";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -125,7 +126,7 @@ const inspectorRef = emit(
 const inspector = await loadFile("runs-inspector");
 
 const jsxRuntime = { react: resolveUrl("react"), "react/jsx-runtime": resolveUrl("react/jsx-runtime") };
-const lucide = pathToFileURL(here("../../node_modules/lucide-react/dist/esm/lucide-react.js")).href;
+
 // The status → icon/colour tables now live in their own lib module. Emit it as
 // a sibling so the rewritten import resolves as a real file, like every other
 // dependency in this graph; its own lucide import is pointed at the same bundle.

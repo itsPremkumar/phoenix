@@ -27,6 +27,7 @@
 // is enumerated explicitly rather than resolved lazily.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
@@ -121,7 +122,7 @@ const sectionUrl = toDataUrl(
     .replace(/from "@\/lib\/integration"/g, `from "${integrationUrl}"`)
     .replace(/from "@\/lib\/http"/g, `from "${httpUrl}"`)
     .replace(/from "lucide-react"/g,
-      `from "${pathToFileURL(here("../../node_modules/lucide-react/dist/esm/lucide-react.js")).href}"`),
+      `from "${lucideReactUrl}"`),
 );
 
 const { UnwiredBadge, PluginInventoryRows, IntegrationSection } = await loadUrl(sectionUrl);

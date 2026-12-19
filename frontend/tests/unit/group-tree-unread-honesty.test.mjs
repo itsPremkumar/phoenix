@@ -15,6 +15,7 @@
 // 3. The rendered tree is the real component through react-dom/server.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
@@ -54,10 +55,7 @@ test("an unreported unread count travels as null, not as a measured zero", () =>
 
 /* ── the rendered tree ───────────────────────────────────────────────────── */
 
-const lucideUrl = new URL(
-  "../../node_modules/lucide-react/dist/esm/lucide-react.js",
-  import.meta.url,
-).href;
+
 const uiStub = dataUrl(
   "export function Btn() { return null; }\nexport const inputCls = \"\";",
 );

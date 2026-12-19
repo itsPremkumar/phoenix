@@ -19,6 +19,7 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import ts from "typescript";
@@ -49,7 +50,7 @@ const between = (source, start, end) => {
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const lucideUrl = new URL("../../node_modules/lucide-react/dist/esm/lucide-react.js", import.meta.url).href;
+
 // The shipped components use the automatic JSX transform (tsconfig
 // `jsx: react-jsx`), so their JSX compiles to `react/jsx-runtime` calls. The
 // React stub remains only for components that import hooks from "react".
