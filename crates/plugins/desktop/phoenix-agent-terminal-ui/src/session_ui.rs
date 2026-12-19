@@ -11,6 +11,7 @@ mod notes;
 mod panels;
 mod prompt;
 mod queue;
+mod session_frames;
 mod sessions_fork;
 mod settings;
 mod share;
@@ -34,6 +35,7 @@ pub(crate) use panels::ActivityUpdates;
 use prompt::PromptOrder;
 pub(crate) use prompt::PromptSubmitNote;
 pub(crate) use prompt::SubmitBehavior;
+use session_frames::SnapshotStream;
 use sessions_fork::{create_session, terminal_columns};
 use settings::PendingConfirm;
 pub(crate) use settings::ReloadNote;
@@ -84,7 +86,8 @@ use crate::prompt_stash::PromptStash;
 use crate::provider_auth::{AuthSelectorAction, AuthSelectorKind};
 use crate::queued::{QueueBrowseDirection, QueueLane};
 use crate::snapshot::{
-    assistant_message_parts, attach_data_from_response, event_to_update, reconstruct, TurnUpdate,
+    assistant_message_parts, attach_data_from_response, event_to_update, reconstruct, AttachData,
+    TurnUpdate,
 };
 use crate::tree_selector::{TreeSelector, TreeSelectorAction};
 use crate::user_message_selector::{UserMessageSelector, UserMessageSelectorAction};
@@ -175,6 +178,7 @@ pub(crate) struct SessionUi {
     speed_stats: Option<SpeedStats>,
     service_tier: Option<String>,
     pending_model_fallback_message: Option<String>,
+    pending_replay_notice: Option<String>,
     client_settings: Option<std::sync::Arc<dyn crate::client_settings::ClientSettings>>,
     anthropic_subscription_warning_shown: bool,
     anthropic_warning_mark_pending: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -192,6 +196,7 @@ pub(crate) struct SessionUi {
     catalog_updates: mpsc::UnboundedSender<ModelCatalogUpdate>,
     heartbeat_updates: mpsc::UnboundedSender<HeartbeatsUpdate>,
     pending_snapshot: Option<Vec<ChatEntry>>,
+    stream_snapshot: Option<SnapshotStream>,
     trim_after_frame: bool,
     pending_model: Option<String>,
     pending_model_provider: Option<String>,
@@ -224,6 +229,7 @@ pub(crate) struct SessionUi {
     pub(crate) open_agents_view: bool,
     pub(crate) scoped_agents_view: Option<crate::agents_view::AgentsViewScope>,
     roster: Vec<Value>,
+    roster_error: Option<String>,
     heartbeat_catalog: Vec<HeartbeatEntry>,
     heartbeat_refresh_in_flight: bool,
     heartbeat_refresh_queued: bool,

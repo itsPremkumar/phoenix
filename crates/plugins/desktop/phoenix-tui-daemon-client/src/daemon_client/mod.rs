@@ -21,6 +21,8 @@ use crate::direct_transport::{
 mod errors;
 #[cfg(all(test, unix))]
 mod tests;
+#[cfg(test)]
+mod wire_tests;
 
 use errors::{command_type_debug, response_data_or_error, DirectRequestError};
 pub use errors::{
@@ -75,6 +77,52 @@ pub enum DaemonClientEvent {
         previous_active_session_id: String,
         active_session_id: String,
     },
+    /// The daemon pushed a full attach payload for the session.
+    SessionAttached {
+        active_session_id: String,
+        data: Value,
+    },
+    /// The daemon replaced the session's state and transcript.
+    SessionReplaced {
+        active_session_id: String,
+        data: Value,
+    },
+    /// The daemon resynchronized the session with a complete snapshot.
+    SessionResynced {
+        active_session_id: String,
+        data: Value,
+    },
+    /// The first frame of a chunked snapshot: the snapshot metadata.
+    SnapshotBegin {
+        active_session_id: String,
+        snapshot_id: String,
+        message_count: u64,
+        purpose: Option<String>,
+        snapshot: Value,
+    },
+    /// One chunk of messages belonging to a chunked snapshot.
+    SnapshotChunk {
+        active_session_id: String,
+        snapshot_id: String,
+        index: u64,
+        messages: Vec<Value>,
+    },
+    /// The last frame of a chunked snapshot.
+    SnapshotEnd {
+        active_session_id: String,
+        snapshot_id: String,
+        chunk_count: u64,
+        last_event_sequence: u64,
+        last_event_cursor: Option<Value>,
+    },
+    /// A chunked snapshot could not be produced.
+    SnapshotFailed {
+        active_session_id: String,
+        snapshot_id: String,
+        error: String,
+    },
+    /// The daemon detached the session from this client.
+    SessionDetached { active_session_id: String },
 }
 
 pub(crate) fn client_event_from_value(value: &Value) -> Option<DaemonClientEvent> {
@@ -190,8 +238,76 @@ pub(crate) fn client_event_from_value(value: &Value) -> Option<DaemonClientEvent
                 .unwrap_or_default()
                 .to_string(),
         }),
+        "session_attached" => Some(DaemonClientEvent::SessionAttached {
+            active_session_id: frame_session_id(value),
+            data: value.clone(),
+        }),
+        "session_replaced" => Some(DaemonClientEvent::SessionReplaced {
+            active_session_id: frame_session_id(value),
+            data: value.clone(),
+        }),
+        "session_resynced" => Some(DaemonClientEvent::SessionResynced {
+            active_session_id: frame_session_id(value),
+            data: value.clone(),
+        }),
+        "session_snapshot_begin" => Some(DaemonClientEvent::SnapshotBegin {
+            active_session_id: frame_session_id(value),
+            snapshot_id: frame_string(value, "snapshotId"),
+            message_count: value
+                .get("messageCount")
+                .and_then(Value::as_u64)
+                .unwrap_or_default(),
+            purpose: value
+                .get("purpose")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            snapshot: value.clone(),
+        }),
+        "session_snapshot_chunk" => Some(DaemonClientEvent::SnapshotChunk {
+            active_session_id: frame_session_id(value),
+            snapshot_id: frame_string(value, "snapshotId"),
+            index: value.get("index").and_then(Value::as_u64).unwrap_or_default(),
+            messages: value
+                .get("messages")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        }),
+        "session_snapshot_end" => Some(DaemonClientEvent::SnapshotEnd {
+            active_session_id: frame_session_id(value),
+            snapshot_id: frame_string(value, "snapshotId"),
+            chunk_count: value
+                .get("chunkCount")
+                .and_then(Value::as_u64)
+                .unwrap_or_default(),
+            last_event_sequence: value
+                .get("lastEventSequence")
+                .and_then(Value::as_u64)
+                .unwrap_or_default(),
+            last_event_cursor: value.get("lastEventCursor").cloned(),
+        }),
+        "session_snapshot_failed" => Some(DaemonClientEvent::SnapshotFailed {
+            active_session_id: frame_session_id(value),
+            snapshot_id: frame_string(value, "snapshotId"),
+            error: frame_string(value, "error"),
+        }),
+        "session_detached" => Some(DaemonClientEvent::SessionDetached {
+            active_session_id: frame_session_id(value),
+        }),
         _ => None,
     }
+}
+
+fn frame_session_id(value: &Value) -> String {
+    frame_string(value, "activeSessionId")
+}
+
+fn frame_string(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
 }
 
 struct PendingRequest {

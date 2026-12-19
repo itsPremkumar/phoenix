@@ -733,6 +733,151 @@ fn reconstructs_slim_attach() {
 }
 
 #[test]
+fn a_contract_shaped_attach_without_a_nested_snapshot_decodes() {
+    let data = attach_data_from_response(json!({
+        "activeSessionId": "s1",
+        "state": {
+            "sessionId": "sess-1",
+            "sessionName": "contract session",
+            "model": { "id": "m1", "provider": "p" },
+            "isStreaming": false,
+        },
+        "messages": [
+            { "role": "user", "content": "hello" },
+            { "role": "assistant", "content": "hi" },
+        ],
+        "replay": { "status": "complete", "toSequence": 4 },
+        "lastEventSequence": 4,
+        "historyBeforeEntryId": "e1",
+        "lastUserPromptMs": 100,
+    }))
+    .expect("the contract-shaped answer must not be rejected as unrecognizable");
+    let view = reconstruct(&data);
+    assert_eq!(view.session_id, "sess-1");
+    assert_eq!(view.session_name.as_deref(), Some("contract session"));
+    assert_eq!(view.chat.len(), 2);
+    assert_eq!(view.model_id.as_deref(), Some("m1"));
+    assert_eq!(
+        view.history_before_entry_id.as_deref(),
+        Some("e1"),
+        "flattened contract fields stay readable"
+    );
+    assert_eq!(view.last_user_prompt_ms, Some(100));
+}
+
+#[test]
+fn the_top_level_state_and_messages_fill_a_snapshot_that_omits_them() {
+    let data = attach_data_from_response(json!({
+        "activeSessionId": "s1",
+        "state": { "sessionId": "sess-1" },
+        "messages": [{ "role": "user", "content": "kept", "timestamp": 1 }],
+        "snapshot": { "summary": { "cwd": "/tmp" } },
+    }))
+    .unwrap();
+    let view = reconstruct(&data);
+    assert_eq!(view.session_id, "sess-1");
+    assert_eq!(view.chat.len(), 1);
+    assert!(matches!(&view.chat[0], ChatEntry::User { text } if text == "kept"));
+}
+
+#[test]
+fn the_nested_snapshot_wins_over_the_top_level_transcript() {
+    let data = attach_data_from_response(json!({
+        "activeSessionId": "s1",
+        "state": { "sessionId": "top" },
+        "messages": [{ "role": "user", "content": "top" }],
+        "snapshot": {
+            "state": { "sessionId": "nested" },
+            "messages": [{ "role": "user", "content": "nested" }],
+        },
+    }))
+    .unwrap();
+    let view = reconstruct(&data);
+    assert_eq!(view.session_id, "nested");
+    assert_eq!(view.chat.len(), 1);
+    assert!(matches!(&view.chat[0], ChatEntry::User { text } if text == "nested"));
+}
+
+#[test]
+fn the_unused_client_field_is_not_part_of_the_attach_answer() {
+    // The contract defines no `client` field; an answer carrying one still
+    // decodes, and an answer without one decodes too.
+    for attach in [
+        json!({
+            "activeSessionId": "s1",
+            "state": { "sessionId": "sess-1" },
+            "messages": [],
+            "client": { "id": "c1", "capabilities": [] },
+        }),
+        json!({
+            "activeSessionId": "s1",
+            "state": { "sessionId": "sess-1" },
+            "messages": [],
+        }),
+    ] {
+        let data = attach_data_from_response(attach).expect("no client field is required");
+        assert_eq!(reconstruct(&data).session_id, "sess-1");
+    }
+}
+
+#[test]
+fn a_complete_replay_has_no_gap_notice() {
+    let data = attach_data_from_response(slim_attach()).unwrap();
+    assert!(data.replay.is_some(), "the sample carries replay info");
+    assert_eq!(data.replay_gap_notice(), None);
+}
+
+#[test]
+fn a_partial_replay_is_disclosed_with_its_range() {
+    let replay = DaemonReplayInfo {
+        status: DaemonReplayStatus::Partial,
+        from_sequence: Some(12),
+        to_sequence: 40,
+        from_cursor: None,
+        to_cursor: None,
+        reason: Some("events_pruned".to_string()),
+    };
+    let notice = replay_gap_notice(Some(&replay)).expect("a partial replay warns");
+    assert!(notice.contains("partial"), "{notice}");
+    assert!(notice.contains("12\u{2013}40"), "{notice}");
+    assert!(notice.contains("events_pruned"), "{notice}");
+}
+
+#[test]
+fn an_unavailable_replay_is_disclosed_with_its_reason() {
+    let replay = DaemonReplayInfo {
+        status: DaemonReplayStatus::Unavailable,
+        from_sequence: None,
+        to_sequence: 5,
+        from_cursor: None,
+        to_cursor: None,
+        reason: Some("event_replay_not_available".to_string()),
+    };
+    let notice = replay_gap_notice(Some(&replay)).expect("an unavailable replay warns");
+    assert!(notice.contains("unavailable"), "{notice}");
+    assert!(notice.contains("through event 5"), "{notice}");
+    assert!(notice.contains("event_replay_not_available"), "{notice}");
+    assert_eq!(replay_gap_notice(None), None);
+}
+
+#[test]
+fn the_replay_range_falls_back_to_the_from_cursor() {
+    let replay = DaemonReplayInfo {
+        status: DaemonReplayStatus::Partial,
+        from_sequence: None,
+        to_sequence: 40,
+        from_cursor: Some(DaemonEventCursor {
+            generation: "g".to_string(),
+            sequence: 7,
+        }),
+        to_cursor: None,
+        reason: None,
+    };
+    let notice = replay_gap_notice(Some(&replay)).expect("a partial replay warns");
+    assert!(notice.contains("7\u{2013}40"), "{notice}");
+}
+
+#[test]
 fn a_cursorless_attach_reconstructs_as_unkeyed_for_the_layout_handoff() {
     let mut attach = slim_attach();
     let snapshot = attach

@@ -4,6 +4,11 @@ use super::{
     FactoryUpdate, GoalPanel, HeartbeatsUpdate, InfoContent, InfoPanelAction, KeyEvent, Map,
     Result, SessionUi, Value,
 };
+use phoenix_agent_types::daemon::DaemonResponse;
+
+/// How often a failed roster subscription is retried before it is reported.
+const ROSTER_SUBSCRIBE_ATTEMPTS: u32 = 3;
+const ROSTER_SUBSCRIBE_BACKOFF_MS: u64 = 200;
 
 pub(crate) struct ActivityUpdates {
     pub heartbeats: mpsc::UnboundedSender<HeartbeatsUpdate>,
@@ -12,26 +17,53 @@ pub(crate) struct ActivityUpdates {
     pub commands: mpsc::UnboundedSender<CommandCatalogUpdate>,
 }
 
+/// A subscribe answer is either a roster or a reason it is unknown.
+fn roster_from_response(response: DaemonResponse) -> std::result::Result<Vec<Value>, String> {
+    if !response.success {
+        return Err(response
+            .error
+            .filter(|error| !error.is_empty())
+            .unwrap_or_else(|| "the daemon refused the roster subscription".to_string()));
+    }
+    Ok(response
+        .data
+        .as_ref()
+        .and_then(|data| data.get("roster"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default())
+}
+
 impl SessionUi {
     pub(super) async fn subscribe_roster(&mut self) {
-        let snapshot = self
-            .client
-            .request(DaemonCommand::RosterSubscribe {
-                id: None,
-                rest: Map::default(),
-            })
-            .await;
-        if let Ok(response) = snapshot {
-            if response.success {
-                self.roster = response
-                    .data
-                    .as_ref()
-                    .and_then(|data| data.get("roster"))
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+        let mut last_error = None;
+        for attempt in 1..=ROSTER_SUBSCRIBE_ATTEMPTS {
+            if attempt > 1 {
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    ROSTER_SUBSCRIBE_BACKOFF_MS * u64::from(attempt - 1),
+                ))
+                .await;
+            }
+            let answer = self
+                .client
+                .request(DaemonCommand::RosterSubscribe {
+                    id: None,
+                    rest: Map::default(),
+                })
+                .await;
+            match answer {
+                Ok(response) => match roster_from_response(response) {
+                    Ok(roster) => {
+                        self.roster = roster;
+                        self.roster_error = None;
+                        return;
+                    }
+                    Err(error) => last_error = Some(error),
+                },
+                Err(error) => last_error = Some(format!("{error:#}")),
             }
         }
+        self.roster_error = last_error;
     }
 
     pub(super) fn apply_roster_update(
@@ -40,6 +72,8 @@ impl SessionUi {
         removed: Vec<String>,
         resync: bool,
     ) {
+        // A pushed roster frame proves the subscription is alive again.
+        self.roster_error = None;
         if resync {
             self.roster.clear();
         }
@@ -65,13 +99,20 @@ impl SessionUi {
     }
 
     pub(super) fn update_subagent_summary(&mut self, view: &mut AgentView) {
-        let identity = crate::subagents::SessionIdentity::new(
-            (!self.active_session_id.is_empty()).then(|| self.active_session_id.clone()),
-            (!self.session_id.is_empty()).then(|| self.session_id.clone()),
-            self.session_file.clone(),
-        );
-        self.subagent_counts = crate::subagents::count_descendants(&self.roster, &identity);
-        view.chrome.cost_usd = crate::subagents::family_cost(&self.roster, &identity);
+        if self.roster_error.is_some() {
+            // A failed roster read is not a measured zero: never show a cost
+            // rollup for it. The transcript warning is rendered by the view
+            // rebuild so it survives each rebuild of the transcript.
+            view.chrome.cost_usd = None;
+        } else {
+            let identity = crate::subagents::SessionIdentity::new(
+                (!self.active_session_id.is_empty()).then(|| self.active_session_id.clone()),
+                (!self.session_id.is_empty()).then(|| self.session_id.clone()),
+                self.session_file.clone(),
+            );
+            self.subagent_counts = crate::subagents::count_descendants(&self.roster, &identity);
+            view.chrome.cost_usd = crate::subagents::family_cost(&self.roster, &identity);
+        }
         let dock = self.activity_dock_state();
         if self.subagents_focused && !dock.groups().contains(&self.activity_group) {
             self.activity_group =
@@ -405,6 +446,51 @@ mod activity_dock_counts_tests {
             .count();
         assert_eq!(running, 2, "finished runs never inflate the indicator");
         assert_eq!(activities.len(), 3);
+    }
+}
+
+#[cfg(test)]
+mod roster_response_tests {
+    use super::roster_from_response;
+    use phoenix_agent_types::daemon::DaemonResponse;
+    use serde_json::{json, Value};
+
+    fn response(success: bool, data: Option<Value>, error: Option<&str>) -> DaemonResponse {
+        DaemonResponse {
+            id: None,
+            command: "roster_subscribe".to_string(),
+            success,
+            data,
+            error: error.map(str::to_string),
+            error_info: None,
+        }
+    }
+
+    #[test]
+    fn a_successful_subscribe_yields_the_roster() {
+        let roster = roster_from_response(response(
+            true,
+            Some(json!({"roster": [{"agentId": "a"}]})),
+            None,
+        ))
+        .expect("a successful read");
+        assert_eq!(roster, vec![json!({"agentId": "a"})]);
+    }
+
+    #[test]
+    fn a_successful_subscribe_without_rows_is_an_empty_roster_not_a_failure() {
+        assert!(roster_from_response(response(true, None, None))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn a_refusal_is_an_error_not_an_empty_roster() {
+        let error = roster_from_response(response(false, None, Some("roster unavailable")))
+            .expect_err("a refusal must not read as zero subagents");
+        assert_eq!(error, "roster unavailable");
+        let error = roster_from_response(response(false, None, None)).unwrap_err();
+        assert!(error.contains("refused"), "{error}");
     }
 }
 

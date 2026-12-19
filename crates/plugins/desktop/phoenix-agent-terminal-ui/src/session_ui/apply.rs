@@ -1,7 +1,8 @@
 use super::{
     assistant_message_parts, event_to_update, pop_superseded_attempt_row, AgentView, ChatEntry,
-    CompactionReason, CompactionState, DaemonClientEvent, DaemonCommand, Map, MessageBlock, Result,
-    RetryState, SessionUi, StatusKind, ToolResultView, TurnUpdate, Value,
+    CompactionReason, CompactionState, DaemonClientEvent, DaemonCommand, Map, MessageBlock,
+    RebuildKind, Result, RetryState, SessionUi, SnapshotStream, StatusKind, ToolResultView,
+    TurnUpdate, Value,
 };
 
 pub(crate) struct CompactionAbortNote {
@@ -292,9 +293,141 @@ impl SessionUi {
                     self.pending_rebind = Some(active_session_id);
                 }
             }
+            DaemonClientEvent::SessionAttached {
+                active_session_id,
+                data,
+            }
+            | DaemonClientEvent::SessionReplaced {
+                active_session_id,
+                data,
+            }
+            | DaemonClientEvent::SessionResynced {
+                active_session_id,
+                data,
+            } => {
+                if active_session_id == self.active_session_id {
+                    self.apply_pushed_attach(data, view);
+                }
+            }
+            DaemonClientEvent::SnapshotBegin {
+                active_session_id,
+                snapshot_id,
+                message_count: _,
+                purpose: _,
+                snapshot,
+            } => {
+                if active_session_id == self.active_session_id {
+                    self.stream_snapshot = Some(SnapshotStream::begin(
+                        active_session_id,
+                        snapshot_id,
+                        &snapshot,
+                    ));
+                }
+            }
+            DaemonClientEvent::SnapshotChunk {
+                active_session_id,
+                snapshot_id,
+                index,
+                messages,
+            } => {
+                if active_session_id == self.active_session_id {
+                    let outcome = match self.stream_snapshot.as_mut() {
+                        Some(stream) => {
+                            stream.chunk(&active_session_id, &snapshot_id, index, &messages)
+                        }
+                        None => Err(
+                            "the daemon sent a snapshot chunk before its begin frame".to_string()
+                        ),
+                    };
+                    if let Err(error) = outcome {
+                        self.stream_snapshot = None;
+                        self.note_as(
+                            &format!("\u{26a0} Session snapshot failed: {error}"),
+                            StatusKind::Warning,
+                            view,
+                        );
+                    }
+                }
+            }
+            DaemonClientEvent::SnapshotEnd {
+                active_session_id,
+                snapshot_id,
+                chunk_count,
+                last_event_sequence,
+                last_event_cursor,
+            } => {
+                if active_session_id == self.active_session_id {
+                    let finished = self.stream_snapshot.take().map_or_else(
+                        || Err("the daemon ended a snapshot that never began".to_string()),
+                        |stream| {
+                            stream.finish(
+                                &active_session_id,
+                                &snapshot_id,
+                                chunk_count,
+                                last_event_sequence,
+                                last_event_cursor,
+                            )
+                        },
+                    );
+                    match finished {
+                        Ok(data) => self.apply_pushed_attach(data, view),
+                        Err(error) => self.note_as(
+                            &format!("\u{26a0} Session snapshot incomplete: {error}"),
+                            StatusKind::Warning,
+                            view,
+                        ),
+                    }
+                }
+            }
+            DaemonClientEvent::SnapshotFailed {
+                active_session_id,
+                snapshot_id: _,
+                error,
+            } => {
+                if active_session_id == self.active_session_id {
+                    self.stream_snapshot = None;
+                    self.note_as(
+                        &format!("\u{26a0} Session snapshot failed: {error}"),
+                        StatusKind::Warning,
+                        view,
+                    );
+                }
+            }
+            DaemonClientEvent::SessionDetached { active_session_id } => {
+                if active_session_id == self.active_session_id {
+                    self.stream_snapshot = None;
+                    self.note_as(
+                        "The daemon detached this session; reconnecting\u{2026}",
+                        StatusKind::Warning,
+                        view,
+                    );
+                    self.transport_lost = Some(active_session_id);
+                }
+            }
             DaemonClientEvent::SessionListItem { .. }
             | DaemonClientEvent::SessionListProgress { .. } => {}
         }
+    }
+
+    /// Apply a full snapshot the daemon pushed (attach, replace, resync or the
+    /// end of a chunked snapshot) as a view rebuild.
+    fn apply_pushed_attach(&mut self, data: Value, view: &mut AgentView) {
+        let attach = match crate::snapshot::attach_data_from_response(data) {
+            Ok(attach) => attach,
+            Err(error) => {
+                self.note_as(
+                    &format!("\u{26a0} The daemon sent an unreadable session snapshot: {error:#}"),
+                    StatusKind::Warning,
+                    view,
+                );
+                return;
+            }
+        };
+        if attach.active_session_id != self.active_session_id {
+            return;
+        }
+        self.stage_attach_data(&attach);
+        self.rebuild_view(view, &RebuildKind::Resync);
     }
 
     fn apply_update(&mut self, update: TurnUpdate, view: &mut AgentView) {

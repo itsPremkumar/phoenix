@@ -1,6 +1,6 @@
 use super::{
     attach_capabilities, attach_data_from_response, create_session, last_assistant_text_of, mpsc,
-    reconstruct, resume_hint_from_stats, ActivityUpdates, AgentView, BTreeMap, ChatEntry,
+    reconstruct, resume_hint_from_stats, ActivityUpdates, AgentView, AttachData, BTreeMap, ChatEntry,
     CompactionAbortNote, Context, DaemonClient, DaemonCommand, DockFold, Duration, GoalView,
     HashSet, InteractiveOptions, LoaderTokenTracker, Map, ModelCatalogUpdate, PromptOrder,
     PromptSubmitNote, ReattachOutcome, RebuildKind, RecoveryKind, ReloadNote, Result, ResyncBash,
@@ -76,6 +76,7 @@ impl SessionUi {
             fullscreen_mouse: options.fullscreen_mouse,
             service_tier: None,
             pending_model_fallback_message: None,
+            pending_replay_notice: None,
             speed_display_enabled: false,
             speed_stats: None,
             client_settings: options.client_settings.clone(),
@@ -95,6 +96,7 @@ impl SessionUi {
             pasted_images: BTreeMap::default(),
             next_image_marker_id: 1,
             pending_snapshot: None,
+            stream_snapshot: None,
             trim_after_frame: false,
             pending_model: None,
             pending_model_provider: None,
@@ -127,6 +129,7 @@ impl SessionUi {
             open_agents_view: false,
             scoped_agents_view: None,
             roster: Vec::new(),
+            roster_error: None,
             heartbeat_catalog: Vec::new(),
             heartbeat_refresh_in_flight: false,
             heartbeat_refresh_queued: false,
@@ -357,9 +360,8 @@ impl SessionUi {
         };
         self.user_bash_running = resync_bash.snap_running;
         self.resync_bash = Some(resync_bash);
-        let reconstructed = reconstruct(&attach);
         let mounted_session_changes = previous != attach.active_session_id;
-        self.active_session_id = attach.active_session_id;
+        self.active_session_id = attach.active_session_id.clone();
         if !previous.is_empty() && previous != self.active_session_id {
             let _ = self
                 .bounded_request(
@@ -372,23 +374,11 @@ impl SessionUi {
                 )
                 .await;
         }
-        self.session_id = reconstructed.session_id;
-        self.attach_event_generation
-            .clone_from(&reconstructed.event_generation);
-        self.attach_event_sequence = reconstructed.last_event_sequence;
-        self.last_event_sequence = reconstructed.last_event_sequence;
-        self.attach_cursor_present = reconstructed.cursor_present;
-        self.daemon_closing_notice = None;
-        self.session_name.clone_from(&reconstructed.session_name);
-        self.service_tier.clone_from(&reconstructed.service_tier);
-        self.pending_model_fallback_message = reconstructed.model_fallback_message;
-        self.session_file = attach
-            .snapshot
-            .get("state")
-            .and_then(|state| state.get("sessionFile"))
-            .and_then(Value::as_str)
-            .filter(|file| !file.is_empty())
-            .map(str::to_string);
+        if mounted_session_changes {
+            self.turn_ends_seen = 0;
+            self.last_prompt_turn_end = 0;
+        }
+        self.stage_attach_data(&attach);
         self.roster.clear();
         self.subagents_focused = false;
         self.subscribe_roster().await;
@@ -414,6 +404,33 @@ impl SessionUi {
             DockFold::Fresh | DockFold::Held => self.spawn_bash_activity_refresh(),
         }
         self.spawn_factory_refresh();
+        Ok(())
+    }
+
+    /// Stage a decoded attach answer into the pending state consumed by
+    /// [`Self::rebuild_view`]. Shared by the attach request and by the
+    /// attach/resync frames the daemon pushes.
+    pub(crate) fn stage_attach_data(&mut self, attach: &AttachData) {
+        let reconstructed = reconstruct(attach);
+        self.stream_snapshot = None;
+        self.session_id = reconstructed.session_id;
+        self.attach_event_generation
+            .clone_from(&reconstructed.event_generation);
+        self.attach_event_sequence = reconstructed.last_event_sequence;
+        self.last_event_sequence = reconstructed.last_event_sequence;
+        self.attach_cursor_present = reconstructed.cursor_present;
+        self.daemon_closing_notice = None;
+        self.session_name.clone_from(&reconstructed.session_name);
+        self.service_tier.clone_from(&reconstructed.service_tier);
+        self.pending_model_fallback_message = reconstructed.model_fallback_message;
+        self.pending_replay_notice = attach.replay_gap_notice();
+        self.session_file = attach
+            .snapshot
+            .get("state")
+            .and_then(|state| state.get("sessionFile"))
+            .and_then(Value::as_str)
+            .filter(|file| !file.is_empty())
+            .map(str::to_string);
         self.pending_model = reconstructed.model_id;
         self.pending_model_provider = reconstructed.model_provider;
         self.pending_thinking_suffix = reconstructed.thinking_suffix;
@@ -430,10 +447,6 @@ impl SessionUi {
         });
         self.turn_active = streaming;
         self.streaming_index = None;
-        if mounted_session_changes {
-            self.turn_ends_seen = 0;
-            self.last_prompt_turn_end = 0;
-        }
         let stash_session_id = self.session_id.clone();
         self.bind_prompt_stash_session(&stash_session_id);
         phoenix_agent_types::memory_release::trim_freed_heap();
@@ -445,7 +458,6 @@ impl SessionUi {
             reconstructed.history_before_entry_id,
             reconstructed.backfill_seam,
         );
-        Ok(())
     }
 
     pub(super) fn loader_anchor_instant(prompt_ms: u64) -> Option<std::time::Instant> {
@@ -503,6 +515,22 @@ impl SessionUi {
         if let Some(message) = self.pending_model_fallback_message.take() {
             view.push_entry(ChatEntry::Status {
                 text: format!("\u{26a0} {message}"),
+                kind: crate::chat::StatusKind::Warning,
+            });
+            self.last_status_index = None;
+        }
+        if let Some(message) = self.pending_replay_notice.take() {
+            view.push_entry(ChatEntry::Status {
+                text: message,
+                kind: crate::chat::StatusKind::Warning,
+            });
+            self.last_status_index = None;
+        }
+        if let Some(error) = self.roster_error.clone() {
+            view.push_entry(ChatEntry::Status {
+                text: format!(
+                    "\u{26a0} The subagent roster is unavailable ({error}). Subagent counts and cost are unknown, not zero."
+                ),
                 kind: crate::chat::StatusKind::Warning,
             });
             self.last_status_index = None;

@@ -1,30 +1,85 @@
 use crate::chat::{AssistantMessage, ChatEntry, MessageBlock, ToolCallCard, ToolResultView};
-use phoenix_agent_types::daemon::{DaemonEventCursor, DaemonReplayInfo};
+use phoenix_agent_types::daemon::{DaemonEventCursor, DaemonReplayInfo, DaemonReplayStatus};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// The daemon's answer to an attach command.
+///
+/// Aligned with the `SessionAttached` outbound contract: `state` and
+/// `messages` are the top-level transcript fields, the nested `snapshot` is
+/// optional, and there is no `client` field.
+#[derive(Debug, Clone)]
 pub struct AttachData {
     pub active_session_id: String,
+    /// Canonical snapshot view. When the daemon sends no nested `snapshot`,
+    /// this is synthesized from the top-level `state`/`messages`.
     pub snapshot: Value,
-    #[serde(default)]
+    /// What the daemon managed to replay before this attach. A non-complete
+    /// status means the transcript may have gaps.
     pub replay: Option<DaemonReplayInfo>,
-    #[serde(default)]
     pub last_event_sequence: Option<u64>,
-    #[serde(default)]
     pub last_event_cursor: Option<DaemonEventCursor>,
-    #[serde(default)]
-    pub client: Option<AttachClient>,
 }
 
+impl AttachData {
+    /// A warning when the replay before the attach was not complete.
+    #[must_use]
+    pub fn replay_gap_notice(&self) -> Option<String> {
+        replay_gap_notice(self.replay.as_ref())
+    }
+}
+
+/// The wire shape: the contract fields plus the legacy nested snapshot.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AttachClient {
-    pub id: String,
+struct AttachDataWire {
+    active_session_id: String,
     #[serde(default)]
-    pub capabilities: Vec<String>,
+    state: Value,
+    #[serde(default)]
+    messages: Vec<Value>,
+    #[serde(default)]
+    snapshot: Option<Value>,
+    #[serde(default)]
+    replay: Option<DaemonReplayInfo>,
+    #[serde(default)]
+    last_event_sequence: Option<u64>,
+    #[serde(default)]
+    last_event_cursor: Option<DaemonEventCursor>,
+    /// Contract fields flattened into `rest` (historyBeforeEntryId,
+    /// lastUserPromptMs, ...) are preserved for the snapshot readers.
+    #[serde(flatten)]
+    rest: serde_json::Map<String, Value>,
+}
+
+/// Disclose a partial or unavailable event replay instead of presenting the
+/// transcript as complete history.
+#[must_use]
+pub fn replay_gap_notice(replay: Option<&DaemonReplayInfo>) -> Option<String> {
+    let replay = replay?;
+    let from = replay
+        .from_sequence
+        .or_else(|| replay.from_cursor.as_ref().map(|cursor| cursor.sequence));
+    let span = from.map_or_else(
+        || format!("through event {}", replay.to_sequence),
+        |from| format!("events {from}\u{2013}{}", replay.to_sequence),
+    );
+    let reason = replay.reason.as_deref().unwrap_or_default();
+    let reason = if reason.is_empty() {
+        String::new()
+    } else {
+        format!(" ({reason})")
+    };
+    match replay.status {
+        DaemonReplayStatus::Complete => None,
+        DaemonReplayStatus::Partial => Some(format!(
+            "\u{26a0} Event replay was partial ({span}){reason}: some earlier events are missing from this transcript."
+        )),
+        DaemonReplayStatus::Unavailable => Some(format!(
+            "\u{26a0} Event replay was unavailable ({span}){reason}: this transcript may be incomplete."
+        )),
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -450,9 +505,54 @@ fn model_identity_value(model: &Value) -> Option<(String, Option<String>)> {
 }
 
 pub fn attach_data_from_response(data: Value) -> anyhow::Result<AttachData> {
-    serde_json::from_value(data).map_err(|error| {
+    let wire: AttachDataWire = serde_json::from_value(data).map_err(|error| {
         anyhow::anyhow!("the daemon returned an unrecognizable attach result: {error}")
+    })?;
+    let snapshot = canonical_snapshot(wire.snapshot, wire.state, wire.messages, wire.rest);
+    Ok(AttachData {
+        active_session_id: wire.active_session_id,
+        snapshot,
+        replay: wire.replay,
+        last_event_sequence: wire.last_event_sequence,
+        last_event_cursor: wire.last_event_cursor,
     })
+}
+
+/// Prefer the daemon's nested snapshot but never lose the contract's
+/// top-level state/messages (or other flattened fields) when the snapshot
+/// omits them.
+fn canonical_snapshot(
+    snapshot: Option<Value>,
+    state: Value,
+    messages: Vec<Value>,
+    rest: serde_json::Map<String, Value>,
+) -> Value {
+    let mut object = match snapshot {
+        Some(Value::Object(object)) => object,
+        Some(scalar) => {
+            // A non-object snapshot carries nothing readable; keep it under a
+            // key so the caller can still see what arrived.
+            let mut object = serde_json::Map::new();
+            object.insert("snapshot".to_string(), scalar);
+            object
+        }
+        None => serde_json::Map::new(),
+    };
+    for (key, value) in rest {
+        object.entry(key).or_insert(value);
+    }
+    let state_missing = object.get("state").is_none_or(Value::is_null);
+    if state_missing && !state.is_null() {
+        object.insert("state".to_string(), state);
+    }
+    let messages_missing = object
+        .get("messages")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty);
+    if messages_missing && !messages.is_empty() {
+        object.insert("messages".to_string(), Value::Array(messages));
+    }
+    Value::Object(object)
 }
 
 pub use decoder::{
