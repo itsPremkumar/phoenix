@@ -96,7 +96,13 @@ module.exports = {
       comment:
         "An import that resolves to nothing fails the build at best and silently at runtime at worst; fix the specifier or add the missing package.",
       from: {},
-      to: { couldNotResolve: true },
+      to: {
+        couldNotResolve: true,
+        // Vite's virtual module namespace and the PWA client types are
+        // generated at build time - they have no file on disk to resolve to,
+        // so they are excluded here rather than treated as missing imports.
+        pathNot: ["^virtual:", "^vite-plugin-pwa/client$"],
+      },
     },
     {
       name: "no-duplicate-dep-types",
