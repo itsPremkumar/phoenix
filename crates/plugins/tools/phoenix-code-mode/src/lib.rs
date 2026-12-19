@@ -108,6 +108,25 @@ with the code_mode tool's `list_functions` operation and their argument schemas 
 `tools.call` is the only way to reach anything. A tool that needs an approval must be called \
 directly instead of from inside a program.";
 
+#[derive(Debug, Clone)]
+pub struct ExecutionReport {
+    pub scan: ScriptScan,
+    pub output_bytes: usize,
+}
+
+impl ExecutionReport {
+    pub fn to_value(&self) -> serde_json::Value {
+        serde_json::json!({
+            "scan": {
+                "named_tools": self.scan.named_tools.iter().collect::<Vec<_>>(),
+                "dynamic_calls": self.scan.dynamic_calls,
+                "call_count": self.scan.call_count,
+            },
+            "output_bytes": self.output_bytes,
+        })
+    }
+}
+
 pub async fn execute(
     code: String,
     callback: ToolCallback,
@@ -115,6 +134,18 @@ pub async fn execute(
     cancellation: CancellationToken,
     dispatch: CancellationToken,
 ) -> Result<String, String> {
+    execute_with_report(code, callback, config, cancellation, dispatch)
+        .await
+        .map(|(output, _)| output)
+}
+
+pub async fn execute_with_report(
+    code: String,
+    callback: ToolCallback,
+    config: &CodeModeConfig,
+    cancellation: CancellationToken,
+    dispatch: CancellationToken,
+) -> Result<(String, ExecutionReport), String> {
     if code.len() > config.max_code_bytes {
         return Err(format!(
             "program is {} bytes, which is over the {} byte limit",
@@ -122,7 +153,8 @@ pub async fn execute(
             config.max_code_bytes
         ));
     }
-    javascript::execute(
+    let scan = scan::scan_script(&code);
+    let output = javascript::execute(
         code,
         callback,
         config.timeout(),
@@ -131,7 +163,9 @@ pub async fn execute(
         config.max_output_bytes,
         slots(config.slots()),
     )
-    .await
+    .await?;
+    let output_bytes = output.len();
+    Ok((output, ExecutionReport { scan, output_bytes }))
 }
 
 fn slots(count: usize) -> std::sync::Arc<tokio::sync::Semaphore> {
@@ -175,6 +209,32 @@ mod tests {
         );
         assert_eq!(DynamicCallPolicy::parse("sometimes"), None);
         assert_eq!(DynamicCallPolicy::default(), DynamicCallPolicy::Allow);
+    }
+
+    #[tokio::test]
+    async fn a_report_counts_the_output_and_scans_the_program() {
+        let config = CodeModeConfig::default();
+        let callback: ToolCallback = std::sync::Arc::new(|_, _| {
+            Box::pin(async { Ok(serde_json::Value::Null) })
+        });
+        let result = crate::execute_with_report(
+            "async function run() { return 'hello'; }".into(),
+            callback,
+            &config,
+            tokio_util::sync::CancellationToken::new(),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+        assert!(result.is_ok());
+        if let Ok((output, report)) = result {
+            assert_eq!(report.output_bytes, output.len());
+            assert_eq!(report.scan.call_count, 0);
+            assert!(!report.scan.dynamic_calls);
+            assert_eq!(
+                report.to_value()["output_bytes"],
+                serde_json::json!(output.len())
+            );
+        }
     }
 
     #[tokio::test]
