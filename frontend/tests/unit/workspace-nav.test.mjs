@@ -21,6 +21,7 @@ import ts from "typescript";
 
 const SRC = readFileSync(new URL("../../src/components/NavTabs.tsx", import.meta.url), "utf8");
 const VIEW_SRC = readFileSync(new URL("../../src/lib/workspace-view.ts", import.meta.url), "utf8");
+const LOADERS_SRC = readFileSync(new URL("../../src/lib/workspace-registry.ts", import.meta.url), "utf8");
 const CHAT_SRC = readFileSync(new URL("../../src/components/chat/WorkspaceSections.tsx", import.meta.url), "utf8");
 
 /** Runtime-load lib/workspace-view.ts the way workspace-url.test.mjs does. */
@@ -324,14 +325,14 @@ test("the Vitals detail view is wired through the single registry", () => {
   // open this view. A view the nav offers but the view registry does not know
   // silently falls back to `chat`, which is exactly the defect class this
   // file was written for. Since Wave 7.1 there is one place to declare it:
-  // the vitals registry entry carries its tab seat and its section loader,
-  // NavTabs derives the tab from VIEW_REGISTRY, and ChatView renders it
-  // through the generic registry branch.
+  // the vitals registry entry carries its tab seat, its section loader lives
+  // in the section registry, NavTabs derives the tab from VIEW_REGISTRY, and
+  // ChatView renders it through the generic registry branch.
   assert.ok(VIEW_SRC.includes('id: "vitals",'), "the registry must declare the vitals view");
   assert.match(
-    VIEW_SRC,
+    LOADERS_SRC,
     /import\("@\/components\/sections\/VitalsSection"\)/,
-    "the vitals registry entry must load VitalsSection",
+    "the vitals section loader must load VitalsSection",
   );
   assert.match(SRC, /VIEW_REGISTRY/, "NavTabs must derive its tabs from the registry");
   assert.match(CHAT_SRC, /VIEW_REGISTRY/, "ChatView must build sections from the registry");

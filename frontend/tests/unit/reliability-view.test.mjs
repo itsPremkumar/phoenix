@@ -21,6 +21,7 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 const navTabs = read("../../src/components/NavTabs.tsx");
 const viewIds = read("../../src/lib/workspace-view.ts");
+const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 
 /** Wave 7.1: the single registry in lib/workspace-view.ts (see
@@ -59,14 +60,15 @@ test("the section is lazy-imported and rendered for its view id", () => {
   // `next/dynamic`, not `React.lazy`: a lazy section cannot be server-rendered,
   // so the server shipped the Suspense fallback and React discarded the whole
   // server tree on hydration. Both are on-demand loads. ChatView still wraps
-  // every registry loader in `dynamic(...)`; the loader itself now lives on
-  // the registry entry, and this no-prop view renders via the generic branch.
+  // every registry loader in `dynamic(...)`; the loader itself now lives in
+  // the section registry, and this no-prop view renders via the generic branch.
   assert.match(
-    viewIds,
+    sectionLoaders,
     /import\("@\/components\/sections\/ReliabilitySection"\)\.then\(\(m\) => \(\{ default: m\.ReliabilitySection \}\)\)/,
   );
   assert.match(chatView, /VIEW_REGISTRY/);
-  assert.match(chatView, /dynamic\(entry\.load/);
+  assert.match(chatView, /SECTION_LOADERS\[entry\.id\]/);
+  assert.match(chatView, /dynamic\(load/);
   assert.match(chatView, /SECTION_COMPONENTS\[view\]/);
   assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
 });

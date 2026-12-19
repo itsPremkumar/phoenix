@@ -22,6 +22,7 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 const _navTabs = read("../../src/components/NavTabs.tsx");
 const viewIds = read("../../src/lib/workspace-view.ts");
+const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/EffectsSection.tsx");
 const client = read("../../src/lib/side-effects.ts");
@@ -65,10 +66,10 @@ test("the routable view list declares the id", () => {
 });
 
 test("the section is lazy-imported and rendered for its view id", () => {
-  // Loader on the registry entry; ChatView renders no-prop views through
+  // Loader in the section registry; ChatView renders no-prop views through
   // its registry-derived generic branch.
   assert.match(
-    viewIds,
+    sectionLoaders,
     /import\("@\/components\/sections\/EffectsSection"\)\.then\(\(m\) => \(\{ default: m\.EffectsSection \}\)\)/,
   );
   assert.match(chatView, /VIEW_REGISTRY/);

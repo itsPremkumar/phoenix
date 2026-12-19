@@ -26,6 +26,7 @@ const read = (relative) =>
 
 const nav = read("../../src/components/NavTabs.tsx");
 const views = read("../../src/lib/workspace-view.ts");
+const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = [
   "../../src/components/chat/WorkspaceSections.tsx",
   "../../src/components/chat/WorkspaceNavHeader.tsx",
@@ -110,13 +111,14 @@ test("the Projects tab is registered in all three places a view must be", () => 
   // A view id that exists in the tab bar but not the router, or vice versa, is
   // either unreachable or a dead render branch.
   assert.match(views, /"projects"/, "projects is in the workspace-view union");
-  // The loader lives on the registry entry; ChatView wraps registry loaders
+  // The loader lives in the section registry; ChatView wraps registry loaders
   // in `dynamic(...)` and renders this bespoke branch through the map.
   assert.match(
-    views,
+    sectionLoaders,
     /import\("@\/components\/sections\/ProjectsSection"\)\.then\(\(m\) => \(\{ default: m\.ProjectsSection \}\)\)/,
   );
-  assert.match(chatView, /dynamic\(entry\.load/);
+  assert.match(chatView, /SECTION_LOADERS\[entry\.id\]/);
+  assert.match(chatView, /dynamic\(load/);
   assert.match(chatView, /view === "projects"/);
   assert.match(chatView, /<RegistrySection id="projects"/);
 });

@@ -543,8 +543,9 @@ test("a Remove acts on the displayed key list's provider, and the dialog names i
 
 test("the workspace registry carries the runtime-config view", () => {
   const registry = read("../../src/lib/workspace-view.ts");
+  const sectionLoaders = read("../../src/lib/workspace-registry.ts");
   assert.match(registry, /id: "runtime-config"/);
-  assert.match(registry, /import\("@\/components\/sections\/RuntimeConfigSection"\)/);
+  assert.match(sectionLoaders, /import\("@\/components\/sections\/RuntimeConfigSection"\)/);
   assert.match(registry, /tabOrder: 42/);
   // Existing ids stay stable when a view is added.
   for (const id of ["settings", "mods", "reliability"]) {

@@ -16,6 +16,7 @@ const read = (relative) =>
 
 const nav = read("../../src/components/NavTabs.tsx");
 const views = read("../../src/lib/workspace-view.ts");
+const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/ExternalAlphaSection.tsx");
 
@@ -67,12 +68,13 @@ test("the section is loaded on demand", () => {
   // so the server shipped the Suspense fallback and React discarded the whole
   // server tree on hydration. Both forms are on-demand loads. ChatView wraps
   // every registry loader in `dynamic(...)`; the loader path itself now
-  // lives on the registry entry.
+  // lives in the section registry.
   assert.match(
-    views,
+    sectionLoaders,
     /import\("@\/components\/sections\/ExternalAlphaSection"\)\.then\(\(m\) => \(\{ default: m\.ExternalAlphaSection \}\)\)/,
   );
-  assert.match(chatView, /dynamic\(entry\.load/);
+  assert.match(chatView, /SECTION_LOADERS\[entry\.id\]/);
+  assert.match(chatView, /dynamic\(load/);
 });
 
 test("the view has a render branch", () => {

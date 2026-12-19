@@ -28,6 +28,7 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 const navTabs = read("../../src/components/NavTabs.tsx");
 const viewIds = read("../../src/lib/workspace-view.ts");
+const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/HarnessLabSection.tsx");
 const client = read("../../src/lib/harness-lab.ts");
@@ -127,16 +128,17 @@ test("the routable view list declares the id, after execution-modes", () => {
 });
 
 test("the section is lazy-imported and rendered for its view id", () => {
-  // The loader lives on the registry entry; ChatView wraps registry loaders
+  // The loader lives in the section registry; ChatView wraps registry loaders
   // in `dynamic(...)` and renders this no-prop view via the generic branch.
   // (The old first-match render-ladder ordering pin is gone with the ladder:
   // bespoke view conditions are disjoint, and generic lookup is by id.)
   assert.match(
-    viewIds,
+    sectionLoaders,
     /import\("@\/components\/sections\/HarnessLabSection"\)\.then\(\(m\) => \(\{ default: m\.HarnessLabSection \}\)\)/,
   );
   assert.match(chatView, /VIEW_REGISTRY/);
-  assert.match(chatView, /dynamic\(entry\.load/);
+  assert.match(chatView, /SECTION_LOADERS\[entry\.id\]/);
+  assert.match(chatView, /dynamic\(load/);
   assert.match(chatView, /SECTION_COMPONENTS\[view\]/);
   assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
   assert.ok(

@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv, type PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -25,7 +26,7 @@ export default defineConfig(({ command, mode }) => {
     readFileSync(path.resolve(root, "config/endpoints.json"), "utf8"),
   ) as { host: string; phoenix: number; dev_ui: number };
   const target = process.env.PHOENIX_API_URL || `http://${endpoints.host}:${endpoints.phoenix}`;
-  const plugins: PluginOption[] = [react(), {
+  const plugins: PluginOption[] = [tailwindcss(), react(), {
     name: "phoenix-document-branding",
     transformIndexHtml(html) { return documentBranding(html, branding); },
   }];
@@ -129,24 +130,33 @@ export default defineConfig(({ command, mode }) => {
     target: "es2022",
     rollupOptions: {
       output: {
-        manualChunks: {
-          // `react-dom` alone only matches the legacy entry; the client
-          // renderer lives behind `react-dom/client` and would otherwise stay
-          // in the app chunk, invalidating the vendor cache on every app change.
-          react: ["react", "react-dom", "react-dom/client", "react-router-dom"],
-          // No manual `markdown` chunk: react-markdown + remark-gfm are only
-          // reached through the lazy boundary in
-          // `components/agent-ui/LazyMarkdownMessage`, so Rollup splits them
-          // into their own on-demand chunk. Naming them as a manual chunk made
-          // every JSX-rendering chunk statically import it (the JSX runtime
-          // was bundled there), which put markdown back in the boot preload
-          // list.
-          icons: ["lucide-react"],
+        // Rolldown (Vite 8) replaced Rollup's `manualChunks` with
+        // `advancedChunks` groups; a `manualChunks` object is silently broken
+        // here and would merge these vendors back into the entry chunk.
+        advancedChunks: {
+          groups: [
+            {
+              // `react-dom` alone only matches the legacy entry; the client
+              // renderer lives behind `react-dom/client` and would otherwise
+              // stay in the app chunk, invalidating the vendor cache on every
+              // app change.
+              name: "react",
+              test: /node_modules[\\/](?:react|react-dom|react-router|react-router-dom|scheduler)[\\/]/,
+            },
+            // No manual `markdown` chunk: react-markdown + remark-gfm are only
+            // reached through the lazy boundary in
+            // `components/agent-ui/LazyMarkdownMessage`, so the bundler splits
+            // them into their own on-demand chunk. Naming them as a manual
+            // chunk made every JSX-rendering chunk statically import it (the
+            // JSX runtime was bundled there), which put markdown back in the
+            // boot preload list.
+            { name: "icons", test: /node_modules[\\/]lucide-react[\\/]/ },
+          ],
         },
       },
     },
   },
-  // Tailwind v3 is wired through postcss.config.cjs, which Vite picks up
-  // automatically. No extra css config is needed here.
+  // Tailwind v4 is compiled by the @tailwindcss/vite plugin above; there is
+  // deliberately no postcss.config.cjs, or Vite would run Tailwind twice.
   };
 });

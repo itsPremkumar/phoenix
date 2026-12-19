@@ -14,6 +14,7 @@ import test from "node:test";
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const section = read("../../src/components/sections/ScheduledSection.tsx");
 const registry = read("../../src/lib/workspace-view.ts");
+const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 
 // The full Tailwind default palette under every utility that paints a colour.
 // Agent tokens are not in this set (`agent` is not a family), so any hit is a
@@ -32,7 +33,7 @@ function stripComments(source) {
 test("the section is registered and lazily loaded for the scheduled view id", () => {
   assert.match(registry, /id: "scheduled",[\s\S]*?label: "Scheduled"/);
   assert.match(
-    registry,
+    sectionLoaders,
     /import\("@\/components\/sections\/ScheduledSection"\)\.then\(\(m\) => \(\{ default: m\.ScheduledSection \}\)\)/,
   );
 });

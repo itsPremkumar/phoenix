@@ -2,7 +2,35 @@
 
 
 import phoenixLogo from "@/assets/images/phoenix.png";
+import phoenixLogoAvif from "@/assets/images/phoenix.avif";
 import { branding } from "@/lib/branding";
+
+/**
+ * The product mark's image: AVIF when the browser takes it, the PNG otherwise.
+ *
+ * The AVIF is 9 KB against the PNG's 150 KB - the same square raster, and this
+ * mark renders on the landing hero of every visit, so the difference is paid on
+ * the most-viewed screen in the app. `<picture>` (not a JS check) lets the
+ * browser pick before downloading anything.
+ */
+function LogoImage(props: {
+  size: number;
+  className: string;
+}) {
+  return (
+    <picture>
+      <source srcSet={phoenixLogoAvif} type="image/avif" />
+      <img
+        src={phoenixLogo}
+        alt={branding.logoAlt}
+        width={props.size}
+        height={props.size}
+        className={props.className}
+        style={{ width: props.size, height: props.size }}
+      />
+    </picture>
+  );
+}
 
 /**
  * The product mark: the lion logo rendered together with the Phoenix wordmark
@@ -29,14 +57,7 @@ export function BrandLogo({
 }) {
   return (
     <span className={`inline-flex items-center gap-2 ${className}`}>
-      <img
-        src={phoenixLogo}
-        alt={branding.logoAlt}
-        width={logoSize}
-        height={logoSize}
-        className="shrink-0 rounded-lg object-contain"
-        style={{ width: logoSize, height: logoSize }}
-      />
+      <LogoImage size={logoSize} className="shrink-0 rounded-lg object-contain" />
       <span className={`font-semibold tracking-tight ${textClassName}`}>{branding.wordmark}</span>
     </span>
   );
@@ -51,13 +72,9 @@ export function BrandMark({
   className?: string;
 }) {
   return (
-    <img
-      src={phoenixLogo}
-      alt={branding.logoAlt}
-      width={size}
-      height={size}
+    <LogoImage
+      size={size}
       className={`shrink-0 rounded-lg object-contain ${className}`}
-      style={{ width: size, height: size }}
     />
   );
 }

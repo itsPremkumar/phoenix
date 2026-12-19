@@ -17,6 +17,7 @@ import {
   botDetailUrl,
   type WorkspaceView,
 } from "@/lib/workspace-view";
+import { SECTION_LOADERS } from "@/lib/workspace-registry";
 import { SkeletonList } from "@/components/ui";
 import type { BotProfile } from "@/types/bots";
 import type { AIModel, Thread } from "@/types/chat";
@@ -43,8 +44,11 @@ const AgentsWorkspace = dynamic(
 );
 
 // Sections load on demand so the first paint stays light. The loaders live
-// in the single view registry (lib/workspace-view.ts, VIEW_REGISTRY); this
-// map derives one dynamic component per registry entry that has a loader.
+// in the section registry (lib/workspace-registry.ts, SECTION_LOADERS) and
+// the view ids in lib/workspace-view.ts (VIEW_REGISTRY); this map derives one
+// dynamic component per registry entry that has a loader. The two modules are
+// split because sections import the view metadata: keeping the loaders there
+// too made it a circular-import hub.
 // Views whose sections take live props/state keep explicit render branches
 // below and render through RegistrySection with their props; every other
 // view renders through the same helper with no props (see the generic
@@ -52,8 +56,9 @@ const AgentsWorkspace = dynamic(
 // dynamic const that used to sit here was defined but never rendered.
 export const SECTION_COMPONENTS: Partial<Record<WorkspaceView, React.ComponentType<any>>> = {};
 for (const entry of VIEW_REGISTRY) {
-  if (entry.load) {
-    SECTION_COMPONENTS[entry.id] = dynamic(entry.load, {
+  const load = SECTION_LOADERS[entry.id];
+  if (load) {
+    SECTION_COMPONENTS[entry.id] = dynamic(load, {
       loading: () => <SectionFallback />,
     });
   }

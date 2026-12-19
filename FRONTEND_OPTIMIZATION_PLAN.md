@@ -312,3 +312,81 @@ all tests stay green. Never `--write` the budget to hide a regression.
 - Preact/compat swap: risky for React 19 semantics; revisit only if the React
   chunk dominates after Phase 2.
 - Adding webfonts, UI kit libraries, or animation libraries.
+
+---
+
+# Vite 8 Upgrade Plan (Rolldown + Oxc)
+
+Status: QUEUED - must not start until the in-flight frontend wave (Tailwind v4)
+is integrated and its gates are green. `vite.config.ts` is the contended file.
+
+## Why
+- Vite 8 (stable since March 2026) replaces Rollup (build) + esbuild (dev,
+  minify) with **Rolldown + Oxc** (both Rust): typically 10-30x faster builds.
+- It is a build-time win, not a runtime win: no user-visible change is
+  expected. Keep it only if the measurements below hold.
+
+## Baseline to record before touching anything (on the integrated tree)
+- `bun run build` wall time, 3 runs (current: ~14-39 s depending on cache).
+- `bun run check:bundle` output: JS total 3438.7 KiB raw / 974.5 KiB gzip,
+  CSS total after Tailwind v4 (pending).
+- `dist/index.html` modulepreload list (currently react + icons only).
+- `bun run test` count (4707) and `bunx vitest run` count (48).
+
+## Known breaking changes that WILL hit this repo
+1. **`manualChunks` is broken in Vite 8** - Rolldown uses
+   `build.rollupOptions.output.advancedChunks` (groups with `name` + `test`
+   regex). `frontend/vite.config.ts` currently declares `react` and `icons`
+   groups - they must be converted, or those chunks silently merge into the
+   entry.
+2. **`esbuild.*` options are silently ignored** - this repo has none today,
+   but nothing may be added under `esbuild` after the upgrade; use `oxc`.
+3. Minification default becomes Oxc's minifier - output bytes will shift, so
+   the bundle budget must be re-measured, never assumed.
+4. Plugins: `@vitejs/plugin-react` must be at a Vite-8-compatible version
+   (check its peer range; upgrade within the same major if needed).
+   `@tailwindcss/vite` 4.3.5 must declare Vite 8 support - verify, and if it
+   does not, pin the last compatible version or wait.
+5. Vitest 5.1.2 bundles its own Vite copy for tests; verify `vitest.config.ts`
+   still starts after the upgrade (it does not read `vite.config.ts` directly,
+   but the lockfile dedupe can move its internal Vite).
+
+## Procedure (isolated worktree, per repo rules)
+1. Create a worktree so the main tree stays verified and untouched.
+2. `bun add -d vite@^8` in `frontend/` (single install, no agents running).
+3. Convert `manualChunks` -> `advancedChunks.groups`:
+   - `react`: `/node_modules\/(?:react|react-dom|react-router|scheduler)\//`
+   - `icons`: `/node_modules\/lucide-react\//`
+   - everything else: let Rolldown follow the import graph (this is also the
+     P1 optimization item: app code should follow dynamic imports).
+4. Remove any `esbuild` block (none today - keep it that way).
+5. `bun run typecheck` -> `bun run test` -> `bunx vitest run` ->
+   `bun run lint` -> `bun run build`.
+6. Compare: build time (3 runs), per-chunk bytes vs budget, gzip totals,
+   `dist/index.html` preloads.
+7. Smoke the dev server (`bun run dev`) and one HMR edit; if Playwright is
+   available, `bun run test:e2e`.
+
+## Acceptance criteria (keep the upgrade only if ALL hold)
+- Every gate green; test counts equal (4707 node / 48 vitest), 0 skipped.
+- Build time strictly lower (median of 3).
+- Total JS within +1% of the recorded baseline - if not, fix chunking with
+  `advancedChunks` before accepting; never `--write` the budget.
+- Dev server starts, HMR works, no new console errors.
+Otherwise revert the worktree branch and keep Vite 6.
+
+## Unlocked follow-ups after a successful upgrade
+- Drop the Babel step: use Oxc's React transform (10x faster than Babel).
+- React Compiler through `oxc-transform-react` instead of Babel.
+- Re-split `ChatView` (853 KiB entry) with Rolldown's chunk control.
+- Re-evaluate `@vitejs/plugin-react-swc`: it becomes redundant (Oxc covers it).
+
+## Risks
+| Risk | Mitigation |
+|---|---|
+| Silent chunk merge from the broken `manualChunks` | Convert to `advancedChunks` in the same change; diff chunk table |
+| Plugin incompatibility (react, tailwind) | Check peer ranges before starting; abort if unmet |
+| Minifier output shifts budget | Re-measure; rebalance chunks before touching the budget |
+| Vitest internal Vite conflict | Run vitest separately after dedupe; pin if broken |
+| Tauri dev URL assumptions | `dev_ui` port unchanged; no config change expected |
+

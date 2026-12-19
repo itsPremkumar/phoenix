@@ -1,8 +1,24 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* Tailwind v4. `source(none)` keeps v3's explicit content globs (below in
+   tailwind.config.cjs) as the only source of class candidates: v4's automatic
+   detection would also scan tests/ and scripts/, which contain class-name
+   tables used as fixtures and would inflate the stylesheet. */
+@import "tailwindcss" source(none);
+@config "../../tailwind.config.cjs";
 
 @layer base {
+  /* Tailwind v4 defaults `border-color` to `currentColor`; v3 defaulted it to
+     gray-200. Restore the v3 value so bare `border`/`divide-*` utilities keep
+     their previous appearance. Written as a literal because the v4 theme
+     only emits CSS variables that a utility actually references, so
+     `var(--color-gray-200)` would fall back to currentColor here. */
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: #e5e7eb;
+  }
+
   :root {
     --background: 220 20% 98%;
     --foreground: 224 71% 4%;

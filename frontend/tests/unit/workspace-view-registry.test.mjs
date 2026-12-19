@@ -8,11 +8,13 @@
 // while the routable list still said the view did not exist, so `?view=<id>`
 // silently fell back to `chat`.
 //
-// The canonical premise now: `lib/workspace-view.ts` exports ONE registry
-// (`VIEW_REGISTRY` + derived `VIEW_IDS` / `WORKSPACE_VIEW_IDS` /
-// `WorkspaceView`). NavTabs derives its tabs from it and ChatView derives its
-// section loaders (and its generic render branch) from it. If a future edit
-// re-introduces a hand list in either component, this suite fails.
+// The canonical premise now: `lib/workspace-view.ts` exports the metadata
+// registry (`VIEW_REGISTRY` + derived `VIEW_IDS` / `WORKSPACE_VIEW_IDS` /
+// `WorkspaceView`) and `lib/workspace-registry.ts` owns the lazy section
+// loaders (`SECTION_LOADERS`). NavTabs derives its tabs from the metadata
+// registry and ChatView derives its section components (and its generic
+// render branch) from the loader registry. If a future edit re-introduces a
+// hand list in either component, this suite fails.
 //
 // node --test tests/unit/workspace-view-registry.test.mjs
 import assert from "node:assert/strict";
@@ -34,6 +36,7 @@ function load(file) {
 }
 
 const VIEW_SRC = read("../../src/lib/workspace-view.ts");
+const LOADER_SRC = read("../../src/lib/workspace-registry.ts");
 const NAV_SRC = read("../../src/components/NavTabs.tsx");
 const CHAT_SRC = read("../../src/components/chat/WorkspaceSections.tsx");
 
@@ -168,7 +171,8 @@ test("NavTabs derives WORKSPACE_TABS from the registry instead of hand-listing i
 });
 
 test("ChatView derives its section components from the registry loaders", () => {
-  assert.match(CHAT_SRC, /VIEW_REGISTRY/, "ChatView must build its sections from VIEW_REGISTRY");
+  assert.match(CHAT_SRC, /VIEW_REGISTRY/, "ChatView must iterate the metadata registry");
+  assert.match(CHAT_SRC, /SECTION_LOADERS/, "ChatView must read the section loader registry");
   assert.match(CHAT_SRC, /SECTION_COMPONENTS/, "ChatView must keep a registry-derived component map");
   assert.doesNotMatch(
     CHAT_SRC,
@@ -177,30 +181,31 @@ test("ChatView derives its section components from the registry loaders", () => 
   );
 });
 
-test("the registry loaders cover exactly the 42 non-chat views", () => {
-  const entries = registryEntries();
-  const loaded = [];
-  const paths = new Set();
-  for (const { id, chunk } of entries) {
-    const loadMatch = chunk.match(/import\("@\/components\/sections\/([A-Za-z]+)"\)/);
-    if (id === "chat") {
-      assert.equal(loadMatch, null, "chat is the shell itself and needs no section loader");
-      continue;
-    }
-    assert.ok(loadMatch, `${id} declares no section loader`);
-    loaded.push(id);
-    paths.add(loadMatch[1]);
-    assert.ok(
-      chunk.includes(`default: m.${loadMatch[1]}`),
-      `${id} loader must default-export ${loadMatch[1]}`,
-    );
-  }
+test("the section loaders cover exactly the 42 non-chat views", () => {
+  const loaders = [...LOADER_SRC.matchAll(
+    /^\s+"?([a-z][a-z-]*)"?: \(\) => import\("@\/components\/sections\/([A-Za-z]+)"\)\.then\(\(m\) => \(\{ default: m\.([A-Za-z]+) \}\)\),$/gm,
+  )].map((m) => ({ id: m[1], module: m[2], exported: m[3] }));
+  assert.equal(loaders.length, 42, `expected 42 section loaders, found ${loaders.length}`);
   assert.deepEqual(
-    [...loaded].sort(),
-    EXPECTED_REGISTRY_ORDER.filter((id) => id !== "chat").sort(),
-    "loader coverage drifted from the registry ids",
+    loaders.map((l) => l.id),
+    EXPECTED_REGISTRY_ORDER.filter((id) => id !== "chat"),
+    "loader coverage and order drifted from the registry ids",
   );
-  assert.equal(paths.size, 42, "each non-chat view loads exactly one distinct section module");
+  for (const { id, module, exported } of loaders) {
+    assert.equal(exported, module, `${id} loader must default-export ${module}`);
+  }
+  assert.equal(
+    new Set(loaders.map((l) => l.module)).size,
+    42,
+    "each non-chat view loads exactly one distinct section module",
+  );
+  // The split's invariant: the metadata/helper module imports no section, so
+  // it cannot sit in a section's import cycle again.
+  assert.doesNotMatch(
+    VIEW_SRC,
+    /components\/sections\//,
+    "workspace-view.ts must not import a section - the loader registry owns that",
+  );
 });
 
 test("bespoke views keep a render branch in ChatView; generic views render via the map", () => {

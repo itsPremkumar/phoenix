@@ -2,7 +2,7 @@
 //
 // Three contracts, tested together because they fail together:
 //
-//  1. **Reachability.** The section is lazy-loaded from the one view registry,
+//  1. **Reachability.** The section is lazy-loaded from the section registry,
 //     so a tab that is not wired is dead code.
 //  2. **Navigation.** One h1 from PageHeader, the domain strip from PageTabs,
 //     and one labelled tabpanel per domain that stays mounted when hidden.
@@ -20,7 +20,7 @@ import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs"
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 const section = read("../../src/components/sections/SkillsSection.tsx");
-const registry = read("../../src/lib/workspace-view.ts");
+const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 
 /** Comments quote the anti-patterns these pins ban, so strip them first. */
 function codeOnly(text) {
@@ -53,7 +53,7 @@ test("the section is valid TSX", () => {
 
 test("the view registry lazy-loads this section", () => {
   assert.match(
-    registry,
+    sectionLoaders,
     /import\("@\/components\/sections\/SkillsSection"\)\.then\(\(m\) => \(\{ default: m\.SkillsSection \}\)\)/,
   );
 });

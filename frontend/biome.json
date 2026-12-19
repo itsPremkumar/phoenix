@@ -8,6 +8,11 @@
   "files": {
     "includes": ["**", "!**/dist", "!**/node_modules", "!**/test-results", "!**/playwright-report"]
   },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
   "formatter": {
     "enabled": true,
     "indentStyle": "space",

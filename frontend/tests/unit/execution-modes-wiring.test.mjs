@@ -19,6 +19,7 @@ const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf
 const chatview = read("../../src/components/chat/WorkspaceSections.tsx");
 const navTabs = read("../../src/components/NavTabs.tsx");
 const viewIds = read("../../src/lib/workspace-view.ts");
+const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const section = read("../../src/components/sections/ExecutionModesSection.tsx");
 const arena = read("../../src/lib/arena.ts");
 
@@ -54,9 +55,9 @@ test("the nav offers the tab with a blurb", () => {
 });
 
 test("ChatView lazy-imports the section and renders it for this view", () => {
-  // The loader lives on the registry entry; ChatView renders this bespoke
+  // The loader lives in the section registry; ChatView renders this bespoke
   // branch (it takes onOpenView) through the registry component map.
-  assert.match(viewIds, /import\("@\/components\/sections\/ExecutionModesSection"\)/);
+  assert.match(sectionLoaders, /import\("@\/components\/sections\/ExecutionModesSection"\)/);
   assert.match(chatview, /VIEW_REGISTRY/);
   // The render case, not just the import: an import nothing renders is the
   // orphaned-panel defect.

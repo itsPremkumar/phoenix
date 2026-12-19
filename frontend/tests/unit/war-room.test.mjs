@@ -104,9 +104,14 @@ test("the view id is registered in all three required places", () => {
     new URL("../../src/components/chat/WorkspaceSections.tsx", import.meta.url),
     "utf8",
   );
+  const loaders = readFileSync(
+    new URL("../../src/lib/workspace-registry.ts", import.meta.url),
+    "utf8",
+  );
   // Wave 7.1: the single registry entry in workspace-view.ts IS the union
   // member, the tab NavTabs derives (nav must reference VIEW_REGISTRY, not a
-  // hand list), and the loader ChatView's generic branch renders.
+  // hand list), and the loader in workspace-registry.ts is what ChatView's
+  // generic branch renders.
   assert.ok(views.includes('id: "deliberation",'), "deliberation is not in the registry");
   assert.ok(nav.includes("VIEW_REGISTRY"), "NavTabs does not derive from the registry");
   assert.ok(chat.includes("VIEW_REGISTRY"), "ChatView does not build sections from the registry");
@@ -116,12 +121,13 @@ test("the view id is registered in all three required places", () => {
   // discarded the whole server tree on hydration. Both forms are on-demand
   // loads; only `dynamic` participates in the App Router module graph.
   // ChatView wraps every registry loader in `dynamic(...)`; the loader path
-  // itself lives on the deliberation registry entry now.
+  // itself lives in the section registry now.
   assert.match(
-    views,
+    loaders,
     /import\("@\/components\/sections\/WarRoomRunsSection"\)\.then\(\(m\) => \(\{ default: m\.WarRoomRunsSection \}\)\)/,
   );
-  assert.match(chat, /dynamic\(entry\.load/);
+  assert.match(chat, /SECTION_LOADERS\[entry\.id\]/);
+  assert.match(chat, /dynamic\(load/);
   // No lookbehind here. `React.lazy(() => import(...))` is the SAME defect this
   // assertion exists to catch, so both the bare and the qualified call form must
   // be refused. A `(?<!React\.)` guard was added once and had to be removed: it
@@ -133,7 +139,7 @@ test("the view id is registered in all three required places", () => {
     "a React.lazy section cannot be server-rendered and reintroduces the hydration mismatch",
   );
   assert.doesNotMatch(
-    views,
+    loaders,
     /\blazy\(\s*\(\) =>\s*import\("@\/components\/sections\/WarRoomRunsSection"\)/,
     "the registry loader must stay a plain dynamic import, not React.lazy",
   );

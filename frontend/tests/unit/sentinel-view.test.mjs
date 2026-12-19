@@ -24,6 +24,7 @@ import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs"
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 const viewIds = read("../../src/lib/workspace-view.ts");
+const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/SentinelSection.tsx");
 const client = read("../../src/lib/sentinel.ts");
@@ -93,7 +94,7 @@ test("the routable view list declares the id", () => {
 
 test("the section is lazy-imported and rendered for its view id", () => {
   assert.match(
-    viewIds,
+    sectionLoaders,
     /import\("@\/components\/sections\/SentinelSection"\)\.then\(\(m\) => \(\{ default: m\.SentinelSection \}\)\)/,
   );
   assert.match(chatView, /VIEW_REGISTRY/);
