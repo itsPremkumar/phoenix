@@ -29,14 +29,15 @@ evidence exists in the repo; `PARTIAL` means groundwork exists without recorded 
   `[profile.release.package."*"] opt-level = 1, codegen-units = 16`
 - Per-crate caps: `surrealdb` opt 0; `phoenix-storage-surrealdb` opt 0 / cgu 16;
   `phoenix-api` opt 0 / cgu 64; `phoenix-supervisor` and `phoenix-cli` opt 1 / cgu 16
-- `[profile.fast]` (opt 2, incremental). The tracked root manifest sets dev
-  `incremental = true` and `debug = "line-tables-only"`; test already sets
-  `debug = 0`. Cargo config profile values override manifest values, so this
-  checkout's local `.cargo/config.toml` currently applies `incremental = false`
-  and `debug = 0` to dev/test. That config edit is uncommitted and absent from
-  other checkouts sharing `C:\phx-t`. Move the disk policy into the tracked
-  manifest, remove the redundant local profile tables, and verify the compiler
-  flags. The dev profile also uses `panic = "abort"`, sparse crates.io, and
+- `[profile.fast]` (opt 2, incremental). The tracked root manifest now sets
+  `debug = 0` and `incremental = false` for dev/test. A verbose Cargo check on
+  2026-12-19 showed that the user-level
+  `C:\Users\PREM KUMAR\.cargo\config.toml` sets dev debug info to
+  `line-tables-only`, which takes precedence over the manifest. The checked-in
+  `.cargo/config.toml` therefore also pins `debug = 0` and `incremental = false`
+  for dev/test so direct workspace builds keep the disk policy even with that
+  user setting. Verify the resulting compiler flags after the override is in
+  place. The dev profile also uses `panic = "abort"`, sparse crates.io, and
   rust-lld on windows-msvc.
 - Session-only sccache scripts (`powershell/build/Enable-Sccache.ps1`,
   `Verify-Sccache.ps1`): measured 112s -> 24.5s warm (135 hits / 0 misses, 2026-12-15)
@@ -141,28 +142,29 @@ evidence exists in the repo; `PARTIAL` means groundwork exists without recorded 
    benches and fill `PHOENIX_PERFORMANCE_BASELINE.md` (currently empty).
 3. HNSW tuning: all indexes use defaults (no M/EFC/ef); benchmark recall vs latency per
    workload before changing.
-4. **Batch goal-plan writes:** `SurrealCoreStore::apply_goal_task_plan` and
-   `apply_goal_task_plan_and_approve_swarm_revision` await a transaction query for each
-   task, dependency edge, route, and (during reconciliation) task deletion. Current
-   bounds permit 64 tasks, 50 parents per task, and 512 routes. The acyclic graph check
-   caps a valid 64-task plan at 1,925 dependency edges (the raw per-task bound is 3,200),
-   still enough for thousands of transaction query round trips. SurrealDB 4.1's Rust
-   transaction handle sends each awaited query separately; use bounded arrays, server-side
-   `FOR` loops, and `RETURN NONE` for write results the caller discards. Verify persisted
-   graph, rollback, and query count against an isolated external server before keeping
-   the change.
-5. Extend EXPLAIN coverage to new repositories; keep the no-TableScan assertion.
-6. **Batch session summaries:** `SurrealSessionSearchRepository::summaries` currently
-   calls `thread_summary` once per hit before deduplicating; each call reads the thread,
-   counts its messages, and fetches its latest message. A 1,000-message read can therefore
-   issue up to 3,000 summary queries, and browse can repeat the same pattern for hundreds
-   of threads. Aggregate message counts/latest timestamps by `thread_id`, fetch the
-   owner-scoped thread rows in bounded batches, and assert query-count plus output
-   equivalence through the isolated external-store test.
-7. **Bound scroll reads:** scroll mode currently loads up to 100,000 full messages to return
-   a window of at most 201. Fetch the owner-scoped anchor, then request only the bounded
-   before/after windows using `message_thread_owner_created`; verify anchor inclusion,
-   ordering, query plans, and bounded result size against the isolated external store.
+4. **Batch goal-plan writes (implemented; isolated integration verified):**
+   `SurrealCoreStore::apply_goal_task_plan` and
+   `apply_goal_task_plan_and_approve_swarm_revision` now batch task, route, and
+   dependency-edge writes and reconciliation deletes with bounded arrays and server-side
+   `FOR` loops. The relation endpoints are first bound to local variables so SurrealQL
+   parses them as record references. `task_dispatch` passed 10/10, including approval
+   replacement and rollback/retry paths, against the isolated external store. Exact
+   command and exit evidence are in `PHOENIX_PERFORMANCE_BASELINE.md`.
+5. **EXPLAIN coverage extended:** thread and message summary plans are asserted against
+   the intended composite indexes, and the no-TableScan assertion remains active. The
+   isolated `explain_plans` target passed 1/1.
+6. **Batch session summaries (implemented):** search and browse aggregate message counts
+   and latest timestamps by `thread_id`, then fetch owner-scoped thread rows in bounded
+   batches. The intended thread and message indexes are explicit query hints. The
+   `session_search_batches_summaries_for_each_mode` coverage passed inside the memory
+   records library run; two separate recall tests in that run failed and remain open.
+7. **Bound scroll reads (implemented):** scroll mode fetches an owner-scoped anchor and
+   only bounded before/after windows through `message_thread_owner_created`, retaining
+   anchor inclusion and ordering. The same session-search test exercises read and scroll
+   modes.
+8. **Usage dashboard N+1 removed:** nested owner-scoped projections load preview messages
+   and run usage totals for the selected thread page. The isolated facade test covers
+   sessions without usage and asserts exactly 3 SELECT statements per dashboard call.
 
 ---
 
@@ -295,11 +297,25 @@ rate or attributing it to one build command.
    command, target, exit code, and before/after size. Then separate independently
    cleaned workspace targets only if measurements show cross-workspace artifact
    buildup outweighs the duplicated dependency cache.
-5. **Safe cleanup entry point added:** powershell/build/clean-dev-artifacts.ps1
+5. **Safe cleanup entry point added:** `powershell/build/clean-dev-artifacts.ps1`
    resolves the effective target with Cargo metadata, previews `cargo clean`
-   for `dev` (default) or `fast`, checks for active Cargo/rustc and target
-   executables, and requires `-Apply` plus acknowledgement for an external/shared
-   target. It has not been executed while the current build batch is active.
+   for `dev` (default) or `fast`, checks for active Cargo/rustc and executables
+   in the selected profile, and requires `-Apply` plus acknowledgement for an
+   external/shared target. A `dev` cleanup attempt stopped before Cargo cleanup
+   because Phoenix PID 19412 was running from `C:\phx-t\debug`.
+6. **Fast-profile disk reclaim (2026-12-19):** the guarded cleanup preview
+   reported 7,574 files / 4.32 GiB in `C:\phx-t\fast`. Applying the same
+   profile cleanup removed those generated fast-profile artifacts (exit code 0).
+   The drive reported 46.44 GiB free before cleanup and 50.34 GiB afterward.
+   The Phoenix debug server was left running. At the pre-cleanup snapshot,
+   `C:\phx-t\debug` held 109.02 GiB / 155,840 files; it remains untouched pending
+   the debug executable exiting naturally. These are point-in-time observations,
+   not a daily growth series.
 
-No build artifacts, source files, features, database data, or toolchains were deleted
-or changed during this audit. No build or test gate was run.
+Only generated fast-profile build artifacts were removed. No source files,
+features, database data, or toolchains were deleted. Storage query and build
+verification results are recorded in `PHOENIX_PERFORMANCE_BASELINE.md`. The
+workspace and CLI no-default `cargo check` gates passed on 2026-12-19. Strict
+Clippy still stops at existing public facade argument-count findings; the
+strict rustdoc rerun was interrupted before completion. Exact commands and
+results are recorded in `PHOENIX_PERFORMANCE_BASELINE.md`.

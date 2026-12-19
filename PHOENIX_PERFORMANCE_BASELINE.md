@@ -26,4 +26,31 @@ local and associate regression points with redacted trace IDs.
 
 ## Recorded results
 
-_(empty - no benchmark has run yet)_
+### Storage dashboard query budget (functional integration check)
+
+| Date | Command / profile | Workload | Observed | Result |
+|---|---|---|---|---|
+| 2026-12-19 | `powershell/tests/Run-IsolatedDbTests.ps1 -Command "cargo test --locked -p phoenix-storage-surrealdb --test storage_facade session_usage_dashboard_batches_database_reads_and_preserves_totals -j 1"`; isolated SurrealDB test store; `C:\phx-t` | Several owner-scoped sessions, including one with no usage records | One dashboard call issued exactly 3 SELECT statements regardless of the number of sessions in the fixture; session titles, previews, token totals, cost totals, and unknown-cost state matched expectations | Passed; 1 test, 0 failed. This checks query count and behavior, not latency. |
+| 2026-12-19 | `powershell -NoProfile -File powershell/tests/Run-IsolatedDbTests.ps1 -Command "cargo test --locked -p phoenix-storage-surrealdb --test task_dispatch -j 1"`; isolated SurrealDB test store; `C:\phx-t` | Task-plan creation, approval replacement, and rollback/retry cases | Batched task/dependency writes and retry path exercised | Exit 0; 10 passed, 0 failed. |
+| 2026-12-19 | `powershell -NoProfile -File powershell/tests/Run-IsolatedDbTests.ps1 -Command "cargo test --locked -p phoenix-storage-surrealdb --test explain_plans -j 1"`; isolated SurrealDB test store; `C:\phx-t` | Session thread/message summary query plans | Both summary queries selected their intended composite indexes | Exit 0; 1 passed, 0 failed. |
+| 2026-12-19 | `powershell -NoProfile -File powershell/tests/Run-IsolatedDbTests.ps1 -Command "cargo test --locked -p phoenix-storage-memory-records --lib -j 1"`; isolated SurrealDB test store; `C:\phx-t` | Memory-records unit and DB-backed library tests | Session search batching and read/scroll coverage passed; untouched recall ranking/scope assertions failed | Exit 101; 7 passed, 2 failed. Failures: `canonical_query_adapter_keeps_owner_scope_pool_and_all_scopes` and `canonical_order_signals_match_the_plugin_ranking`; neither test file was changed in this optimization. |
+
+### Build artifact cleanup
+
+| Date | Command / profile | Workload | Observed | Result |
+|---|---|---|---|---|
+| 2026-12-19 | `powershell/build/clean-dev-artifacts.ps1 -CargoProfile fast -Apply -AcknowledgeSharedTarget -Confirm:$false` | Shared Cargo target `C:\phx-t`, fast profile | Removed 7,574 generated files / 4.32 GiB; free space changed from 46.44 GiB to 50.34 GiB. Debug held 109.02 GiB / 155,840 files and was guarded because Phoenix PID 19412 was running from that profile. | Exit code 0 for fast cleanup; debug cleanup not run. |
+
+### Compiler and documentation gates
+
+| Date | Command / profile | Scope | Result |
+|---|---|---|---|
+| 2026-12-19 | `cargo check --workspace --all-targets -j 1`; `C:\\phx-t`; default features | Workspace, all targets | Exit 0 after 12m06s. Existing warnings were reported; this was not the warning-denying gate. |
+| 2026-12-19 | `cargo check -p phoenix-cli --no-default-features -j 1`; `C:\\phx-t` | CLI without default features | Exit 0 after 4m47s. |
+| 2026-12-19 | `cargo clippy --workspace --all-targets -j 1 -- -D warnings`; `C:\\phx-t` | Workspace, all targets, default features | Exit 101. Clippy reached `phoenix-storage-facade` and reported 11 `too_many_arguments` findings on existing public wrappers. No lint suppression was added. |
+| 2026-12-19 | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 1`; `C:\\phx-t` | Workspace documentation | The first run exited 101 on a private intra-doc link, which was fixed. A subsequent run reached `phoenix-projects` but its command session was interrupted and returned `-1`; full rustdoc completion is unverified. |
+| 2026-12-19 | `cargo rustc --workspace --all-targets -j 1 -- -D warnings` | Workspace rustc warning-denying gate | Cargo rejected the unsupported `--workspace` flag (exit 1). No equivalent full-workspace `cargo rustc` invocation was run. |
+
+These are integration query-count and disk snapshots, not latency or daily-growth
+benchmarks. The warning-denying Clippy gate, completed strict rustdoc run, and
+remaining feature matrix are still open.
