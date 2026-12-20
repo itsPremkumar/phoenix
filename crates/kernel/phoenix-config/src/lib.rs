@@ -2022,6 +2022,15 @@ impl Config {
                 message: "must be at least one worker".into(),
             });
         }
+        if !matches!(
+            self.code_mode.dynamic_call_policy.trim(),
+            "allow" | "require_approval" | "deny"
+        ) {
+            errs.push(ValidationError {
+                path: "code_mode.dynamic_call_policy".into(),
+                message: "must be one of allow, require_approval or deny".into(),
+            });
+        }
         let mut known_toolsets: std::collections::BTreeSet<&str> = [
             "core",
             "filesystem",
@@ -5508,6 +5517,10 @@ pub struct CodeModeSettings {
     pub max_code_bytes: usize,
     #[serde(default = "default_code_mode_worker_slots")]
     pub worker_slots: usize,
+    #[serde(default = "default_code_mode_dynamic_call_policy")]
+    pub dynamic_call_policy: String,
+    #[serde(default)]
+    pub report: bool,
 }
 
 impl Default for CodeModeSettings {
@@ -5518,6 +5531,8 @@ impl Default for CodeModeSettings {
             max_output_bytes: default_code_mode_max_output_bytes(),
             max_code_bytes: default_code_mode_max_code_bytes(),
             worker_slots: default_code_mode_worker_slots(),
+            dynamic_call_policy: default_code_mode_dynamic_call_policy(),
+            report: false,
         }
     }
 }
@@ -5540,6 +5555,10 @@ fn default_code_mode_max_code_bytes() -> usize {
 
 fn default_code_mode_worker_slots() -> usize {
     crate::defaults::configured("defaults.code_mode_worker_slots", 4)
+}
+
+fn default_code_mode_dynamic_call_policy() -> String {
+    "allow".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -8167,6 +8186,23 @@ read_only = true
                 .iter()
                 .any(|error| error.path == "code_mode.mode"));
         }
+    }
+
+    #[test]
+    fn code_mode_settings_default_to_allow_without_a_report() {
+        let settings = CodeModeSettings::default();
+        assert_eq!(settings.dynamic_call_policy, "allow");
+        assert!(!settings.report);
+    }
+
+    #[test]
+    fn an_unknown_dynamic_call_policy_is_rejected() {
+        let mut config = Config::default();
+        config.code_mode.dynamic_call_policy = "sometimes".into();
+        let issues = config.validate();
+        assert!(issues
+            .iter()
+            .any(|issue| issue.path == "code_mode.dynamic_call_policy"));
     }
 
     #[test]

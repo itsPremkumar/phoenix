@@ -75,6 +75,8 @@ pub struct CodeModeConfig {
     pub max_output_bytes: usize,
     pub max_code_bytes: usize,
     pub worker_slots: usize,
+    pub dynamic_call_policy: DynamicCallPolicy,
+    pub report: bool,
 }
 
 impl Default for CodeModeConfig {
@@ -85,6 +87,8 @@ impl Default for CodeModeConfig {
             max_output_bytes: javascript::OUTPUT_LIMIT,
             max_code_bytes: 128 * 1024,
             worker_slots: 4,
+            dynamic_call_policy: DynamicCallPolicy::Allow,
+            report: false,
         }
     }
 }
@@ -192,6 +196,13 @@ mod tests {
         }
         assert_eq!(CodeModeMode::parse("unknown"), None);
         assert_eq!(CodeModeMode::parse("FULL"), Some(CodeModeMode::Full));
+    }
+
+    #[test]
+    fn the_default_config_allows_calls_without_a_report() {
+        let config = CodeModeConfig::default();
+        assert_eq!(config.dynamic_call_policy, DynamicCallPolicy::Allow);
+        assert!(!config.report);
     }
 
     #[test]

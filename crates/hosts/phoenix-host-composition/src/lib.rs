@@ -224,12 +224,23 @@ pub fn code_mode_config(config: &Config) -> Result<phoenix_tools::CodeModeConfig
                 config.code_mode.mode
             )
         })?;
+    let dynamic_call_policy = phoenix_tools::DynamicCallPolicy::parse(
+        config.code_mode.dynamic_call_policy.trim(),
+    )
+    .ok_or_else(|| {
+        format!(
+            "code_mode.dynamic_call_policy `{}` is not one of allow, require_approval or deny",
+            config.code_mode.dynamic_call_policy
+        )
+    })?;
     Ok(phoenix_tools::CodeModeConfig {
         mode,
         timeout_ms: config.code_mode.timeout_ms,
         max_output_bytes: config.code_mode.max_output_bytes,
         max_code_bytes: config.code_mode.max_code_bytes,
         worker_slots: config.code_mode.worker_slots,
+        dynamic_call_policy,
+        report: config.code_mode.report,
     })
 }
 
@@ -2341,5 +2352,29 @@ mod tests {
             .specs()
             .iter()
             .any(|tool| { tool.name == phoenix_company_workspace::WORKSPACE_TOOL }));
+    }
+
+    #[cfg(feature = "code-mode")]
+    #[test]
+    fn code_mode_config_maps_the_policy() {
+        let mut config = Config::default();
+        let mapped = code_mode_config(&config).expect("the default policy maps");
+        assert_eq!(
+            mapped.dynamic_call_policy,
+            phoenix_tools::DynamicCallPolicy::Allow
+        );
+        assert!(!mapped.report);
+
+        config.code_mode.dynamic_call_policy = "deny".into();
+        config.code_mode.report = true;
+        let mapped = code_mode_config(&config).expect("a known policy maps");
+        assert_eq!(
+            mapped.dynamic_call_policy,
+            phoenix_tools::DynamicCallPolicy::Deny
+        );
+        assert!(mapped.report);
+
+        config.code_mode.dynamic_call_policy = "sometimes".into();
+        assert!(code_mode_config(&config).is_err());
     }
 }

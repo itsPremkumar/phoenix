@@ -62,7 +62,7 @@ pub use phoenix_bash::*;
 pub use phoenix_memory::brain::*;
 pub use phoenix_browser::*;
 #[cfg(feature = "code-mode")]
-pub use phoenix_code_mode::{CodeModeConfig, CodeModeMode};
+pub use phoenix_code_mode::{CodeModeConfig, CodeModeMode, DynamicCallPolicy};
 pub use phoenix_graph_engine::codeintel::*;
 #[cfg(feature = "computer")]
 pub use phoenix_computer::*;
