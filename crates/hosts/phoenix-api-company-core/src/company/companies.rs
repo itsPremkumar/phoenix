@@ -2175,16 +2175,132 @@ async fn loop_history(
     }
 }
 
+/// The per-company loop-tick lock.
+///
+/// A tick reads the company document, plans and executes actions, then saves
+/// the document back. Two ticks that overlap would both plan from the same
+/// snapshot and the second save would silently discard the first tick's
+/// approvals, outcomes and no-progress counter while both claim dispatch.
+/// Holding this lock for the whole tick serializes them: the second tick
+/// starts from the first tick's saved state. One lock per company is kept for
+/// the process lifetime; the company set is small and bounded.
+fn company_tick_lock(owner_id: &str, company: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: std::sync::OnceLock<
+        std::sync::Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    > = std::sync::OnceLock::new();
+    let registry = LOCKS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut registry = match registry.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    registry
+        .entry(format!("{owner_id}\u{0}{company}"))
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+/// The document-level effects of one tick, captured so they can be re-applied
+/// to the freshest stored document when a concurrent writer wins the race.
+#[derive(Debug)]
+struct TickDocDelta {
+    work_items: Vec<WorkItemLink>,
+    approvals: Vec<ApprovalRequest>,
+    outcomes: Vec<String>,
+    verified: i64,
+}
+
+impl TickDocDelta {
+    fn between(
+        base: &CompanyDoc,
+        final_doc: &CompanyDoc,
+        outcomes: Vec<String>,
+        verified: i64,
+    ) -> Self {
+        let work_items = final_doc
+            .work_items
+            .iter()
+            .filter(|link| {
+                base.work_items
+                    .iter()
+                    .find(|item| item.task_id == link.task_id)
+                    != Some(link)
+            })
+            .cloned()
+            .collect();
+        let approvals = final_doc
+            .approvals
+            .iter()
+            .filter(|approval| {
+                !base
+                    .approvals
+                    .iter()
+                    .any(|existing| existing.approval_id == approval.approval_id)
+            })
+            .cloned()
+            .collect();
+        Self {
+            work_items,
+            approvals,
+            outcomes,
+            verified,
+        }
+    }
+
+    /// Re-apply the tick's effects to a document. This must be a pure function
+    /// of `stored` plus the captured delta: the compare-and-swap can invoke it
+    /// again on the fresh document, so it must not depend on a previous run.
+    fn apply_to(&self, stored: &mut CompanyDoc) {
+        for link in &self.work_items {
+            match stored
+                .work_items
+                .iter_mut()
+                .find(|item| item.task_id == link.task_id)
+            {
+                Some(existing) => *existing = link.clone(),
+                None => stored.work_items.push(link.clone()),
+            }
+        }
+        for approval in &self.approvals {
+            if !stored
+                .approvals
+                .iter()
+                .any(|existing| existing.approval_id == approval.approval_id)
+            {
+                stored.approvals.push(approval.clone());
+            }
+        }
+        for outcome in &self.outcomes {
+            record_outcome(stored, outcome);
+        }
+        record_tick_result(stored, self.verified);
+        refresh_objectives(stored);
+        stored.touch();
+    }
+}
+
 async fn run_tick(
     State(state): State<AppState>,
     Path(slug): Path<String>,
     principal: Principal,
 ) -> Response {
     let owner = memory_owner_for_principal(&principal);
+    // Serialize ticks per company before reading the document, so two ticks
+    // never plan from the same snapshot.
+    let tick_lock = company_tick_lock(&owner, &slug);
+    let _tick_guard = match tick_lock.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            return respond(fail(
+                StatusCode::CONFLICT,
+                "A loop tick is already running for this company; retry when it finishes.",
+            ));
+        }
+    };
     let mut doc = match load_company(&state, &owner, &slug).await {
         Ok(doc) => doc,
         Err(error) => return respond(error),
     };
+    let tick_base = doc.clone();
     let started = now_ts();
     let mut tick = TickRecord {
         company_id: doc.company_id.clone(),
@@ -2244,6 +2360,7 @@ async fn run_tick(
     let runnable = actions.into_iter().take(action_limit).collect::<Vec<_>>();
     let mut failures = 0usize;
     let mut verified = 0i64;
+    let mut tick_outcomes: Vec<String> = Vec::new();
     for action in runnable {
         let outcome = execute_action(&state, &mut doc, &action).await;
         if outcome["ok"] == json!(true) {
@@ -2258,6 +2375,7 @@ async fn run_tick(
             verified += 1;
             tick.dispatched.push(action.dispatched_entry());
             record_outcome(&mut doc, "ok");
+            tick_outcomes.push("ok".to_string());
         } else {
             failures += 1;
             let error = outcome["error"]
@@ -2267,6 +2385,7 @@ async fn run_tick(
             tick.failures
                 .push(json!({ "kind": action.kind, "error": error }));
             record_outcome(&mut doc, "failed");
+            tick_outcomes.push("failed".to_string());
         }
     }
     record_tick_result(&mut doc, verified);
@@ -2306,10 +2425,28 @@ async fn run_tick(
     if let Err(error) = append_tick(&state, &owner, &tick).await {
         return respond(error);
     }
-    if let Err(error) = save_doc(&state, &doc).await {
-        return respond(error);
-    }
-    Json(json!({ "tick": tick, "company": company_json(&doc) })).into_response()
+    // Save through a compare-and-swap: a hire, approval decision or policy
+    // change that landed while this tick was executing is kept, and the
+    // tick's own effects are re-applied on top of it instead of being lost
+    // to a whole-document overwrite.
+    let delta = TickDocDelta::between(&tick_base, &doc, tick_outcomes, verified);
+    let saved = match state
+        .store
+        .mutate_company_doc(&owner, &doc.company_id, |stored| -> phoenix_core::Result<()> {
+            delta.apply_to(stored);
+            Ok(())
+        })
+        .await
+    {
+        Ok((document, ())) => document,
+        Err(error) => {
+            return respond(fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The company document could not be saved: {error}"),
+            ));
+        }
+    };
+    Json(json!({ "tick": tick, "company": company_json(&saved) })).into_response()
 }
 
 async fn set_loop_policy(
@@ -2319,6 +2456,10 @@ async fn set_loop_policy(
     Json(body): Json<LoopPolicyRequest>,
 ) -> Response {
     let owner = memory_owner_for_principal(&principal);
+    // The same per-company lock as the tick: a policy change and a tick must
+    // not both load the document and then overwrite each other.
+    let tick_lock = company_tick_lock(&owner, &slug);
+    let _tick_guard = tick_lock.lock().await;
     let mut doc = match load_company(&state, &owner, &slug).await {
         Ok(doc) => doc,
         Err(error) => return respond(error),
@@ -3634,6 +3775,111 @@ mod tests {
             updated_at: None,
             archived_at: None,
         }
+    }
+
+    fn approval(id: &str) -> ApprovalRequest {
+        ApprovalRequest {
+            approval_id: id.to_string(),
+            kind: "external_side_effect".to_string(),
+            title: id.to_string(),
+            rationale: String::new(),
+            payload: json!({}),
+            status: "pending".to_string(),
+            requested_by: "test".to_string(),
+            requested_at: 0.0,
+            decided_at: None,
+            decided_by: None,
+            decision_note: String::new(),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn loop_ticks_for_one_company_are_serialized() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let active = std::sync::Arc::new(AtomicUsize::new(0));
+        let peak = std::sync::Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let active = active.clone();
+            let peak = peak.clone();
+            handles.push(tokio::spawn(async move {
+                let lock = company_tick_lock("owner", "co-serialized");
+                let _guard = lock.lock().await;
+                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                active.fetch_sub(1, Ordering::SeqCst);
+            }));
+        }
+        for handle in handles {
+            handle.await.expect("the tick task finishes");
+        }
+        assert_eq!(
+            peak.load(Ordering::SeqCst),
+            1,
+            "two ticks held the company lock at once"
+        );
+    }
+
+    #[test]
+    fn a_tick_delta_reapplies_over_a_concurrently_changed_document() {
+        let base = CompanyDoc::default_company();
+        let mut final_doc = base.clone();
+        final_doc.approvals.push(approval("appr-tick"));
+        let delta = TickDocDelta::between(&base, &final_doc, vec!["ok".to_string()], 1);
+
+        // A concurrent writer saved a hire and an approval decision after the
+        // tick read its snapshot, and the company had a no-progress streak.
+        let mut stored = base.clone();
+        stored.employments.push(Employment {
+            employment_id: "co:new-hire".to_string(),
+            agent_handle: "new-hire".to_string(),
+            employment_type: "full_time".to_string(),
+            status: "active".to_string(),
+            role_id: Some("engineer".to_string()),
+            unit_id: None,
+            reports_to_handle: None,
+            hired_at: 0.0,
+            backup_agent_handle: None,
+            review_cadence_days: 30,
+            last_review_at: None,
+            performance_score: None,
+            performance_basis: "unmeasured".to_string(),
+            notes: String::new(),
+        });
+        stored.approvals.push(approval("appr-decision"));
+        stored.consecutive_no_progress_ticks = 4;
+
+        delta.apply_to(&mut stored);
+
+        assert!(
+            stored
+                .employments
+                .iter()
+                .any(|row| row.agent_handle == "new-hire"),
+            "the concurrent hire survives the tick save"
+        );
+        assert!(
+            stored
+                .approvals
+                .iter()
+                .any(|row| row.approval_id == "appr-tick"),
+            "the tick's approval is recorded"
+        );
+        assert!(
+            stored
+                .approvals
+                .iter()
+                .any(|row| row.approval_id == "appr-decision"),
+            "the concurrent approval decision survives the tick save"
+        );
+        assert_eq!(
+            stored.consecutive_no_progress_ticks, 0,
+            "verified work resets the no-progress counter once"
+        );
+        assert!(stored.recent_outcomes.contains(&"ok".to_string()));
     }
 
     #[test]

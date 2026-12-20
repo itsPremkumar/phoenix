@@ -7390,6 +7390,7 @@ dependencies = [
  "phoenix-storage-surrealdb",
  "serde",
  "serde_json",
+ "tokio",
  "tracing",
  "uuid",
 ]

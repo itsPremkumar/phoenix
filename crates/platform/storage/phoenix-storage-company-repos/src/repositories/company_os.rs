@@ -7,6 +7,12 @@ use surrealdb::types::{RecordId, SurrealValue};
 
 use crate::SurrealEngine;
 
+/// How often one compare-and-swap mutation is re-applied after a concurrent
+/// writer changed the document between its read and its write. Each attempt
+/// reads the current document again, so the bound only limits how long a
+/// continuously written company can keep a mutation waiting.
+const COMPANY_DOC_CAS_ATTEMPTS: usize = 8;
+
 #[derive(Debug, Clone, SurrealValue, Deserialize)]
 struct CompanyDocumentRecord {
     id: RecordId,
@@ -84,10 +90,55 @@ impl SurrealCompanyOsRepository {
         Ok(rows.into_iter().next())
     }
 
+    /// Parse one stored row into its document.
+    ///
+    /// Returns the document and whether its payload had to adopt the indexed
+    /// scope (a legacy payload that predates the `owner_id`/`company_id`
+    /// fields). A payload that declares a different scope than its index is an
+    /// error, and a document from a newer schema is refused.
+    fn decode_company_payload(
+        record: &CompanyDocumentRecord,
+        owner_id: &str,
+        company_id: &str,
+    ) -> Result<(CompanyDoc, bool)> {
+        if record.owner_id != owner_id || record.company_id != company_id || record.revision <= 0 {
+            return Err(PhoenixError::Storage(
+                "Company OS record index does not match its requested owner and id".into(),
+            ));
+        }
+        let mut document: CompanyDoc =
+            serde_json::from_str(&record.payload).map_err(Self::storage)?;
+        let declared: serde_json::Value =
+            serde_json::from_str(&record.payload).map_err(Self::storage)?;
+        let owner_repaired = adopt_indexed_scope(
+            &declared,
+            "owner_id",
+            &mut document.owner_id,
+            &record.owner_id,
+        )?;
+        let company_repaired = adopt_indexed_scope(
+            &declared,
+            "company_id",
+            &mut document.company_id,
+            &record.company_id,
+        )?;
+        if document.revision > crate::company_os::COMPANY_STORE_SCHEMA_VERSION {
+            return Err(PhoenixError::Storage(format!(
+                "company document '{}' was written by a newer schema ({} > {})",
+                company_id,
+                document.revision,
+                crate::company_os::COMPANY_STORE_SCHEMA_VERSION
+            )));
+        }
+        Ok((document, owner_repaired || company_repaired))
+    }
+
     /// Persist a scope repair for a legacy payload.
     ///
     /// The read result is already correct, so a failed write is logged and
-    /// does not fail the read; the next read retries the repair.
+    /// does not fail the read; the next read retries the repair. The write is
+    /// a compare-and-swap against the exact payload the read saw, so a repair
+    /// prepared from a stale read never overwrites a newer document.
     async fn persist_scope_repair(&self, record: &CompanyDocumentRecord, document: &CompanyDoc) {
         let Ok(payload) = serde_json::to_string(document) else {
             tracing::warn!(
@@ -98,16 +149,25 @@ impl SurrealCompanyOsRepository {
         };
         match self
             .engine
-            .execute_with(
-                "UPDATE $id SET payload = $payload;",
+            .query_with::<CompanyDocumentRecord>(
+                "UPDATE $id SET payload = $payload WHERE payload = $expected RETURN AFTER;",
                 vec![
                     ("id", crate::engine::value(record.id.clone())),
                     ("payload", crate::engine::value(payload)),
+                    (
+                        "expected",
+                        crate::engine::value(record.payload.clone()),
+                    ),
                 ],
             )
             .await
         {
-            Ok(()) => tracing::warn!(
+            Ok(updated) if updated.is_empty() => tracing::warn!(
+                company = %record.company_id,
+                owner = %record.owner_id,
+                "the company document changed while its scope repair was prepared; the repair was skipped and the next read retries it"
+            ),
+            Ok(_) => tracing::warn!(
                 company = %record.company_id,
                 owner = %record.owner_id,
                 "repaired a company document whose payload predates its indexed scope"
@@ -118,6 +178,81 @@ impl SurrealCompanyOsRepository {
                 "the company document scope repair could not be persisted"
             ),
         }
+    }
+
+    /// Compare-and-swap one document payload against the row that was read.
+    ///
+    /// Returns `false` when another writer changed the row after `record` was
+    /// read, in which case nothing was written.
+    async fn swap_company_document(
+        &self,
+        record: &CompanyDocumentRecord,
+        document: &CompanyDoc,
+    ) -> Result<bool> {
+        let payload = serde_json::to_string(document).map_err(Self::storage)?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let updated: Vec<CompanyDocumentRecord> = self
+            .engine
+            .query_with(
+                "UPDATE $id SET payload = $payload, revision = $revision, updated_at = $now \
+                 WHERE owner_id = $owner_id AND company_id = $company_id AND payload = $expected \
+                 RETURN AFTER;",
+                vec![
+                    ("id", crate::engine::value(record.id.clone())),
+                    ("payload", crate::engine::value(payload)),
+                    ("revision", crate::engine::value(document.revision as i64)),
+                    ("now", crate::engine::value(now)),
+                    ("owner_id", crate::engine::value(record.owner_id.clone())),
+                    (
+                        "company_id",
+                        crate::engine::value(record.company_id.clone()),
+                    ),
+                    (
+                        "expected",
+                        crate::engine::value(record.payload.clone()),
+                    ),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(!updated.is_empty())
+    }
+
+    /// Atomically read, mutate, and persist one company document.
+    ///
+    /// The write only applies while the row still holds the payload this
+    /// attempt read, so a concurrent writer makes it miss instead of being
+    /// overwritten. On a miss `apply` runs again against the fresh document:
+    /// it must be a pure function of the document it is given (no external
+    /// side effects), because it may run more than once.
+    ///
+    /// Returns the persisted document and the last value `apply` produced.
+    pub async fn mutate_company_doc<T, F>(
+        &self,
+        owner_id: &str,
+        company_id: &str,
+        mut apply: F,
+    ) -> Result<(CompanyDoc, T)>
+    where
+        F: FnMut(&mut CompanyDoc) -> Result<T>,
+    {
+        for _ in 0..COMPANY_DOC_CAS_ATTEMPTS {
+            let Some(record) = self.company_record(owner_id, company_id).await? else {
+                return Err(PhoenixError::NotFound {
+                    entity: "company",
+                    id: company_id.to_owned(),
+                });
+            };
+            let (mut document, _) = Self::decode_company_payload(&record, owner_id, company_id)?;
+            let outcome = apply(&mut document)?;
+            if self.swap_company_document(&record, &document).await? {
+                return Ok((document, outcome));
+            }
+        }
+        Err(PhoenixError::Storage(format!(
+            "company document '{company_id}' was changed concurrently by another writer \
+             {COMPANY_DOC_CAS_ATTEMPTS} times; the mutation was not saved"
+        )))
     }
 }
 
@@ -159,37 +294,9 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
         let Some(record) = self.company_record(owner_id, company_id).await? else {
             return Ok(None);
         };
-        if record.owner_id != owner_id || record.company_id != company_id || record.revision <= 0 {
-            return Err(PhoenixError::Storage(
-                "Company OS record index does not match its requested owner and id".into(),
-            ));
-        }
-        let mut document: CompanyDoc =
-            serde_json::from_str(&record.payload).map_err(Self::storage)?;
-        let declared: serde_json::Value =
-            serde_json::from_str(&record.payload).map_err(Self::storage)?;
-        let owner_repaired = adopt_indexed_scope(
-            &declared,
-            "owner_id",
-            &mut document.owner_id,
-            &record.owner_id,
-        )?;
-        let company_repaired = adopt_indexed_scope(
-            &declared,
-            "company_id",
-            &mut document.company_id,
-            &record.company_id,
-        )?;
-        if owner_repaired || company_repaired {
+        let (document, repaired) = Self::decode_company_payload(&record, owner_id, company_id)?;
+        if repaired {
             self.persist_scope_repair(&record, &document).await;
-        }
-        if document.revision > crate::company_os::COMPANY_STORE_SCHEMA_VERSION {
-            return Err(PhoenixError::Storage(format!(
-                "company document '{}' was written by a newer schema ({} > {})",
-                company_id,
-                document.revision,
-                crate::company_os::COMPANY_STORE_SCHEMA_VERSION
-            )));
         }
         Ok(Some(document))
     }
@@ -529,6 +636,167 @@ mod tests {
                 .contains("does not match its indexed owner and id"),
             "{error}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_scope_repair_never_overwrites_a_newer_payload() {
+        let (engine, repository) = repository_on_isolated_store().await;
+        let legacy = r#"{"name":"Legacy","revision":1}"#;
+        engine
+            .execute_with(
+                "UPSERT phoenix_company_document:repair CONTENT { owner_id: 'repair-owner', company_id: 'co-repair', revision: 1, updated_at: 'r1', payload: $payload };",
+                vec![("payload", crate::engine::value(legacy.to_owned()))],
+            )
+            .await
+            .expect("the legacy row is written");
+        // The stale read a GET performed before the repair write.
+        let record = repository
+            .company_record("repair-owner", "co-repair")
+            .await
+            .expect("the row is readable")
+            .expect("the row exists");
+        let mut repaired: CompanyDoc =
+            serde_json::from_str(&record.payload).expect("the legacy payload parses");
+        repaired.owner_id = "repair-owner".into();
+        repaired.company_id = "co-repair".into();
+
+        // A concurrent writer saves a newer payload after that read.
+        let newer = r#"{"company_id":"co-repair","owner_id":"repair-owner","name":"Newer","revision":1}"#;
+        engine
+            .execute_with(
+                "UPDATE phoenix_company_document:repair SET payload = $payload;",
+                vec![("payload", crate::engine::value(newer.to_owned()))],
+            )
+            .await
+            .expect("the newer payload is written");
+
+        repository.persist_scope_repair(&record, &repaired).await;
+
+        let rows: Vec<CompanyDocumentRecord> = engine
+            .query_with("SELECT * FROM phoenix_company_document:repair;", vec![])
+            .await
+            .expect("the stored row is readable");
+        assert_eq!(
+            rows[0].payload, newer,
+            "the repair must not overwrite a payload written after its read"
+        );
+    }
+
+    fn employment(handle: &str) -> crate::company_os::Employment {
+        crate::company_os::Employment {
+            employment_id: format!("co-cas:{handle}"),
+            agent_handle: handle.to_string(),
+            employment_type: "full_time".to_string(),
+            status: "active".to_string(),
+            role_id: Some("engineer".to_string()),
+            unit_id: None,
+            reports_to_handle: None,
+            hired_at: crate::company_os::now_ts(),
+            backup_agent_handle: None,
+            review_cadence_days: 30,
+            last_review_at: None,
+            performance_score: None,
+            performance_basis: "unmeasured".to_string(),
+            notes: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stale_swap_is_rejected_instead_of_overwriting() {
+        let (engine, repository) = repository_on_isolated_store().await;
+        engine
+            .execute_with(
+                "UPSERT phoenix_company_document:swap CONTENT { owner_id: 'swap-owner', company_id: 'co-swap', revision: 1, updated_at: 'r1', payload: $payload };",
+                vec![(
+                    "payload",
+                    crate::engine::value(
+                        r#"{"company_id":"co-swap","owner_id":"swap-owner","name":"Base","revision":1}"#
+                            .to_owned(),
+                    ),
+                )],
+            )
+            .await
+            .expect("the base row is written");
+        let record = repository
+            .company_record("swap-owner", "co-swap")
+            .await
+            .expect("the row is readable")
+            .expect("the row exists");
+        let (mut stale, _) =
+            SurrealCompanyOsRepository::decode_company_payload(&record, "swap-owner", "co-swap")
+                .expect("the base payload parses");
+        let newer_payload =
+            r#"{"company_id":"co-swap","owner_id":"swap-owner","name":"Newer","revision":1}"#;
+        engine
+            .execute_with(
+                "UPDATE phoenix_company_document:swap SET payload = $payload;",
+                vec![("payload", crate::engine::value(newer_payload.to_owned()))],
+            )
+            .await
+            .expect("the newer payload is written");
+
+        stale.name = "Stale writer".to_string();
+        let swapped = repository
+            .swap_company_document(&record, &stale)
+            .await
+            .expect("the swap is attempted");
+        assert!(!swapped, "a swap prepared from a stale read must not apply");
+        let rows: Vec<CompanyDocumentRecord> = engine
+            .query_with("SELECT * FROM phoenix_company_document:swap;", vec![])
+            .await
+            .expect("the stored row is readable");
+        assert_eq!(rows[0].payload, newer_payload);
+    }
+
+    #[tokio::test]
+    async fn concurrent_mutations_are_retried_and_both_survive() {
+        let (_engine, repository) = repository_on_isolated_store().await;
+        let mut document = CompanyDoc::default_company();
+        document.owner_id = "cas-owner".to_string();
+        document.company_id = "co-cas".to_string();
+        document.name = "CAS".to_string();
+        repository
+            .save_company_doc(&document)
+            .await
+            .expect("the company is written");
+
+        let left = repository.clone();
+        let right = repository.clone();
+        let (first, second) = tokio::join!(
+            left.mutate_company_doc("cas-owner", "co-cas", |doc| {
+                doc.employments.push(employment("alpha"));
+                Ok(())
+            }),
+            right.mutate_company_doc("cas-owner", "co-cas", |doc| {
+                doc.employments.push(employment("beta"));
+                Ok(())
+            }),
+        );
+        first.expect("the first mutation is saved");
+        second.expect("the second mutation is saved");
+
+        let stored = repository
+            .get_company_doc("cas-owner", "co-cas")
+            .await
+            .expect("the document is readable")
+            .expect("the document exists");
+        let handles: Vec<&str> = stored
+            .employments
+            .iter()
+            .map(|row| row.agent_handle.as_str())
+            .collect();
+        assert!(handles.contains(&"alpha"), "{handles:?}");
+        assert!(handles.contains(&"beta"), "{handles:?}");
+    }
+
+    #[tokio::test]
+    async fn mutating_a_missing_company_is_not_found() {
+        let (_engine, repository) = repository_on_isolated_store().await;
+        let error = repository
+            .mutate_company_doc("nobody", "co-absent", |_doc| Ok(()))
+            .await
+            .expect_err("a missing company cannot be mutated");
+        assert!(matches!(error, PhoenixError::NotFound { .. }), "{error}");
     }
 
     #[tokio::test]

@@ -693,6 +693,26 @@ impl Store {
         Ok(rows)
     }
 
+    /// Atomically read, mutate, and persist one company document.
+    ///
+    /// The mutation is a payload compare-and-swap in the Company OS
+    /// repository and is re-applied when a concurrent writer wins, so `apply`
+    /// must be a pure function of the document it is given: it may run more
+    /// than once.
+    pub async fn mutate_company_doc<T, F>(
+        &self,
+        owner_id: &str,
+        company_id: &str,
+        apply: F,
+    ) -> phoenix_core::Result<(crate::company_os::CompanyDoc, T)>
+    where
+        F: FnMut(&mut crate::company_os::CompanyDoc) -> phoenix_core::Result<T>,
+    {
+        crate::SurrealCompanyOsRepository::new(self.repositories.engine.clone())
+            .mutate_company_doc(owner_id, company_id, apply)
+            .await
+    }
+
     pub async fn hire_employee(
         &self,
         company_id: &str,
@@ -700,41 +720,51 @@ impl Store {
         department_id: Option<&str>,
         role: &str,
     ) -> phoenix_core::Result<crate::companies::CompanyEmployeeRow> {
-        let now = chrono::Utc::now().to_rfc3339();
-        if let Ok(Some(mut doc)) = self
-            .repositories
-            .company_os
-            .get_company_doc(&self.owner_id, company_id)
-            .await
-        {
-            let emp = crate::company_os::Employment {
-                employment_id: format!("{company_id}:{bot_id}"),
-                agent_handle: bot_id.to_string(),
-                employment_type: "full_time".to_string(),
-                status: "active".to_string(),
-                role_id: Some(role.to_string()),
-                unit_id: department_id.map(str::to_string),
-                reports_to_handle: None,
-                hired_at: crate::company_os::now_ts(),
-                backup_agent_handle: None,
-                review_cadence_days: 30,
-                last_review_at: None,
-                performance_score: None,
-                performance_basis: "unmeasured".to_string(),
-                notes: String::new(),
-            };
-            doc.employments.retain(|e| e.agent_handle != bot_id);
-            doc.employments.push(emp);
-            let _ = self.repositories.company_os.save_company_doc(&doc).await;
-        }
+        let employment = crate::company_os::Employment {
+            employment_id: format!("{company_id}:{bot_id}"),
+            agent_handle: bot_id.to_string(),
+            employment_type: "full_time".to_string(),
+            status: "active".to_string(),
+            role_id: Some(role.to_string()),
+            unit_id: department_id.map(str::to_string),
+            reports_to_handle: None,
+            hired_at: crate::company_os::now_ts(),
+            backup_agent_handle: None,
+            review_cadence_days: 30,
+            last_review_at: None,
+            performance_score: None,
+            performance_basis: "unmeasured".to_string(),
+            notes: String::new(),
+        };
+        // A hire races other hires and the company loop: the compare-and-swap
+        // mutation retries instead of overwriting, and its error is propagated
+        // so an employee is never reported active unless it was stored.
+        let (document, ()) = self
+            .mutate_company_doc(&self.owner_id, company_id, |doc| {
+                doc.employments
+                    .retain(|existing| existing.agent_handle != bot_id);
+                doc.employments.push(employment.clone());
+                Ok(())
+            })
+            .await?;
+        let stored = document.employment(bot_id).ok_or_else(|| {
+            PhoenixError::Storage(format!(
+                "the hire of '{bot_id}' is missing from the stored company document"
+            ))
+        })?;
         Ok(crate::companies::CompanyEmployeeRow {
-            id: format!("{company_id}:{bot_id}"),
-            company_id: company_id.to_string(),
-            bot_id: bot_id.to_string(),
-            department_id: department_id.map(str::to_string),
-            role: role.to_string(),
-            state: "active".to_string(),
-            hired_at: now,
+            id: stored.employment_id.clone(),
+            company_id: document.company_id.clone(),
+            bot_id: stored.agent_handle.clone(),
+            department_id: stored.unit_id.clone(),
+            role: stored
+                .role_id
+                .clone()
+                .unwrap_or_else(|| "specialist".to_string()),
+            state: stored.status.clone(),
+            hired_at: chrono::DateTime::from_timestamp(stored.hired_at as i64, 0)
+                .map(|dt| dt.to_rfc3339())
+                .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
         })
     }
 
@@ -2488,6 +2518,48 @@ mod tests {
             .await
             .expect("owner-a get own event")
             .is_some());
+    }
+
+    async fn company_store() -> Store {
+        Store::new(std::path::Path::new(":memory:")).expect("the isolated store opens")
+    }
+
+    // A multi-thread runtime is required by `Store::new`: on a current-thread
+    // runtime it opens the engine on a temporary runtime that is dropped
+    // before the connection can be used.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_hire_into_a_missing_company_is_reported_not_faked() {
+        let store = company_store().await;
+        let error = store
+            .hire_employee("co-missing", "coder", None, "engineer")
+            .await
+            .expect_err("hiring into a missing company cannot succeed");
+        assert!(
+            error.to_string().to_lowercase().contains("not found"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_hires_keep_both_employees() {
+        let store = company_store().await;
+        let company = store
+            .create_company("Concurrent", "Two hires at once", None)
+            .await
+            .expect("the company is created");
+        let (left, right) = tokio::join!(
+            store.hire_employee(&company.id, "alpha", None, "engineer"),
+            store.hire_employee(&company.id, "beta", None, "engineer"),
+        );
+        left.expect("the first hire is stored");
+        right.expect("the second hire is stored");
+        let employees = store
+            .list_employees(&company.id)
+            .await
+            .expect("the workforce is readable");
+        let handles: Vec<&str> = employees.iter().map(|row| row.bot_id.as_str()).collect();
+        assert!(handles.contains(&"alpha"), "{handles:?}");
+        assert!(handles.contains(&"beta"), "{handles:?}");
     }
 
     #[tokio::test]
