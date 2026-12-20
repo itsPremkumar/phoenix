@@ -55,6 +55,7 @@ pub mod declarative;
 pub mod plugin_registry_handle;
 pub mod plugin_reload;
 pub mod registry;
+pub mod reload_order;
 
 pub use declarative::DeclarativePlugin;
 pub use plugin_registry_handle::{PluginRegistryHandle, RegistryEvent};
@@ -66,6 +67,7 @@ pub use registry::{
     DeclarativeTool, FilePluginStateStore, InstalledPackage, PackageManifest, PluginStateStore,
     Registry, RegistryError, RegistryState, ToolKind,
 };
+pub use reload_order::{dependency_order, OrderError};
 
 pub struct SharedServicePlugin<T> {
     manifest: PluginManifest,
