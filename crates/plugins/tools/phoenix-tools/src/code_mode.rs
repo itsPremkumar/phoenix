@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use phoenix_code_mode::catalog::unknown_tool;
 use phoenix_code_mode::javascript::ToolCallback;
-use phoenix_code_mode::{scan_script, CallableTool, CodeModeConfig, CodeModeMode};
+use phoenix_code_mode::{
+    scan_script, CallableTool, CodeModeConfig, CodeModeMode, DynamicCallPolicy, ScriptScan,
+};
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
@@ -138,6 +140,33 @@ pub async fn execute(
     }
 }
 
+pub(crate) fn dynamic_call_decision(
+    policy: DynamicCallPolicy,
+    scan: &ScriptScan,
+    approved_once: bool,
+) -> Result<(), String> {
+    if !scan.dynamic_calls {
+        return Ok(());
+    }
+    match policy {
+        DynamicCallPolicy::Allow => Ok(()),
+        DynamicCallPolicy::Deny => Err(format!(
+            "the program computes tool names dynamically, which code_mode.dynamic_call_policy = {} forbids; call tools by literal name",
+            policy.as_str()
+        )),
+        DynamicCallPolicy::RequireApproval => {
+            if approved_once {
+                Ok(())
+            } else {
+                Err(format!(
+                    "the program computes tool names dynamically, which code_mode.dynamic_call_policy = {} requires an approved call; approve this call or call tools by literal name",
+                    policy.as_str()
+                ))
+            }
+        }
+    }
+}
+
 async fn run_program(
     registry: &ToolRegistry,
     catalog: Vec<CallableTool>,
@@ -149,9 +178,12 @@ async fn run_program(
     config: &CodeModeConfig,
 ) -> ToolOutput {
     let scan = scan_script(code);
+    let approved = approval == ApprovalState::ApprovedOnce;
+    if let Err(error) = dynamic_call_decision(config.dynamic_call_policy, &scan, approved) {
+        return ToolOutput::error(error);
+    }
     let named: BTreeSet<String> = scan.named_tools.clone();
     let callable: BTreeSet<String> = catalog.iter().map(|tool| tool.name.clone()).collect();
-    let approved = approval == ApprovalState::ApprovedOnce;
     let registry = registry.clone();
     let dispatch = cancellation.child_token();
     let call_dispatch = dispatch.clone();
@@ -256,6 +288,28 @@ mod tests {
         let catalogue = catalog(&[spec_of("fs_write", RiskLevel::Mutating)]);
         assert_eq!(catalogue[0].risk, RiskLevel::Mutating);
         assert_eq!(catalogue[0].input_schema["type"], "object");
+    }
+
+    #[test]
+    fn the_dynamic_call_policy_decides_before_running() {
+        use phoenix_code_mode::DynamicCallPolicy;
+        let dynamic = ScriptScan {
+            dynamic_calls: true,
+            call_count: 1,
+            ..Default::default()
+        };
+        let literal = ScriptScan {
+            named_tools: std::collections::BTreeSet::from(["exec".to_string()]),
+            call_count: 1,
+            ..Default::default()
+        };
+        assert!(dynamic_call_decision(DynamicCallPolicy::Allow, &dynamic, false).is_ok());
+        assert!(dynamic_call_decision(DynamicCallPolicy::Deny, &dynamic, true).is_err());
+        assert!(
+            dynamic_call_decision(DynamicCallPolicy::RequireApproval, &dynamic, false).is_err()
+        );
+        assert!(dynamic_call_decision(DynamicCallPolicy::RequireApproval, &dynamic, true).is_ok());
+        assert!(dynamic_call_decision(DynamicCallPolicy::Deny, &literal, false).is_ok());
     }
 
     #[test]
