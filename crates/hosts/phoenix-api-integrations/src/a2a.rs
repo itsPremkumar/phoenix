@@ -230,16 +230,16 @@ async fn delegate(State(state): State<AppState>, Json(body): Json<Value>) -> Res
     let request_id = phoenix_core::MemoryId::new().simple();
     match state
         .store
-        .send_agent_message(
-            None,
-            None,
-            "a2a",
-            Some(&bot.name),
-            Some("task"),
-            instruction,
-            Some(&json!({"capability": capability, "protocol": "a2a"})),
-            correlation_id.as_deref(),
-        )
+        .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+            swarm_id: None,
+            topic: None,
+            from_bot: "a2a",
+            to_bot: Some(bot.name.as_str()),
+            kind: Some("task"),
+            content: instruction,
+            payload: Some(&json!({"capability": capability, "protocol": "a2a"})),
+            correlation_id: correlation_id.as_deref(),
+        })
         .await
     {
         Ok(message) => (
@@ -280,16 +280,16 @@ async fn create_task(
 ) -> Response {
     match state
         .store
-        .send_agent_message(
-            None,
-            None,
-            "a2a",
-            Some(&request.agent_id),
-            Some("task"),
-            &request.instruction,
-            Some(&json!({"protocol": "a2a"})),
-            request.correlation_id.as_deref(),
-        )
+        .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+            swarm_id: None,
+            topic: None,
+            from_bot: "a2a",
+            to_bot: Some(request.agent_id.as_str()),
+            kind: Some("task"),
+            content: &request.instruction,
+            payload: Some(&json!({"protocol": "a2a"})),
+            correlation_id: request.correlation_id.as_deref(),
+        })
         .await
     {
         Ok(message) => (

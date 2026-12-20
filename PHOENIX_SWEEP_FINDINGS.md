@@ -1085,3 +1085,51 @@ Update 2026-12-20: SWM-1 -> closed (`a_duplicate_subagent_create_is_a_conflict_n
 | H2-2 | gated | bot-storage lane | 1 | health overview reads the 500-row cap, asks count_bots, discloses truncated + bot_limit | same lead gate (74 passed) | 2026-12-19 |
 | H2-3 | gated | bot-storage lane | 1 | model config tools resolve id-or-name before the name-keyed store | same lead gate (74 passed) | 2026-12-19 |
 | H2-4 | gated | bot-storage lane | 1 | typed BotRouteError: lookup 404, store 500 with context, bad input 400 | same lead gate (74 passed) | 2026-12-19 |
+
+## Verifier round 5 residuals (V3 over the N wave, 2026-12-19)
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| V-28 | S2 | Model-config save writes the NAME key while the read prefers the ID key - a legacy id row shadows every save (PUT answers the new config, GET keeps the old) | company_workforce.rs:1215-1222 vs 1133-1136 |
+| V-29 | S3 | Routine reads swallow storage failures into an empty 200 list | company_workforce.rs:1308-1312, 1542-1546, 1751-1755 |
+| V-30 | S3 | Routine CRUD keys by the raw path handle - id- and name-addressed routes see different routine sets | company_workforce.rs:1310,1337,1360,1383,1428 |
+| V-31 | S2 | MCP server ids containing `.` are attributed to their prefix by grant checks - an ungranted dotted server's task tool is visible and dispatchable | phoenix-tools lib.rs:1049-1053 + phoenix-mcp-tasks service.rs:283-292 |
+
+Extensions (not new ids): V-15's text-matched status survives in `roster_error_response` and in capabilities/performance mapping (company_workforce.rs:386, 1745).
+
+V4 extensions on existing rows (no new ids): MEMM-4 - import drops a local record's `expires_at` (`plan_record_import` never sets it) and restore re-mints the id and re-derives expiry from retention, so an expiring record becomes permanent/renamed after restore (evidence: api-cognitive memory.rs:1616-1652, memory-service service.rs:82,731,1260-1263,1266). MEMM-6 - the counters are real, but the repair is a no-op: `reindex_memory_record` only checks existence and `rebuild_memory_fts` returns `Ok(0)`; the sentinel reports orphaned entries removed while discarding the rebuild error with `let _ =` (storage memory-records memory.rs:3792-3798, memory-cognition lifecycle/sentinel.rs:65-97). MEMM-8/MEMM-9 residual: recall's working/prospective tiers and cognitive_overview still include expired/resolved rows.
+
+## Hunter H3 residuals (host bot surfaces, 2026-12-19)
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| H3-1 | S2 | Restart-recovery resume can never succeed: it requeues task leases, then asks for running -> running which the transition table forbids (400 after the side effect) | workforce_restart_recovery.rs:239-251 |
+| H3-2 | S3 | Abandon cancels ANY running swarm - the scan's stall evidence is never re-checked | workforce_restart_recovery.rs:286-313 |
+| H3-3 | S3 | Screen handback resumes a pause it did not create (takeover pause is a no-op when already paused, so the operator's reason is discarded) | company_workforce.rs:5739-5746 |
+| H3-4 | S3 | Inbox read/ack pass the raw URL handle as a bot record id - by-name read/ack never match rows stored as bot:<id> | workforce.rs:1877,2140 |
+| H3-5 | S3 | `due_count` is counted after truncate(limit) over an oldest-first list, so due routines beyond the page read 0 | company_workforce.rs:1560-1566 |
+| H3-6 | S3 | Mention preview resolves anything: no membership lookup, every @handle resolved with start:0 spans | groups.rs:3675-3694 |
+| H3-7 | S3 | Four bot action routes claim success without doing anything (record-task, workflow start, handoff, soul backfill - the last contradicts itself with soul_length 0) | company_workforce.rs:2195,2211,2225,2243 |
+| H3-8 | S3 | `GET /api/bots/{bot}/chat` is a write: first read creates the canonical thread and every read rewrites bot_id/chat_scope/updated_at | company_workforce.rs:2269-2291,2401 |
+| H3-9 | S3 | Template import drops what export emits: budget hardcoded None and max_concurrency 1 while answering imported:true | workforce.rs:2967 vs 3016-3032 |
+| H3-10 | S3 | A bot's DM to itself is accepted (201) but can never appear (inbox and unread filter from_bot != bot) | workforce.rs:1809 + agent_message_repository.rs:208 |
+
+Extensions (no new ids): V-23 - mention ACKs are admitted for every @handle before any membership check (groups.rs:1110-1126; only the durable turn is filtered). BOT-17 - POST /api/bots/{id}/match ignores the path bot entirely and /dm-schema ignores it too (both 200 for unknown bots).
+
+## Hunter H4 residuals (frontend bot surfaces, 2026-12-19)
+
+| ID | Sev | Title | Owner |
+|---|---|---|---|
+| H4-1 | S2 | @ palette inserts `@bot:<handle>`, which no server mention parser resolves - the client strip says it resolved but no bot turn happens | frontend/src/lib/agent-mentions.ts:259 |
+| H4-1 | gated | mention lane | 1 | palette inserts the bare `@<handle>` the server parser matches (tag vs switch stay separate actions); stale `@bot:` assertions updated to the canonical contract | lead gate: 4 mention suites exit 0, 55 passed / 0 failed; typecheck exit 0 | 2026-12-19 |
+| H4-2 | S2 | Subagent-preset GET/PUT resolve only by record id, but the UI always addresses them by bot name | company_workforce.rs:430,466 |
+| H4-3 | S2 | Empty stored capabilities/skills/toolsets are replaced by role-preset values before the UI calls them "declared", and a save round-trips the preset into the profile | phoenix-bot storage/surrealdb.rs:59 + projection.rs:10-23 |
+| H4-4 | S3 | The capability ceiling/enforcement/change model exists only in the client - the route has no ceiling check and `max_capability_rank` has no producer | CapabilityScopePanel.tsx:241 + company_workforce.rs:394-424 |
+| H4-5 | S3 | Timeline caption says "oldest first" while the list is rendered newest-first | BotLearningTab.tsx:544 |
+| H4-6 | S3 | Log level filter is a dead control: served lines carry no level, so any non-ALL choice empties the log | BotLogsPanel.tsx:108 |
+| H4-7 | S3 | Screen panel says "Autonomous Bot Control" whenever takeover is off, ignoring the `bot_state` it read | BotScreenPanel.tsx:128 |
+| H4-8 | S3 | Unrecorded presence is labelled "Ready" and painted emerald | chat-shell.ts:168 |
+| H4-9 | S3 | Choosing "not reported" in a tri-state toggle is never saved - the control silently reverts | section-ui.tsx:122 |
+| H4-10 | S3 | Project conversation badge is a forced local count; its "not reported" branch is unreachable | BotWorkspaceRail.tsx:396 |
+| H4-11 | S3 | Capability pick buttons expose no checked state to assistive tech (no aria-pressed) | CapabilityScopePanel.tsx:170 |
+| H4-12 | S3 | Delete/archive confirm discards its promise - a refusal leaves the dialog open with no reason and re-enabled | BotDetailView.tsx:633 |

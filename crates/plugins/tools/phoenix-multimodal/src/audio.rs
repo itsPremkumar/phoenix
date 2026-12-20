@@ -1,6 +1,9 @@
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use phoenix_core::{RiskLevel, ToolSpec};
+use phoenix_voice::{SttConfig, Synthesizer, Transcriber, TtsConfig};
 use serde_json::{json, Value};
 
 pub const TTS_TOOL: &str = "text_to_speech";
@@ -9,6 +12,24 @@ pub const STT_TOOL: &str = "transcribe_audio";
 pub const MAX_SPEECH_CHARS: usize = 4_096;
 pub const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+
+/// Locally hosted, completely free speech engines. Tried before any HTTP
+/// endpoint; a local failure falls through to the remote provider only when
+/// one is configured, and the local reason is kept in the error otherwise.
+#[derive(Clone)]
+pub struct LocalSpeech {
+    pub transcriber: Arc<dyn Transcriber>,
+    pub stt_config: SttConfig,
+    pub synthesizer: Arc<dyn Synthesizer>,
+    pub tts_config: TtsConfig,
+}
+
+impl std::fmt::Debug for LocalSpeech {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The engines hold native model handles with no inspectable state.
+        f.debug_struct("LocalSpeech").finish_non_exhaustive()
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct AudioConfig {
@@ -19,6 +40,7 @@ pub struct AudioConfig {
     pub stt_endpoint: Option<String>,
     pub stt_model: String,
     pub stt_api_key: Option<String>,
+    pub local: Option<LocalSpeech>,
 }
 
 impl Default for AudioConfig {
@@ -31,6 +53,7 @@ impl Default for AudioConfig {
             stt_endpoint: None,
             stt_model: "whisper-1".into(),
             stt_api_key: None,
+            local: None,
         }
     }
 }
@@ -143,7 +166,17 @@ pub async fn synthesize(
             "`text` must be at most {MAX_SPEECH_CHARS} characters"
         ));
     }
-    let endpoint = endpoint(config, true)?;
+    let local_failure = match &config.local {
+        Some(local) => match synthesize_locally(local, text, voice).await {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => Some(error),
+        },
+        None => None,
+    };
+    let endpoint = match endpoint(config, true) {
+        Ok(endpoint) => endpoint,
+        Err(error) => return Err(join_failures(local_failure, error)),
+    };
     let voice = voice
         .map(str::trim)
         .filter(|voice| !voice.is_empty())
@@ -190,7 +223,20 @@ pub async fn transcribe(
     if bytes.len() > MAX_AUDIO_BYTES {
         return Err(format!("the audio file is at most {MAX_AUDIO_BYTES} bytes"));
     }
-    let endpoint = endpoint(config, false)?;
+    let local_failure = match &config.local {
+        Some(local) if media_type == "audio/wav" => {
+            match transcribe_locally(local, bytes).await {
+                Ok(text) => return Ok(text),
+                Err(error) => Some(error),
+            }
+        }
+        Some(_) => Some("the local speech engine accepts WAV audio only".to_string()),
+        None => None,
+    };
+    let endpoint = match endpoint(config, false) {
+        Ok(endpoint) => endpoint,
+        Err(error) => return Err(join_failures(local_failure, error)),
+    };
     let boundary = format!("phoenix-{}", uuid::Uuid::new_v4().simple());
     let mut fields = vec![("model", config.stt_model.as_str())];
     if let Some(language) = language.filter(|value| !value.trim().is_empty()) {
@@ -235,6 +281,59 @@ pub async fn transcribe(
         return Err("the transcription endpoint returned an empty transcript".into());
     }
     Ok(text.to_string())
+}
+
+fn join_failures(local: Option<String>, remote: String) -> String {
+    match local {
+        Some(local) => format!("{local}; {remote}"),
+        None => remote,
+    }
+}
+
+async fn synthesize_locally(
+    local: &LocalSpeech,
+    text: &str,
+    voice: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let path = std::env::temp_dir().join(format!(
+        "phoenix-tts-{}.wav",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let mut tts_config = local.tts_config.clone();
+    if let Some(voice) = voice.map(str::trim).filter(|voice| !voice.is_empty()) {
+        tts_config.voice = voice.to_string();
+    }
+    let result = match local.synthesizer.synthesize(text, &path, &tts_config).await {
+        Ok(()) => tokio::fs::read(&path).await.map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    remove_temp_file(&path).await;
+    result
+}
+
+async fn transcribe_locally(local: &LocalSpeech, bytes: &[u8]) -> Result<String, String> {
+    let path = std::env::temp_dir().join(format!(
+        "phoenix-stt-{}.wav",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let result = match tokio::fs::write(&path, bytes).await {
+        Ok(()) => local
+            .transcriber
+            .transcribe(&path, &local.stt_config)
+            .await
+            .map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    remove_temp_file(&path).await;
+    result
+}
+
+/// The audio is already in memory when this runs; a leftover temp file is
+/// worth a debug line but must not fail the request.
+async fn remove_temp_file(path: &PathBuf) {
+    if let Err(error) = tokio::fs::remove_file(path).await {
+        tracing::debug!(%error, path = %path.display(), "could not remove the temporary speech file");
+    }
 }
 
 pub fn default_speech_path() -> String {
@@ -429,5 +528,117 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.contains("empty transcript"));
+    }
+
+    struct FixedTranscriber(&'static str);
+
+    #[async_trait::async_trait]
+    impl Transcriber for FixedTranscriber {
+        fn name(&self) -> &'static str {
+            "fixed"
+        }
+        async fn transcribe(
+            &self,
+            _audio: &PathBuf,
+            _config: &SttConfig,
+        ) -> Result<String, phoenix_voice::VoiceError> {
+            Ok(self.0.to_string())
+        }
+    }
+
+    struct FailingTranscriber;
+
+    #[async_trait::async_trait]
+    impl Transcriber for FailingTranscriber {
+        fn name(&self) -> &'static str {
+            "failing"
+        }
+        async fn transcribe(
+            &self,
+            _audio: &PathBuf,
+            _config: &SttConfig,
+        ) -> Result<String, phoenix_voice::VoiceError> {
+            Err(phoenix_voice::VoiceError::NotConfigured)
+        }
+    }
+
+    struct FixedSynthesizer;
+
+    #[async_trait::async_trait]
+    impl Synthesizer for FixedSynthesizer {
+        fn name(&self) -> &'static str {
+            "fixed"
+        }
+        async fn synthesize(
+            &self,
+            _text: &str,
+            output: &PathBuf,
+            _config: &TtsConfig,
+        ) -> Result<(), phoenix_voice::VoiceError> {
+            std::fs::write(output, b"RIFFlocal")
+                .map_err(|error| phoenix_voice::VoiceError::Io(error.to_string()))
+        }
+    }
+
+    fn local_speech(transcriber: Arc<dyn Transcriber>) -> LocalSpeech {
+        LocalSpeech {
+            transcriber,
+            stt_config: SttConfig::default(),
+            synthesizer: Arc::new(FixedSynthesizer),
+            tts_config: TtsConfig::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_local_transcriber_precedes_the_remote_one() {
+        let (endpoint, _captured) = serve_once(
+            "200 OK",
+            "application/json",
+            br#"{"text":"remote text"}"#.to_vec(),
+        )
+        .await;
+        let mut config = config(endpoint);
+        config.local = Some(local_speech(Arc::new(FixedTranscriber("local text"))));
+        let text = transcribe(&config, "a.wav", "audio/wav", b"RIFFdata", None, None)
+            .await
+            .unwrap();
+        assert_eq!(text, "local text");
+    }
+
+    #[tokio::test]
+    async fn a_failing_local_transcriber_falls_through_to_the_remote() {
+        let (endpoint, _captured) = serve_once(
+            "200 OK",
+            "application/json",
+            br#"{"text":"remote text"}"#.to_vec(),
+        )
+        .await;
+        let mut config = config(endpoint);
+        config.local = Some(local_speech(Arc::new(FailingTranscriber)));
+        let text = transcribe(&config, "a.wav", "audio/wav", b"RIFFdata", None, None)
+            .await
+            .unwrap();
+        assert_eq!(text, "remote text");
+    }
+
+    #[tokio::test]
+    async fn the_local_synthesizer_serves_with_no_endpoint() {
+        let mut config = AudioConfig::default();
+        config.local = Some(local_speech(Arc::new(FixedTranscriber("unused"))));
+        let bytes = synthesize(&config, "hello", None).await.unwrap();
+        assert_eq!(bytes, b"RIFFlocal");
+    }
+
+    #[tokio::test]
+    async fn a_non_wav_upload_skips_the_local_engine_and_reports_the_format() {
+        let config = AudioConfig {
+            local: Some(local_speech(Arc::new(FixedTranscriber("local")))),
+            ..AudioConfig::default()
+        };
+        let error = transcribe(&config, "a.webm", "audio/webm", b"data", None, None)
+            .await
+            .unwrap_err();
+        assert!(error.contains("WAV"), "{error}");
+        assert!(error.contains("no transcription endpoint"), "{error}");
     }
 }

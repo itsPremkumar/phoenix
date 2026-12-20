@@ -937,8 +937,19 @@ async fn browser_inspection_replay_and_approval_calls_are_owner_scoped() {
         .await
         .unwrap();
     let approval = phoenix_core::ApprovalId::new();
-    store.create_tool_approval(approval,run,thread,"call","fs_write",r#"{"path":"secret","content":"private"}"#,&"a".repeat(64),"mutating","review required",
-        &(chrono::Utc::now()+chrono::Duration::minutes(5)).to_rfc3339(),r#"{"input_tokens":0,"output_tokens":0,"cost_micros":0,"steps":0,"tool_calls":0,"elapsed_ms":0}"#).await.unwrap();
+    store.create_tool_approval(phoenix_storage_surrealdb::store::ToolApprovalSpec {
+        id: approval,
+        run_id: run,
+        thread_id: thread,
+        call_id: "call",
+        tool: "fs_write",
+        args_json: r#"{"path":"secret","content":"private"}"#,
+        argument_digest: &"a".repeat(64),
+        risk: "mutating",
+        reason: "review required",
+        expires_at: &(chrono::Utc::now()+chrono::Duration::minutes(5)).to_rfc3339(),
+        checkpoint_json: r#"{"input_tokens":0,"output_tokens":0,"cost_micros":0,"steps":0,"tool_calls":0,"elapsed_ms":0}"#,
+    }).await.unwrap();
     let cookie = login(&app, "stranger@example.com").await;
     for path in [
         format!("/api/threads/{thread}/messages"),

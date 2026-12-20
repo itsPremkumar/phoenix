@@ -1,0 +1,69 @@
+//! Silero VAD through sherpa-onnx: speech segment detection for the realtime
+//! voice socket. Energy endpointing stays as the fallback when no VAD model is
+//! configured.
+
+use std::path::Path;
+
+use sherpa_onnx::{SileroVadModelConfig, VadModelConfig, VoiceActivityDetector};
+
+use crate::sherpa_stt::pcm16_to_f32;
+use crate::VoiceError;
+
+/// Engine name reported to the API.
+pub const ENGINE: &str = "sherpa_vad";
+
+/// 16 kHz mono, the rate the voice socket advertises.
+const SAMPLE_RATE: i32 = 16000;
+/// Seconds of audio kept by the detector's internal buffer.
+const BUFFER_SIZE_IN_SECONDS: f32 = 30.0;
+
+/// One detector per voice session; segments are drained in order.
+pub struct SherpaVad {
+    vad: VoiceActivityDetector,
+}
+
+impl SherpaVad {
+    /// Build the detector from the resolved Silero model path.
+    pub fn new(model: &Path, threshold: f32, min_silence_s: f32) -> Result<Self, VoiceError> {
+        if !model.is_file() {
+            return Err(VoiceError::ModelMissing {
+                path: model.display().to_string(),
+            });
+        }
+        let config = VadModelConfig {
+            silero_vad: SileroVadModelConfig {
+                model: Some(model.display().to_string()),
+                threshold,
+                min_silence_duration: min_silence_s,
+                ..SileroVadModelConfig::default()
+            },
+            sample_rate: SAMPLE_RATE,
+            ..VadModelConfig::default()
+        };
+        let vad = VoiceActivityDetector::create(&config, BUFFER_SIZE_IN_SECONDS).ok_or_else(
+            || VoiceError::EngineInit {
+                engine: ENGINE.into(),
+                reason: "sherpa-onnx refused the VAD configuration".into(),
+            },
+        )?;
+        Ok(Self { vad })
+    }
+
+    /// Feed mono PCM16. The detector emits completed segments internally.
+    pub fn push_pcm16(&self, samples: &[i16]) {
+        self.vad.accept_waveform(&pcm16_to_f32(samples));
+    }
+
+    /// Drain the next completed speech segment, if any.
+    pub fn take_segment(&self) -> Option<Vec<f32>> {
+        let segment = self.vad.front()?;
+        let samples = segment.samples().to_vec();
+        self.vad.pop();
+        Some(samples)
+    }
+
+    /// Flush the trailing speech after the last frame.
+    pub fn flush(&self) {
+        self.vad.flush();
+    }
+}

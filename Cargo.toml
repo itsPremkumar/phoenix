@@ -479,6 +479,11 @@ async-stream = "0.3"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Local speech inference. The official upstream crate (Apache-2.0); the FFI stays
+# inside sherpa-onnx-sys and Phoenix crates keep `forbid(unsafe_code)`. The native
+# library is acquired reproducibly via SHERPA_ONNX_ARCHIVE_DIR (see
+# powershell/speech/Get-SherpaNativeLib.ps1), never downloaded by a runtime path.
+sherpa-onnx = "=2.0.4"
 softbuffer = "0.4"
 subtle = "2.6"
 sha1 = "0.11"

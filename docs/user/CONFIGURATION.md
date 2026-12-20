@@ -48,7 +48,7 @@ Copy-Item phoenix.toml.example phoenix.toml
 Copy-Item .env.example .env
 ```
 
-`phoenix.toml.example` is 1,216 annotated lines and is the complete operator
+`phoenix.toml.example` is 1,333 annotated lines and is the complete operator
 surface. Major sections:
 
 ```text

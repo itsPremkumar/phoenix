@@ -15,11 +15,13 @@ This script keeps Docker Desktop as the default and makes Kiri an opt-in option.
 ./powershell/runtime/container-engine.ps1 up -Engine kiri
 ./powershell/runtime/container-engine.ps1 down -Engine kiri
 ./powershell/runtime/container-engine.ps1 use -Engine docker
+./powershell/runtime/container-engine.ps1 share -Auth '<passcode>'   # public link, password protected
+./powershell/runtime/container-engine.ps1 share -Port <port> -NoAuth # another local port, open link
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('status', 'use', 'doctor', 'build', 'up', 'down')]
+    [ValidateSet('status', 'use', 'doctor', 'build', 'up', 'down', 'share')]
     [string]$Action,
 
     [ValidateSet('docker', 'kiri')]
@@ -27,7 +29,15 @@ param(
 
     [string]$ComposeFile = 'deploy/docker-compose.yml',
     [string]$Dockerfile = 'deploy/Dockerfile.production',
-    [string]$Tag = 'phoenix:local'
+    [string]$Tag = 'phoenix:local',
+
+    # share only. 0 means the Phoenix port from config/endpoints.json.
+    # The credentials and the name come from the environment when not passed,
+    # so nothing is hardcoded here.
+    [int]$Port = 0,
+    [string]$Auth = $env:PHOENIX_SHARE_AUTH,
+    [switch]$NoAuth,
+    [string]$Name = $env:PHOENIX_SHARE_NAME
 )
 
 $ErrorActionPreference = 'Stop'
@@ -163,5 +173,31 @@ switch ($Action) {
             if ($LASTEXITCODE -ne 0) { throw "docker compose down failed on $Engine." }
         }
         finally { Pop-Location }
+    }
+
+    'share' {
+        # Optional only: no other action reaches this code. It shares an
+        # already-running service; it never starts, stops or rebuilds one.
+        $target = if ($Port -eq 0) { $script:PhoenixPort } else { $Port }
+        if ($target -lt 1 -or $target -gt 65535) { throw "Port $target is outside 1..65535." }
+        if ([string]::IsNullOrWhiteSpace($Auth) -and -not $NoAuth) {
+            throw 'Refusing a public link without a password. Pass -Auth <passcode> (or user:pass), set PHOENIX_SHARE_AUTH, or pass -NoAuth to accept an open URL.'
+        }
+        if (-not (Get-Command kiri -CommandType Application)) {
+            throw "The 'kiri' command is missing. Install Kiri first."
+        }
+        # Read-only probe: Kiri Share needs a signed-in Kiri Cloud account.
+        $statusRaw = & kiri share status --json
+        if ($LASTEXITCODE -ne 0) { throw 'kiri share status failed. Run: kiri share login' }
+        $status = $statusRaw | ConvertFrom-Json
+        if (-not $status.signed_in) {
+            throw 'Kiri Share is not signed in. Run: kiri share login (GitHub device sign-in), then retry.'
+        }
+        $shareArgs = @('share', [string]$target)
+        if (-not [string]::IsNullOrWhiteSpace($Name)) { $shareArgs += @('--name', $Name) }
+        if (-not $NoAuth) { $shareArgs += @('--auth', $Auth) }
+        Write-Host "Sharing http://$($script:PhoenixHost):$target through Kiri Share. Press Ctrl+C to stop."
+        & kiri @shareArgs
+        if ($LASTEXITCODE -ne 0) { throw "kiri share exited with code $LASTEXITCODE." }
     }
 }

@@ -4,6 +4,23 @@
 use super::*;
 use phoenix_core::PhoenixError;
 
+/// One pending tool approval to persist together with the run checkpoint it
+/// resumes from.
+#[derive(Debug, Clone)]
+pub struct ToolApprovalSpec<'a> {
+    pub id: phoenix_core::ApprovalId,
+    pub run_id: phoenix_core::RunId,
+    pub thread_id: phoenix_core::ThreadId,
+    pub call_id: &'a str,
+    pub tool: &'a str,
+    pub args_json: &'a str,
+    pub argument_digest: &'a str,
+    pub risk: &'a str,
+    pub reason: &'a str,
+    pub expires_at: &'a str,
+    pub checkpoint_json: &'a str,
+}
+
 impl Store {
     pub async fn set_thread_bot(
         &self,
@@ -267,32 +284,22 @@ impl Store {
 
     pub async fn create_tool_approval(
         &self,
-        id: phoenix_core::ApprovalId,
-        run_id: phoenix_core::RunId,
-        thread_id: phoenix_core::ThreadId,
-        call_id: &str,
-        tool: &str,
-        args_json: &str,
-        argument_digest: &str,
-        risk: &str,
-        reason: &str,
-        expires_at: &str,
-        checkpoint_json: &str,
+        spec: ToolApprovalSpec<'_>,
     ) -> phoenix_core::Result<crate::store::ApprovalRow> {
         let row = crate::ApprovalRow {
-            id: id.to_string(),
-            run_id: run_id.to_string(),
-            thread_id: Some(thread_id.to_string()),
-            call_id: Some(call_id.into()),
-            tool: tool.into(),
-            args_json: Some(args_json.into()),
-            argument_digest: Some(argument_digest.into()),
-            risk: risk.into(),
-            reason: Some(reason.into()),
+            id: spec.id.to_string(),
+            run_id: spec.run_id.to_string(),
+            thread_id: Some(spec.thread_id.to_string()),
+            call_id: Some(spec.call_id.into()),
+            tool: spec.tool.into(),
+            args_json: Some(spec.args_json.into()),
+            argument_digest: Some(spec.argument_digest.into()),
+            risk: spec.risk.into(),
+            reason: Some(spec.reason.into()),
             state: "pending".into(),
             decision_scope: None,
             created_at: Some(chrono::Utc::now().to_rfc3339()),
-            expires_at: Some(expires_at.into()),
+            expires_at: Some(spec.expires_at.into()),
             decided_at: None,
             actor: None,
             consumed_at: None,
@@ -300,11 +307,11 @@ impl Store {
         };
         self.repositories
             .approvals
-            .create_tool_approval(&row, checkpoint_json)
+            .create_tool_approval(&row, spec.checkpoint_json)
             .await?;
         self.repositories
             .approvals
-            .get_approval_for_call(&run_id.to_string(), call_id)
+            .get_approval_for_call(&spec.run_id.to_string(), spec.call_id)
             .await?
             .ok_or_else(|| {
                 PhoenixError::Storage("persisted tool approval was not found after creation".into())

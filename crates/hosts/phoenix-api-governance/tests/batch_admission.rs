@@ -1,21 +1,28 @@
 //! Route-level delegation admission for the durable subagent batch create
 //! route.
 //!
-//! Every case runs through the real host router in-process against an isolated
-//! database of the configured external SurrealDB service - never a local or
-//! in-memory datastore. The negative comes first: a bot at its child cap must
-//! be refused with the typed reason and leave no batch row behind, while a bot
-//! with a different policy is admitted in the same run.
+//! Every case runs through this crate's real axum router mounted on a minimal
+//! `AppState`, against an isolated database of the configured external
+//! SurrealDB service - never a local or in-memory datastore. The negative comes
+//! first: a bot at its child cap must be refused with the typed reason and
+//! leave no batch row behind, while a bot with a different policy is admitted
+//! in the same run.
+
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
 use serde_json::{json, Value};
+use tokio::sync::{Mutex, Notify, RwLock, Semaphore};
 use tower::ServiceExt as _;
 
-use phoenix_storage_surrealdb::{SurrealRepositories, LOCAL_OWNER_SCOPE};
+use phoenix_api_kernel::auth::AuthService;
+use phoenix_api_kernel::background_jobs::BackgroundJobDispatcher;
+use phoenix_api_kernel::{AppState, AppStateFields, PeerDiscoveryRuntime, RuntimeConfigState};
+use phoenix_storage_surrealdb::{Store, SurrealRepositories, LOCAL_OWNER_SCOPE};
 
-/// Opens the composed host router on a fresh isolated database of the
+/// Opens this crate's route family on a fresh isolated database of the
 /// external test store. Fails closed: there is no embedded fallback.
 async fn external_app() -> (Router, SurrealRepositories, String) {
     let surreal = phoenix_storage_surrealdb::SurrealConfig::isolated_for_tests()
@@ -35,14 +42,104 @@ async fn external_app() -> (Router, SurrealRepositories, String) {
     let config = phoenix_config::Config::default();
     let models = phoenix_models::build_router(&config, None, None).expect("build the model router");
     let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).expect("empty tool registry");
-    let app = phoenix_api::router_with_extras(
-        store,
-        config,
-        models,
+    let state = AppState::new(AppStateFields {
+        store: store.clone(),
+        background_job_dispatcher: BackgroundJobDispatcher::new(Arc::new(Semaphore::new(1))),
+        background_job_queue_admission: Arc::new(Semaphore::new(1)),
+        background_job_cancellations: Arc::default(),
+        config: config.clone(),
+        runtime_config: RuntimeConfigState::from_boot(&config),
+        agent: phoenix_agent::AgentRunner::new(
+            store.clone(),
+            config.clone(),
+            models.clone(),
+            tools.clone(),
+        ),
         tools,
-        Vec::new(),
-        phoenix_api::Extras::default(),
-    );
+        voice_tickets: phoenix_voice::VoiceTickets::default(),
+        vitals_sampler: Arc::new(Mutex::new(phoenix_vitals::Sampler::new())),
+        plugin_statuses: Vec::new(),
+        plugin_health_checker: None,
+        memory_plugin_available: false,
+        memory: phoenix_memory::MemoryService::new(Arc::new(store.clone())),
+        channels: Arc::new(RwLock::new(phoenix_channels::ChannelManager::new(
+            store.clone(),
+        ))),
+        a2a_cards: Arc::default(),
+        council_cases: Arc::default(),
+        capability_ledger: None,
+        memory_repository_injected: false,
+        artifact_repository: None,
+        file_intent_repository: None,
+        plan_evolution_repository: None,
+        assessment_repository: None,
+        scope_repository: None,
+        worktree_repository: None,
+        session_snapshot_repository: None,
+        provider_diagnostics_repository: None,
+        run_recovery_repository: None,
+        overnight_run_repository: None,
+        company_os_repository: None,
+        conversation_repository: None,
+        cross_session_repository: None,
+        session_search_repository: None,
+        context_window_repository: None,
+        run_repository: None,
+        routing_repository: None,
+        task_repository: None,
+        mcp_task_repository: None,
+        war_room_repository: None,
+        mcp_task_worker_available: false,
+        task_worker_available: false,
+        bot_repository: None,
+        delegation_repository: None,
+        swarm_repository: None,
+        agent_message_repository: None,
+        bot_config_repository: None,
+        managed_subagent_repository: None,
+        goal_repository: None,
+        goal_contract_repository: None,
+        tool_ledger_repository: None,
+        approval_repository: Arc::new(store.clone()),
+        ownership_repository: Arc::new(store.clone()),
+        usage_repository: None,
+        audit_repository: None,
+        scheduled_job_repository: None,
+        cron_repository: None,
+        notification_repository: None,
+        operations_repository: None,
+        repair_repository: None,
+        estop_repository: None,
+        mod_repository: None,
+        skill_repository: None,
+        assistant_repository: None,
+        evolution_repository: Arc::new(store.clone()),
+        capability_repository: None,
+        learning_repository: None,
+        workflow_repository: None,
+        group_graph_repository: None,
+        project_repository: None,
+        proactive_candidate_repository: None,
+        peer_repository: None,
+        peer_discovery_runtime: Arc::new(PeerDiscoveryRuntime::default()),
+        peer_agent_turn_admission: Arc::new(Mutex::new(0)),
+        subagent_batch_recovery_notify: Arc::new(Notify::new()),
+        health_repository: None,
+        scorecard_repository: None,
+        autopilot: None,
+        models,
+        auth: AuthService::new(store.clone(), &config).expect("the auth service builds"),
+        automations: phoenix_scheduler::automations::AutomationService::new(Arc::new(
+            store.clone(),
+        )),
+        capture: None,
+        letta: None,
+        graph: None,
+        workflow_executor: None,
+    });
+    let app = Router::new()
+        .merge(phoenix_api_governance::governance::batches::router())
+        .with_state(state);
     (app, repositories, database)
 }
 
@@ -85,23 +182,33 @@ async fn request(
     (status, value)
 }
 
-/// Registers one bot through the real workforce route and returns its id.
-async fn create_bot(app: &Router, name: &str, delegation: Option<Value>) -> String {
-    let mut body = json!({"name": name, "role": "general"});
-    if let Some(policy) = delegation {
-        body["metadata"] = json!({"delegation": policy});
-    }
-    let (status, value) = request(app, "POST", "/api/bots", Some(body)).await;
-    assert_eq!(status, StatusCode::CREATED, "creating bot {name}: {value}");
-    value["data"]["id"]
-        .as_str()
-        .expect("the bot response carries data.id")
-        .to_owned()
+/// Registers one bot record directly, with an optional delegation declaration.
+async fn create_bot(store: &Store, name: &str, delegation: Option<Value>) -> String {
+    let metadata = delegation.map(|policy| json!({"delegation": policy}));
+    let bot = store
+        .create_bot(
+            name,
+            None,
+            "general",
+            None,
+            None,
+            None,
+            &[],
+            &[],
+            &[],
+            None,
+            1,
+            metadata.as_ref(),
+            "operator",
+        )
+        .await
+        .expect("the bot is created");
+    bot.id
 }
 
 /// Seeds one active child run attributed to the bot, the usage the child cap
 /// is measured from.
-async fn seed_active_child(store: &phoenix_storage_surrealdb::Store, bot_id: &str) {
+async fn seed_active_child(store: &Store, bot_id: &str) {
     let parent_thread = phoenix_core::ThreadId::new();
     store
         .create_thread(parent_thread, None, None)
@@ -140,7 +247,7 @@ async fn a_bot_at_its_cap_is_refused_by_the_route_and_no_batch_row_is_created() 
     let store = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
 
     let bot_a = create_bot(
-        &app,
+        &store,
         "cap-bot-a",
         Some(json!({"can_delegate": true, "max_children": 1})),
     )
@@ -166,7 +273,7 @@ async fn a_bot_at_its_cap_is_refused_by_the_route_and_no_batch_row_is_created() 
     // Bot B has a different policy and is admitted in the same run, even
     // though bot A is still at its cap.
     let bot_b = create_bot(
-        &app,
+        &store,
         "cap-bot-b",
         Some(json!({"can_delegate": true, "max_children": 4})),
     )
@@ -188,8 +295,9 @@ async fn a_bot_at_its_cap_is_refused_by_the_route_and_no_batch_row_is_created() 
 #[tokio::test]
 async fn a_cancelled_batch_cannot_be_recreated() {
     let (app, repositories, database) = external_app().await;
+    let store = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
     let bot = create_bot(
-        &app,
+        &store,
         "cancel-bot",
         Some(json!({"can_delegate": true, "max_children": 4})),
     )
@@ -243,7 +351,8 @@ async fn a_cancelled_batch_cannot_be_recreated() {
 #[tokio::test]
 async fn a_bot_without_a_declared_policy_cannot_delegate() {
     let (app, repositories, database) = external_app().await;
-    let bot = create_bot(&app, "plain-bot", None).await;
+    let store = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
+    let bot = create_bot(&store, "plain-bot", None).await;
     let (status, refusal) = request(
         &app,
         "POST",

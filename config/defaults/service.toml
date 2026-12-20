@@ -180,5 +180,14 @@ tts_voice = "alloy"
 # String
 stt_model = "whisper-1"
 
+# Local-first speech (sherpa-onnx inside phoenix-voice). Off by default: it needs
+# operator-supplied model files. Models are resolved from speech_models_dir.
+# bool
+speech_local = false
+# String (directory containing stt/, tts/ and vad/ model folders)
+# speech_models_dir = "C:/models/speech"
+# i32 (CPU threads for inference; unset uses the engine default)
+# speech_threads = 4
+
 # String
 tui_theme = "default"

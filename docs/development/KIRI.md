@@ -78,3 +78,49 @@ endpoint rules (`ws://` for loopback, `wss://` plus a username otherwise).
   `docker-container` BuildKit driver; SMB/CIFS volumes are not supported yet.
 - On Linux, membership of the `kiri` group is root-equivalent, exactly like the
   `docker` group.
+
+## Local names
+
+Container names can replace port numbers in the browser, optionally. See
+[LOCAL_NAMES.md](LOCAL_NAMES.md) for the URL map, the Windows limits and the
+non-Kiri fallback.
+
+## Sharing a port
+
+Kiri Share publishes a local port at a public HTTPS address such as
+`https://web-4k2x.runkiri.cloud`. It needs a free Kiri Cloud account (GitHub
+device sign-in) and each plan sets concurrent links, speed and monthly
+transfer; `kiri share status` shows yours. The local names above stay private
+to this computer; sharing is the only way another machine can reach them.
+
+The optional script action (nothing runs it by default):
+
+```powershell
+./powershell/runtime/container-engine.ps1 share -Auth '<passcode>'
+./powershell/runtime/container-engine.ps1 share -Port <port> -NoAuth
+```
+
+- `-Port` defaults to the Phoenix port in `config/endpoints.json`.
+- `-Auth` defaults to `PHOENIX_SHARE_AUTH`; `-Name` to `PHOENIX_SHARE_NAME`.
+- Without `-Auth` the action refuses unless `-NoAuth` is passed, because the
+  URL is public.
+- It shares an already-running service; it never starts, stops or rebuilds one.
+  `Ctrl+C` ends the share.
+
+Manual equivalent:
+
+```powershell
+kiri share login
+kiri share status
+kiri share 8181 --auth <passcode>
+kiri share 8181 phoenix          # ask for phoenix.runkiri.cloud
+```
+
+On Windows the CLI takes a port or `host:port`; containers can be shared from
+Kiri's window. Disconnect when finished.
+
+Anyone with the address can open a share. Use `--auth`, keep Phoenix's
+`[server] api_token` set, and treat internet exposure as the separate
+threat-reviewed gate described in `docs/implementation/PRODUCTION_PACKAGING.md`.
+For a one-off link with no account at all, Cloudflare's Quick Tunnel is the
+free alternative: `cloudflared tunnel --url http://127.0.0.1:8181`.

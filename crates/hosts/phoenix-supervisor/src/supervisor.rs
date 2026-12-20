@@ -1158,16 +1158,16 @@ impl Supervisor {
                 let store = store.clone();
                 handle.spawn(async move {
                     let _ = store
-                        .send_agent_message(
-                            None,
-                            Some("ops"),
-                            "supervisor",
-                            Some("operator"),
-                            Some(kind.as_str()),
-                            &summary,
-                            None,
-                            None,
-                        )
+                        .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+                            swarm_id: None,
+                            topic: Some("ops"),
+                            from_bot: "supervisor",
+                            to_bot: Some("operator"),
+                            kind: Some(kind.as_str()),
+                            content: &summary,
+                            payload: None,
+                            correlation_id: None,
+                        })
                         .await;
                 });
             }

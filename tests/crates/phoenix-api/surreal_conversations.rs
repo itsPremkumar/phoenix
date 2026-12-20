@@ -1221,21 +1221,21 @@ async fn alpha_company_portfolio_routes_create_and_read_surreal_documents() {
 
     // Hiring assigns an existing bot profile; the router's store owns it.
     legacy_store
-        .create_bot(
-            "parity-worker",
-            Some("Parity Worker"),
-            "general",
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            &[],
-            None,
-            1,
-            None,
-            "test",
-        )
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: "parity-worker",
+            display_name: Some("Parity Worker"),
+            role: "general",
+            soul: None,
+            model: None,
+            department: None,
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: None,
+            actor: "test",
+        })
         .await
         .unwrap();
     let (status, hired) = request(

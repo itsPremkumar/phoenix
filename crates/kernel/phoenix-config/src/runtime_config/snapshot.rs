@@ -239,6 +239,18 @@ impl RuntimeConfig {
                 reason: issue.to_string(),
             });
         }
+        errors.extend(self.validate_selections());
+        errors
+    }
+
+    /// The sections that are not the model catalog: workspace selections and
+    /// plugin enablement.
+    ///
+    /// Callers that already hold a catalog validated by the model-config
+    /// loader (which owns the typed catalog gate) use this instead of
+    /// [`Self::validate`] so the same 9,049 entries are not walked again.
+    pub fn validate_selections(&self) -> Vec<SectionError> {
+        let mut errors = Vec::new();
 
         if let Some(model) = self
             .workspace
@@ -286,6 +298,17 @@ impl RuntimeConfig {
     /// The returned snapshot has `version = 0` and is trusted as-is: it is
     /// the last-good baseline, not a candidate, so it is never rejected.
     pub fn from_boot(config: &Config) -> RuntimeConfig {
+        Self::from_boot_with_catalog(config, None)
+    }
+
+    /// [`Self::from_boot`], reusing an already-validated [`ResolvedCatalog`]
+    /// when the caller has one (the model-config loader's snapshot). The
+    /// legacy tables still supply the raw sections; only the derived catalog
+    /// is taken from the caller, so nothing is resolved twice.
+    pub fn from_boot_with_catalog(
+        config: &Config,
+        catalog: Option<Arc<ResolvedCatalog>>,
+    ) -> RuntimeConfig {
         let models = ModelsConfig {
             schema_version: 1,
             models: config.models.iter().map(model_entry_from_legacy).collect(),
@@ -309,7 +332,8 @@ impl RuntimeConfig {
                 .collect(),
             shared_env: BTreeMap::new(),
         };
-        let catalog = ResolvedCatalog::from_configs(&models, &providers);
+        let catalog =
+            catalog.unwrap_or_else(|| Arc::new(ResolvedCatalog::from_configs(&models, &providers)));
         let default_model = config
             .default_model_id()
             .map(str::to_owned)
@@ -341,7 +365,7 @@ impl RuntimeConfig {
             model_catalog: ModelCatalogSection {
                 models: Arc::new(models),
                 providers: Arc::new(providers),
-                catalog: Arc::new(catalog),
+                catalog,
             },
             operator: OperatorSelections::new(operator),
             plugins: PluginEnablement {
@@ -413,6 +437,22 @@ fn wire_protocol_from_kind(kind: ProviderKind) -> WireProtocol {
         ProviderKind::Gemini => WireProtocol::Gemini,
         ProviderKind::Ollama => WireProtocol::Ollama,
     }
+}
+
+/// Whether `catalog` resolves every model id and alias the legacy tables name.
+///
+/// A resolved catalog may stand in for the one the legacy tables would build
+/// only when it answers for all of them; a legacy-only entry (a hand-written
+/// `[[models]]` in `phoenix.toml`, or the `default-chat` placeholder) means the
+/// caller must build from the legacy tables instead.
+pub fn catalog_covers_legacy(catalog: &ResolvedCatalog, config: &Config) -> bool {
+    config.models.iter().all(|model| {
+        catalog.resolve_alias(&model.id).is_some()
+            && model
+                .aliases
+                .iter()
+                .all(|alias| catalog.resolve_alias(alias).is_some())
+    })
 }
 
 #[cfg(test)]
@@ -535,5 +575,151 @@ mod tests {
         let snapshot = RuntimeConfig::from_boot(&Config::default());
         assert!(snapshot.model_catalog.is_empty());
         assert_eq!(snapshot.version, 0);
+    }
+
+    #[test]
+    fn catalog_coverage_requires_every_legacy_id_and_alias() {
+        let mut config = Config::default();
+        config.models.push(LegacyModel {
+            id: "p/m".into(),
+            aliases: vec!["chat".into()],
+            ..LegacyModel::default()
+        });
+        let model_entry = || ModelEntry {
+            canonical_id: "p/m".into(),
+            provider: "p".into(),
+            upstream_name: "m".into(),
+            display_name: "M".into(),
+            context_window: 1,
+            max_output_tokens: 1,
+            cost_per_million: CostPerMillion::default(),
+            capabilities: Capabilities::default(),
+            tags: Vec::new(),
+            tiers: Vec::new(),
+            enabled: true,
+        };
+
+        let without_alias = ResolvedCatalog::from_configs(
+            &ModelsConfig {
+                schema_version: 1,
+                models: vec![model_entry()],
+                aliases: BTreeMap::new(),
+            },
+            &ProvidersConfig::default(),
+        );
+        assert!(
+            !catalog_covers_legacy(&without_alias, &config),
+            "a legacy alias the catalog cannot resolve must block reuse"
+        );
+
+        let with_alias = ResolvedCatalog::from_configs(
+            &ModelsConfig {
+                schema_version: 1,
+                models: vec![model_entry()],
+                aliases: BTreeMap::from([("chat".to_string(), "p/m".to_string())]),
+            },
+            &ProvidersConfig::default(),
+        );
+        assert!(catalog_covers_legacy(&with_alias, &config));
+    }
+
+    #[test]
+    fn boot_adapter_reuses_a_supplied_resolved_catalog() {
+        let mut config = Config::default();
+        config.default_model = Some("p/m".into());
+        let models = ModelsConfig {
+            schema_version: 1,
+            models: vec![ModelEntry {
+                canonical_id: "p/m".into(),
+                provider: "p".into(),
+                upstream_name: "m".into(),
+                display_name: "M".into(),
+                context_window: 1,
+                max_output_tokens: 1,
+                cost_per_million: CostPerMillion::default(),
+                capabilities: Capabilities::default(),
+                tags: Vec::new(),
+                tiers: Vec::new(),
+                enabled: true,
+            }],
+            aliases: BTreeMap::new(),
+        };
+        let providers = ProvidersConfig {
+            schema_version: 1,
+            providers: vec![ProviderEntry {
+                id: "p".into(),
+                base_url: "https://example.invalid/v1".into(),
+                ..ProviderEntry::default()
+            }],
+            shared_env: BTreeMap::new(),
+        };
+        let supplied = Arc::new(ResolvedCatalog::from_configs(&models, &providers));
+
+        let snapshot = RuntimeConfig::from_boot_with_catalog(&config, Some(Arc::clone(&supplied)));
+
+        assert!(
+            Arc::ptr_eq(&snapshot.model_catalog.catalog, &supplied),
+            "the boot adapter must keep the validated catalog instead of resolving it again"
+        );
+    }
+
+    #[test]
+    fn selection_validation_reports_workspace_and_plugin_sections() {
+        let mut snapshot = minimal_snapshot();
+        snapshot.workspace.default_model = Some("missing/model".into());
+        snapshot
+            .plugins
+            .plugins
+            .insert("not a plugin id".into(), PluginActivation::default());
+
+        let errors = snapshot.validate_selections();
+
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors
+            .iter()
+            .any(|error| error.section == Section::WorkspaceSettings));
+        assert!(errors
+            .iter()
+            .any(|error| error.section == Section::PluginEnablement));
+    }
+
+    #[test]
+    fn full_validation_covers_the_catalog_while_selection_validation_does_not() {
+        let mut snapshot = minimal_snapshot();
+        snapshot.model_catalog = ModelCatalogSection::new(
+            ModelsConfig {
+                schema_version: 1,
+                models: vec![ModelEntry {
+                    canonical_id: "p/m".into(),
+                    provider: "missing".into(),
+                    upstream_name: "m".into(),
+                    display_name: "M".into(),
+                    context_window: 1,
+                    max_output_tokens: 1,
+                    cost_per_million: CostPerMillion::default(),
+                    capabilities: Capabilities::default(),
+                    tags: Vec::new(),
+                    tiers: Vec::new(),
+                    enabled: true,
+                }],
+                aliases: BTreeMap::new(),
+            },
+            ProvidersConfig {
+                schema_version: 1,
+                ..ProvidersConfig::default()
+            },
+        );
+
+        assert!(
+            snapshot
+                .validate()
+                .iter()
+                .any(|error| error.section == Section::ModelCatalog),
+            "the full gate must still reject a catalog with a foreign-key error"
+        );
+        assert!(
+            snapshot.validate_selections().is_empty(),
+            "the selection gate must not re-walk an already validated catalog"
+        );
     }
 }

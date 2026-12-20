@@ -134,21 +134,21 @@ async fn create_bot(
 ) -> phoenix_storage_surrealdb::BotRow {
     repositories
         .store_for_owner(owner)
-        .create_bot(
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
             name,
-            None,
-            "general",
-            Some("You keep the roster honest."),
-            None,
-            None,
-            &[],
-            &[],
-            &[],
-            None,
-            1,
-            None,
-            "test",
-        )
+            display_name: None,
+            role: "general",
+            soul: Some("You keep the roster honest."),
+            model: None,
+            department: None,
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: None,
+            actor: "test",
+        })
         .await
         .expect("create bot")
 }

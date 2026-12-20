@@ -8,7 +8,7 @@ No storage engine is embedded in the Phoenix process: `mem://`, `kv-mem`,
 `kv-surrealkv` and `embedded-db` are forbidden and absent from every manifest.
 
 - Client pin: `surrealdb = "=4.1.0"` with `default-features = false`,
-  features `protocol-ws`, `protocol-http`, `rustls` (`Cargo.toml:477`).
+  features `protocol-ws`, `protocol-http`, `rustls` (`Cargo.toml:492`).
 - Version authority: `config/versions.json` → `"surrealdb": "4.1.0"`.
 - The `protocol-http` feature exists only because the pinned WebSocket engine
   does not implement the export/import RPCs used by backup; backup opens a
@@ -102,12 +102,12 @@ validation (live hub, changefeed) or come from fixed constants.
 
 ## Schema
 
-- 47 `.surql` migration files under
+- 51 `.surql` migration files under
   `crates/platform/storage/phoenix-storage-schema/migrations/`; latest version
-  117; 44 in the boot set (42 base + checksum rebaseline + server permissions),
+  121; 48 in the boot set (46 base + checksum rebaseline + server permissions),
   4 staged consolidation files embedded but excluded by default.
-- 626 `DEFINE TABLE` statements resolving to **291 unique table names**, 41
-  relation tables, 608 `DEFINE INDEX`, 26 full-text, 9 HNSW, 5 DISKANN, 2
+- 632 `DEFINE TABLE` statements resolving to **297 unique table names**, 41
+  relation tables, 621 `DEFINE INDEX`, 26 full-text, 9 HNSW, 5 DISKANN, 2
   analyzers, 8 functions.
 - Mostly `SCHEMAFULL` with typed fields and `ASSERT` invariants.
 - Embedding dimension is 384 everywhere (`schema/mod.rs:11`).
@@ -182,7 +182,7 @@ query. Only 20 reviewed tables keep an owner predicate; the rest are
 DB-backed tests require `PHOENIX_TEST_SURREAL_ENDPOINT` and fail hard when
 unset; they are driven by `powershell/tests/Run-IsolatedDbTests.ps1`, which
 starts a second SurrealDB on `127.0.0.1:18000` with scratch data and removes
-age-bounded `test_*` databases. `phoenix-storage-surrealdb` declares 26 test
+age-bounded `test_*` databases. `phoenix-storage-surrealdb` declares 63 test
 targets; many additional test files under `tests/` are not registered and
 never run.
 

@@ -81,6 +81,7 @@ export const SECTION_TITLES = {
   // Access
   capabilities: "Capabilities",
   mcpGrants: "MCP grants",
+  providerKey: "Provider key",
   sandboxPolicy: "Sandbox policy",
   channels: "Channels",
   // Memory
@@ -96,6 +97,10 @@ export const SECTION_TITLES = {
   skillPending: "Pending skill proposals",
   // Learning
   evolution: "Evolution",
+  learningLedger: "Learning ledger",
+  learningProposals: "Learning proposals",
+  learningRevisions: "Learning revisions",
+  learningTimeline: "Learning timeline",
   // Settings
   lockedFields: "Locked fields",
   subagentPreset: "Subagent preset",
@@ -127,6 +132,7 @@ export const SECTION_TABS: Readonly<Record<HubSectionKey, HubTabId>> = {
   swarms: "organization",
   capabilities: "access",
   mcpGrants: "access",
+  providerKey: "access",
   sandboxPolicy: "access",
   channels: "access",
   memoryScope: "memory",
@@ -139,6 +145,10 @@ export const SECTION_TABS: Readonly<Record<HubSectionKey, HubTabId>> = {
   authoredSkills: "skills",
   skillPending: "skills",
   evolution: "learning",
+  learningLedger: "learning",
+  learningProposals: "learning",
+  learningRevisions: "learning",
+  learningTimeline: "learning",
   lockedFields: "settings",
   subagentPreset: "settings",
 };
@@ -164,10 +174,11 @@ export const TAB_SOURCES: Readonly<Record<HubTabId, string>> = {
   organization:
     "GET /api/bots/{name}/projects · /groups · /companies · /bots/organization-chart · /bots/health/overview · /bots/events?actor={name}",
   access:
-    "GET/PUT /api/bots/{name}/capabilities · GET /channels + /channels/{channel}/bind-bot",
+    "GET/PUT /api/bots/{name}/capabilities · GET/PUT/DELETE /api/admin/bots/{bot_id}/provider-key · GET /channels + /channels/{channel}/bind-bot",
   memory: "GET/DELETE /api/bots/{name}/memory · POST /memory/cognitive/recall (this bot's scope)",
   skills: "GET /api/bots/{name} · GET /api/bots/{name}/skills",
-  learning: "GET /api/bots/{name}/profile/proposals · /profile/revisions",
+  learning:
+    "GET /api/bots/{name}/profile/proposals · /profile/revisions · GET /api/bots/{bot_id}/learning/proposals · /timeline · /ledger",
   settings:
     "GET/PATCH /api/bots/{name} · /settings/* · /model-config · /screen · /logs · /subagent-preset · /presets",
 };

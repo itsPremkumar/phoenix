@@ -4,6 +4,20 @@
 use super::*;
 use phoenix_core::PhoenixError;
 
+/// One approved swarm plan to materialize together with its task graph.
+#[derive(Debug, Clone)]
+pub struct SwarmPlanApproval<'a> {
+    pub swarm_id: &'a str,
+    pub revision_id: &'a str,
+    pub reviewer: &'a str,
+    pub note: Option<&'a str>,
+    /// The goal the plan must address; checked against the swarm's own goal.
+    pub goal_id: phoenix_core::GoalId,
+    pub plan_json: String,
+    pub tasks: Vec<crate::TaskRow>,
+    pub dependencies: Vec<(phoenix_core::TaskId, Vec<phoenix_core::TaskId>)>,
+}
+
 impl Store {
     pub async fn list_swarm_tasks(
         &self,
@@ -68,28 +82,9 @@ impl Store {
 
     pub async fn create_swarm_with_strategy(
         &self,
-        goal_id: phoenix_core::GoalId,
-        strategy: crate::workforce::SwarmStrategy,
-        name: Option<&str>,
-        max_concurrency: u32,
-        budget: Option<crate::workforce::SwarmBudget>,
-        plan_summary: Option<&str>,
-        members: &[(String, Option<String>)],
-        actor: &str,
+        spec: crate::SwarmSpec<'_>,
     ) -> phoenix_core::Result<crate::workforce::SwarmRow> {
-        self.repositories
-            .swarms
-            .create_swarm(crate::SwarmSpec {
-                goal_id,
-                strategy,
-                name,
-                max_concurrency,
-                budget,
-                plan_summary,
-                members,
-                actor,
-            })
-            .await
+        self.repositories.swarms.create_swarm(spec).await
     }
 
     pub async fn get_swarm(
@@ -166,25 +161,18 @@ impl Store {
 
     pub async fn approve_swarm_plan_with_tasks(
         &self,
-        swarm_id: &str,
-        revision_id: &str,
-        reviewer: &str,
-        note: Option<&str>,
-        goal_id: phoenix_core::GoalId,
-        plan_json: String,
-        tasks: Vec<crate::TaskRow>,
-        dependencies: Vec<(phoenix_core::TaskId, Vec<phoenix_core::TaskId>)>,
+        approval: SwarmPlanApproval<'_>,
     ) -> phoenix_core::Result<crate::workforce::SwarmPlanRevisionRow> {
         let swarm = self
             .repositories
             .swarms
-            .get_swarm(swarm_id)
+            .get_swarm(approval.swarm_id)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
                 entity: "swarm",
-                id: swarm_id.into(),
+                id: approval.swarm_id.into(),
             })?;
-        if swarm.goal_id != goal_id.to_string() {
+        if swarm.goal_id != approval.goal_id.to_string() {
             return Err(PhoenixError::Invalid(
                 "swarm plan must address the swarm's own goal".into(),
             ));
@@ -192,13 +180,13 @@ impl Store {
         self.repositories
             .swarms
             .approve_swarm_plan_with_tasks(
-                swarm_id,
-                revision_id,
-                reviewer,
-                note,
-                plan_json,
-                tasks,
-                dependencies,
+                approval.swarm_id,
+                approval.revision_id,
+                approval.reviewer,
+                approval.note,
+                approval.plan_json,
+                approval.tasks,
+                approval.dependencies,
             )
             .await
     }

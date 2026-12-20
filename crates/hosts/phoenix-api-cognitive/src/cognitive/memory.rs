@@ -1642,12 +1642,20 @@ fn plan_record_import(item: &Value, scope: String, content: &str) -> ImportTarge
             })
             .unwrap_or_default(),
         source_kind: Some("import".to_string()),
+        // The exported id is not a MemoryWrite field, so the service mints a
+        // new id on ingest; keep the origin id as provenance instead of
+        // silently dropping the identity.
+        source_ref: item_text(item, "id"),
         confidence: item_number(item, "confidence"),
         salience: item_number(item, "salience"),
         importance: item_number(item, "importance"),
         uncertainty: item_number(item, "uncertainty"),
         valid_from: item_text(item, "valid_from"),
         valid_to: item_text(item, "valid_to"),
+        // Keep the exported expiry: without it the service derives one from
+        // the retention policy, which turns an expiring record into a
+        // permanent (or differently expiring) one after a round trip.
+        expires_at: item_text(item, "expires_at"),
         ..phoenix_memory::MemoryWrite::default()
     })
 }
@@ -2428,11 +2436,9 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
                         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
                     }
                 };
-                for row in rows {
-                    if row.value.to_lowercase().contains(&needle) {
-                        identifiers.push(row.id.clone());
-                        hits.push(working_json(&row));
-                    }
+                for row in recall_working_rows(rows, &needle, chrono::Utc::now().fixed_offset()) {
+                    identifiers.push(row.id.clone());
+                    hits.push(working_json(&row));
                 }
             }
             "prospective" => {
@@ -2442,11 +2448,9 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
                         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
                     }
                 };
-                for row in rows {
-                    if row.intent.to_lowercase().contains(&needle) {
-                        identifiers.push(row.id.clone());
-                        hits.push(prospective_json(&row));
-                    }
+                for row in recall_prospective_rows(rows, &needle) {
+                    identifiers.push(row.id.clone());
+                    hits.push(prospective_json(&row));
                 }
             }
             _ => {}
@@ -2895,6 +2899,31 @@ fn live_prospective_rows(rows: Vec<ProspectiveRow>) -> (Vec<ProspectiveRow>, usi
     (live, resolved)
 }
 
+/// Working-memory rows a recall query may return: the needle matches the
+/// payload and the slot is still live. Recall reads the same rows as the list
+/// handler, so it applies the same liveness rule instead of handing an
+/// expired slot back as a hit.
+fn recall_working_rows(
+    rows: Vec<WorkingRow>,
+    needle: &str,
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> Vec<WorkingRow> {
+    let (live, _) = partition_live_working(rows, now);
+    live.into_iter()
+        .filter(|row| row.value.to_lowercase().contains(needle))
+        .collect()
+}
+
+/// Prospective rows a recall query may return: the needle matches the
+/// intention and only an unresolved (`pending`) intention is a live hit;
+/// resolved rows are history and stay out of recall like the list handler.
+fn recall_prospective_rows(rows: Vec<ProspectiveRow>, needle: &str) -> Vec<ProspectiveRow> {
+    let (live, _) = live_prospective_rows(rows);
+    live.into_iter()
+        .filter(|row| row.intent.to_lowercase().contains(needle))
+        .collect()
+}
+
 use phoenix_api_kernel::api_error_json as api_error;
 
 #[cfg(test)]
@@ -3113,6 +3142,41 @@ mod tests {
     }
 
     #[test]
+    fn recall_hides_expired_working_and_resolved_prospective_rows() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-02-01T00:00:00Z").unwrap();
+        let working = recall_working_rows(
+            vec![
+                working_row("expired", Some("2026-01-15T00:00:00Z")),
+                working_row("live", Some("2026-03-01T00:00:00Z")),
+                working_row("no-expiry", None),
+            ],
+            "value",
+            now,
+        );
+        assert_eq!(
+            working.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["live", "no-expiry"],
+            "an expired working slot is history, not a recall hit"
+        );
+        let prospective = recall_prospective_rows(
+            vec![
+                prospective_row("pending", "pending"),
+                prospective_row("completed", "completed"),
+                prospective_row("cancelled", "cancelled"),
+            ],
+            "intent",
+        );
+        assert_eq!(
+            prospective
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            ["pending"],
+            "a resolved intention is history, not a recall hit"
+        );
+    }
+
+    #[test]
     fn export_discloses_every_truncated_tier() {
         let returned = [("episodic", 500), ("local", 100), ("semantic", 5)];
         let totals = [("episodic", 501), ("local", 250), ("semantic", 5)];
@@ -3214,6 +3278,34 @@ mod tests {
                 );
             }
             _ => panic!("expected a prospective restore"),
+        }
+    }
+
+    #[test]
+    fn record_import_keeps_the_exported_expiry_and_origin() {
+        match plan_import_item(
+            &json!({
+                "id": "m_01origin",
+                "tier": "local",
+                "content": "an expiring note",
+                "kind": "note",
+                "expires_at": "2026-02-02T00:00:00Z",
+            }),
+            "workspace",
+        ) {
+            ImportTarget::Record(write) => {
+                assert_eq!(
+                    write.expires_at.as_deref(),
+                    Some("2026-02-02T00:00:00Z"),
+                    "an imported record must keep its expiry instead of becoming permanent"
+                );
+                assert_eq!(
+                    write.source_ref.as_deref(),
+                    Some("m_01origin"),
+                    "the exported id must stay traceable even though the write path re-mints it"
+                );
+            }
+            _ => panic!("expected a record ingest"),
         }
     }
 

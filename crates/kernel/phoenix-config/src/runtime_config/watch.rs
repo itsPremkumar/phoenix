@@ -572,11 +572,14 @@ fn watch_loop(
     coordinator: Arc<ConfigCoordinator>,
     cancel: CancellationToken,
     params: WatchParams,
+    initial_baseline: Option<Signature>,
 ) {
     let paths = targets.paths();
-    // Start empty so the first stable sample is applied, even when the files
-    // already existed before the watcher started.
-    let mut baseline = Signature::new();
+    // A caller that already published these exact files (the boot snapshot)
+    // passes their signature so startup does not re-read, re-parse and
+    // re-validate the same content. Without one, start empty so the first
+    // stable sample is applied, even when the files already existed.
+    let mut baseline = initial_baseline.unwrap_or_default();
     let mut debouncer = Debouncer::default();
     let mut backoff_attempt = 0u32;
     let mut last_unavailable: Option<String> = None;
@@ -641,11 +644,30 @@ pub fn spawn_watcher(
     cancel: CancellationToken,
     params: WatchParams,
 ) -> RuntimeWatchHandle {
+    spawn_watcher_with_baseline(targets, base, coordinator, cancel, params, None)
+}
+
+/// [`spawn_watcher`] with an initial metadata signature.
+///
+/// When the caller has already published a snapshot of these exact files, it
+/// passes [`signature`] of them here: the watcher then only fires for real
+/// changes instead of re-applying the boot content. A change that lands after
+/// the signature was sampled is still observed (the poll compares against the
+/// live files), and `None` keeps the historical "apply the first stable
+/// sample" behavior.
+pub fn spawn_watcher_with_baseline(
+    targets: WatchTargets,
+    base: ConfigLayers,
+    coordinator: Arc<ConfigCoordinator>,
+    cancel: CancellationToken,
+    params: WatchParams,
+    baseline: Option<Signature>,
+) -> RuntimeWatchHandle {
     let targets = targets.resolved();
     let thread_cancel = cancel.clone();
     let handle = thread::Builder::new()
         .name("phoenix-runtime-config-watch".to_string())
-        .spawn(move || watch_loop(targets, base, coordinator, thread_cancel, params))
+        .spawn(move || watch_loop(targets, base, coordinator, thread_cancel, params, baseline))
         .expect("spawn runtime config watcher");
     RuntimeWatchHandle {
         cancel,
@@ -904,6 +926,37 @@ enabled = true
             }
         ));
         assert!(Arc::ptr_eq(&applied, &coordinator.snapshot()));
+    }
+
+    #[test]
+    fn a_seeded_baseline_does_not_reapply_unchanged_targets() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed(temp.path());
+        let baseline = signature(&targets.paths());
+        let coordinator = Arc::new(ConfigCoordinator::new(RuntimeConfig::default()));
+        let handle = spawn_watcher_with_baseline(
+            targets.clone(),
+            ConfigLayers::default(),
+            Arc::clone(&coordinator),
+            CancellationToken::new(),
+            params(),
+            Some(baseline),
+        );
+
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            coordinator.version(),
+            0,
+            "a snapshot the caller already published must not be re-applied at startup"
+        );
+
+        std::fs::write(&targets.operator, operator("b")).expect("change operator");
+        assert!(
+            wait_until(Duration::from_secs(5), || coordinator.version() >= 1),
+            "a real edit after the seeded baseline must still be applied"
+        );
+        assert_eq!(coordinator.snapshot().operator.default_model(), Some("b"));
+        handle.cancel();
     }
 
     #[test]

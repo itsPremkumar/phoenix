@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, ThreadId};
+use phoenix_storage_surrealdb::store::ChannelMessageDraft;
 use phoenix_storage_surrealdb::Store;
 use serde::{Deserialize, Serialize};
 
@@ -531,18 +532,18 @@ impl ChannelManager {
     ) -> Result<String> {
         let row = self
             .store
-            .record_channel_message(
-                &message.channel,
-                &message.chat_id,
-                "inbound",
-                Some(thread_id),
-                None,
-                message.message_id.as_deref(),
-                Some(&message.text),
-                message.media_kind.as_deref(),
-                message.media_ref.as_deref(),
-                message.idempotency_key.as_deref(),
-            )
+            .record_channel_message(ChannelMessageDraft {
+                channel: &message.channel,
+                chat_id: &message.chat_id,
+                direction: "inbound",
+                thread_id: Some(thread_id),
+                run_id: None,
+                message_id: message.message_id.as_deref(),
+                body: Some(&message.text),
+                media_kind: message.media_kind.as_deref(),
+                media_ref: message.media_ref.as_deref(),
+                idempotency_key: message.idempotency_key.as_deref(),
+            })
             .await?;
         Ok(row.id)
     }

@@ -32,3 +32,18 @@ pub use schema::{
 pub use validate::{
     validate_all, validate_models, validate_operator, validate_providers, ConfigIssue,
 };
+
+// `RuleCode` is emitted by `scripts/generate-model-rules.mjs` without a
+// `Debug` derive, and the generated file is never hand-edited. The impl lives
+// here until the generator emits one.
+impl std::fmt::Debug for rules_generated::RuleCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuleCode")
+            .field("code", &self.code)
+            .field("invariant", &self.invariant)
+            .field("engines", &self.engines)
+            .field("severity", &self.severity)
+            .field("message", &self.message)
+            .finish()
+    }
+}

@@ -200,6 +200,10 @@ mod swarms;
 mod tasks_goals;
 mod threads_runs;
 
+pub use ops_channels::ChannelMessageDraft;
+pub use swarms::SwarmPlanApproval;
+pub use threads_runs::ToolApprovalSpec;
+
 impl Store {
     pub fn from_repositories(repositories: Repositories) -> Self {
         Self::from_repositories_for_owner(repositories, crate::LOCAL_OWNER_SCOPE)
@@ -314,7 +318,7 @@ impl Store {
             .engine
             .checkpoint()
             .await
-            .map_err(|error| storage_error(error))
+            .map_err(storage_error)
     }
 
     /// Owner-scoped retention pruning for the high-volume append-only tables.
@@ -331,7 +335,7 @@ impl Store {
                 10_000,
             )
             .await
-            .map_err(|error| storage_error(error))
+            .map_err(storage_error)
     }
     pub async fn schema_version(&self) -> phoenix_core::Result<i64> {
         unavailable("schema_version")

@@ -2054,21 +2054,21 @@ mod tests {
             .await
             .unwrap();
         let bot = store
-            .create_bot(
-                "budget-agent",
-                None,
-                "general",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "budget-agent",
+                display_name: None,
+                role: "general",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
         let swarm = store

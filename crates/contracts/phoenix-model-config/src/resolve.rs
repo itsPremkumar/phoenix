@@ -26,6 +26,7 @@ pub struct ResolvedCatalog {
 }
 
 impl ResolvedCatalog {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -34,6 +35,7 @@ impl ResolvedCatalog {
     /// are last-wins; aliases that do not name a known canonical id are
     /// ignored. Use a `TryFrom` constructor when the config has not been
     /// validated yet.
+    #[must_use]
     pub fn from_configs(models: &ModelsConfig, providers: &ProvidersConfig) -> Self {
         let mut catalog = Self::default();
 
@@ -70,6 +72,7 @@ impl ResolvedCatalog {
     }
 
     /// Resolve either an alias or a canonical id to a canonical id.
+    #[must_use]
     pub fn resolve_alias<'a>(&'a self, alias_or_id: &'a str) -> Option<&'a str> {
         if let Some(canonical) = self.alias_to_canonical.get(alias_or_id) {
             return Some(canonical.as_str());
@@ -81,12 +84,14 @@ impl ResolvedCatalog {
     }
 
     /// Look up a model by alias or canonical id.
+    #[must_use]
     pub fn model_for(&self, alias_or_id: &str) -> Option<&ModelEntry> {
         self.resolve_alias(alias_or_id)
             .and_then(|canonical| self.models.get(canonical))
     }
 
     /// Direct canonical-id lookup (never treats the input as an alias).
+    #[must_use]
     pub fn model_by_id(&self, canonical_id: &str) -> Option<&ModelEntry> {
         self.models.get(canonical_id)
     }
@@ -96,33 +101,38 @@ impl ResolvedCatalog {
         let id = self
             .provider_alias_to_id
             .get(id_or_alias)
-            .map(String::as_str)
-            .unwrap_or(id_or_alias);
+            .map_or(id_or_alias, String::as_str);
         self.providers.get(id)
     }
 
     /// Direct provider-id lookup (never treats the input as an alias).
+    #[must_use]
     pub fn provider_by_id(&self, id: &str) -> Option<&ProviderEntry> {
         self.providers.get(id)
     }
 
+    #[must_use]
     pub fn aliases(&self) -> &BTreeMap<String, String> {
         &self.alias_to_canonical
     }
 
+    #[must_use]
     pub fn models(&self) -> &BTreeMap<String, ModelEntry> {
         &self.models
     }
 
+    #[must_use]
     pub fn providers(&self) -> &BTreeMap<String, ProviderEntry> {
         &self.providers
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.models.is_empty() && self.providers.is_empty()
     }
 
     /// Number of canonical models in the catalog.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.models.len()
     }

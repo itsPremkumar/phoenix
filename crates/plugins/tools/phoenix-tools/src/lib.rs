@@ -7700,16 +7700,16 @@ impl PhoenixTool for WorkforceMessagingTool {
         let payload = json!({ "hop_count": hop_count + 1 });
         let result = self
             .store
-            .send_agent_message(
-                arguments.get("swarm_id").and_then(Value::as_str),
-                arguments.get("topic").and_then(Value::as_str),
-                &from_bot,
-                to_bot.as_deref(),
-                arguments.get("kind").and_then(Value::as_str),
-                message,
-                Some(&payload),
-                arguments.get("correlation_id").and_then(Value::as_str),
-            )
+            .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+                swarm_id: arguments.get("swarm_id").and_then(Value::as_str),
+                topic: arguments.get("topic").and_then(Value::as_str),
+                from_bot: &from_bot,
+                to_bot: to_bot.as_deref(),
+                kind: arguments.get("kind").and_then(Value::as_str),
+                content: message,
+                payload: Some(&payload),
+                correlation_id: arguments.get("correlation_id").and_then(Value::as_str),
+            })
             .await;
         match result {
             Ok(row) => {
@@ -7931,21 +7931,21 @@ impl PhoenixTool for WorkforceForgeTool {
             Some(soul_fallback.as_str())
         };
 
-        match self.store.create_bot(
+        match self.store.create_bot(phoenix_storage_surrealdb::BotSpec {
             name,
             display_name,
             role,
-            final_soul,
+            soul: final_soul,
             model,
             department,
-            &capabilities,
-            &toolsets,
-            &skills,
-            None,
-            2,
-            Some(&json!({"forged_by": "phoenix.tool", "at": chrono::Utc::now()})),
-            "phoenix",
-        ).await {
+            capabilities: &capabilities,
+            toolsets: &toolsets,
+            skills: &skills,
+            budget: None,
+            max_concurrency: 2,
+            metadata: Some(&json!({"forged_by": "phoenix.tool", "at": chrono::Utc::now()})),
+            actor: "phoenix",
+        }).await {
             Ok(bot) => {
                 ToolOutput::ok(format!(
                     "Specialist bot @{} ({}) successfully forged and activated in SurrealDB with {} skills and {} toolsets.",
@@ -11051,39 +11051,39 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("tools.db")).unwrap();
         let alice = store
-            .create_bot(
-                "alice",
-                None,
-                "coder",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "alice",
+                display_name: None,
+                role: "coder",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
         let bob = store
-            .create_bot(
-                "bob",
-                None,
-                "tester",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "bob",
+                display_name: None,
+                role: "tester",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
 

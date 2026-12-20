@@ -13,7 +13,7 @@ use tokio::sync::broadcast;
 
 /// Room events are published by the group-chat plugin, which owns every room
 /// writer (HTTP routes, the `group_chat` tool, project-room ingress).
-pub use phoenix_tools::group_chat::live_events::{publish_group_event, publish_named_event};
+pub use phoenix_tools::group_chat::live_events::publish_group_event;
 
 /// The one room-event hub of this process, owned by the group-chat plugin.
 fn hub() -> &'static broadcast::Sender<Value> {

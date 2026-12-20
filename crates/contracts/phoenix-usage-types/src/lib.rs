@@ -96,6 +96,7 @@ pub enum TelemetryToolCategory {
     Other,
 }
 
+#[must_use]
 pub fn classify_telemetry_tool_category(name: &str) -> TelemetryToolCategory {
     match name {
         "read"
@@ -126,6 +127,10 @@ pub fn classify_telemetry_tool_category(name: &str) -> TelemetryToolCategory {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public telemetry aggregate: independent activity dimensions (prompt, web, background, subagent, swarm) combined by telemetry_workflow_flags_from_counts; not mutually exclusive states"
+)]
 pub struct TelemetryWorkflowCounts {
     pub had_user_prompt: bool,
     pub file_write_calls: u32,
@@ -142,6 +147,10 @@ pub struct TelemetryWorkflowCounts {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public telemetry aggregate: derived workflow flags are independent dimensions read individually by analytics; a state enum would lose combinations such as chat-only plus tests"
+)]
 pub struct TelemetryWorkflowFlags {
     pub chat_only: bool,
     pub coding_used: bool,
@@ -152,6 +161,7 @@ pub struct TelemetryWorkflowFlags {
     pub swarm_used: bool,
 }
 
+#[must_use]
 pub fn telemetry_workflow_flags_from_counts(
     counts: TelemetryWorkflowCounts,
 ) -> TelemetryWorkflowFlags {
@@ -191,6 +201,7 @@ pub enum SessionEndReason {
 }
 
 impl SessionEndReason {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             SessionEndReason::NormalExit => "normal_exit",
@@ -214,6 +225,10 @@ pub enum ErrorCategory {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public telemetry aggregate: one independent bool per detected language family plus repo presence, set independently by note_extension and combined by mixed"
+)]
 pub struct TelemetryProjectProfile {
     pub repo_present: bool,
     pub lang_rust: bool,
@@ -224,6 +239,7 @@ pub struct TelemetryProjectProfile {
 }
 
 impl TelemetryProjectProfile {
+    #[must_use]
     pub fn mixed(&self) -> bool {
         [
             self.lang_rust,
@@ -250,6 +266,7 @@ impl TelemetryProjectProfile {
     }
 }
 
+#[must_use]
 pub fn sanitize_feedback_text(value: &str) -> String {
     value
         .chars()
@@ -312,6 +329,10 @@ pub struct AuthEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Telemetry wire-format DTO: resumed_session, is_git_checkout, is_ci and ran_from_cargo are independent serialized facts of one event; enums would change the JSON contract"
+)]
 pub struct SessionStartEvent {
     pub event_id: String,
     pub id: String,
@@ -374,6 +395,10 @@ pub struct OnboardingTraceStep {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Telemetry wire-format DTO: is_git_checkout, is_ci, ran_from_cargo and truncated are independent serialized facts of one trace event; enums would change the JSON contract"
+)]
 pub struct OnboardingTraceEvent {
     pub event_id: String,
     pub id: String,
@@ -418,6 +443,10 @@ pub struct FeedbackEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Telemetry wire-format DTO: query_present, reason_present, benchmark_run, custom_endpoint, is_git_checkout, is_ci and ran_from_cargo are independent serialized facts of one discovery event; enums would change the JSON contract"
+)]
 pub struct DiscoveryEvent {
     pub event_id: String,
     pub id: String,
@@ -501,6 +530,10 @@ pub struct TodoSessionEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Telemetry wire-format DTO: feature, workflow, project and environment bools are independent serialized facts of the session summary; enums would change the JSON contract"
+)]
 pub struct SessionLifecycleEvent {
     pub event_id: String,
     pub id: String,
@@ -693,6 +726,10 @@ pub struct UsageReportEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Telemetry wire-format DTO: feature, workflow and environment bools are independent serialized facts of the turn summary; enums would change the JSON contract"
+)]
 pub struct TurnEndEvent {
     pub event_id: String,
     pub id: String,
@@ -783,6 +820,7 @@ pub struct TurnEndEvent {
     pub ran_from_cargo: bool,
 }
 
+#[must_use]
 pub fn sanitize_telemetry_label(value: &str) -> String {
     let mut cleaned = String::with_capacity(value.len());
     let mut chars = value.chars().peekable();
@@ -837,7 +875,7 @@ pub fn looks_like_telemetry_test_run(name: &str, input: &serde_json::Value) -> b
 
 pub fn mcp_telemetry_server_name(name: &str, input: &serde_json::Value) -> Option<String> {
     if let Some(rest) = name.strip_prefix("mcp__") {
-        return rest.split("__").next().map(|value| value.to_string());
+        return rest.split("__").next().map(ToString::to_string);
     }
     if name == "mcp" {
         return input
@@ -975,13 +1013,22 @@ pub struct ModelUsage {
 
 impl ModelUsage {
     pub fn merge_observation(&mut self, observed: &Self) {
-        if observed.tracking_started_unix_secs > self.tracking_started_unix_secs {
-            self.count = observed.count;
-            self.last_used_unix_secs = observed.last_used_unix_secs;
-            self.tracking_started_unix_secs = observed.tracking_started_unix_secs;
-        } else if observed.tracking_started_unix_secs == self.tracking_started_unix_secs {
-            self.count = self.count.max(observed.count);
-            self.last_used_unix_secs = self.last_used_unix_secs.max(observed.last_used_unix_secs);
+        match observed
+            .tracking_started_unix_secs
+            .cmp(&self.tracking_started_unix_secs)
+        {
+            std::cmp::Ordering::Greater => {
+                self.count = observed.count;
+                self.last_used_unix_secs = observed.last_used_unix_secs;
+                self.tracking_started_unix_secs = observed.tracking_started_unix_secs;
+            }
+            std::cmp::Ordering::Equal => {
+                self.count = self.count.max(observed.count);
+                self.last_used_unix_secs =
+                    self.last_used_unix_secs.max(observed.last_used_unix_secs);
+            }
+            // An older tracking epoch carries no newer information.
+            std::cmp::Ordering::Less => {}
         }
         self.selection_count = self.selection_count.max(observed.selection_count);
         self.last_selected_unix_secs = self
@@ -990,6 +1037,7 @@ impl ModelUsage {
     }
 }
 
+#[must_use]
 pub fn compare_model_usage(a: Option<&ModelUsage>, b: Option<&ModelUsage>) -> std::cmp::Ordering {
     let key = |usage: Option<&ModelUsage>| {
         usage.map(|u| {

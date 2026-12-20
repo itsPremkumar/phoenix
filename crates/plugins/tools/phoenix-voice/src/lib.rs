@@ -193,6 +193,10 @@ fn voicebox_base_url() -> &'static str {
 pub mod plugin;
 pub mod router;
 pub mod routes;
+pub mod sherpa_models;
+pub mod sherpa_stt;
+pub mod sherpa_tts;
+pub mod sherpa_vad;
 pub use plugin::VoicePlugin;
 pub use routes::{VoiceRouteState, VoiceTickets};
 
@@ -207,6 +211,7 @@ pub enum SttEngine {
     Groq,
     Voicebox,
     LocalWhisper,
+    Sherpa,
 }
 
 impl Default for SttEngine {
@@ -222,6 +227,7 @@ impl SttEngine {
             SttEngine::Groq => "groq",
             SttEngine::Voicebox => "voicebox",
             SttEngine::LocalWhisper => "local_whisper",
+            SttEngine::Sherpa => "sherpa",
         }
     }
 
@@ -231,6 +237,7 @@ impl SttEngine {
             "groq" => SttEngine::Groq,
             "voicebox" => SttEngine::Voicebox,
             "local_whisper" | "whisper" => SttEngine::LocalWhisper,
+            "sherpa" | "local_sherpa" => SttEngine::Sherpa,
             _ => return None,
         })
     }
@@ -240,7 +247,7 @@ impl SttEngine {
             SttEngine::OpenAiCompatible => "https://api.openai.com/v1",
             SttEngine::Groq => "https://api.groq.com/openai/v1",
             SttEngine::Voicebox => voicebox_base_url(),
-            SttEngine::LocalWhisper => "",
+            SttEngine::LocalWhisper | SttEngine::Sherpa => "",
         }
     }
 }
@@ -251,6 +258,7 @@ pub enum TtsEngine {
     OpenAiCompatible,
     Voicebox,
     LocalPiper,
+    Sherpa,
 }
 
 impl Default for TtsEngine {
@@ -265,6 +273,7 @@ impl TtsEngine {
             TtsEngine::OpenAiCompatible => "openai_compatible",
             TtsEngine::Voicebox => "voicebox",
             TtsEngine::LocalPiper => "local_piper",
+            TtsEngine::Sherpa => "sherpa",
         }
     }
 
@@ -273,6 +282,7 @@ impl TtsEngine {
             "openai_compatible" | "openai" => TtsEngine::OpenAiCompatible,
             "voicebox" => TtsEngine::Voicebox,
             "local_piper" | "piper" => TtsEngine::LocalPiper,
+            "sherpa" | "local_sherpa" => TtsEngine::Sherpa,
             _ => return None,
         })
     }
@@ -281,7 +291,7 @@ impl TtsEngine {
         match self {
             TtsEngine::OpenAiCompatible => "https://api.openai.com/v1",
             TtsEngine::Voicebox => voicebox_base_url(),
-            TtsEngine::LocalPiper => "",
+            TtsEngine::LocalPiper | TtsEngine::Sherpa => "",
         }
     }
 }
@@ -308,6 +318,14 @@ pub enum VoiceError {
     MissingModel { engine: String },
     #[error("the {engine} engine has no voice configured (voice catalog unavailable and no operator override); the request is refused rather than sent upstream with an empty voice")]
     MissingVoice { engine: String },
+    #[error("the {engine} engine could not be initialised: {reason}")]
+    EngineInit { engine: String, reason: String },
+    #[error("the speech model file {path} is missing; set tools.speech_models_dir to a directory containing it")]
+    ModelMissing { path: String },
+    #[error("the audio cannot be decoded: {reason}")]
+    AudioInvalid { reason: String },
+    #[error("the text is empty after trimming")]
+    EmptyText,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -826,6 +844,106 @@ pub fn encode_file(path: &PathBuf) -> Result<String, VoiceError> {
 mod tests {
     use super::*;
 
+    /// The workspace ships one rustls provider (ring) and reqwest is built with
+    /// `rustls-no-provider`; the runtime installs the provider once at startup
+    /// (`phoenix_utils::rustls_provider`). Tests that build a real reqwest
+    /// client install the same provider once per test process.
+    fn ensure_rustls_crypto_provider() {
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        INSTALL.call_once(|| {
+            assert!(
+                rustls::crypto::ring::default_provider()
+                    .install_default()
+                    .is_ok(),
+                "no other rustls crypto provider may be installed first"
+            );
+        });
+    }
+
+    #[test]
+    fn a_missing_model_file_is_named_in_the_error() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let error = crate::sherpa_models::resolve_speech_models(dir.path(), true, false)
+            .expect_err("must fail closed");
+        let message = error.to_string();
+        assert!(message.contains("encoder.onnx"), "{message}");
+        assert!(message.contains("stt"), "{message}");
+    }
+
+    #[test]
+    fn a_complete_model_dir_resolves_every_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let stt = dir.path().join("stt");
+        std::fs::create_dir_all(&stt).expect("create stt dir");
+        for name in ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"] {
+            std::fs::write(stt.join(name), b"x").expect("write model file");
+        }
+        let files = crate::sherpa_models::resolve_speech_models(dir.path(), true, false)
+            .expect("resolve");
+        assert_eq!(
+            files.stt.expect("stt files").encoder,
+            stt.join("encoder.onnx")
+        );
+        assert!(files.tts.is_none());
+    }
+
+    #[test]
+    fn pcm16_samples_convert_to_normalised_f32() {
+        assert_eq!(
+            crate::sherpa_stt::pcm16_to_f32(&[i16::MIN, 0, i16::MAX]),
+            vec![-1.0, 0.0, 32767.0 / 32768.0]
+        );
+    }
+
+    #[test]
+    fn an_empty_sherpa_stt_model_is_refused_before_loading() {
+        let config = SttConfig {
+            engine: SttEngine::Sherpa,
+            model: String::new(),
+            ..SttConfig::default()
+        };
+        assert!(matches!(
+            crate::sherpa_stt::ensure_stt_request(&config),
+            Err(VoiceError::MissingModel { .. })
+        ));
+    }
+
+    #[test]
+    fn whitespace_only_tts_text_is_refused() {
+        let config = TtsConfig {
+            engine: TtsEngine::Sherpa,
+            voice: "0".into(),
+            ..TtsConfig::default()
+        };
+        assert!(matches!(
+            crate::sherpa_tts::ensure_tts_request("   ", &config),
+            Err(VoiceError::EmptyText)
+        ));
+    }
+
+    #[test]
+    fn a_non_numeric_sherpa_voice_is_refused() {
+        let config = TtsConfig {
+            engine: TtsEngine::Sherpa,
+            voice: "alloy".into(),
+            ..TtsConfig::default()
+        };
+        assert!(matches!(
+            crate::sherpa_tts::ensure_tts_request("hello", &config),
+            Err(VoiceError::Engine { .. })
+        ));
+    }
+
+    #[test]
+    fn a_missing_vad_model_is_a_typed_error() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let result = crate::sherpa_vad::SherpaVad::new(&dir.path().join("missing.onnx"), 0.5, 0.5);
+        assert!(
+            matches!(result, Err(VoiceError::ModelMissing { .. })),
+            "an unconfigured VAD model must fail closed"
+        );
+    }
+
     #[test]
     fn the_engines_parse_from_their_names() {
         assert_eq!(SttEngine::parse("groq"), Some(SttEngine::Groq));
@@ -933,6 +1051,7 @@ mod tests {
 
     #[tokio::test]
     async fn voicebox_without_a_configured_url_fails_closed() {
+        ensure_rustls_crypto_provider();
         let transcriber = VoiceboxTranscriber::new();
         let config = SttConfig {
             engine: SttEngine::Voicebox,
@@ -950,6 +1069,7 @@ mod tests {
     /// upstream call (no model-less multipart request, no spawned whisper).
     #[tokio::test]
     async fn an_empty_stt_model_is_refused_before_any_upstream_call() {
+        ensure_rustls_crypto_provider();
         let dir = tempfile::tempdir().expect("create temp dir");
         let audio = dir.path().join("audio.wav");
         std::fs::write(&audio, b"x").expect("write fixture");
@@ -987,6 +1107,7 @@ mod tests {
     /// any upstream call instead of serialising empty strings into the body.
     #[tokio::test]
     async fn an_empty_tts_model_or_voice_is_refused_before_any_upstream_call() {
+        ensure_rustls_crypto_provider();
         let synthesizer = OpenAiSynthesizer::new();
         let output = std::env::temp_dir().join("phoenix-voice-t7-guard-test.mp3");
 

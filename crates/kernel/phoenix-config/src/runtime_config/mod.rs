@@ -25,13 +25,13 @@ pub use precedence::{
     resolve_layers, ConfigLayers, Layer, LayerError, LayerSource, WorkspaceOverrides,
 };
 pub use snapshot::{
-    ModelCatalogSection, OperatorSelections, PluginEnablement, RuntimeConfig, Section,
-    SectionError, WorkspaceSettings,
+    catalog_covers_legacy, ModelCatalogSection, OperatorSelections, PluginEnablement,
+    RuntimeConfig, Section, SectionError, WorkspaceSettings,
 };
 pub use view::{ConfigView, ModelSource, SectionSource};
 pub use watch::{
     backoff_delay, read_target_layers, reload_from_targets, reload_from_targets_with_source,
-    spawn_watcher, DebounceAction, Debouncer, ReloadOutcome, RuntimeWatchHandle, TargetError,
-    TargetErrorKind, WatchParams, WatchTargets, DEFAULT_BACKOFF_BASE, DEFAULT_BACKOFF_MAX,
-    DEFAULT_DEBOUNCE, DEFAULT_POLL_INTERVAL,
+    spawn_watcher, spawn_watcher_with_baseline, DebounceAction, Debouncer, ReloadOutcome,
+    RuntimeWatchHandle, TargetError, TargetErrorKind, WatchParams, WatchTargets,
+    DEFAULT_BACKOFF_BASE, DEFAULT_BACKOFF_MAX, DEFAULT_DEBOUNCE, DEFAULT_POLL_INTERVAL,
 };

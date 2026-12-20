@@ -8502,7 +8502,22 @@ mod tests {
             .unwrap();
         let approval_id = ApprovalId::new();
         let expiry = (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339();
-        store.create_tool_approval(approval_id, run, thread, "api-call", "private_tool", r#"{"token":"do-not-return"}"#, &"c".repeat(64), "privileged", "requires review", &expiry, r#"{"input_tokens":0,"output_tokens":0,"cost_micros":0,"steps":0,"tool_calls":0,"elapsed_ms":0}"#).await.unwrap();
+        store
+            .create_tool_approval(phoenix_storage_surrealdb::store::ToolApprovalSpec {
+                id: approval_id,
+                run_id: run,
+                thread_id: thread,
+                call_id: "api-call",
+                tool: "private_tool",
+                args_json: r#"{"token":"do-not-return"}"#,
+                argument_digest: &"c".repeat(64),
+                risk: "privileged",
+                reason: "requires review",
+                expires_at: &expiry,
+                checkpoint_json: r#"{"input_tokens":0,"output_tokens":0,"cost_micros":0,"steps":0,"tool_calls":0,"elapsed_ms":0}"#,
+            })
+            .await
+            .unwrap();
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -8548,7 +8563,22 @@ mod tests {
             .await
             .unwrap();
         let scoped_id = ApprovalId::new();
-        store.create_tool_approval(scoped_id, run, thread, "api-call-2", "private_tool", r#"{"token":"do-not-return"}"#, &"d".repeat(64), "privileged", "requires review", &expiry, r#"{"input_tokens":0,"output_tokens":0,"cost_micros":0,"steps":0,"tool_calls":0,"elapsed_ms":0}"#).await.unwrap();
+        store
+            .create_tool_approval(phoenix_storage_surrealdb::store::ToolApprovalSpec {
+                id: scoped_id,
+                run_id: run,
+                thread_id: thread,
+                call_id: "api-call-2",
+                tool: "private_tool",
+                args_json: r#"{"token":"do-not-return"}"#,
+                argument_digest: &"d".repeat(64),
+                risk: "privileged",
+                reason: "requires review",
+                expires_at: &expiry,
+                checkpoint_json: r#"{"input_tokens":0,"output_tokens":0,"cost_micros":0,"steps":0,"tool_calls":0,"elapsed_ms":0}"#,
+            })
+            .await
+            .unwrap();
         let app_clone = app.clone();
         let rejected = app
             .oneshot(
@@ -11373,21 +11403,21 @@ mod tests {
         let store =
             repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let bot = store
-            .create_bot(
-                "settings-worker",
-                None,
-                "general",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "settings-worker",
+                display_name: None,
+                role: "general",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .expect("create bot");
         let config = Config::default();
@@ -11799,21 +11829,21 @@ mod tests {
             .contains("contains:continue"));
 
         let bot = store
-            .create_bot(
-                "graph-worker",
-                None,
-                "general",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "graph-worker",
+                display_name: None,
+                role: "general",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
         let created = app
@@ -12272,39 +12302,39 @@ mod tests {
         let app = router(store.clone(), config, models, tools);
 
         let alice = store
-            .create_bot(
-                "alice",
-                None,
-                "coder",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "alice",
+                display_name: None,
+                role: "coder",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
         let bob = store
-            .create_bot(
-                "bob",
-                None,
-                "tester",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "bob",
+                display_name: None,
+                role: "tester",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
 
@@ -12441,21 +12471,21 @@ mod tests {
                 .unwrap();
         }
         let bot = store
-            .create_bot(
-                "wave",
-                None,
-                "general",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "wave",
+                display_name: None,
+                role: "general",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
 

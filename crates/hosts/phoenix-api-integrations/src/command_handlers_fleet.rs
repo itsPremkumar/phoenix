@@ -353,21 +353,21 @@ async fn bot_create(state: &AppState, owner: &str, arguments: &str) -> Response 
     let role = tokens.next().unwrap_or("specialist").to_string();
     match state
         .store
-        .create_bot(
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
             name,
-            None,
-            &role,
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            &[],
-            None,
-            1,
-            None,
-            owner,
-        )
+            display_name: None,
+            role: &role,
+            soul: None,
+            model: None,
+            department: None,
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: None,
+            actor: owner,
+        })
         .await
     {
         Ok(row) => ok(
@@ -522,20 +522,20 @@ async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
         let steps: Value = serde_json::from_str(&routine.steps).unwrap_or(json!([]));
         let delivered = match state
             .store
-            .send_agent_message(
-                None,
-                Some(format!("routine:{}", routine.name).as_str()),
-                "scheduler",
-                Some(name),
-                Some("routine"),
-                &format!(
+            .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+                swarm_id: None,
+                topic: Some(format!("routine:{}", routine.name).as_str()),
+                from_bot: "scheduler",
+                to_bot: Some(name),
+                kind: Some("routine"),
+                content: &format!(
                     "Routine '{}' is due. Steps: {}",
                     routine.name,
                     serde_json::to_string(&steps).unwrap_or_else(|_| "[]".into())
                 ),
-                Some(&json!({ "routine": routine.name, "steps": steps })),
-                None,
-            )
+                payload: Some(&json!({ "routine": routine.name, "steps": steps })),
+                correlation_id: None,
+            })
             .await
         {
             Ok(msg) => msg,
@@ -1235,7 +1235,16 @@ async fn escalate(state: &AppState, arguments: &str, thread_room: &str) -> Respo
     }
     match state
         .store
-        .send_agent_message(None, None, "operator", None, Some("escalation"), &format!("⛔ ESCALATION: {arguments}"), None, None)
+        .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+            swarm_id: None,
+            topic: None,
+            from_bot: "operator",
+            to_bot: None,
+            kind: Some("escalation"),
+            content: &format!("⛔ ESCALATION: {arguments}"),
+            payload: None,
+            correlation_id: None,
+        })
         .await
     {
         Ok(sent) => ok(

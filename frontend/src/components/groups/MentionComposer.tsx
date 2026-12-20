@@ -165,7 +165,7 @@ export function MentionComposer({
     const built: MentionRow[] = handles.map((handle) => ({
       id: `bot:${handle}`,
       mode: "mention" as const,
-      token: `@bot:${handle}`,
+      token: `@${handle}`,
       title: handle,
       subtitle: direct.has(handle) ? "direct member" : "inherited or rule-matched",
       badge: `@${handle}`,

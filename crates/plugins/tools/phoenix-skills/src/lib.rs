@@ -292,16 +292,18 @@ pub(crate) fn parse_skill_contents(
     let mut aliases: Vec<String> = Vec::new();
     let mut version: Option<String> = None;
     let mut required_tools: Vec<String> = Vec::new();
-    let mut auto_activate = true;
-    let mut in_activation = false;
+    let mut auto_activate: Option<bool> = None;
+    let mut activation_indent: Option<usize> = None;
     for line in front.lines() {
+        let indent = line.len() - line.trim_start().len();
         let line = line.trim();
-        if in_activation {
-            if !line.starts_with(' ') && !line.starts_with('\t') && !line.is_empty() {
-                in_activation = false;
-            } else {
+        // Lines nested under `activation:` belong to the activation block
+        // parser and must not be read as top-level manifest keys.
+        if let Some(base_indent) = activation_indent {
+            if line.is_empty() || indent > base_indent {
                 continue;
             }
+            activation_indent = None;
         }
         if let Some(value) = line.strip_prefix("name:") {
             name = Some(unquote(value.trim()));
@@ -328,9 +330,9 @@ pub(crate) fn parse_skill_contents(
                 .filter(|tool| !tool.is_empty())
                 .collect();
         } else if let Some(value) = line.strip_prefix("auto_activate:") {
-            auto_activate = unquote(value.trim()) != "false";
+            auto_activate = Some(unquote(value.trim()) != "false");
         } else if line.starts_with("activation:") {
-            in_activation = true;
+            activation_indent = Some(indent);
         }
     }
     let name = name
@@ -355,7 +357,11 @@ pub(crate) fn parse_skill_contents(
         )));
     }
 
-    let activation = activation::parse_activation_block(front).criteria;
+    let ActivationBlock {
+        criteria: activation,
+        auto_activate: nested_auto_activate,
+        ..
+    } = activation::parse_activation_block(front);
     if let Err(error) = activation.enforce_limits() {
         return Err(SkillError::Invalid(format!("{name}: {error}")));
     }
@@ -371,7 +377,7 @@ pub(crate) fn parse_skill_contents(
         activation,
         trust: policy.trust_for(source),
         required_tools,
-        auto_activate,
+        auto_activate: auto_activate.or(nested_auto_activate).unwrap_or(true),
     })
 }
 
@@ -531,6 +537,32 @@ mod tests {
         assert_eq!(skills[0].activation.keywords, vec!["commitment", "digest"]);
         assert_eq!(skills[0].activation.exclude_keywords, vec!["gossip"]);
         assert_eq!(skills[0].activation.max_context_tokens, 1200);
+    }
+
+    fn parse_manifest(contents: &str) -> Skill {
+        parse_skill_contents(
+            contents,
+            None,
+            SkillSource::Project,
+            &SkillTrustPolicy::standard(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_nested_auto_activate_is_honored() {
+        let skill = parse_manifest(
+            "---\nname: nested\ndescription: d\nactivation:\n  auto_activate: false\n---\nbody\n",
+        );
+        assert!(!skill.auto_activate);
+    }
+
+    #[test]
+    fn a_top_level_auto_activate_wins() {
+        let skill = parse_manifest(
+            "---\nname: both\ndescription: d\nauto_activate: true\nactivation:\n  auto_activate: false\n---\nbody\n",
+        );
+        assert!(skill.auto_activate);
     }
 
     #[test]

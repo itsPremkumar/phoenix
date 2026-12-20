@@ -22,6 +22,20 @@ use tokio::sync::broadcast;
 const HUB_CAPACITY: usize = 512;
 
 /// The one room-event hub of this process.
+///
+/// The hub serves room streams only: every subscriber routes on `room_id`, so
+/// an event without one could never be delivered. There is deliberately no
+/// room-less publish API; a bot notification belongs in the bot's durable
+/// inbox, not on this hub.
+///
+/// ```compile_fail
+/// phoenix_groupchat::live_events::publish_named_event(
+///     "bot-7",
+///     "routine",
+///     "scheduler",
+///     Default::default(),
+/// );
+/// ```
 pub fn hub() -> &'static broadcast::Sender<Value> {
     static HUB: OnceLock<broadcast::Sender<Value>> = OnceLock::new();
     HUB.get_or_init(|| broadcast::channel(HUB_CAPACITY).0)
@@ -68,28 +82,6 @@ pub fn publish_group_message(group: &GroupRow, message: &GroupMessageRow) {
             "reply_to": message.reply_to,
         }),
     );
-}
-
-/// The payload of an event for a hub target that is not a group room.
-///
-/// It deliberately carries no room id, so no group stream ever shows it: a
-/// display name alone is not a tenant boundary.
-pub fn named_event_payload(target: &str, kind: &str, actor: &str, data: Value) -> Value {
-    json!({
-        "room": target,
-        "room_id": Value::Null,
-        "owner": Value::Null,
-        "type": kind,
-        "actor": actor,
-        "at": chrono::Utc::now().to_rfc3339(),
-        "data": data,
-    })
-}
-
-/// Publish an event for a hub target that is not a group room (for example a
-/// bot).
-pub fn publish_named_event(target: &str, kind: &str, actor: &str, data: Value) {
-    publish(named_event_payload(target, kind, actor, data));
 }
 
 #[cfg(test)]
@@ -145,14 +137,6 @@ mod tests {
         assert_eq!(payload["type"], "message");
         assert_eq!(payload["actor"], "coder");
         assert_eq!(payload["data"]["id"], "gmsg_test");
-    }
-
-    #[test]
-    fn a_named_event_never_claims_a_room() {
-        let payload = named_event_payload("bot-7", "routine", "system", json!({ "due": true }));
-        assert!(payload["room_id"].is_null());
-        assert!(payload["owner"].is_null());
-        assert_eq!(payload["room"], "bot-7");
     }
 
     #[test]

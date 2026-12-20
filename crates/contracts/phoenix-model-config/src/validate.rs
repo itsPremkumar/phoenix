@@ -54,10 +54,10 @@ fn expand_class(body: &str) -> Option<String> {
     let chars: Vec<char> = body.chars().collect();
     let mut allowed = String::new();
     let mut index = 0;
-    while index < chars.len() {
-        if index + 2 < chars.len() && chars[index + 1] == '-' {
-            let start = chars[index] as u32;
-            let end = chars[index + 2] as u32;
+    while let Some(&current) = chars.get(index) {
+        if let (Some(&'-'), Some(&end_char)) = (chars.get(index + 1), chars.get(index + 2)) {
+            let start = u32::from(current);
+            let end = u32::from(end_char);
             if start > end {
                 return None;
             }
@@ -66,10 +66,10 @@ fn expand_class(body: &str) -> Option<String> {
             }
             index += 3;
         } else {
-            if chars[index] == '-' && index != 0 && index + 1 != chars.len() {
+            if current == '-' && index != 0 && index + 1 != chars.len() {
                 return None;
             }
-            allowed.push(chars[index]);
+            allowed.push(current);
             index += 1;
         }
     }
@@ -119,21 +119,25 @@ fn parse_pattern(pattern: &str) -> Option<Vec<PatternToken>> {
 }
 
 fn pattern_matches(tokens: &[PatternToken], chars: &[char], at: usize) -> bool {
-    if tokens.is_empty() {
+    let Some((token, rest)) = tokens.split_first() else {
         return at == chars.len();
-    }
-    let token = &tokens[0];
+    };
     let limit = token
         .max
-        .map(|max| at.saturating_add(max))
-        .unwrap_or(chars.len())
+        .map_or(chars.len(), |max| at.saturating_add(max))
         .min(chars.len());
     let mut available = 0;
-    while at + available < limit && token.allowed.contains(chars[at + available]) {
+    while at + available < limit {
+        let Some(&ch) = chars.get(at + available) else {
+            break;
+        };
+        if !token.allowed.contains(ch) {
+            break;
+        }
         available += 1;
     }
     for take in (token.min..=available).rev() {
-        if pattern_matches(&tokens[1..], chars, at + take) {
+        if pattern_matches(rest, chars, at + take) {
             return true;
         }
     }
@@ -368,7 +372,7 @@ fn scan_json(value: &Value, path: &str, operator: bool, issues: &mut Vec<ConfigI
                     && capability_field_keys().contains(&key.to_ascii_lowercase())
                 {
                     if let Some(state) = child.as_str() {
-                        if !CAPABILITY_STATES.iter().any(|allowed| *allowed == state) {
+                        if !CAPABILITY_STATES.contains(&state) {
                             issue(
                                 issues,
                                 "E_CAP_INVALID",
@@ -464,6 +468,7 @@ fn check_reference(
 
 /// Validate `config/models.toml` in isolation. Cross-file checks live in
 /// `validate_all`.
+#[must_use]
 pub fn validate_models(config: &ModelsConfig) -> Vec<ConfigIssue> {
     let mut issues = Vec::new();
     check_schema_version(config.schema_version, "schema_version", &mut issues);
@@ -573,6 +578,7 @@ pub fn validate_models(config: &ModelsConfig) -> Vec<ConfigIssue> {
 }
 
 /// Validate `config/providers.toml` in isolation.
+#[must_use]
 pub fn validate_providers(config: &ProvidersConfig) -> Vec<ConfigIssue> {
     let mut issues = Vec::new();
     check_schema_version(config.schema_version, "schema_version", &mut issues);
@@ -581,20 +587,20 @@ pub fn validate_providers(config: &ProvidersConfig) -> Vec<ConfigIssue> {
     let mut seen_aliases: BTreeMap<&str, &str> = BTreeMap::new();
     for (index, provider) in config.providers.iter().enumerate() {
         let path = format!("providers[{index}]");
-        if provider.id.trim().is_empty() {
-            issue(
+        match provider.id.trim() {
+            "" => issue(
                 &mut issues,
                 "E_PROVIDER_ID_EMPTY",
                 format!("{path}.id"),
                 "provider id must not be empty",
-            );
-        } else if !is_valid_provider_id(provider.id.trim()) {
-            issue(
+            ),
+            provider_id if !is_valid_provider_id(provider_id) => issue(
                 &mut issues,
                 "E_PROVIDER_ID_EMPTY",
                 format!("{path}.id"),
                 format!("provider id '{}' must match {PROVIDER_ID_PATTERN}", provider.id),
-            );
+            ),
+            _ => {}
         }
         if !seen_ids.insert(provider.id.as_str()) {
             issue(
@@ -674,6 +680,7 @@ pub fn validate_providers(config: &ProvidersConfig) -> Vec<ConfigIssue> {
 
 /// Validate the operator profile in isolation. Model references cannot be
 /// resolved here because the catalog is not in scope; `validate_all` does that.
+#[must_use]
 pub fn validate_operator(config: &OperatorConfig) -> Vec<ConfigIssue> {
     let mut issues = Vec::new();
     check_schema_version(config.schema_version, "schema_version", &mut issues);
@@ -770,7 +777,7 @@ pub fn validate_all(
         .map(|model| model.canonical_id.as_str())
         .collect();
     let alias_keys: BTreeSet<&str> = models.aliases.keys().map(String::as_str).collect();
-    let models_by_id: BTreeMap<&str, &crate::schema::ModelEntry> = models
+    let models_by_id: BTreeMap<&str, &ModelEntry> = models
         .models
         .iter()
         .map(|model| (model.canonical_id.as_str(), model))
@@ -784,10 +791,37 @@ pub fn validate_all(
         .map(|(alias, target)| (alias.as_str(), target.as_str()))
         .collect();
 
-    // I8: every model points at a declared provider. The spec's
-    // `model_provider_canonical_prefix_policy = true` accepts a canonical id
-    // prefix when it has no providers.toml record; genuinely malformed ids are
-    // still reported.
+    check_model_provider_links(models, &provider_ids, &mut issues);
+    check_alias_collisions(
+        models,
+        providers,
+        &provider_ids,
+        &canonical_ids,
+        &alias_keys,
+        &mut issues,
+    );
+    check_operator_selections(
+        operator,
+        &provider_refs,
+        &canonical_ids,
+        &alias_keys,
+        &models_by_id,
+        &alias_to_canonical,
+        &mut issues,
+    );
+
+    issues
+}
+
+/// I8: every model points at a declared provider. The spec's
+/// `model_provider_canonical_prefix_policy = true` accepts a canonical id
+/// prefix when it has no providers.toml record; genuinely malformed ids are
+/// still reported.
+fn check_model_provider_links(
+    models: &ModelsConfig,
+    provider_ids: &BTreeSet<&str>,
+    issues: &mut Vec<ConfigIssue>,
+) {
     for (index, model) in models.models.iter().enumerate() {
         if provider_ids.contains(model.provider.as_str()) {
             continue;
@@ -801,19 +835,28 @@ pub fn validate_all(
             && is_valid_provider_id(prefix);
         if !canonical_prefix_ok {
             issue(
-                &mut issues,
+                issues,
                 "E_FK_PROVIDER_MISSING",
                 format!("models[{index}].provider"),
                 format!("unknown provider '{}'", model.provider),
             );
         }
     }
+}
 
-    // I1/I8: aliases must not shadow canonical ids or provider ids.
+/// I1/I8: aliases must not shadow canonical ids or provider ids.
+fn check_alias_collisions(
+    models: &ModelsConfig,
+    providers: &ProvidersConfig,
+    provider_ids: &BTreeSet<&str>,
+    canonical_ids: &BTreeSet<&str>,
+    alias_keys: &BTreeSet<&str>,
+    issues: &mut Vec<ConfigIssue>,
+) {
     for alias in models.aliases.keys() {
         if canonical_ids.contains(alias.as_str()) || provider_ids.contains(alias.as_str()) {
             issue(
-                &mut issues,
+                issues,
                 "E_ALIAS_COLLISION",
                 format!("aliases.{alias}"),
                 format!("alias '{alias}' collides with a canonical id or provider id"),
@@ -824,7 +867,7 @@ pub fn validate_all(
         for alias in &provider.aliases {
             if canonical_ids.contains(alias.as_str()) || alias_keys.contains(alias.as_str()) {
                 issue(
-                    &mut issues,
+                    issues,
                     "E_ALIAS_COLLISION",
                     format!("providers.{}.aliases", provider.id),
                     format!("provider alias '{alias}' collides with a canonical id or model alias"),
@@ -832,9 +875,19 @@ pub fn validate_all(
             }
         }
     }
+}
 
-    // I4/I8: operator selections must resolve, and caps must not exceed the
-    // authoritative canonical limits.
+/// I4/I8: operator selections must resolve, and caps must not exceed the
+/// authoritative canonical limits.
+fn check_operator_selections(
+    operator: &OperatorConfig,
+    provider_refs: &BTreeSet<&str>,
+    canonical_ids: &BTreeSet<&str>,
+    alias_keys: &BTreeSet<&str>,
+    models_by_id: &BTreeMap<&str, &ModelEntry>,
+    alias_to_canonical: &BTreeMap<&str, &str>,
+    issues: &mut Vec<ConfigIssue>,
+) {
     for (name, profile) in &operator.profiles {
         let path = format!("profiles.{name}");
         let local: BTreeSet<&str> = profile.models.keys().map(String::as_str).collect();
@@ -842,34 +895,34 @@ pub fn validate_all(
         check_reference(
             &profile.default_model,
             &local,
-            &canonical_ids,
-            &alias_keys,
+            canonical_ids,
+            alias_keys,
             &format!("{path}.default_model"),
             "E_DEFAULT_UNRESOLVED",
             "default_model",
-            &mut issues,
+            issues,
         );
         let eval_model = profile.eval_model.as_deref().unwrap_or(&profile.default_model);
         check_reference(
             eval_model,
             &local,
-            &canonical_ids,
-            &alias_keys,
+            canonical_ids,
+            alias_keys,
             &format!("{path}.eval_model"),
             "E_EVAL_UNDEFINED",
             "eval_model",
-            &mut issues,
+            issues,
         );
         if let Some(judge_model) = profile.judge_model.as_deref() {
             check_reference(
                 judge_model,
                 &local,
-                &canonical_ids,
-                &alias_keys,
+                canonical_ids,
+                alias_keys,
                 &format!("{path}.judge_model"),
                 "E_JUDGE_UNDEFINED",
                 "judge_model",
-                &mut issues,
+                issues,
             );
         }
 
@@ -884,7 +937,7 @@ pub fn validate_all(
                     if let Some(limit) = cap.max_output_tokens_cap {
                         if limit > model.max_output_tokens {
                             issue(
-                                &mut issues,
+                                issues,
                                 "E_CAP_OVER_CAP",
                                 format!("{cap_path}.max_output_tokens_cap"),
                                 format!(
@@ -897,7 +950,7 @@ pub fn validate_all(
                     if let Some(limit) = cap.context_window_cap {
                         if limit > model.context_window {
                             issue(
-                                &mut issues,
+                                issues,
                                 "E_CAP_OVER_CAP",
                                 format!("{cap_path}.context_window_cap"),
                                 format!(
@@ -909,7 +962,7 @@ pub fn validate_all(
                     }
                 }
                 None => issue(
-                    &mut issues,
+                    issues,
                     "E_FK_MODEL_MISSING",
                     format!("{cap_path}.canonical_id"),
                     format!("unknown canonical id '{}'", cap.canonical_id),
@@ -918,7 +971,7 @@ pub fn validate_all(
             if let Some(provider) = cap.provider.as_deref() {
                 if !provider_refs.contains(provider) {
                     issue(
-                        &mut issues,
+                        issues,
                         "E_FK_PROVIDER_MISSING",
                         format!("{cap_path}.provider"),
                         format!("unknown provider '{provider}'"),
@@ -932,14 +985,12 @@ pub fn validate_all(
         && !operator.defaults.default_provider.trim().is_empty()
     {
         issue(
-            &mut issues,
+            issues,
             "E_FK_PROVIDER_MISSING",
             "defaults.default_provider",
             format!("unknown provider '{}'", operator.defaults.default_provider),
         );
     }
-
-    issues
 }
 
 #[cfg(test)]

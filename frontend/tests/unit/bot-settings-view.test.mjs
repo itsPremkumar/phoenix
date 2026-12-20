@@ -376,12 +376,16 @@ test("memory panel adds and removes context files and toggles the section", () =
   assert.match(forms.memory, /<Trash2/);
 });
 
-test("voice panel is honest that the runtime is not available", () => {
+test("voice panel is honest about the runtime and edits the stored settings", () => {
   for (const key of ["enabled", "tts_provider", "wake_word"]) {
     assert.match(forms.voice, new RegExp(`"${key}"`), `voice panel must edit ${key}`);
   }
-  assert.match(forms.voice, /not yet available/);
-  assert.match(forms.voice, /no speech is captured or played/i);
+  // Status comes from the live capability report; the panel never claims an
+  // engine on its own and no longer asserts the runtime is missing outright.
+  // (Premise updated with the capability-driven panel: the old copy was stale.)
+  assert.match(forms.voice, /getCapabilities/);
+  assert.match(forms.voice, /No speech engine is available/);
+  assert.doesNotMatch(forms.voice, /not yet available/);
 });
 
 test("the shared editor sends only changed fields with the version it read", () => {

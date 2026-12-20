@@ -1,0 +1,20 @@
+# Phoenix Local Names - optional Compose override. Never loaded by default.
+#
+# Usage:
+#   docker --context kiri compose -f deploy/docker-compose.yml `
+#     -f deploy/docker-compose.local-names.yml up -d
+#
+# Then open http://${PHOENIX_LOCAL_NAME:-phoenix}.kiri.localhost
+#
+# Nothing is hardcoded: the names come from PHOENIX_LOCAL_NAME and the target
+# port from PHOENIX_PORT, the same value the base file builds with (injected
+# from config/endpoints.json by powershell/runtime/container-engine.ps1).
+#
+# Without this file the deployment is unchanged. The labels are read by Kiri's
+# domain router; other engines ignore them. See docs/development/LOCAL_NAMES.md.
+services:
+  phoenix:
+    labels:
+      # Comma-separate several names: PHOENIX_LOCAL_NAME=phoenix,api
+      dev.kiri.domain: ${PHOENIX_LOCAL_NAME:-phoenix}
+      dev.kiri.http.port: "${PHOENIX_PORT:?set from config/endpoints.json}"

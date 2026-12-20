@@ -3015,21 +3015,21 @@ async fn import_bot_template(
     let role = text("role").unwrap_or_else(|| "general".to_string());
     match state
         .store
-        .create_bot(
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
             name,
-            text("display_name").as_deref(),
-            &role,
-            text("soul").as_deref(),
-            text("model").as_deref(),
-            text("department").as_deref(),
-            &list("capabilities"),
-            &list("toolsets"),
-            &list("skills"),
-            None,
-            1,
-            template.get("metadata"),
-            ACTOR,
-        )
+            display_name: text("display_name").as_deref(),
+            role: &role,
+            soul: text("soul").as_deref(),
+            model: text("model").as_deref(),
+            department: text("department").as_deref(),
+            capabilities: &list("capabilities"),
+            toolsets: &list("toolsets"),
+            skills: &list("skills"),
+            budget: None,
+            max_concurrency: 1,
+            metadata: template.get("metadata"),
+            actor: ACTOR,
+        })
         .await
     {
         Ok(bot) => (

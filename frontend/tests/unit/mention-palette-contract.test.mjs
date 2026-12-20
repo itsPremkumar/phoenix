@@ -154,7 +154,7 @@ test("a caret inside a token replaces the whole token, not just the text before 
   assert.equal(trigger.end, start + 6, "the token span reaches past the caret");
   const tag = m.buildMentionRows({ agents: [agent("alice")] }).find((r) => r.id === "bot:alice");
   const applied = m.applyMention(text, trigger, tag);
-  assert.equal(applied.text, "ask @bot:alice  now");
+  assert.equal(applied.text, "ask @alice  now");
 });
 
 test("insertion lands at the caret's token, never at the end of the draft", () => {
@@ -163,8 +163,8 @@ test("insertion lands at the caret's token, never at the end of the draft", () =
   const trigger = m.findMentionAtCaret(text, caret);
   const tag = m.buildMentionRows({ agents: [agent("ada")] }).find((r) => r.id === "bot:ada");
   const applied = m.applyMention(text, trigger, tag);
-  assert.equal(applied.text, "one @bot:ada  two", "the sentence after the token survives after it");
-  assert.equal(applied.caret, "one @bot:ada ".length);
+  assert.equal(applied.text, "one @ada  two", "the sentence after the token survives after it");
+  assert.equal(applied.caret, "one @ada ".length);
 });
 
 // ── 3. keyboard selection, by id ─────────────────────────────────────────────

@@ -5276,6 +5276,15 @@ pub struct ToolsConfig {
     pub stt_model: String,
     #[serde(default, with = "serde_optional_secret")]
     pub stt_api_key: Option<phoenix_security::Secret>,
+    /// Local-first speech: run the sherpa-onnx engines inside phoenix-voice.
+    #[serde(default)]
+    pub speech_local: bool,
+    /// Directory holding the operator-supplied speech models.
+    #[serde(default)]
+    pub speech_models_dir: Option<String>,
+    /// CPU threads for local speech inference; unset uses the engine default.
+    #[serde(default)]
+    pub speech_threads: Option<i32>,
     #[serde(default)]
     pub deep_research: bool,
     #[serde(default)]
@@ -5575,6 +5584,9 @@ impl Default for ToolsConfig {
             stt_endpoint: None,
             stt_model: default_stt_model(),
             stt_api_key: None,
+            speech_local: false,
+            speech_models_dir: None,
+            speech_threads: None,
             deep_research: false,
             research_model: None,
             web: false,
@@ -7193,6 +7205,22 @@ mod tests {
             ..ProviderConfig::default()
         });
         config
+    }
+
+    #[test]
+    fn local_speech_defaults_are_off_and_parsed_from_toml() {
+        let defaults = ToolsConfig::default();
+        assert!(!defaults.speech_local);
+        assert_eq!(defaults.speech_models_dir, None);
+        assert_eq!(defaults.speech_threads, None);
+
+        let parsed: ToolsConfig = toml::from_str(
+            "speech_local = true\nspeech_models_dir = \"C:/models/speech\"\nspeech_threads = 2\n",
+        )
+        .expect("parse");
+        assert!(parsed.speech_local);
+        assert_eq!(parsed.speech_models_dir.as_deref(), Some("C:/models/speech"));
+        assert_eq!(parsed.speech_threads, Some(2));
     }
 
     #[test]

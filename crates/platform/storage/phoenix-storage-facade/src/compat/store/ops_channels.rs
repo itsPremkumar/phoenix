@@ -121,6 +121,21 @@ fn delivery_is_due(entry: &crate::channels::OutboxEntry, now: i64) -> bool {
     }
 }
 
+/// One channel message to record in the owner-scoped channel ledger.
+#[derive(Debug, Clone)]
+pub struct ChannelMessageDraft<'a> {
+    pub channel: &'a str,
+    pub chat_id: &'a str,
+    pub direction: &'a str,
+    pub thread_id: Option<phoenix_core::ThreadId>,
+    pub run_id: Option<&'a str>,
+    pub message_id: Option<&'a str>,
+    pub body: Option<&'a str>,
+    pub media_kind: Option<&'a str>,
+    pub media_ref: Option<&'a str>,
+    pub idempotency_key: Option<&'a str>,
+}
+
 impl Store {
     pub async fn append_audit_event(
         &self,
@@ -412,17 +427,20 @@ impl Store {
 
     pub async fn record_channel_message(
         &self,
-        channel: &str,
-        chat_id: &str,
-        direction: &str,
-        thread_id: Option<phoenix_core::ThreadId>,
-        run_id: Option<&str>,
-        message_id: Option<&str>,
-        body: Option<&str>,
-        media_kind: Option<&str>,
-        media_ref: Option<&str>,
-        idempotency_key: Option<&str>,
+        draft: ChannelMessageDraft<'_>,
     ) -> phoenix_core::Result<crate::channels::ChannelMessage> {
+        let ChannelMessageDraft {
+            channel,
+            chat_id,
+            direction,
+            thread_id,
+            run_id,
+            message_id,
+            body,
+            media_kind,
+            media_ref,
+            idempotency_key,
+        } = draft;
         let ledger = &self.repositories.capability_ledger;
         let id = match idempotency_key {
             Some(key) if !key.trim().is_empty() => {

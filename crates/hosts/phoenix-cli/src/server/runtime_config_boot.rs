@@ -29,10 +29,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use phoenix_api::RuntimeConfigReload;
+use phoenix_config::model_config::{
+    signature, FileMeta, ModelConfig, ModelConfigHandle, Signature,
+};
 use phoenix_config::runtime_config::{
-    reload_from_targets_with_source, spawn_watcher, ConfigCoordinator, ConfigLayers, ReloadOutcome,
-    ReloadSource, RuntimeConfig, RuntimeConfigHandle, RuntimeWatchHandle, Section, SectionError,
-    WatchParams, WatchTargets,
+    catalog_covers_legacy, reload_from_targets_with_source, spawn_watcher_with_baseline,
+    ConfigCoordinator, ConfigLayers, ReloadOutcome, ReloadSource, RuntimeConfig,
+    RuntimeConfigHandle, RuntimeWatchHandle, Section, SectionError, WatchParams, WatchTargets,
 };
 use phoenix_config::Config;
 use tokio_util::sync::CancellationToken;
@@ -141,6 +144,23 @@ impl RuntimeConfigBoot {
         config: impl Into<Arc<Config>>,
         base: &Path,
     ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
+        Self::start_with_model_config(config, None, base).await
+    }
+
+    /// [`Self::start`] that reuses the already-loaded model configuration.
+    ///
+    /// `serve.rs` loads the editable model configuration before this boot
+    /// runs. When that snapshot was applied, its validated catalog is the boot
+    /// catalog (no second parse, resolve or catalog validation) and the file
+    /// watcher starts from the snapshot's own metadata signature, so startup
+    /// does not re-apply files that are already live. An unavailable or
+    /// rejected snapshot falls back to the historical [`RuntimeConfig::from_boot`]
+    /// + full validation path.
+    pub(crate) async fn start_with_model_config(
+        config: impl Into<Arc<Config>>,
+        model_config: Option<&ModelConfigHandle>,
+        base: &Path,
+    ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
         let config = config.into();
         let target_config = Arc::clone(&config);
         let base = base.to_path_buf();
@@ -149,7 +169,8 @@ impl RuntimeConfigBoot {
             .map_err(|error| RuntimeConfigBootError::TargetDiscoveryFailed {
                 reason: error.to_string(),
             })?;
-        Self::start_with_targets(config, targets).await
+        let snapshot = model_config.and_then(applied_snapshot);
+        Self::start_with_shared_config(config, snapshot, targets).await
     }
 
     /// [`Self::start`] with explicit targets.
@@ -160,21 +181,46 @@ impl RuntimeConfigBoot {
         config: impl Into<Arc<Config>>,
         targets: WatchTargets,
     ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
-        Self::start_with_shared_config(config.into(), targets).await
+        Self::start_with_shared_config(config.into(), None, targets).await
+    }
+
+    /// [`Self::start_with_targets`] with an applied model-config snapshot.
+    async fn start_with_model_config_and_targets(
+        config: impl Into<Arc<Config>>,
+        model_config: &ModelConfigHandle,
+        targets: WatchTargets,
+    ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
+        Self::start_with_shared_config(config.into(), applied_snapshot(model_config), targets).await
     }
 
     async fn start_with_shared_config(
         config: Arc<Config>,
+        model_config: Option<ModelConfig>,
         targets: WatchTargets,
     ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
         let layers = boot_layers(&config);
+        let targets = targets.resolved();
         let base = targets
             .models
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
-        let boot = RuntimeConfig::from_boot(&config);
-        let failures = boot.validate();
+        // Reuse the loader's catalog only when it answers for every model the
+        // legacy tables name; a hand-written `[[models]]` entry (or the
+        // `default-chat` placeholder) would otherwise vanish from boot.
+        let catalog = model_config
+            .as_ref()
+            .map(|snapshot| Arc::clone(&snapshot.catalog))
+            .filter(|catalog| catalog_covers_legacy(catalog, &config));
+        let reused_catalog = catalog.is_some();
+        let boot = RuntimeConfig::from_boot_with_catalog(&config, catalog);
+        // The model-config loader already ran the typed catalog gate over
+        // exactly these entries; only the sections it does not own are left.
+        let failures = if reused_catalog {
+            boot.validate_selections()
+        } else {
+            boot.validate()
+        };
         if !failures.is_empty() {
             return Err(RuntimeConfigBootError::CoordinatorInvalidBoot { failures });
         }
@@ -185,7 +231,14 @@ impl RuntimeConfigBoot {
         // The admin reload hook re-reads the same resolved targets the
         // watcher polls: unresolved paths would make it fail in exactly the
         // deployments the watcher repairs through the model-config locator.
-        let reload_targets = targets.resolved();
+        let reload_targets = targets.clone();
+        // Seed the watcher with the signature of the files the boot snapshot
+        // was built from: unchanged files are not parsed and validated a
+        // second time at startup. A changed file no longer matches this
+        // signature, so its reload still fires.
+        let baseline = model_config
+            .as_ref()
+            .and_then(|snapshot| seeded_signature(&targets, snapshot));
 
         let watcher = match unavailable_targets(&targets) {
             Some(reason) => {
@@ -202,12 +255,13 @@ impl RuntimeConfigBoot {
                 );
                 None
             }
-            None => Some(spawn_watcher(
+            None => Some(spawn_watcher_with_baseline(
                 targets,
                 layers.clone(),
                 Arc::clone(&coordinator),
                 shutdown.clone(),
                 WatchParams::default(),
+                baseline,
             )),
         };
 
@@ -391,6 +445,41 @@ fn boot_layers(config: &Config) -> ConfigLayers {
     layers
 }
 
+/// The applied loader snapshot, if any.
+///
+/// A rejected or absent configuration keeps the boot snapshot serving: its
+/// handle may still hold an empty placeholder, which must never replace the
+/// legacy catalog.
+fn applied_snapshot(model_config: &ModelConfigHandle) -> Option<ModelConfig> {
+    model_config
+        .status()
+        .is_applied()
+        .then(|| model_config.snapshot())
+}
+
+/// The metadata signature of the watched files as the loader observed them.
+///
+/// Returns `None` when the snapshot's provenance does not cover every watched
+/// path: the watcher then starts empty (the historical behavior) instead of
+/// guessing a baseline that could hide a real change.
+fn seeded_signature(targets: &WatchTargets, snapshot: &ModelConfig) -> Option<Signature> {
+    let mut baseline = Signature::new();
+    for path in [&targets.models, &targets.providers, &targets.operator] {
+        let stamp = snapshot.provenance.provenance.get(path)?;
+        baseline.insert(
+            path.clone(),
+            Some(FileMeta {
+                len: stamp.len,
+                mtime_ms: stamp.mtime_ms,
+            }),
+        );
+    }
+    if let Some(plugin) = &targets.plugin_enablement {
+        baseline.extend(signature(std::slice::from_ref(plugin)));
+    }
+    Some(baseline)
+}
+
 /// Why the watcher cannot be started, or `None` when at least one target is
 /// readable. Individual missing files are handled by the watcher's backoff;
 /// watching nothing at all would only spin, so that case keeps the boot
@@ -412,6 +501,8 @@ fn unavailable_targets(targets: &WatchTargets) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
+
+    use phoenix_config::model_config::{load_from, ModelConfigHandle, SourceSet};
 
     use super::*;
 
@@ -512,6 +603,18 @@ default_model = "{default_model}"
             std::thread::sleep(Duration::from_millis(10));
         }
         handle.version() >= version
+    }
+
+    /// The model-config handle over the same tempdir targets: the boot path
+    /// receives what `serve.rs` receives from `load_handle()`.
+    fn model_config_handle(targets: &WatchTargets) -> ModelConfigHandle {
+        let sources = SourceSet {
+            models: targets.models.clone(),
+            providers: targets.providers.clone(),
+            operator: targets.operator.clone(),
+            provenance: std::collections::BTreeMap::new(),
+        };
+        ModelConfigHandle::new(load_from(&sources, 1).expect("test model config loads"))
     }
 
     #[test]
@@ -696,6 +799,78 @@ default_model = "{default_model}"
         );
 
         boot.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn start_reuses_the_validated_model_config_snapshot() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed_targets(temp.path());
+        let handle = model_config_handle(&targets);
+        let catalog = handle.snapshot().catalog;
+
+        let boot = RuntimeConfigBoot::start_with_model_config_and_targets(
+            Config::default(),
+            &handle,
+            targets,
+        )
+        .await
+        .expect("boot wiring");
+
+        assert!(
+            Arc::ptr_eq(&boot.handle().current().model_catalog.catalog, &catalog),
+            "the boot snapshot must reuse the loader's validated catalog"
+        );
+        boot.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn the_watcher_does_not_reapply_unchanged_files_at_startup() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed_targets(temp.path());
+        let handle = model_config_handle(&targets);
+        let boot = RuntimeConfigBoot::start_with_model_config_and_targets(
+            Config::default(),
+            &handle,
+            targets,
+        )
+        .await
+        .expect("boot wiring");
+        assert!(boot.watcher_running());
+
+        // Longer than the poll interval plus the debounce: the old watcher
+        // applied the unchanged files within that window.
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        assert_eq!(
+            boot.handle().version(),
+            0,
+            "files already in the boot snapshot must not trigger a startup reload"
+        );
+
+        std::fs::write(temp.path().join(OPERATOR_FILE), operator("b")).expect("change operator");
+        assert!(
+            wait_for_version(boot.handle(), 1, Duration::from_secs(5)),
+            "a real edit must still be applied"
+        );
+        boot.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn an_invalid_workspace_selection_still_aborts_the_model_config_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed_targets(temp.path());
+        let handle = model_config_handle(&targets);
+        let mut config = Config::default();
+        config.default_model = Some("missing/model".into());
+
+        let error =
+            RuntimeConfigBoot::start_with_model_config_and_targets(config, &handle, targets)
+                .await
+                .expect_err("an invalid workspace selection must abort");
+
+        assert!(matches!(
+            error,
+            RuntimeConfigBootError::CoordinatorInvalidBoot { .. }
+        ));
     }
 
     #[tokio::test]

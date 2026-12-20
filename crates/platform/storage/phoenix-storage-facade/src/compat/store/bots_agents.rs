@@ -132,38 +132,9 @@ impl Store {
 
     pub async fn create_bot(
         &self,
-        name: &str,
-        display_name: Option<&str>,
-        role: &str,
-        soul: Option<&str>,
-        model: Option<&str>,
-        department: Option<&str>,
-        capabilities: &[String],
-        toolsets: &[String],
-        skills: &[String],
-        budget: Option<phoenix_core::Budget>,
-        max_concurrency: u32,
-        metadata: Option<&serde_json::Value>,
-        actor: &str,
+        spec: crate::BotSpec<'_>,
     ) -> phoenix_core::Result<crate::workforce::BotRow> {
-        self.repositories
-            .bots
-            .create_bot(crate::BotSpec {
-                name,
-                display_name,
-                role,
-                soul,
-                model,
-                department,
-                capabilities,
-                toolsets,
-                skills,
-                budget,
-                max_concurrency,
-                metadata,
-                actor,
-            })
-            .await
+        self.repositories.bots.create_bot(spec).await
     }
 
     pub async fn get_bot(
@@ -347,27 +318,11 @@ impl Store {
 
     pub async fn send_agent_message(
         &self,
-        swarm_id: Option<&str>,
-        topic: Option<&str>,
-        from_bot: &str,
-        to_bot: Option<&str>,
-        kind: Option<&str>,
-        content: &str,
-        payload: Option<&serde_json::Value>,
-        correlation_id: Option<&str>,
+        draft: crate::AgentMessageDraft<'_>,
     ) -> phoenix_core::Result<crate::workforce::AgentMessageRow> {
         self.repositories
             .agent_messages
-            .send_agent_message(crate::AgentMessageDraft {
-                swarm_id,
-                topic,
-                from_bot,
-                to_bot,
-                kind,
-                content,
-                payload,
-                correlation_id,
-            })
+            .send_agent_message(draft)
             .await
     }
 
@@ -1039,21 +994,21 @@ mod tests {
             .expect("repositories open over one isolated external database");
         let store = repositories.store_for_owner(crate::LOCAL_OWNER_SCOPE);
         let bot = store
-            .create_bot(
-                "state-transition-bot",
-                None,
-                "generalist",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(crate::BotSpec {
+                name: "state-transition-bot",
+                display_name: None,
+                role: "generalist",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .expect("the bot is created");
         assert_eq!(bot.state, "active");

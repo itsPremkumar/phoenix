@@ -11454,21 +11454,21 @@ mod tests {
             let store = store.clone();
             async move {
                 store
-                    .create_bot(
+                    .create_bot(phoenix_storage_surrealdb::BotSpec {
                         name,
-                        None,
-                        "general",
-                        None,
-                        None,
-                        None,
-                        &[],
-                        &[],
-                        &[],
-                        None,
-                        1,
-                        None,
-                        "test",
-                    )
+                        display_name: None,
+                        role: "general",
+                        soul: None,
+                        model: None,
+                        department: None,
+                        capabilities: &[],
+                        toolsets: &[],
+                        skills: &[],
+                        budget: None,
+                        max_concurrency: 1,
+                        metadata: None,
+                        actor: "test",
+                    })
                     .await
                     .unwrap()
             }
@@ -12083,21 +12083,21 @@ mod tests {
             vec![mock_response("Recovered subagent work.", Vec::new())],
         );
         let bot = store
-            .create_bot(
-                "recoverable-specialist",
-                Some("Recovery Specialist"),
-                "researcher",
-                Some("Persisted specialist identity for recovery."),
-                Some("budget-model-id"),
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "recoverable-specialist",
+                display_name: Some("Recovery Specialist"),
+                role: "researcher",
+                soul: Some("Persisted specialist identity for recovery."),
+                model: Some("budget-model-id"),
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
 
@@ -12429,21 +12429,21 @@ mod tests {
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         let bot = store
-            .create_bot(
-                "filesystem-bot",
-                None,
-                "general",
-                None,
-                None,
-                None,
-                &[],
-                &["filesystem".into()],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "filesystem-bot",
+                display_name: None,
+                role: "general",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &["filesystem".into()],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
         let config = budget_config(phoenix_core::Budget::default());
@@ -13765,21 +13765,21 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let bot = store
-            .create_bot(
-                "research-specialist",
-                None,
-                "researcher",
-                Some("Find and summarize evidence."),
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "research-specialist",
+                display_name: None,
+                role: "researcher",
+                soul: Some("Find and summarize evidence."),
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let thread = ThreadId::new();
@@ -13862,57 +13862,57 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let general = store
-            .create_bot(
-                "general-helper",
-                None,
-                "general",
-                Some("Handles broad questions."),
-                None,
-                None,
-                &["writing".into()],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "general-helper",
+                display_name: None,
+                role: "general",
+                soul: Some("Handles broad questions."),
+                model: None,
+                department: None,
+                capabilities: &["writing".into()],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
         let security = store
-            .create_bot(
-                "security-reviewer",
-                None,
-                "reviewer",
-                Some("Reviews Rust code for SQL injection and authorization flaws."),
-                Some("budget-model-id"),
-                None,
-                &["security".into(), "rust".into()],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "security-reviewer",
+                display_name: None,
+                role: "reviewer",
+                soul: Some("Reviews Rust code for SQL injection and authorization flaws."),
+                model: Some("budget-model-id"),
+                department: None,
+                capabilities: &["security".into(), "rust".into()],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
         let general_security = store
-            .create_bot(
-                "security-policy-reviewer",
-                None,
-                "reviewer",
-                Some("Reviews security policies and broad threat models."),
-                None,
-                None,
-                &["security".into()],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "test",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "security-policy-reviewer",
+                display_name: None,
+                role: "reviewer",
+                soul: Some("Reviews security policies and broad threat models."),
+                model: None,
+                department: None,
+                capabilities: &["security".into()],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "test",
+            })
             .await
             .unwrap();
         let thread = ThreadId::new();
@@ -13980,21 +13980,21 @@ mod tests {
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         for name in ["domain-helper-one", "domain-helper-two"] {
             store
-                .create_bot(
+                .create_bot(phoenix_storage_surrealdb::BotSpec {
                     name,
-                    None,
-                    "general",
-                    Some("Handles specialized domain requests."),
-                    None,
-                    None,
-                    &["domain".into()],
-                    &[],
-                    &[],
-                    None,
-                    1,
-                    None,
-                    "test",
-                )
+                    display_name: None,
+                    role: "general",
+                    soul: Some("Handles specialized domain requests."),
+                    model: None,
+                    department: None,
+                    capabilities: &["domain".into()],
+                    toolsets: &[],
+                    skills: &[],
+                    budget: None,
+                    max_concurrency: 1,
+                    metadata: None,
+                    actor: "test",
+                })
                 .await
                 .unwrap();
         }
@@ -14105,21 +14105,21 @@ mod tests {
         let mut second = None;
         for name in ["domain-helper-one", "domain-helper-two"] {
             let bot = store
-                .create_bot(
+                .create_bot(phoenix_storage_surrealdb::BotSpec {
                     name,
-                    None,
-                    "general",
-                    Some("Handles specialized domain requests."),
-                    None,
-                    None,
-                    &["domain".into()],
-                    &[],
-                    &[],
-                    None,
-                    1,
-                    None,
-                    "test",
-                )
+                    display_name: None,
+                    role: "general",
+                    soul: Some("Handles specialized domain requests."),
+                    model: None,
+                    department: None,
+                    capabilities: &["domain".into()],
+                    toolsets: &[],
+                    skills: &[],
+                    budget: None,
+                    max_concurrency: 1,
+                    metadata: None,
+                    actor: "test",
+                })
                 .await
                 .unwrap();
             if name == "domain-helper-one" {
@@ -14407,21 +14407,21 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let bot = store
-            .create_bot(
-                "harness-agent",
-                None,
-                "general",
-                Some("Current prompt"),
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "harness-agent",
+                display_name: None,
+                role: "general",
+                soul: Some("Current prompt"),
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let thread = ThreadId::new();
@@ -14482,21 +14482,21 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let bot = store
-            .create_bot(
-                "async-specialist",
-                None,
-                "researcher",
-                Some("Research carefully."),
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "async-specialist",
+                display_name: None,
+                role: "researcher",
+                soul: Some("Research carefully."),
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let parent_id = RunId::new();
@@ -14649,21 +14649,21 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let bot = store
-            .create_bot(
-                "runtime-specialist",
-                None,
-                "researcher",
-                Some("Return a concise evidence-based answer."),
-                Some("child-model"),
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "runtime-specialist",
+                display_name: None,
+                role: "researcher",
+                soul: Some("Return a concise evidence-based answer."),
+                model: Some("child-model"),
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let thread = ThreadId::new();
@@ -14710,21 +14710,21 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let bot = store
-            .create_bot(
-                "analyst",
-                None,
-                "researcher",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "analyst",
+                display_name: None,
+                role: "researcher",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let thread = ThreadId::new();
@@ -14790,21 +14790,21 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let bot = store
-            .create_bot(
-                "heartbeat-specialist",
-                None,
-                "researcher",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "heartbeat-specialist",
+                display_name: None,
+                role: "researcher",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let thread = ThreadId::new();
@@ -14849,21 +14849,21 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let bot = store
-            .create_bot(
-                "analyst",
-                None,
-                "researcher",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "analyst",
+                display_name: None,
+                role: "researcher",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let thread = ThreadId::new();
@@ -14905,21 +14905,21 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let bot = store
-            .create_bot(
-                "analyst",
-                None,
-                "researcher",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "analyst",
+                display_name: None,
+                role: "researcher",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let thread = ThreadId::new();
@@ -14974,21 +14974,21 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let bot = store
-            .create_bot(
-                "budgeted-specialist",
-                None,
-                "researcher",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "budgeted-specialist",
+                display_name: None,
+                role: "researcher",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let thread = ThreadId::new();
@@ -15199,39 +15199,39 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let first = store
-            .create_bot(
-                "first-specialist",
-                None,
-                "planner",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "first-specialist",
+                display_name: None,
+                role: "planner",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let second = store
-            .create_bot(
-                "second-specialist",
-                None,
-                "researcher",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "second-specialist",
+                display_name: None,
+                role: "researcher",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let thread = ThreadId::new();

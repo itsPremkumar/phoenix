@@ -1107,6 +1107,32 @@ impl SurrealMemoryStore {
         RecordId::new(MEMORY_VECTOR_TABLE, id)
     }
 
+    /// Rewrites one record's full-text document from its row and returns the
+    /// stored document (`None` when the record does not exist).
+    ///
+    /// `search_text` is a schema-computed field, so the database ignores any
+    /// caller-supplied text and derives the document from content/summary/tags
+    /// on every write: the write itself is what reindexes the record.
+    async fn rewrite_fts_document(&self, record_id: &str) -> SurrealResult<Option<String>> {
+        #[derive(Debug, Deserialize, SurrealValue)]
+        struct DocumentRow {
+            search_text: Option<String>,
+        }
+        let rows: Vec<DocumentRow> = self
+            .engine
+            .query_with(
+                "UPDATE memory_item SET search_text = \
+                 string::concat(content, ' ', summary ?? '', ' ', array::join(tags, ' ')) \
+                 WHERE id = $id AND owner_id = $owner RETURN AFTER;",
+                vec![
+                    ("id", value(Self::record_id(record_id))),
+                    ("owner", value(self.repository_owner()?)),
+                ],
+            )
+            .await?;
+        Ok(rows.into_iter().next().and_then(|row| row.search_text))
+    }
+
     pub async fn write(&self, record: &MemoryRecord) -> SurrealResult<()> {
         let id = Self::record_id(&record.record_id);
         let existing: Vec<MemoryBoundary> = self
@@ -3781,20 +3807,79 @@ impl crate::MemoryRepository for SurrealMemoryStore {
             .collect())
     }
 
-    async fn update_memory_fts(&self, _record_id: &str, _body: &str) -> phoenix_core::Result<()> {
-        Ok(())
+    async fn update_memory_fts(&self, record_id: &str, _body: &str) -> phoenix_core::Result<()> {
+        // `search_text` is a schema-computed field (`VALUE string::concat(...)`),
+        // so the database derives the document from the row on every write and
+        // a caller-supplied body cannot be stored. Rewriting the row is the
+        // supported update; a missing record is an error, not a silent no-op.
+        if self.rewrite_fts_document(record_id).await?.is_some() {
+            return Ok(());
+        }
+        Err(phoenix_core::PhoenixError::Storage(format!(
+            "memory record {record_id} does not exist for a full-text update"
+        )))
     }
 
-    async fn delete_memory_fts(&self, _record_id: &str) -> phoenix_core::Result<bool> {
+    async fn delete_memory_fts(&self, record_id: &str) -> phoenix_core::Result<bool> {
+        // The full-text index is maintained by SurrealDB from `memory_item`,
+        // so there is no separate entry to delete: forgetting the record
+        // removes it from the index in the same transaction. Report that
+        // honestly instead of pretending an entry was removed.
+        let _ = record_id;
         Ok(false)
     }
 
     async fn rebuild_memory_fts(&self) -> phoenix_core::Result<usize> {
-        Ok(0)
+        #[derive(Debug, Deserialize, SurrealValue)]
+        struct DocumentRow {
+            search_text: Option<String>,
+        }
+        #[derive(Debug, Deserialize, SurrealValue)]
+        struct OrphanRow {
+            record_id: String,
+        }
+        let owner = self.repository_owner()?;
+        // Rewrite every document from its row; SurrealDB recomputes the
+        // schema-owned value and reindexes it in the same write.
+        let rebuilt: Vec<DocumentRow> = self
+            .engine
+            .query_with(
+                "UPDATE memory_item SET search_text = \
+                 string::concat(content, ' ', summary ?? '', ' ', array::join(tags, ' ')) \
+                 WHERE owner_id = $owner RETURN AFTER;",
+                vec![("owner", value(owner))],
+            )
+            .await?;
+        // Index rows whose record is gone are unreachable; drop them so the
+        // orphan counter can actually clear.
+        let orphans: Vec<OrphanRow> = self
+            .engine
+            .query_with(
+                "SELECT record_id FROM memory_vector WHERE owner_id = $owner AND \
+                 record_id NOT IN (SELECT VALUE record_id FROM memory_item WHERE owner_id = $owner);",
+                vec![("owner", value(owner))],
+            )
+            .await?;
+        if !orphans.is_empty() {
+            self.engine
+                .execute_with(
+                    "DELETE memory_vector WHERE owner_id = $owner AND \
+                     record_id NOT IN (SELECT VALUE record_id FROM memory_item WHERE owner_id = $owner);",
+                    vec![("owner", value(owner))],
+                )
+                .await?;
+        }
+        Ok(rebuilt.len() + orphans.len())
     }
 
     async fn reindex_memory_record(&self, record_id: &str) -> phoenix_core::Result<bool> {
-        Ok(self.get_memory(record_id).await?.is_some())
+        // Report a record as reindexed only when its document is really
+        // findable afterwards: a record with nothing to index keeps an empty
+        // document and is not a successful reindex.
+        Ok(self
+            .rewrite_fts_document(record_id)
+            .await?
+            .is_some_and(|document| !document.trim().is_empty()))
     }
 
     async fn get_memory_record_by_key(
@@ -4083,6 +4168,149 @@ mod tier_total_tests {
             Some(episodes.len()),
             "the tier total is a COUNT, not a capped page"
         );
+    }
+}
+
+#[cfg(test)]
+mod repair_tests {
+    use super::*;
+    use crate::MemoryRepository;
+
+    const OWNER: &str = "repair-owner";
+    const SCOPE: &str = "repair-scope";
+
+    async fn scoped_repository() -> (SurrealEngine, std::sync::Arc<dyn MemoryRepository>) {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("open the isolated engine");
+        let repository = SurrealMemoryStore::new(engine.clone()).scoped_to(OWNER);
+        (engine, repository)
+    }
+
+    /// Leaves one record with an empty document while its content is present:
+    /// a legacy row written before the current `search_text` definition (the
+    /// 0111 backfill only rewrote documents that contained `NONE`). The field
+    /// is temporarily redefined without its VALUE clause to seed that state,
+    /// then the real definition is restored.
+    async fn seed_stale_document(engine: &SurrealEngine) {
+        engine
+            .execute_with(
+                "DEFINE FIELD OVERWRITE search_text ON memory_item TYPE string;",
+                vec![],
+            )
+            .await
+            .expect("suspend the computed document");
+        engine
+            .execute_with(
+                "CREATE memory_item:legacy CONTENT { \
+                   record_id: 'legacy', owner_id: $owner, scope: $scope, \
+                   memory_type: 'note', content: 'findable legacy words', \
+                   confidence: 0.0, salience: 0.0, importance: 0.0, uncertainty: 0.0, \
+                   search_text: '', created_at: time::now(), updated_at: time::now() };",
+                vec![("owner", value(OWNER)), ("scope", value(SCOPE))],
+            )
+            .await
+            .expect("seed a legacy record with an empty document");
+        engine
+            .execute_with(
+                "DEFINE FIELD OVERWRITE search_text ON memory_item TYPE string \
+                 VALUE string::concat(content, ' ', summary ?? '', ' ', array::join(tags, ' '));",
+                vec![],
+            )
+            .await
+            .expect("restore the computed document");
+    }
+
+    /// MEMM-6: the repair answered `true` for any record that existed, so a
+    /// record with nothing to index was counted as repaired and a legacy empty
+    /// document was never rewritten. Reindex must write the document and
+    /// report a record with nothing to index as not rebuilt.
+    #[tokio::test]
+    async fn reindex_rewrites_a_stale_document_and_refuses_an_unindexable_one() {
+        let (engine, repository) = scoped_repository().await;
+        seed_stale_document(&engine).await;
+        engine
+            .execute_with(
+                "CREATE memory_item:unindexable CONTENT { \
+                   record_id: 'unindexable', owner_id: $owner, scope: $scope, \
+                   memory_type: 'note', content: '', \
+                   confidence: 0.0, salience: 0.0, importance: 0.0, uncertainty: 0.0, \
+                   created_at: time::now(), updated_at: time::now() };",
+                vec![("owner", value(OWNER)), ("scope", value(SCOPE))],
+            )
+            .await
+            .expect("seed a record with nothing to index");
+
+        assert!(
+            repository
+                .reindex_memory_record("legacy")
+                .await
+                .expect("reindex the legacy record"),
+            "a record whose content is present must be reported reindexed"
+        );
+        assert!(
+            !repository
+                .reindex_memory_record("unindexable")
+                .await
+                .expect("reindex the unindexable record"),
+            "a record with an empty document must not be reported reindexed"
+        );
+        let health = repository
+            .memory_health(SCOPE)
+            .await
+            .expect("read memory health");
+        assert_eq!(
+            health.missing_from_index, 1,
+            "only the record with nothing to index may stay missing"
+        );
+    }
+
+    /// MEMM-6: the rebuild was `Ok(0)`, so the sentinel could claim orphaned
+    /// entries were removed while nothing happened. The rebuild must rewrite
+    /// the documents and drop index rows whose record is gone.
+    #[tokio::test]
+    async fn rebuild_rewrites_documents_and_drops_orphaned_index_rows() {
+        let (engine, repository) = scoped_repository().await;
+        seed_stale_document(&engine).await;
+        engine
+            .execute_with(
+                "CREATE memory_vector CONTENT { \
+                   record_id: 'orphan-vector', owner_id: $owner, scope: $scope, \
+                   embedding: $embedding, embedding_dim: $dimension, \
+                   updated_at: time::now() };",
+                vec![
+                    ("owner", value(OWNER)),
+                    ("scope", value(SCOPE)),
+                    (
+                        "embedding",
+                        value(vec![0.1f64; crate::schema::EMBEDDING_DIMENSION]),
+                    ),
+                    (
+                        "dimension",
+                        value(crate::schema::EMBEDDING_DIMENSION as i64),
+                    ),
+                ],
+            )
+            .await
+            .expect("seed an orphaned index row");
+
+        let repaired = repository
+            .rebuild_memory_fts()
+            .await
+            .expect("rebuild the search index");
+        assert!(
+            repaired >= 2,
+            "the stale document and the orphaned row must both be repaired, got {repaired}"
+        );
+        let health = repository
+            .memory_health(SCOPE)
+            .await
+            .expect("read memory health");
+        assert_eq!(
+            health.missing_from_index, 0,
+            "the stale document was rewritten"
+        );
+        assert_eq!(health.orphaned_index, 0, "the orphaned row was removed");
     }
 }
 

@@ -287,6 +287,7 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use phoenix_models::{ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry};
+    use phoenix_storage_surrealdb::store::ToolApprovalSpec;
     use phoenix_storage_surrealdb::Store;
     use std::collections::VecDeque;
     use std::sync::Mutex as StdMutex;
@@ -507,19 +508,19 @@ mod tests {
             "apr_88888888-8888-7888-8888-888888888888".parse().unwrap();
         let row = session
             .store
-            .create_tool_approval(
-                approval_id,
+            .create_tool_approval(ToolApprovalSpec {
+                id: approval_id,
                 run_id,
                 thread_id,
-                "call_1",
-                "shell_exec",
-                "{\"command\":\"rm -rf /\"}",
-                "digest",
-                "high",
-                "unmatched destructive rule",
-                "2999-01-01T00:00:00Z",
-                "{}",
-            )
+                call_id: "call_1",
+                tool: "shell_exec",
+                args_json: "{\"command\":\"rm -rf /\"}",
+                argument_digest: "digest",
+                risk: "high",
+                reason: "unmatched destructive rule",
+                expires_at: "2999-01-01T00:00:00Z",
+                checkpoint_json: "{}",
+            })
             .await
             .unwrap();
         assert_eq!(row.state, "pending");

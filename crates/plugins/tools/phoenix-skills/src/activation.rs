@@ -237,6 +237,11 @@ impl ActivationCriteria {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActivationBlock {
     pub criteria: ActivationCriteria,
+    /// The `auto_activate` declared inside the `activation:` mapping.
+    ///
+    /// The manifest parser applies it only when no top-level `auto_activate`
+    /// key is present.
+    pub auto_activate: Option<bool>,
     pub notes: Vec<String>,
 }
 
@@ -314,11 +319,13 @@ pub fn parse_activation_block(front: &str) -> ActivationBlock {
                         .notes
                         .push(format!("`max_context_tokens` is not a number: `{value}`")),
                 },
-                "auto_activate" => {
-                    if value == "false" {
-                        block.notes.push("`auto_activate: false`".to_string());
-                    }
-                }
+                "auto_activate" => match unquote(value).as_str() {
+                    "true" => block.auto_activate = Some(true),
+                    "false" => block.auto_activate = Some(false),
+                    other => block.notes.push(format!(
+                        "`auto_activate` must be `true` or `false`, not `{other}`"
+                    )),
+                },
                 other => block
                     .notes
                     .push(format!("`{other}` is not an activation key")),

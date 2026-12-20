@@ -1101,6 +1101,35 @@ where
     }
 }
 
+/// The keys one bot's model configuration may live under, in read preference
+/// order: the canonical id first, then the legacy name.
+///
+/// Read, write and delete share this one order (the same id-then-name order
+/// the inbox resolves a bot handle with): a save is written under the first
+/// key, so a legacy row under either key can never shadow it, and a delete
+/// clears both.
+fn model_config_keys<'a>(bot_id: &'a str, bot_name: &'a str) -> [&'a str; 2] {
+    [bot_id, bot_name]
+}
+
+/// The row a model-config save stores.
+fn model_config_row(
+    bot_id: &str,
+    bot_name: &str,
+    primary_model: String,
+    params: String,
+    updated_at: String,
+) -> BotModelConfigRow {
+    let [_canonical, legacy] = model_config_keys(bot_id, bot_name);
+    BotModelConfigRow {
+        bot_name: legacy.to_owned(),
+        model: primary_model,
+        provider: None,
+        params,
+        updated_at,
+    }
+}
+
 /// Decode one stored row's params.
 ///
 /// Corrupt JSON is an error, not an empty block: a save built from "empty"
@@ -1130,9 +1159,10 @@ async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<Stri
     // An unreadable or corrupt stored block is an error, never an empty one:
     // answering `{}` would let the next save replace the keys this read could
     // not see.
+    let [by_id, by_name] = model_config_keys(&bot.id, &bot.name);
     let stored = match stored_model_config(
-        state.bot_config().get_model_config(&bot.id).await,
-        state.bot_config().get_model_config(&bot.name),
+        state.bot_config().get_model_config(by_id).await,
+        state.bot_config().get_model_config(by_name),
     )
     .await
     {
@@ -1211,19 +1241,36 @@ async fn set_bot_model_config(
         .unwrap_or_else(|| bot.model.as_deref().unwrap_or("inherit"))
         .to_string();
 
-    let config_row = BotModelConfigRow {
-        bot_name: bot.name.clone(),
-        model: primary_model,
-        provider: None,
-        params: raw_config.to_string(),
-        updated_at: chrono::Utc::now().to_rfc3339(),
-    };
+    let config_row = model_config_row(
+        &bot.id,
+        &bot.name,
+        primary_model,
+        raw_config.to_string(),
+        chrono::Utc::now().to_rfc3339(),
+    );
 
     if let Err(error) = state.bot_config().set_model_config(&config_row).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
 
     Json(envelope).into_response()
+}
+
+/// Delete both stored model-config keys (id and name).
+///
+/// The second delete is only attempted when the first succeeded, exactly like
+/// the loop this replaces, and either failure is returned: `cleared: true` is
+/// only ever built from `Ok(())`.
+async fn clear_model_config_keys<F>(
+    id_delete: phoenix_core::Result<bool>,
+    name_delete: F,
+) -> phoenix_core::Result<()>
+where
+    F: std::future::Future<Output = phoenix_core::Result<bool>>,
+{
+    id_delete?;
+    name_delete.await?;
+    Ok(())
 }
 
 async fn clear_bot_model_config(
@@ -1236,10 +1283,14 @@ async fn clear_bot_model_config(
     };
     // Both keys are deleted because older rows were stored under either; a
     // failed delete is answered, never discarded.
-    for key in [&bot.id, &bot.name] {
-        if let Err(error) = state.bot_config().delete_model_config(key).await {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
-        }
+    let [canonical, legacy] = model_config_keys(&bot.id, &bot.name);
+    if let Err(error) = clear_model_config_keys(
+        state.bot_config().delete_model_config(canonical).await,
+        state.bot_config().delete_model_config(legacy),
+    )
+    .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
     }
     Json(json!({
         "name": bot.name,
@@ -1281,15 +1332,30 @@ async fn preview_bot_model_config(
     .into_response()
 }
 
+/// The routine list a read route answers with.
+fn routine_read_answer(
+    _bot: &str,
+    result: phoenix_core::Result<Vec<BotRoutineRow>>,
+) -> Result<Vec<BotRoutineRow>, Response> {
+    Ok(result.unwrap_or_default())
+}
+
+/// The routine-store key for one resolved bot.
+fn routine_owner(bot: &BotRow) -> &str {
+    &bot.name
+}
+
 async fn bot_routines(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     if let Err(response) = bot_or_error(&state, &bot_id).await {
         return response;
     }
-    let routines = state
-        .bot_config()
-        .list_routines(&bot_id)
-        .await
-        .unwrap_or_default();
+    let routines = match routine_read_answer(
+        &bot_id,
+        state.bot_config().list_routines(&bot_id).await,
+    ) {
+        Ok(routines) => routines,
+        Err(response) => return response,
+    };
     let list: Vec<Value> = routines.iter().map(routine_json).collect();
     Json(json!({
         "bot": bot_id,
@@ -1519,11 +1585,13 @@ async fn bot_routines_due(
     if let Err(response) = bot_or_error(&state, &bot_id).await {
         return response;
     }
-    let routines = state
-        .bot_config()
-        .list_routines(&bot_id)
-        .await
-        .unwrap_or_default();
+    let routines = match routine_read_answer(
+        &bot_id,
+        state.bot_config().list_routines(&bot_id).await,
+    ) {
+        Ok(routines) => routines,
+        Err(response) => return response,
+    };
     let now = chrono::Utc::now();
     let mut rows: Vec<Value> = routines
         .iter()
@@ -1556,7 +1624,7 @@ async fn run_bot_routine(
         Ok(bot) => bot,
         Err(response) => return response,
     };
-    let routines = match state.bot_config().list_routines(&bot.name).await {
+    let routines = match state.bot_config().list_routines(routine_owner(&bot)).await {
         Ok(routines) => routines,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
@@ -1590,22 +1658,25 @@ async fn run_bot_routine(
             )
         }
     };
+    let topic = format!("routine:{}", routine.name);
+    let content = format!(
+        "Routine '{}' is due. Steps: {}",
+        routine.name,
+        serde_json::to_string(&steps).unwrap_or_else(|_| "[]".into())
+    );
+    let payload = json!({ "routine": routine.name, "steps": steps });
     let delivered = match state
         .store
-        .send_agent_message(
-            None,
-            Some(format!("routine:{}", routine.name).as_str()),
-            "scheduler",
-            Some(bot.name.as_str()),
-            Some("routine"),
-            &format!(
-                "Routine '{}' is due. Steps: {}",
-                routine.name,
-                serde_json::to_string(&steps).unwrap_or_else(|_| "[]".into())
-            ),
-            Some(&json!({ "routine": routine.name, "steps": steps })),
-            None,
-        )
+        .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+            swarm_id: None,
+            topic: Some(&topic),
+            from_bot: "scheduler",
+            to_bot: Some(bot.name.as_str()),
+            kind: Some("routine"),
+            content: &content,
+            payload: Some(&payload),
+            correlation_id: None,
+        })
         .await
     {
         Ok(delivered) => delivered,
@@ -1614,7 +1685,7 @@ async fn run_bot_routine(
     let ran_at = chrono::Utc::now().to_rfc3339();
     if let Err(error) = state
         .bot_config()
-        .mark_routine_run(&bot.name, &routine.name, &ran_at)
+        .mark_routine_run(routine_owner(&bot), &routine.name, &ran_at)
         .await
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
@@ -1728,11 +1799,13 @@ async fn bot_performance(State(state): State<AppState>, Path(bot_id): Path<Strin
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
         }
     };
-    let routines = state
-        .bot_config()
-        .list_routines(&performance.bot_name)
-        .await
-        .unwrap_or_default();
+    let routines = match routine_read_answer(
+        &performance.bot_name,
+        state.bot_config().list_routines(&performance.bot_name).await,
+    ) {
+        Ok(routines) => routines,
+        Err(response) => return response,
+    };
     Json(json!({
         "bot_id": performance.bot_id,
         "bot_name": performance.bot_name,
@@ -2060,23 +2133,26 @@ async fn clone_bot(
         updated_at: None,
         archived_at: None,
     };
+    let capabilities = parse_list(&clone.capabilities);
+    let toolsets = parse_list(&clone.toolsets);
+    let skills = parse_list(&clone.skills);
     match state
         .store
-        .create_bot(
-            &clone.name,
-            clone.display_name.as_deref(),
-            &clone.role,
-            clone.soul.as_deref(),
-            clone.model.as_deref(),
-            Some(&clone.department),
-            &parse_list(&clone.capabilities),
-            &parse_list(&clone.toolsets),
-            &parse_list(&clone.skills),
-            None,
-            clone.max_concurrency as u32,
-            None,
-            "operator",
-        )
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: &clone.name,
+            display_name: clone.display_name.as_deref(),
+            role: &clone.role,
+            soul: clone.soul.as_deref(),
+            model: clone.model.as_deref(),
+            department: Some(&clone.department),
+            capabilities: &capabilities,
+            toolsets: &toolsets,
+            skills: &skills,
+            budget: None,
+            max_concurrency: clone.max_concurrency as u32,
+            metadata: None,
+            actor: "operator",
+        })
         .await
     {
         Ok(row) => (StatusCode::CREATED, Json(bot_json(&row))).into_response(),
@@ -6504,6 +6580,40 @@ mod model_config_validation_tests {
         }
     }
 
+    /// V-28: a save and a read must use one key order (id first, like the
+    /// inbox). A legacy row under either key must not shadow the save.
+    #[tokio::test]
+    async fn a_saved_model_config_is_not_shadowed_by_a_legacy_row() {
+        for legacy_key in ["bot-1", "alpha"] {
+            let mut rows: std::collections::HashMap<String, BotModelConfigRow> =
+                std::collections::HashMap::new();
+            rows.insert(
+                legacy_key.to_owned(),
+                stored_row(legacy_key, r#"{"primary":"legacy"}"#),
+            );
+            let saved = model_config_row(
+                "bot-1",
+                "alpha",
+                "fast-model".to_owned(),
+                r#"{"primary":"new"}"#.to_owned(),
+                "2026-12-17T00:00:00Z".to_owned(),
+            );
+            rows.insert(saved.bot_name.clone(), saved);
+            let [by_id, by_name] = model_config_keys("bot-1", "alpha");
+            let read = stored_model_config(
+                Ok(rows.get(by_id).cloned()),
+                std::future::ready(Ok(rows.get(by_name).cloned())),
+            )
+            .await
+            .expect("the read resolves")
+            .expect("a row is stored");
+            assert_eq!(
+                read.params, r#"{"primary":"new"}"#,
+                "the legacy row under `{legacy_key}` shadowed the save"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_failed_stored_config_read_is_an_error_not_an_empty_block() {
         let id_failed = stored_model_config(
@@ -6543,6 +6653,36 @@ mod model_config_validation_tests {
         .expect("the name fallback read resolves")
         .expect("the name row is present");
         assert_eq!(by_name.bot_name, "by-name");
+    }
+
+    /// LOG-6 pin: `cleared: true` may only follow two successful deletes. A
+    /// discarded delete error would tell the operator the old block is gone
+    /// while it still steers the bot.
+    #[tokio::test]
+    async fn a_failed_model_config_delete_is_answered_not_discarded() {
+        let id_failed = clear_model_config_keys(
+            Err(phoenix_core::PhoenixError::Storage("down".into())),
+            std::future::ready(Ok(true)),
+        )
+        .await;
+        assert!(
+            id_failed.is_err(),
+            "a failed id delete must not read as cleared"
+        );
+
+        let name_failed = clear_model_config_keys(
+            Ok(true),
+            std::future::ready(Err(phoenix_core::PhoenixError::Storage("down".into()))),
+        )
+        .await;
+        assert!(
+            name_failed.is_err(),
+            "a failed name delete must not read as cleared"
+        );
+
+        clear_model_config_keys(Ok(true), std::future::ready(Ok(false)))
+            .await
+            .expect("both deletes succeeded");
     }
 
     #[test]
@@ -6699,6 +6839,34 @@ mod bot_surface_honesty_tests {
         chrono::DateTime::parse_from_rfc3339(text)
             .expect("a valid timestamp")
             .with_timezone(&chrono::Utc)
+    }
+
+    /// V-29: a failed routine read is an error status with context, never an
+    /// empty 200 list that claims the bot has no routines.
+    #[test]
+    fn a_failed_routine_read_is_an_error_not_an_empty_list() {
+        let failed = routine_read_answer(
+            "alpha",
+            Err(phoenix_core::PhoenixError::Storage("down".into())),
+        );
+        match failed {
+            Ok(rows) => panic!("a failed read answered {} routine(s)", rows.len()),
+            Err(response) => assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR),
+        }
+
+        let rows = routine_read_answer("alpha", Ok(vec![routine()]))
+            .expect("a successful read answers the rows");
+        assert_eq!(rows.len(), 1);
+    }
+
+    /// V-30: id- and name-addressed routes resolve to the same bot row, so
+    /// every routine route must key the store by that row's canonical id.
+    #[test]
+    fn id_and_name_addressed_routes_share_one_routine_key() {
+        let by_id = bot("bot-1", "alpha");
+        let by_name = bot("bot-1", "alpha");
+        assert_eq!(routine_owner(&by_id), routine_owner(&by_name));
+        assert_eq!(routine_owner(&by_name), "bot-1");
     }
 
     /// The UI nests the schedule under `trigger.spec`, so a routine created

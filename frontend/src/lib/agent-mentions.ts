@@ -16,16 +16,23 @@
  *
  *   **Every token inserted here is a token the server can resolve.**
  *
- * Insertion always writes the canonical `@bot:<handle>` / `@role:<name>` /
+ * Insertion always writes the canonical `@<handle>` / `@role:<name>` /
  * `@everyone` spelling taken from the roster row, never the characters the
  * operator typed. Fuzzy ranking is therefore allowed to reorder the list while
  * being forbidden from changing what is written.
  *
+ * The bot token is the BARE handle because that is what dispatch matches: every
+ * server parser (`phoenix-messages/domain/mention.rs`,
+ * `phoenix-groupchat/bot_turns.rs`) strips only the leading `@` and compares
+ * the rest against member names. A `bot:` prefix is a client-only typing
+ * affordance for narrowing the palette; it is never written into the draft,
+ * because no parser strips it and the tag would address nobody.
+ *
  * What is mirrored and what is not
  * ---------------------------------
  * Mirrored: the token charset, case folding (and *only* case folding), the
- * `@bot:` / `@role:` / `@everyone` selector spellings, the `all`/`everyone`
- * aliases, exact-only handle resolution, and the fan-out ceiling.
+ * `@role:` selector spelling, the `all`/`everyone` aliases, exact-only handle
+ * resolution, and the fan-out ceiling.
  *
  * Not mirrored, and deliberately so:
  *
@@ -73,7 +80,11 @@ export interface MentionTrigger {
    * before the caret would leave the rest of the handle behind.
    */
   end: number;
-  /** The namespace the operator has committed to with `@bot:` / `@role:`, else null. */
+  /**
+   * The namespace the operator has committed to by typing `@bot:` / `@role:`,
+   * else null. `bot:` is a client-only narrowing affordance: the inserted
+   * token is always the bare handle.
+   */
   kind: MentionKind | null;
   /** What has been typed after the `@` (and after any explicit `kind:`). */
   query: string;
@@ -214,11 +225,11 @@ export function departmentRoleIndex(agents: MentionAgent[]): Record<string, stri
  * One row is one unambiguous insertion, so a row never has to guess what the
  * operator meant:
  *
- * - `mention`  — write `@bot:<handle>`; the text carries the tag.
- * - `switch`   — write `@bot:<handle>` AND make that agent the one this
+ * - `mention`  — write `@<handle>`; the text carries the tag.
+ * - `switch`   — write `@<handle>` AND make that agent the one this
  *                conversation runs on. This is the only mode that changes
  *                routing, because `assistant_id` / `bot_name` is what the server
- *                routes on.
+ *                routes on; `switchHandle` carries that separate action.
  * - `role`     — write `@role:<department>`, resolving to every roster agent in
  *                that department.
  * - `everyone` — write `@everyone`, resolving to the whole roster.
@@ -256,7 +267,7 @@ export function buildMentionRows(input: {
     rows.push({
       id: `bot:${handle}`,
       mode: "mention",
-      token: `@bot:${handle}`,
+      token: `@${handle}`,
       title: agent.displayName || handle,
       subtitle: agent.role || "Agent",
       badge: `@${handle}`,
@@ -277,7 +288,7 @@ export function buildMentionRows(input: {
       rows.push({
         id: `switch:${handle}`,
         mode: "switch",
-        token: `@bot:${handle}`,
+        token: `@${handle}`,
         title: agent.displayName || handle,
         subtitle: "Make this the agent for this chat",
         badge: "bot mode",
@@ -395,7 +406,8 @@ export interface MentionFilter {
  *
  * An explicit namespace (`@bot:`, `@role:`, `@everyone`) is a commitment, not a
  * filter hint: it restricts the list to that namespace rather than showing rows
- * the operator already ruled out.
+ * the operator already ruled out. It narrows the palette only - the row still
+ * inserts its own canonical token.
  */
 export function filterMentionRows(rows: MentionRow[], trigger: MentionTrigger, limit = MENTION_PALETTE_LIMIT): MentionFilter {
   const namespace =

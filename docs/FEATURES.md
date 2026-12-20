@@ -58,7 +58,7 @@ matrix is [`FEATURE_MATRIX.md`](FEATURE_MATRIX.md).
 
 ## Storage
 
-- **Implemented**: external SurrealDB only, 291 tables, 117 migration versions,
+- **Implemented**: external SurrealDB only, 297 tables, 121 migration versions,
   checksum ledger, backup/verify/restore with staged switch, owner-scoped
   repositories, live queries, typed errors.
 - **Partial**: 140 `unavailable()` compat operations; several independent

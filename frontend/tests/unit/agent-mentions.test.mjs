@@ -108,12 +108,23 @@ test("the trigger offsets point at the token the picker will replace", () => {
 test("every inserted token is the canonical spelling the server parses", () => {
   const rows = m.buildMentionRows({ agents: ROSTER, allowSwitch: true });
   for (const row of rows) {
+    // The server parser (phoenix-messages share.rs, phoenix-groupchat
+    // bot_turns.rs) strips only the leading '@' and matches the rest against
+    // member names: a bare handle is the only bot spelling it resolves.
     assert.ok(
-      /^@bot:[A-Za-z0-9_.-]+$/.test(row.token) ||
+      /^@[A-Za-z0-9_.-]+$/.test(row.token) ||
         /^@role:[A-Za-z0-9_.-]+$/.test(row.token) ||
         row.token === "@everyone",
       `row ${row.id} inserts a token outside the server grammar: ${row.token}`,
     );
+    assert.equal(
+      row.token.startsWith("@bot:"),
+      false,
+      `row ${row.id} still carries a 'bot:' prefix no server parser strips`,
+    );
+    if (row.mode === "mention" || row.mode === "switch") {
+      assert.equal(row.token, `@${row.resolves[0]}`, "a bot row writes the bare handle");
+    }
   }
 });
 
@@ -132,7 +143,7 @@ test("applying a tag keeps the surrounding sentence intact", () => {
   const trigger = m.findMentionAtCaret(text, caret);
   const row = m.buildMentionRows({ agents: ROSTER }).find((r) => r.id === "bot:bob");
   const applied = m.applyMention(text, trigger, row);
-  assert.equal(applied.text, "please ask @bot:bob  about the outage");
+  assert.equal(applied.text, "please ask @bob  about the outage");
 });
 
 // ── exact resolution, never a near match ─────────────────────────────────────
@@ -265,17 +276,20 @@ test("a switch row writes the same resolvable token as its mention row", () => {
 // ── filtering, ranking and the disclosed bound ───────────────────────────────
 
 test("an exact handle ranks above a prefix, which ranks above a substring", () => {
-  const agents = [agent("bo"), agent("bobby"), agent("oscar"), agent("amy")];
+  const agents = [agent("bo"), agent("bobby"), agent("oscar"), agent("rainbow"), agent("amy")];
   const rows = m.buildMentionRows({ agents });
   const order = m.filterMentionRows(rows, { start: 0, end: 0, kind: null, query: "bo" }).matched.map((r) => r.badge);
-  assert.deepEqual(order.slice(0, 3), ["@bo", "@bobby", "@oscar"]);
+  assert.deepEqual(order.slice(0, 3), ["@bo", "@bobby", "@rainbow"]);
+  // The bare token is matched, so a bot is no longer offered merely because
+  // its old `@bot:` token shared the typed prefix: `@oscar` holds no `bo`.
+  assert.equal(order.includes("@oscar"), false);
 });
 
 test("a subsequence match is offered but never writes what the operator typed", () => {
   const rows = m.buildMentionRows({ agents: [agent("reviewer")] });
   const matched = m.filterMentionRows(rows, { start: 0, end: 0, kind: null, query: "rvwr" }).matched;
   assert.equal(matched.length, 1);
-  assert.equal(matched[0].token, "@bot:reviewer", "the canonical handle is inserted, never the query");
+  assert.equal(matched[0].token, "@reviewer", "the canonical handle is inserted, never the query");
 });
 
 test("an explicit namespace narrows the list instead of ranking within it", () => {

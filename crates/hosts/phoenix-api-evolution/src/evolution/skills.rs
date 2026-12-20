@@ -389,7 +389,7 @@ async fn update_skill(
     Json(body): Json<Value>,
 ) -> Response {
     let discovered = discover(&state);
-    let installed = match state.skills().list_skills().await {
+    let installed = match state.skills().list_skills(usize::MAX, 0).await {
         Ok(rows) => rows,
         Err(error) => return skills_error_response(error),
     };
@@ -449,7 +449,7 @@ async fn update_skill(
 
 async fn reload(State(state): State<AppState>, principal: phoenix_security::identity::Principal) -> Response {
     let discovered = discover(&state);
-    let installed = match state.skills().list_skills().await {
+    let installed = match state.skills().list_skills(usize::MAX, 0).await {
         Ok(rows) => rows,
         Err(error) => return skills_error_response(error),
     };

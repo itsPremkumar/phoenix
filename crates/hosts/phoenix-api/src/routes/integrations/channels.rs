@@ -268,18 +268,19 @@ async fn webhook_inbound(
             "chat_id": message.chat_id,
             "thread_id": thread_id.to_string(),
         });
+        let topic = format!("channel:{channel_id}");
         let _ = state
             .store
-            .send_agent_message(
-                None,
-                Some(&format!("channel:{channel_id}")),
-                &message.sender_id,
-                Some(&bot.name),
-                Some("channel_inbound"),
-                &message.text,
-                Some(&payload),
-                None,
-            )
+            .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+                swarm_id: None,
+                topic: Some(topic.as_str()),
+                from_bot: &message.sender_id,
+                to_bot: Some(bot.name.as_str()),
+                kind: Some("channel_inbound"),
+                content: &message.text,
+                payload: Some(&payload),
+                correlation_id: None,
+            })
             .await;
     }
 

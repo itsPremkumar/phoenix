@@ -163,10 +163,7 @@
       "suppressions": []
     },
     "crates/contracts/phoenix-agent-types-platform/src/platform/dirs.rs": {
-      "unsafeSites": [
-        "Some(value) => unsafe { std::env::set_var(name, value) },",
-        "None => unsafe { std::env::remove_var(name) },"
-      ],
+      "unsafeSites": [],
       "suppressions": []
     },
     "crates/contracts/phoenix-agent-types-platform/src/platform/identity.rs": {
@@ -179,7 +176,6 @@
     },
     "crates/contracts/phoenix-agent-types-platform/src/platform/process.rs": {
       "unsafeSites": [
-        "let mut civil: libc::tm = unsafe { std::mem::zeroed() };",
         "if unsafe { libc::gmtime_r(&raw const start, &raw mut civil) }.is_null() {",
         "let written = unsafe {",
         "unsafe { libc::proc_pidpath(pid as libc::pid_t, buffer.as_mut_ptr().cast(), buffer_len) };",
@@ -187,27 +183,18 @@
         "if unsafe { libc::signal(libc::SIGINT, handler) } == libc::SIG_ERR {",
         "let status = unsafe {",
         "unsafe extern \"system\" {",
-        "let handle = unsafe { OpenProcess(access, 0, pid as usize) };",
-        "unsafe { CloseHandle(handle) };",
-        "unsafe { QueryFullProcessImageNameW(handle, 0, buffer, size) }",
+        "Some(unsafe { OwnedHandle::from_raw_handle(handle) })",
+        "unsafe { query_full_process_image_name_win32(handle.as_raw_handle(), 0, buffer, size) }",
         "let ok = unsafe {",
-        "return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;",
-        "let ok = unsafe { GetExitCodeProcess(handle, std::ptr::from_mut(&mut exit_code)) };",
+        "let ok = unsafe {",
         "unsafe {",
-        "let mut action: libc::sigaction = unsafe { std::mem::zeroed() };",
-        "unsafe { libc::sigaction(libc::SIGINT, std::ptr::null(), &raw mut action) };"
+        "let handler = unsafe {"
       ],
-      "suppressions": [
-        "clippy::cast_possible_truncation",
-        "clippy::cast_sign_loss",
-        "clippy::cast_possible_truncation",
-        "non_snake_case"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-agent-types-platform/src/platform/terminal.rs": {
       "unsafeSites": [
-        "let mut attrs: libc::termios = unsafe { std::mem::zeroed() };",
-        "if unsafe { libc::tcgetattr(fd, &raw mut attrs) } != 0 {",
+        "unsafe {",
         "unsafe { libc::tcsetattr(fd, libc::TCSANOW, std::ptr::from_ref(attrs)) == 0 }"
       ],
       "suppressions": []
@@ -219,15 +206,9 @@
     "crates/contracts/phoenix-agent-types-platform/src/platform/windows_console.rs": {
       "unsafeSites": [
         "unsafe extern \"system\" {",
-        "unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }",
-        "let ok = unsafe { GetConsoleMode(handle, std::ptr::from_mut(&mut mode)) };",
-        "unsafe { SetConsoleMode(handle, mode) != 0 }",
-        "unsafe { GetConsoleOutputCP() }",
-        "unsafe { GetConsoleCP() }"
+        "let ok = unsafe { get_console_mode(handle, std::ptr::from_mut(&mut mode)) };"
       ],
-      "suppressions": [
-        "non_snake_case"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-agent-types-platform/src/platform/windows_pipe.rs": {
       "unsafeSites": [],
@@ -235,21 +216,13 @@
     },
     "crates/contracts/phoenix-agent-types/src/ai/compat.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::needless_pass_by_value"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-agent-types/src/ai/mod.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::trivially_copy_pass_by_ref"
-      ]
-    },
-    "crates/contracts/phoenix-agent-types/src/ai/routing.rs": {
-      "unsafeSites": [],
       "suppressions": []
     },
-    "crates/contracts/phoenix-agent-types/src/ai/tests.rs": {
+    "crates/contracts/phoenix-agent-types/src/ai/routing.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -271,13 +244,7 @@
     },
     "crates/contracts/phoenix-agent-types/src/daemon/framing.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_sign_loss"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-agent-types/src/daemon/herdr_env.rs": {
       "unsafeSites": [],
@@ -317,9 +284,7 @@
     },
     "crates/contracts/phoenix-agent-types/src/daemon/update_flow/roster.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::struct_excessive_bools"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-agent-types/src/daemon/update_flow/state.rs": {
       "unsafeSites": [],
@@ -327,9 +292,7 @@
     },
     "crates/contracts/phoenix-agent-types/src/daemon/worker.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::struct_excessive_bools"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-agent-types/src/goal.rs": {
       "unsafeSites": [],
@@ -337,16 +300,10 @@
     },
     "crates/contracts/phoenix-agent-types/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_precision_loss"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-agent-types/src/memory_release.rs": {
       "unsafeSites": [
-        "unsafe {",
         "unsafe {"
       ],
       "suppressions": []
@@ -368,6 +325,58 @@
       "suppressions": []
     },
     "crates/contracts/phoenix-agent-types/src/usage.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/accessibility.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/action.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/driver.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/driver_service.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/error.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/geometry.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/hud.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/models.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/observation.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/safety.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/session.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/contracts/phoenix-desktop-types/src/testing.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -449,22 +458,7 @@
     },
     "crates/contracts/phoenix-provider-contracts/src/cost.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-provider-contracts/src/documents.rs": {
       "unsafeSites": [],
@@ -476,9 +470,7 @@
     },
     "crates/contracts/phoenix-provider-contracts/src/events.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-provider-contracts/src/images.rs": {
       "unsafeSites": [],
@@ -542,16 +534,11 @@
     },
     "crates/contracts/phoenix-provider-formats/src/formats/anthropic.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::enum_variant_names"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-provider-formats/src/formats/databricks.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_lines",
-        "clippy::too_many_lines"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-provider-formats/src/formats/google.rs": {
       "unsafeSites": [],
@@ -563,9 +550,7 @@
     },
     "crates/contracts/phoenix-provider-formats/src/formats/openai.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/contracts/phoenix-provider-formats/src/formats/openai_responses.rs": {
       "unsafeSites": [],
@@ -613,7 +598,15 @@
     },
     "crates/contracts/phoenix-usage-types/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_excessive_bools, reason = \"Public telemetry aggregate: derived workflow flags are independent dimensions read individually by analytics; a state enum would lose combinations such as chat-only plus tests\"",
+        "clippy::struct_excessive_bools, reason = \"Public telemetry aggregate: one independent bool per detected language family plus repo presence, set independently by note_extension and combined by mixed\"",
+        "clippy::struct_excessive_bools, reason = \"Telemetry wire-format DTO: resumed_session, is_git_checkout, is_ci and ran_from_cargo are independent serialized facts of one event; enums would change the JSON contract\"",
+        "clippy::struct_excessive_bools, reason = \"Telemetry wire-format DTO: is_git_checkout, is_ci, ran_from_cargo and truncated are independent serialized facts of one trace event; enums would change the JSON contract\"",
+        "clippy::struct_excessive_bools, reason = \"Telemetry wire-format DTO: query_present, reason_present, benchmark_run, custom_endpoint, is_git_checkout, is_ci and ran_from_cargo are independent serialized facts of one discovery event; enums would change the JSON contract\"",
+        "clippy::struct_excessive_bools, reason = \"Telemetry wire-format DTO: feature, workflow, project and environment bools are independent serialized facts of the session summary; enums would change the JSON contract\"",
+        "clippy::struct_excessive_bools, reason = \"Telemetry wire-format DTO: feature, workflow and environment bools are independent serialized facts of the turn summary; enums would change the JSON contract\""
+      ]
     },
     "crates/hosts/phoenix-api-cognitive/src/cognitive/agent_memory.rs": {
       "unsafeSites": [],
@@ -711,6 +704,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/hosts/phoenix-api-collaboration/src/collaboration/room_lookup.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/hosts/phoenix-api-collaboration/src/collaboration/subagent_batches.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -764,6 +761,10 @@
       "suppressions": []
     },
     "crates/hosts/phoenix-api-company-enterprise/src/war_rooms.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api-company-workforce/src/bot_roster.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -831,6 +832,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/hosts/phoenix-api-evolution/src/evolution/bot_learning.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/hosts/phoenix-api-evolution/src/evolution/evolution.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -860,6 +865,10 @@
       "suppressions": []
     },
     "crates/hosts/phoenix-api-evolution/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api-evolution/tests/bot_learning_routes.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -912,6 +921,10 @@
       "suppressions": []
     },
     "crates/hosts/phoenix-api-execution/src/execution/repo_twin.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api-execution/src/execution/workflow_approvals.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -987,6 +1000,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/hosts/phoenix-api-governance/tests/batch_admission.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/hosts/phoenix-api-integrations/src/a2a.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -1053,6 +1070,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/hosts/phoenix-api-kernel/src/desktop_dispatch.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/hosts/phoenix-api-kernel/src/http_security.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -1072,6 +1093,10 @@
       "suppressions": []
     },
     "crates/hosts/phoenix-api-kernel/src/runtime_config_state.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api-kernel/src/workflow_admission.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -1225,11 +1250,7 @@
     },
     "crates/hosts/phoenix-api-shared-helpers/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_mut, unused_variables, dead_code",
-        "unused_imports",
-        "unused_imports"
-      ]
+      "suppressions": []
     },
     "crates/hosts/phoenix-api-shared-helpers/src/parity_helpers.rs": {
       "unsafeSites": [],
@@ -1246,11 +1267,14 @@
     "crates/hosts/phoenix-api/src/lib.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "dead_code, unused_variables, unused_assignments, unreachable_patterns, deprecated, unused_imports",
         "deprecated"
       ]
     },
     "crates/hosts/phoenix-api/src/plugin.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/src/route_origin.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -1302,7 +1326,47 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/hosts/phoenix-api/tests/autonomy_sentinel_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/batch_reads_do_not_spawn.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/bot_control_verbs_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/bot_isolation_suite.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/bot_roster_reachability_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/bot_settings_reachability_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/bot_skills_workspace_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/hosts/phoenix-api/tests/core_auth_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/crud_gap_routes_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/delegation_backend_rbac.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/evolution_decisions_integration.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -1310,7 +1374,63 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/hosts/phoenix-api/tests/lifecycle_lif2_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/managed_subagent_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/hosts/phoenix-api/tests/skills_rbac_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/subagent_swarm_batch_harness.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/support/application.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/support/cookie.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/support/json.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/support/origin.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/support/request.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/support/request_simple.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/swarm_supervisor_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/v1_credential_policy_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/war_room_lifecycle_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/workflow_approval_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/workflow_plan_pinning_integration.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -1340,10 +1460,7 @@
     },
     "crates/hosts/phoenix-cli/src/cognitive/learn.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code",
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/hosts/phoenix-cli/src/cognitive/letta.rs": {
       "unsafeSites": [],
@@ -1375,9 +1492,7 @@
     },
     "crates/hosts/phoenix-cli/src/commands/config/models.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/hosts/phoenix-cli/src/commands/mod.rs": {
       "unsafeSites": [],
@@ -1385,9 +1500,7 @@
     },
     "crates/hosts/phoenix-cli/src/commands/tui.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_lines"
-      ]
+      "suppressions": []
     },
     "crates/hosts/phoenix-cli/src/commands/tui_adapter.rs": {
       "unsafeSites": [],
@@ -1527,9 +1640,7 @@
     },
     "crates/hosts/phoenix-cli/src/ops/onboard.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code, private_interfaces"
-      ]
+      "suppressions": []
     },
     "crates/hosts/phoenix-cli/src/ops/queue.rs": {
       "unsafeSites": [],
@@ -1573,11 +1684,7 @@
     },
     "crates/hosts/phoenix-cli/src/server/serve.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/hosts/phoenix-cli/src/server/service.rs": {
       "unsafeSites": [],
@@ -1604,6 +1711,10 @@
       "suppressions": []
     },
     "crates/hosts/phoenix-cli/src/server/tray.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-cli/src/test_support.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -1636,6 +1747,10 @@
       "suppressions": []
     },
     "crates/hosts/phoenix-cli/src/workspace/worktree.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-host-composition/src/desktop_dispatch.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -1800,21 +1915,19 @@
     },
     "crates/kernel/phoenix-arch-tests/src/boundaries.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code",
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/kernel/phoenix-arch-tests/src/composition.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/kernel/phoenix-arch-tests/src/external_boundaries.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/kernel/phoenix-arch-tests/src/gates.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code",
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/kernel/phoenix-arch-tests/src/lib.rs": {
       "unsafeSites": [],
@@ -1824,7 +1937,15 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/kernel/phoenix-arch-tests/src/registration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/kernel/phoenix-arch-tests/src/sources.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/kernel/phoenix-config/build.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -1921,6 +2042,10 @@
       "suppressions": []
     },
     "crates/kernel/phoenix-config/src/versions.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/kernel/phoenix-config/tests/model_validation_perf.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -2144,6 +2269,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/kernel/phoenix-plugins/src/reload_order.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/kernel/phoenix-plugins/src/scope.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -2222,10 +2351,7 @@
     },
     "crates/platform/durable/phoenix-durable-core/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_variables, dead_code",
-        "clippy::type_complexity"
-      ]
+      "suppressions": []
     },
     "crates/platform/durable/phoenix-durable-core/src/memory.rs": {
       "unsafeSites": [],
@@ -2233,10 +2359,7 @@
     },
     "crates/platform/durable/phoenix-durable-core/src/registry.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::type_complexity",
-        "clippy::type_complexity"
-      ]
+      "suppressions": []
     },
     "crates/platform/durable/phoenix-durable-core/src/storage.rs": {
       "unsafeSites": [],
@@ -2248,9 +2371,7 @@
     },
     "crates/platform/durable/phoenix-durable-core/src/taskdef.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::type_complexity"
-      ]
+      "suppressions": []
     },
     "crates/platform/durable/phoenix-durable-core/src/watch.rs": {
       "unsafeSites": [],
@@ -2298,35 +2419,16 @@
     },
     "crates/platform/network/phoenix-outbound-proxy/src/outbound_proxy/macos.rs": {
       "unsafeSites": [
-        "retain: Option<unsafe extern \"C\" fn(*mut c_void) -> *mut c_void>,",
-        "release: Option<unsafe extern \"C\" fn(*mut c_void)>,",
-        "copy_description: Option<unsafe extern \"C\" fn(*mut c_void) -> CFStringRef>,",
-        "unsafe extern \"C\" fn(*mut c_void, CFArrayRef, CFErrorRef);",
         "unsafe extern \"C\" {",
-        "unsafe { kCFProxyTypeKey }",
-        "unsafe { kCFProxyHostNameKey }",
-        "unsafe { kCFProxyPortNumberKey }",
-        "unsafe { kCFProxyAutoConfigurationURLKey }",
-        "unsafe { kCFProxyAutoConfigurationJavaScriptKey }",
-        "unsafe { kCFProxyTypeNone }",
-        "unsafe { kCFProxyTypeHTTP }",
-        "unsafe { kCFProxyTypeHTTPS }",
-        "unsafe { kCFProxyTypeSOCKS }",
-        "unsafe { kCFProxyTypeAutoConfigurationURL }",
-        "unsafe { kCFProxyTypeAutoConfigurationJavaScript }",
-        "unsafe { kCFRunLoopDefaultMode }",
         "let proxies = unsafe {",
-        "Some(unsafe { ProxyArray::wrap_under_create_rule(proxies) })",
         "unsafe {",
         "unsafe {",
         "let source = unsafe { CFRunLoopSource::wrap_under_create_rule(source) };",
         "unsafe { CFRunLoopSourceInvalidate(source.as_concrete_TypeRef()) };",
-        "unsafe extern \"C\" fn pac_result_callback(",
         "let state = unsafe { &mut *client.cast::<PacRunLoopState>() };",
         "Some(Ok(unsafe { ProxyArray::wrap_under_get_rule(proxies) }))",
         "unsafe { CFEqual(value.as_CFTypeRef(), expected as CFTypeRef) != 0 }",
-        "let url = unsafe {",
-        "Some(unsafe { CFURL::wrap_under_create_rule(url) })"
+        "let url = unsafe {"
       ],
       "suppressions": []
     },
@@ -2338,14 +2440,10 @@
       "unsafeSites": [
         "let ok = unsafe {",
         "let ok = unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut raw) };",
-        "let string = unsafe { wide_ptr_to_string(self.0) };",
+        "let slice = unsafe {",
         "unsafe {",
         "let handle = unsafe {",
-        "unsafe {",
-        "unsafe fn wide_ptr_to_string(ptr: PWSTR) -> String {",
-        "let element = unsafe { ptr.add(len) };",
-        "if unsafe { *element } == 0 {",
-        "let slice = unsafe { std::slice::from_raw_parts(ptr, len) };"
+        "unsafe {"
       ],
       "suppressions": []
     },
@@ -2593,6 +2691,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/platform/security/phoenix-sandbox/src/bot.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/platform/security/phoenix-sandbox/src/denial.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -2623,101 +2725,28 @@
     },
     "crates/platform/security/phoenix-sandbox/src/windows.rs": {
       "unsafeSites": [
-        "let process = unsafe { GetCurrentProcess() };",
-        "if unsafe {",
-        "let ok = unsafe {",
-        "unsafe { windows_sys::Win32::Foundation::CloseHandle(token) };",
-        "unsafe {",
-        "unsafe fn spawn_restricted(",
-        "if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut sid) } == 0 {",
-        "unsafe { GetLastError() }",
-        "let result = unsafe { spawn_restricted_inner(command, &sid_pointers, capture_stdout) };",
-        "unsafe { LocalFree(sid as *mut c_void) };",
-        "unsafe fn spawn_restricted_inner(",
-        "let process = unsafe { GetCurrentProcess() };",
-        "if unsafe {",
-        "unsafe { GetLastError() }",
-        "let created = unsafe {",
-        "unsafe { CloseHandle(current_token) };",
-        "unsafe { GetLastError() }",
-        "let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };",
-        "unsafe { CloseHandle(restricted_token) };",
-        "unsafe { SetHandleInformation(reader.as_raw_handle(), HANDLE_FLAG_INHERIT, 0) };",
-        "unsafe {",
-        "startup.hStdInput = unsafe { GetStdHandle(STD_INPUT_HANDLE) };",
-        "let input = unsafe { GetStdHandle(STD_INPUT_HANDLE) };",
-        "let output = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };",
-        "let error = unsafe { GetStdHandle(STD_ERROR_HANDLE) };",
-        "unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };",
-        "let mut process_info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };",
-        "let spawned = unsafe {",
-        "unsafe { CloseHandle(restricted_token) };",
-        "unsafe { GetLastError() }",
-        "let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };",
-        "let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };",
-        "if unsafe {",
-        "if unsafe { AssignProcessToJobObject(job, process_info.hProcess) } != 0 {",
-        "unsafe { GetLastError() }",
-        "unsafe { ResumeThread(process_info.hThread) };",
-        "unsafe { CloseHandle(process_info.hThread) };",
-        "unsafe { WaitForSingleObject(process_info.hProcess, INFINITE) };",
-        "unsafe { GetExitCodeProcess(process_info.hProcess, &mut exit_code) };",
-        "unsafe { CloseHandle(process_info.hProcess) };",
-        "unsafe { CloseHandle(job) };",
-        "let sid_pointer = unsafe { sid_to_pointer(sid)? };",
-        "let result = unsafe { ensure_ace(sid_pointer, root) };",
-        "unsafe { LocalFree(sid_pointer as *mut c_void) };",
-        "let sid_pointer = unsafe { sid_to_pointer(sid)? };",
-        "let result = unsafe { remove_aces(sid_pointer, root) };",
-        "unsafe { LocalFree(sid_pointer as *mut c_void) };",
-        "unsafe fn sid_to_pointer(sid: &str) -> Result<*mut c_void, SandboxError> {",
+        "unsafe { GetCurrentProcess() }",
+        "unsafe { OwnedHandle::from_raw_handle(handle) }",
+        "if unsafe { OpenProcessToken(current_process(), access, &mut token) } == 0 {",
+        "unsafe { LocalFree(self.0) };",
         "if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut pointer) } == 0 {",
-        "unsafe { GetLastError() }",
-        "unsafe fn ensure_ace(sid: *const c_void, root: &Path) -> Result<(), SandboxError> {",
-        "let status = unsafe {",
-        "let mut size_info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };",
-        "if unsafe {",
-        "unsafe { LocalFree(descriptor) };",
-        "unsafe { GetLastError() }",
-        "if unsafe { GetAce(dacl, index as u32, &mut ace) } == 0 {",
-        "let ace_type = unsafe { *header };",
-        "let ace_sid = unsafe { header.add(8) } as *const c_void;",
-        "if unsafe {",
-        "unsafe { LocalFree(descriptor) };",
-        "let sid_length = unsafe { GetLengthSid(sid as *mut c_void) } as usize;",
-        "let new_dacl = unsafe { LocalAlloc(LPTR, new_size) } as *mut ACL;",
-        "unsafe { LocalFree(descriptor) };",
         "unsafe {",
-        "unsafe { (*new_dacl).AclSize = new_size as u16 };",
-        "let ace_sid_destination = unsafe { ace_bytes.as_mut_ptr().add(8) };",
-        "unsafe { std::ptr::copy_nonoverlapping(sid as *const u8, ace_sid_destination, sid_length) };",
+        "let ok = unsafe {",
+        "unsafe {",
+        "let created = unsafe {",
+        "let spawned = unsafe {",
+        "let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };",
         "if unsafe {",
-        "unsafe { LocalFree(new_dacl as *mut c_void) };",
-        "unsafe { LocalFree(descriptor) };",
-        "unsafe { GetLastError() }",
-        "let applied = unsafe {",
-        "unsafe { LocalFree(new_dacl as *mut c_void) };",
-        "unsafe { LocalFree(descriptor) };",
-        "unsafe fn remove_aces(sid: *const c_void, root: &Path) -> Result<(), SandboxError> {",
+        "if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) }",
+        "unsafe { ResumeThread(thread.as_raw_handle()) };",
+        "unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };",
+        "unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut exit_code) };",
         "let status = unsafe {",
-        "let mut size_info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };",
         "if unsafe {",
-        "unsafe { LocalFree(descriptor) };",
-        "let new_dacl = unsafe { LocalAlloc(LPTR, buffer_size as usize) } as *mut ACL;",
-        "unsafe { LocalFree(descriptor) };",
-        "if unsafe {",
-        "unsafe { LocalFree(new_dacl as *mut c_void) };",
-        "unsafe { LocalFree(descriptor) };",
-        "if unsafe { GetAce(dacl, index as u32, &mut ace) } == 0 {",
-        "let header_bytes = unsafe { std::slice::from_raw_parts(header, 4) };",
-        "let ace_sid = unsafe { header.add(8) } as *const c_void;",
-        "if unsafe {",
-        "&& unsafe {",
-        "unsafe { LocalFree(new_dacl as *mut c_void) };",
-        "unsafe { LocalFree(descriptor) };",
+        "unsafe {",
+        "let appended = unsafe {",
         "let applied = unsafe {",
-        "unsafe { LocalFree(new_dacl as *mut c_void) };",
-        "unsafe { LocalFree(descriptor) };"
+        "if unsafe {"
       ],
       "suppressions": []
     },
@@ -2801,10 +2830,7 @@
     },
     "crates/platform/security/phoenix-security/src/fs_ops.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/platform/security/phoenix-security/src/identity/mod.rs": {
       "unsafeSites": [],
@@ -2852,11 +2878,7 @@
     },
     "crates/platform/security/phoenix-security/src/process_hardening/mod.rs": {
       "unsafeSites": [
-        "let ret_code = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };",
-        "let ret_code = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };",
-        "let ret_code = unsafe { libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0) };",
-        "let ret_code = unsafe { libc::setrlimit(libc::RLIMIT_CORE, &rlim) };",
-        "unsafe {"
+        "let ret_code = unsafe { libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0) };"
       ],
       "suppressions": []
     },
@@ -2878,9 +2900,7 @@
     },
     "crates/platform/security/phoenix-security/src/secret_source.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/platform/security/phoenix-security/src/secrets/apply.rs": {
       "unsafeSites": [],
@@ -2888,9 +2908,7 @@
     },
     "crates/platform/security/phoenix-security/src/secrets/mod.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/platform/security/phoenix-security/src/secrets/plan.rs": {
       "unsafeSites": [],
@@ -2940,6 +2958,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/platform/security/phoenix-security/tests/premain_hardening.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/platform/speech/phoenix-speech/src/command_tts.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -2953,6 +2975,10 @@
       "suppressions": []
     },
     "crates/platform/speech/phoenix-speech/src/types.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/platform/speech/phoenix-speech/src/voice.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -3152,6 +3178,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/platform/storage/phoenix-storage-contracts/src/contracts/bot_roster_repository.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/platform/storage/phoenix-storage-contracts/src/contracts/capability_ledger.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -3181,6 +3211,10 @@
       "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-contracts/src/contracts/delegation_repository.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/platform/storage/phoenix-storage-contracts/src/contracts/desktop_repository.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -3238,9 +3272,7 @@
     },
     "crates/platform/storage/phoenix-storage-contracts/src/contracts/memory_repository.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-contracts/src/contracts/mod.rs": {
       "unsafeSites": [],
@@ -3283,6 +3315,10 @@
       "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-contracts/src/contracts/provider_diagnostics.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/platform/storage/phoenix-storage-contracts/src/contracts/provider_key_repository.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -3356,15 +3392,11 @@
     },
     "crates/platform/storage/phoenix-storage-contracts/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-contracts/src/memory_substrate.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-contracts/src/repositories/common.rs": {
       "unsafeSites": [],
@@ -3382,6 +3414,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/platform/storage/phoenix-storage-contracts/tests/peer_repository_cleanup.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/platform/storage/phoenix-storage-contracts/tests/storage_repo_new.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -3394,7 +3430,15 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/platform/storage/phoenix-storage-core-repos/src/repositories/core/provider_key_repository.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/platform/storage/phoenix-storage-core-repos/src/repositories/references.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/platform/storage/phoenix-storage-core-repos/src/repositories/resume.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -3407,6 +3451,14 @@
       "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-core-repos/src/repositories/unification.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/platform/storage/phoenix-storage-desktop-repos/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/platform/storage/phoenix-storage-desktop-repos/src/repositories/desktop_repository.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -3448,853 +3500,71 @@
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/artifacts_brain.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/automation.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/bots_agents.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
+    },
+    "crates/platform/storage/phoenix-storage-facade/src/compat/store/desktop.rs": {
+      "unsafeSites": [],
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/groups.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/identity_auth.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/memory.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/mod.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/ops_channels.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/proactive.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/projects.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/sessions_context.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/skills_learning.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/swarms.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/tasks_goals.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/compat/store/threads_runs.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables",
-        "unused_variables"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_mut, unused_variables, dead_code, ambiguous_glob_reexports"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-facade/src/runtime.rs": {
       "unsafeSites": [],
@@ -4350,9 +3620,7 @@
     },
     "crates/platform/storage/phoenix-storage-memory-graph/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_mut, unused_variables, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-memory-graph/src/repositories/graph_repository.rs": {
       "unsafeSites": [],
@@ -4361,7 +3629,6 @@
     "crates/platform/storage/phoenix-storage-memory-graph/src/repositories/group_graph_repository.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "deprecated",
         "deprecated",
         "deprecated"
       ]
@@ -4396,9 +3663,7 @@
     },
     "crates/platform/storage/phoenix-storage-misc-repos/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_mut, unused_variables, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-misc-repos/src/repositories/artifacts.rs": {
       "unsafeSites": [],
@@ -4417,6 +3682,10 @@
       "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-misc-repos/src/repositories/bot_config_repository.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/platform/storage/phoenix-storage-misc-repos/src/repositories/bot_roster_repository.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -4478,9 +3747,7 @@
     },
     "crates/platform/storage/phoenix-storage-misc-repos/src/repositories/session_snapshot.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-misc-repos/src/repositories/tool_ledger.rs": {
       "unsafeSites": [],
@@ -4562,10 +3829,6 @@
       "unsafeSites": [],
       "suppressions": []
     },
-    "crates/platform/storage/phoenix-storage-records/src/records/browser_runs.rs": {
-      "unsafeSites": [],
-      "suppressions": []
-    },
     "crates/platform/storage/phoenix-storage-records/src/records/capability.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -4587,6 +3850,10 @@
       "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-records/src/records/cron.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/platform/storage/phoenix-storage-records/src/records/desktop.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -4667,6 +3934,10 @@
       "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-records/src/records/projects.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/platform/storage/phoenix-storage-records/src/records/provider_key.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -4751,6 +4022,10 @@
       "suppressions": []
     },
     "crates/platform/storage/phoenix-storage-surrealdb/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/platform/storage/phoenix-storage-surrealdb/src/plugin_state.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -4848,9 +4123,7 @@
     },
     "crates/plugins/agents/phoenix-agent-ai/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::result_large_err"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-agent-ai/src/oauth_token_bridge.rs": {
       "unsafeSites": [],
@@ -4873,6 +4146,10 @@
       "suppressions": []
     },
     "crates/plugins/agents/phoenix-agent-eye/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/agents/phoenix-agent/src/admission.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -4919,10 +4196,7 @@
     "crates/plugins/agents/phoenix-agent/src/lib.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "unused_imports, unused_variables, unused_assignments, unused_mut, dead_code",
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments"
+        "unused_imports, unused_variables, unused_assignments, unused_mut, dead_code"
       ]
     },
     "crates/plugins/agents/phoenix-agent/src/lifecycle.rs": {
@@ -4930,6 +4204,10 @@
       "suppressions": []
     },
     "crates/plugins/agents/phoenix-agent/src/loop_contract.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/agents/phoenix-agent/src/loop_policy.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -4954,6 +4232,10 @@
       "suppressions": []
     },
     "crates/plugins/agents/phoenix-agent/src/presets.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/agents/phoenix-agent/src/profile.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -4997,46 +4279,25 @@
       "unsafeSites": [],
       "suppressions": []
     },
-    "crates/plugins/agents/phoenix-agent/src/tool_progress.rs": {
-      "unsafeSites": [],
-      "suppressions": []
-    },
     "crates/plugins/agents/phoenix-ai-oauth/src/lib.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-oauth/src/oauth/anthropic.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-oauth/src/oauth/anthropic_callback.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::option_option"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-oauth/src/oauth/callback.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::option_option"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-oauth/src/oauth/github_copilot.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::struct_field_names",
-        "clippy::cast_possible_truncation",
-        "clippy::struct_field_names",
-        "clippy::cast_possible_truncation, clippy::cast_sign_loss",
-        "clippy::cast_possible_truncation, clippy::cast_sign_loss",
-        "clippy::too_many_lines",
-        "clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss",
-        "clippy::cast_possible_truncation, clippy::cast_sign_loss"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-oauth/src/oauth/http_util.rs": {
       "unsafeSites": [],
@@ -5048,10 +4309,7 @@
     },
     "crates/plugins/agents/phoenix-ai-oauth/src/oauth/openai_codex.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-oauth/src/oauth/pkce.rs": {
       "unsafeSites": [],
@@ -5067,18 +4325,7 @@
     },
     "crates/plugins/agents/phoenix-ai-oauth/src/oauth/xai.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_sign_loss",
-        "clippy::cast_possible_truncation, clippy::cast_sign_loss",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation, clippy::cast_sign_loss",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-providers/src/lib.rs": {
       "unsafeSites": [],
@@ -5087,7 +4334,6 @@
     "crates/plugins/agents/phoenix-ai-providers/src/providers/anthropic/convert.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "unused_imports",
         "clippy::too_many_lines"
       ]
     },
@@ -5129,7 +4375,6 @@
     "crates/plugins/agents/phoenix-ai-providers/src/providers/bedrock/convert.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "unused_imports",
         "clippy::too_many_lines",
         "dead_code"
       ]
@@ -5205,7 +4450,6 @@
     "crates/plugins/agents/phoenix-ai-providers/src/providers/google_shared.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "unused_imports",
         "dead_code",
         "clippy::cast_possible_wrap",
         "clippy::too_many_lines"
@@ -5227,7 +4471,6 @@
     "crates/plugins/agents/phoenix-ai-providers/src/providers/mistral/convert.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "unused_imports",
         "clippy::too_many_lines"
       ]
     },
@@ -5289,14 +4532,12 @@
     "crates/plugins/agents/phoenix-ai-providers/src/providers/openai_codex_responses/websocket.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "unused_imports",
         "clippy::cast_possible_truncation"
       ]
     },
     "crates/plugins/agents/phoenix-ai-providers/src/providers/openai_completions/convert.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "unused_imports",
         "clippy::too_many_lines",
         "clippy::needless_pass_by_value"
       ]
@@ -5402,12 +4643,13 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/agents/phoenix-ai-providers/src/test_support.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/agents/phoenix-ai-types/src/cache_pricing.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_precision_loss",
-        "clippy::cast_precision_loss"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-types/src/env_api_keys.rs": {
       "unsafeSites": [],
@@ -5415,11 +4657,7 @@
     },
     "crates/plugins/agents/phoenix-ai-types/src/event_stream.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code",
-        "clippy::cast_possible_truncation",
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-types/src/lib.rs": {
       "unsafeSites": [],
@@ -5455,9 +4693,7 @@
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/diagnostics.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/h2_classify.rs": {
       "unsafeSites": [],
@@ -5465,21 +4701,15 @@
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/hash.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/headers.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/http.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/json_parse.rs": {
       "unsafeSites": [],
@@ -5487,11 +4717,7 @@
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/log.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code",
-        "dead_code",
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/mod.rs": {
       "unsafeSites": [],
@@ -5499,10 +4725,7 @@
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/overflow.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_precision_loss",
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/sanitize_unicode.rs": {
       "unsafeSites": [],
@@ -5518,12 +4741,7 @@
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/stream_failure/http_retry.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation, clippy::cast_sign_loss",
-        "clippy::cast_possible_truncation, clippy::cast_sign_loss",
-        "clippy::cast_possible_wrap",
-        "clippy::cast_sign_loss"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-utils/src/utils_inner/stream_failure/tests.rs": {
       "unsafeSites": [],
@@ -5551,11 +4769,7 @@
     },
     "crates/plugins/agents/phoenix-context-management/src/structured.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::string_slice",
-        "clippy::string_slice",
-        "clippy::string_slice"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-context-management/src/summarize.rs": {
       "unsafeSites": [],
@@ -5638,6 +4852,10 @@
       "suppressions": []
     },
     "crates/plugins/delegation/phoenix-orchestrator/src/decisions.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/delegation/phoenix-orchestrator/src/delegation_policy.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -5887,16 +5105,11 @@
     },
     "crates/plugins/delegation/phoenix-swarm/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_mut, unused_variables, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/delegation/phoenix-swarm/src/messaging/delivery.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports",
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/delegation/phoenix-swarm/src/messaging/messages.rs": {
       "unsafeSites": [],
@@ -5952,9 +5165,7 @@
     },
     "crates/plugins/delegation/phoenix-swarm/src/swarms/api.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/delegation/phoenix-swarm/src/swarms/channels.rs": {
       "unsafeSites": [],
@@ -6042,9 +5253,7 @@
     },
     "crates/plugins/delegation/phoenix-swarm/src/swarms/structures/hierarchical.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/delegation/phoenix-swarm/src/swarms/structures/majority_voting.rs": {
       "unsafeSites": [],
@@ -6072,9 +5281,7 @@
     },
     "crates/plugins/delegation/phoenix-swarm/src/swarms/structures/phased_fan_out.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/delegation/phoenix-swarm/src/swarms/structures/planner_generator_evaluator.rs": {
       "unsafeSites": [],
@@ -6094,9 +5301,7 @@
     },
     "crates/plugins/delegation/phoenix-swarm/src/swarms/structures/sequential.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/delegation/phoenix-swarm/src/swarms/structures/spreadsheet.rs": {
       "unsafeSites": [],
@@ -6172,23 +5377,11 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/examples/mcp_view_parity_frames.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss, clippy::cast_precision_loss",
-        "clippy::too_many_lines",
-        "clippy::struct_excessive_bools, clippy::fn_params_excessive_bools",
-        "clippy::large_futures",
-        "clippy::unnecessary_wraps"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/examples/wrap_diff.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss, clippy::cast_precision_loss",
-        "clippy::too_many_lines",
-        "clippy::struct_excessive_bools, clippy::fn_params_excessive_bools",
-        "clippy::large_futures",
-        "clippy::unnecessary_wraps"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/agents_view.rs": {
       "unsafeSites": [],
@@ -6428,13 +5621,7 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/bin/phoenix-tui-replay.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss, clippy::cast_precision_loss",
-        "clippy::too_many_lines",
-        "clippy::struct_excessive_bools, clippy::fn_params_excessive_bools",
-        "clippy::large_futures",
-        "clippy::unnecessary_wraps"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/branch.rs": {
       "unsafeSites": [],
@@ -6518,9 +5705,7 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/custom_message/refinement.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::unicode_not_nfc"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/custom_message/refinement/layout.rs": {
       "unsafeSites": [],
@@ -6572,9 +5757,7 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/editor/mod.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/editor/motion.rs": {
       "unsafeSites": [],
@@ -6718,9 +5901,7 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/interactive.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::missing_fields_in_debug"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/interactive/headless.rs": {
       "unsafeSites": [],
@@ -6746,25 +5927,13 @@
       "unsafeSites": [],
       "suppressions": []
     },
-    "crates/plugins/desktop/phoenix-agent-terminal-ui/src/keybindings.rs": {
-      "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
-    },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/keys.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss, clippy::cast_precision_loss",
-        "clippy::too_many_lines",
-        "clippy::struct_excessive_bools, clippy::fn_params_excessive_bools",
-        "clippy::large_futures",
-        "clippy::unnecessary_wraps"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/markdown.rs": {
       "unsafeSites": [],
@@ -6792,9 +5961,7 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/mcp_view/rows.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::large_enum_variant"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/mcp_view/tests.rs": {
       "unsafeSites": [],
@@ -6922,10 +6089,7 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/session_ui/bash.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/session_ui/commands.rs": {
       "unsafeSites": [],
@@ -6945,9 +6109,7 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/session_ui/lifecycle.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/session_ui/model_picker.rs": {
       "unsafeSites": [],
@@ -6963,11 +6125,13 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/session_ui/prompt.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/session_ui/queue.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-agent-terminal-ui/src/session_ui/session_frames.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -7039,6 +6203,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/desktop/phoenix-agent-terminal-ui/src/test_support.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/theme.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -7081,9 +6249,7 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/tool_card/layout.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::unicode_not_nfc"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/tool_card/mod.rs": {
       "unsafeSites": [],
@@ -7099,9 +6265,7 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/tree_list.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::type_complexity"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/tree_list/render.rs": {
       "unsafeSites": [],
@@ -7201,15 +6365,11 @@
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/view/tests.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::naive_bytecount"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/width.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::unicode_not_nfc"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-agent-terminal-ui/src/width/wrapping.rs": {
       "unsafeSites": [],
@@ -7219,15 +6379,193 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/desktop/phoenix-desktop-control/src/gate.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-control/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-control/src/owner.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-control/src/plugin.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-control/src/records.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-control/src/review.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-control/src/support.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-control/src/takeover.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-control/src/tools.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-control/tests/control_session.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/input.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/paint.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/plugin.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/raster.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/render.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/service.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/surface/events.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/surface/mod.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/surface/unsupported.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/surface/windows.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/src/text.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-hud/tests/overlay_window.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/events.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/linux/accessibility.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/linux/capability.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/linux/capture.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/linux/connection.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/linux/driver.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/linux/held.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/linux/input.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/linux/keyboard.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/linux/mod.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/linux/pixels.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/linux/util.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/platform.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/plugin.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/title.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/unsupported.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/windows/accessibility.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/windows/capture.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/windows/hooks.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/windows/input.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-desktop-native/src/windows/mod.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/desktop/phoenix-tui-code-preview/src/code_preview/bash.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/desktop/phoenix-tui-code-preview/src/code_preview/cell.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-tui-code-preview/src/code_preview/golden_tests.rs": {
       "unsafeSites": [],
@@ -7239,9 +6577,7 @@
     },
     "crates/plugins/desktop/phoenix-tui-code-preview/src/code_preview/python.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-tui-code-preview/src/lib.rs": {
       "unsafeSites": [],
@@ -7256,6 +6592,10 @@
       "suppressions": []
     },
     "crates/plugins/desktop/phoenix-tui-daemon-client/src/daemon_client/tests.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/desktop/phoenix-tui-daemon-client/src/daemon_client/wire_tests.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -7313,30 +6653,11 @@
     },
     "crates/plugins/desktop/phoenix-tui-palette/src/palette/mod.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports",
-        "unused_imports",
-        "unused_imports",
-        "unused_imports",
-        "unused_imports",
-        "unused_imports"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-tui-palette/src/palette/osc11.rs": {
-      "unsafeSites": [
-        "let rc = unsafe { libc::poll(std::ptr::addr_of_mut!(pollfd), 1, millis) };"
-      ],
-      "suppressions": [
-        "dead_code",
-        "dead_code",
-        "dead_code",
-        "dead_code",
-        "dead_code",
-        "dead_code",
-        "dead_code",
-        "dead_code",
-        "dead_code"
-      ]
+      "unsafeSites": [],
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-tui-palette/src/palette/osc11_tests.rs": {
       "unsafeSites": [],
@@ -7384,10 +6705,7 @@
     },
     "crates/plugins/desktop/phoenix-tui-render/src/render/swarm_gallery.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/desktop/phoenix-tui-render/src/render/swarm_gallery_tests.rs": {
       "unsafeSites": [],
@@ -7522,11 +6840,7 @@
       "suppressions": []
     },
     "crates/plugins/diagnostics/phoenix-vitals/src/lib.rs": {
-      "unsafeSites": [
-        "let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };",
-        "unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size) };",
-        "unsafe { CloseHandle(handle) };"
-      ],
+      "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/diagnostics/phoenix-vitals/src/plugin.rs": {
@@ -7695,9 +7009,7 @@
     },
     "crates/plugins/learning/phoenix-evolution/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_mut, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/learning/phoenix-evolution/src/metacompiler.rs": {
       "unsafeSites": [],
@@ -7749,9 +7061,7 @@
     },
     "crates/plugins/learning/phoenix-evolution/src/skill_evolution/pipeline.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/learning/phoenix-evolution/src/skill_evolution/promotion.rs": {
       "unsafeSites": [],
@@ -7779,9 +7089,7 @@
     },
     "crates/plugins/learning/phoenix-harness/src/context.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/learning/phoenix-harness/src/error.rs": {
       "unsafeSites": [],
@@ -7805,9 +7113,7 @@
     },
     "crates/plugins/learning/phoenix-harness/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_mut, unused_variables, dead_code, private_interfaces"
-      ]
+      "suppressions": []
     },
     "crates/plugins/learning/phoenix-harness/src/library.rs": {
       "unsafeSites": [],
@@ -7823,28 +7129,15 @@
     },
     "crates/plugins/learning/phoenix-harness/src/recursion.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/learning/phoenix-harness/src/report.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/learning/phoenix-harness/src/rubric_judge.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/learning/phoenix-harness/src/runmark.rs": {
       "unsafeSites": [],
@@ -7852,10 +7145,7 @@
     },
     "crates/plugins/learning/phoenix-harness/src/selection.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/learning/phoenix-harness/src/service.rs": {
       "unsafeSites": [],
@@ -7886,6 +7176,10 @@
       "suppressions": []
     },
     "crates/plugins/learning/phoenix-harness/src/tree.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/learning/phoenix-learning/src/bot_ledger.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -8003,9 +7297,7 @@
     },
     "crates/plugins/memory/phoenix-graph-engine/src/codeintel/mod.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-graph-engine/src/codeintel/repo_map.rs": {
       "unsafeSites": [],
@@ -8085,9 +7377,7 @@
     },
     "crates/plugins/memory/phoenix-graph-engine/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_variables, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-graph-engine/src/merge.rs": {
       "unsafeSites": [],
@@ -8171,11 +7461,7 @@
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/agent_traits.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "deprecated",
-        "deprecated",
-        "deprecated"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/chat_completion/chat_completion_request.rs": {
       "unsafeSites": [],
@@ -8183,9 +7469,7 @@
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/chat_completion/chat_completion_response.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::struct_field_names"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/chat_completion/chat_message.rs": {
       "unsafeSites": [],
@@ -8229,9 +7513,7 @@
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/indexing_stream.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::from_over_into"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/indexing_traits.rs": {
       "unsafeSites": [],
@@ -8251,9 +7533,7 @@
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/node.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::from_over_into"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/prelude.rs": {
       "unsafeSites": [],
@@ -8265,9 +7545,7 @@
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/query.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/query_evaluation.rs": {
       "unsafeSites": [],
@@ -8307,9 +7585,7 @@
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/test_utils.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::missing_panics_doc"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core/src/token_estimation.rs": {
       "unsafeSites": [],
@@ -8353,18 +7629,11 @@
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-indexing/src/transformers/chunk_markdown.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::missing_panics_doc",
-        "clippy::missing_panics_doc"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-indexing/src/transformers/chunk_text.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code",
-        "clippy::missing_panics_doc",
-        "clippy::missing_panics_doc"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-indexing/src/transformers/embed.rs": {
       "unsafeSites": [],
@@ -8444,10 +7713,7 @@
     },
     "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/agent_state/working.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code",
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/context/compress.rs": {
       "unsafeSites": [],
@@ -8511,9 +7777,7 @@
     },
     "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/maintenance/prospective.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/maintenance/reflection.rs": {
       "unsafeSites": [],
@@ -8525,9 +7789,7 @@
     },
     "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/mod.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_variables, unused_assignments, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/operations/portable.rs": {
       "unsafeSites": [],
@@ -8551,9 +7813,7 @@
     },
     "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/retrieval/zettel.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/router.rs": {
       "unsafeSites": [],
@@ -8563,11 +7823,13 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/test_support.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/memory/phoenix-memory-cognition-engine/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/memory/phoenix-memory-cognition/src/cognition/consensus.rs": {
       "unsafeSites": [],
@@ -8829,6 +8091,38 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/models/phoenix-grounding/src/crop.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/models/phoenix-grounding/src/error.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/models/phoenix-grounding/src/frame.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/models/phoenix-grounding/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/models/phoenix-grounding/src/model.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/models/phoenix-grounding/src/plugin.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/models/phoenix-grounding/src/provider.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/models/phoenix-grounding/src/service.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/models/phoenix-model-providers/src/lib.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -8839,15 +8133,11 @@
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/api_client.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/azure_foundry.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/browser_live_transport.rs": {
       "unsafeSites": [],
@@ -8855,9 +8145,7 @@
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/databricks.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/databricks_auth.rs": {
       "unsafeSites": [],
@@ -8865,9 +8153,7 @@
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/databricks_v2.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/decision.rs": {
       "unsafeSites": [],
@@ -8879,9 +8165,7 @@
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/declarative/macros.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/declarative_loader.rs": {
       "unsafeSites": [],
@@ -8899,15 +8183,15 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/models/phoenix-model-providers/src/providers/live_frame.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/models/phoenix-model-providers/src/providers/live_transport_websocket.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/live_voice_provider.rs": {
-      "unsafeSites": [],
-      "suppressions": []
-    },
-    "crates/plugins/models/phoenix-model-providers/src/providers/local_inference.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -8925,15 +8209,17 @@
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/openai_compatible.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/openai_live.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/models/phoenix-model-providers/src/providers/openai_live_voice_provider.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/models/phoenix-model-providers/src/providers/openai_realtime.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -8989,10 +8275,6 @@
       "unsafeSites": [],
       "suppressions": []
     },
-    "crates/plugins/models/phoenix-models/src/cli.rs": {
-      "unsafeSites": [],
-      "suppressions": []
-    },
     "crates/plugins/models/phoenix-models/src/credential_layer.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -9045,9 +8327,7 @@
     },
     "crates/plugins/models/phoenix-models/src/model_catalog/chain.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::option_option"
-      ]
+      "suppressions": []
     },
     "crates/plugins/models/phoenix-models/src/model_catalog/compat.rs": {
       "unsafeSites": [],
@@ -9067,12 +8347,7 @@
     },
     "crates/plugins/models/phoenix-models/src/model_catalog/phoenix_inference.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::struct_field_names",
-        "clippy::too_many_lines",
-        "clippy::too_many_lines",
-        "clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss"
-      ]
+      "suppressions": []
     },
     "crates/plugins/models/phoenix-models/src/model_catalog/pinning.rs": {
       "unsafeSites": [],
@@ -9080,9 +8355,7 @@
     },
     "crates/plugins/models/phoenix-models/src/model_catalog/schema.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::float_cmp"
-      ]
+      "suppressions": []
     },
     "crates/plugins/models/phoenix-models/src/model_catalog/transports.rs": {
       "unsafeSites": [],
@@ -9126,9 +8399,7 @@
     },
     "crates/plugins/models/phoenix-models/src/types.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::type_complexity"
-      ]
+      "suppressions": []
     },
     "crates/plugins/models/phoenix-models/src/usage_plugin.rs": {
       "unsafeSites": [],
@@ -9147,6 +8418,14 @@
       "suppressions": []
     },
     "crates/plugins/proactive/phoenix-proactive/src/attention.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/authority.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/bot_preferences.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -9204,9 +8483,7 @@
     },
     "crates/plugins/proactive/phoenix-proactive/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/proactive/phoenix-proactive/src/mandate.rs": {
       "unsafeSites": [],
@@ -9218,10 +8495,7 @@
     },
     "crates/plugins/proactive/phoenix-proactive/src/plugin.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code",
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/proactive/phoenix-proactive/src/policy.rs": {
       "unsafeSites": [],
@@ -9233,15 +8507,17 @@
     },
     "crates/plugins/proactive/phoenix-proactive/src/router.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::result_large_err"
-      ]
+      "suppressions": []
     },
     "crates/plugins/proactive/phoenix-proactive/src/routine.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/proactive/phoenix-proactive/src/signal.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/test_support.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -9254,6 +8530,10 @@
       "suppressions": []
     },
     "crates/plugins/proactive/phoenix-proactive/src/watch.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/tests/durable_authority.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -9453,9 +8733,7 @@
     },
     "crates/plugins/proactive/phoenix-superagent/src/engine/feishu.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/proactive/phoenix-superagent/src/engine/fs_watch_source.rs": {
       "unsafeSites": [],
@@ -9467,10 +8745,7 @@
     },
     "crates/plugins/proactive/phoenix-superagent/src/engine/github_source.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/proactive/phoenix-superagent/src/engine/gitlab_source.rs": {
       "unsafeSites": [],
@@ -9496,18 +8771,14 @@
     },
     "crates/plugins/proactive/phoenix-superagent/src/engine/slack_source.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/proactive/phoenix-superagent/src/engine/source_runner.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/proactive/phoenix-superagent/src/engine/watchdog.rs": {
-      "unsafeSites": [
-        "unsafe {"
-      ],
+      "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/proactive/phoenix-superagent/src/engine/webhook_source.rs": {
@@ -9642,9 +8913,7 @@
     },
     "crates/plugins/proactive/phoenix-superagent/src/storage/repository.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/proactive/phoenix-superagent/src/storage/schema.rs": {
       "unsafeSites": [],
@@ -9707,6 +8976,10 @@
       "suppressions": []
     },
     "crates/plugins/protocols/phoenix-channels/src/adapters.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/protocols/phoenix-channels/src/bindings.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -9808,9 +9081,7 @@
     },
     "crates/plugins/scheduling/phoenix-scheduler/src/automations/cron.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/scheduling/phoenix-scheduler/src/automations/job.rs": {
       "unsafeSites": [],
@@ -9818,9 +9089,7 @@
     },
     "crates/plugins/scheduling/phoenix-scheduler/src/automations/mod.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_variables, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/scheduling/phoenix-scheduler/src/automations/outcome.rs": {
       "unsafeSites": [],
@@ -9872,9 +9141,7 @@
     },
     "crates/plugins/scheduling/phoenix-scheduler/src/kernel/retry.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "non_upper_case_globals"
-      ]
+      "suppressions": []
     },
     "crates/plugins/scheduling/phoenix-scheduler/src/kernel/schedule.rs": {
       "unsafeSites": [],
@@ -9902,10 +9169,7 @@
     },
     "crates/plugins/scheduling/phoenix-workflow/src/elevation.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments",
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/scheduling/phoenix-workflow/src/fleet_composition.rs": {
       "unsafeSites": [],
@@ -9921,9 +9185,7 @@
     },
     "crates/plugins/scheduling/phoenix-workflow/src/fleet_reasoning.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/scheduling/phoenix-workflow/src/fleet_snapshot.rs": {
       "unsafeSites": [],
@@ -9999,9 +9261,7 @@
     },
     "crates/plugins/tools/phoenix-browser/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/tools/phoenix-browser/src/plugin.rs": {
       "unsafeSites": [],
@@ -10009,9 +9269,7 @@
     },
     "crates/plugins/tools/phoenix-browser/src/router.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/tools/phoenix-browser/src/session.rs": {
       "unsafeSites": [],
@@ -10043,36 +9301,13 @@
     },
     "crates/plugins/tools/phoenix-computer/src/computer_windows.rs": {
       "unsafeSites": [
-        "unsafe extern \"system\" fn on_window(window: HWND, state: LPARAM) -> BOOL {",
-        "let state = unsafe { &mut *(state.0 as *mut State) };",
         "if unsafe { IsWindowVisible(window) } == 0 {",
         "let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };",
-        "if unsafe { GetWindowRect(window, &mut rect) } == 0 {",
-        "unsafe { EnumWindows(Some(on_window), LPARAM(&mut state as *mut State as isize)) };",
+        "unsafe { EnumWindows(Some(on_window), Lparam(0)) };",
         "let foreground = unsafe { GetForegroundWindow() };",
         "let length = unsafe { GetWindowTextW(foreground, title.as_mut_ptr(), 256) };",
-        "let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };",
-        "let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };",
-        "let desktop = unsafe { GetDC(HWND::default()) };",
-        "let memory = unsafe { CreateCompatibleDC(desktop) };",
-        "let bitmap = unsafe { CreateCompatibleBitmap(desktop, screen_width, screen_height) };",
-        "let previous = unsafe { SelectObject(memory, bitmap) };",
-        "let copied = unsafe {",
-        "if unsafe {",
-        "unsafe { SelectObject(memory, previous) };",
-        "unsafe { DeleteObject(bitmap) };",
-        "unsafe { DeleteDC(memory) };",
-        "unsafe { ReleaseDC(HWND::default(), desktop) };",
         "if unsafe { GetWindowRect(window, &mut rect) } == 0 {",
-        "if unsafe { SetCursorPos(x, y) } == 0 {",
-        "if unsafe { SetForegroundWindow(window) } == 0 {}",
-        "if unsafe { SetCursorPos(x, y) } == 0 {",
-        "if unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) } != 1 {",
-        "if unsafe { SetForegroundWindow(window) } == 0 {",
-        "if unsafe { SetCursorPos(x, y) } == 0 {",
-        "let delivered = unsafe { SendInput(2, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };",
-        "unsafe {",
-        "callback: Option<unsafe extern \"system\" fn(HWND, LPARAM) -> BOOL>,"
+        "unsafe { SetForegroundWindow(window) }"
       ],
       "suppressions": []
     },
@@ -10106,29 +9341,15 @@
     },
     "crates/plugins/tools/phoenix-file-search/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::unwrap_used",
-        "clippy::unwrap_used",
-        "clippy::unwrap_used",
-        "clippy::unwrap_used",
-        "clippy::unwrap_used",
-        "clippy::unwrap_used",
-        "clippy::unwrap_used"
-      ]
+      "suppressions": []
     },
     "crates/plugins/tools/phoenix-file-search/src/lib_tests.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::unwrap_used"
-      ]
+      "suppressions": []
     },
     "crates/plugins/tools/phoenix-file-search/src/main.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::unwrap_used",
-        "clippy::expect_used",
-        "clippy::unwrap_used"
-      ]
+      "suppressions": []
     },
     "crates/plugins/tools/phoenix-file-search/src/matcher_tests.rs": {
       "unsafeSites": [],
@@ -10166,15 +9387,17 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/tools/phoenix-mcp/src/grants.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/tools/phoenix-mcp/src/guidance/mod.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/tools/phoenix-mcp/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_variables, unused_mut, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/tools/phoenix-mcp/src/server.rs": {
       "unsafeSites": [],
@@ -10182,9 +9405,7 @@
     },
     "crates/plugins/tools/phoenix-mcp/src/servers/autovisualiser/mod.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/tools/phoenix-mcp/src/servers/computercontroller/docx_tool.rs": {
       "unsafeSites": [],
@@ -10192,15 +9413,17 @@
     },
     "crates/plugins/tools/phoenix-mcp/src/servers/computercontroller/mod.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_mut"
-      ]
+      "suppressions": []
     },
     "crates/plugins/tools/phoenix-mcp/src/servers/computercontroller/pdf_tool.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/tools/phoenix-mcp/src/servers/computercontroller/xlsx_tool.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-mcp/src/servers/desktop/mod.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -10218,9 +9441,7 @@
     },
     "crates/plugins/tools/phoenix-mcp/src/servers/mod.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_mut"
-      ]
+      "suppressions": []
     },
     "crates/plugins/tools/phoenix-mcp/src/servers/peekaboo/mod.rs": {
       "unsafeSites": [],
@@ -10231,10 +9452,6 @@
       "suppressions": []
     },
     "crates/plugins/tools/phoenix-mcp/src/servers/tutorial/mod.rs": {
-      "unsafeSites": [],
-      "suppressions": []
-    },
-    "crates/plugins/tools/phoenix-mcp/src/tasks.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -10314,6 +9531,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/tools/phoenix-skills/src/workspace.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/tools/phoenix-tools/src/builtins.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -10322,15 +9543,9 @@
       "unsafeSites": [],
       "suppressions": []
     },
-    "crates/plugins/tools/phoenix-tools/src/catalog.rs": {
-      "unsafeSites": [],
-      "suppressions": []
-    },
     "crates/plugins/tools/phoenix-tools/src/code_mode.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_arguments"
-      ]
+      "suppressions": []
     },
     "crates/plugins/tools/phoenix-tools/src/execution_scope.rs": {
       "unsafeSites": [],
@@ -10346,9 +9561,7 @@
     },
     "crates/plugins/tools/phoenix-tools/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "unused_imports, unused_variables, dead_code"
-      ]
+      "suppressions": []
     },
     "crates/plugins/tools/phoenix-tools/src/lifecycle.rs": {
       "unsafeSites": [],
@@ -10401,9 +9614,12 @@
     "crates/plugins/tools/phoenix-unified-exec/src/process.rs": {
       "unsafeSites": [
         "unsafe {",
-        "let result = unsafe { libc::kill(-pgid, libc::SIGKILL) };",
-        "unsafe {",
-        "let result = unsafe { libc::kill(-(child.id() as libc::pid_t), 0) };"
+        "let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };",
+        "let job = unsafe { OwnedHandle::from_raw_handle(job) };",
+        "let configured = unsafe {",
+        "let process = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA, 0, pid) };",
+        "let process = unsafe { OwnedHandle::from_raw_handle(process) };",
+        "unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) };"
       ],
       "suppressions": []
     },
@@ -10420,6 +9636,22 @@
       "suppressions": []
     },
     "crates/plugins/tools/phoenix-voice/src/routes.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-voice/src/sherpa_models.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-voice/src/sherpa_stt.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-voice/src/sherpa_tts.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-voice/src/sherpa_vad.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -10579,6 +9811,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/work/phoenix-company-workspace/src/work.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/work/phoenix-company/src/apex.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -10655,11 +9891,27 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/work/phoenix-groupchat/src/bot_turns.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-groupchat/src/event_ingress.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/work/phoenix-groupchat/src/group_chat.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/work/phoenix-groupchat/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-groupchat/src/live_events.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-groupchat/src/project_context.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -10743,6 +9995,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/work/phoenix-messages/src/domain/mention.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/work/phoenix-messages/src/domain/message.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -10751,11 +10007,23 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/work/phoenix-messages/src/domain/notice.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/work/phoenix-messages/src/domain/presence.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/work/phoenix-messages/src/domain/reply.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/work/phoenix-messages/src/domain/room.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-messages/src/domain/share.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -10787,6 +10055,30 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/work/phoenix-messages/tests/bot_reply_admission.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-messages/tests/mention_dispatch.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-messages/tests/owner_scoping.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-messages/tests/room_create.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-messages/tests/room_roster.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-messages/tests/room_transcript.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/work/phoenix-projects/src/api/handlers.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -10808,6 +10100,10 @@
       "suppressions": []
     },
     "crates/plugins/work/phoenix-projects/src/domain/events.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-projects/src/domain/home.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -10879,11 +10175,227 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "frontend/src-tauri/src/gateway.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "frontend/src-tauri/src/lib.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "frontend/src-tauri/src/main.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-api/src/client.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-api/src/endpoints.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-api/src/error.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-api/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-api/src/models.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-api/src/sse.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-api/tests/client.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-api/tests/sse.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-app/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-app/src/main.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-app/src/window.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-app/tests/window_config.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-core/src/config.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-core/src/copy.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-core/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-core/src/section.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-core/src/state.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-core/tests/config.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-core/tests/copy.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/primitives/badge.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/primitives/button.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/primitives/mod.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/primitives/modal.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/primitives/search_field.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/primitives/status_dot.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/primitives/tabs.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/primitives/toast.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/primitives/toolbar.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/theme.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/src/tokens.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/tests/primitives.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-design/tests/tokens.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-sections/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-sections/src/registry.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-sections/src/shell.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-sections/tests/shell.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/src/bin/hardcode-audit.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/src/bin/phoenix-ui-verify.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/src/bin/readonly-guard.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/src/diagnostics.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/src/hardcode.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/src/harness.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/src/mcp.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/src/readonly.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/src/script.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/src/snapshot.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/tests/diagnostics.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/tests/harness.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/tests/mcp.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/tests/policy.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "rust-frontend/crates/ui-verify/tests/snapshot.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -11244,10 +10756,7 @@
       "suppressions": []
     },
     "tests/cfg/crates/phoenix-terminal-workspace/src/color_support_tests_1.rs": {
-      "unsafeSites": [
-        "Some(val) => unsafe { std::env::set_var(k, val) },",
-        "None => unsafe { std::env::remove_var(k) },"
-      ],
+      "unsafeSites": [],
       "suppressions": []
     },
     "tests/cfg/crates/phoenix-tools/src/audio_tests.rs": {
@@ -11318,6 +10827,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "tests/crates/phoenix-api/estop_authority.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "tests/crates/phoenix-api/evolution.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -11339,6 +10852,10 @@
       "suppressions": []
     },
     "tests/crates/phoenix-api/identity.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "tests/crates/phoenix-api/input_polish.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -11548,11 +11065,11 @@
       "unsafeSites": [],
       "suppressions": []
     },
-    "tests/crates/phoenix-storage-surrealdb/capability_ledger.rs": {
+    "tests/crates/phoenix-storage-surrealdb/bot_roster_repository.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
-    "tests/crates/phoenix-storage-surrealdb/capability_repository.rs": {
+    "tests/crates/phoenix-storage-surrealdb/capability_ledger.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -11577,6 +11094,10 @@
       "suppressions": []
     },
     "tests/crates/phoenix-storage-surrealdb/cross_session.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "tests/crates/phoenix-storage-surrealdb/delegation.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -11609,10 +11130,6 @@
       "suppressions": []
     },
     "tests/crates/phoenix-storage-surrealdb/memory.rs": {
-      "unsafeSites": [],
-      "suppressions": []
-    },
-    "tests/crates/phoenix-storage-surrealdb/migration.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -11652,6 +11169,18 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "tests/crates/phoenix-storage-surrealdb/schema_invariants.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "tests/crates/phoenix-storage-surrealdb/search_features.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "tests/crates/phoenix-storage-surrealdb/session_snapshot.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "tests/crates/phoenix-storage-surrealdb/skill_repository.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -11668,6 +11197,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "tests/crates/phoenix-storage-surrealdb/unification.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "tests/crates/phoenix-storage-surrealdb/usage_dashboard.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -11676,7 +11209,19 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "tests/crates/phoenix-storage-surrealdb/vector_quality.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "tests/crates/phoenix-storage-surrealdb/war_room.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "tests/crates/phoenix-storage-surrealdb/workflow_repository.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "tests/crates/phoenix-storage-surrealdb/worktree.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -12272,6 +11817,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "tests/integration/phoenix-storage-surrealdb/explain_plans.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "tests/integration/phoenix-storage-surrealdb/goal_loop_state.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -12293,6 +11842,10 @@
       "suppressions": []
     },
     "tests/integration/phoenix-storage-surrealdb/owner_scope.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "tests/integration/phoenix-storage-surrealdb/permissions.rs": {
       "unsafeSites": [],
       "suppressions": []
     },

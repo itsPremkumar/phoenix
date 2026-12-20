@@ -175,9 +175,9 @@ pub const DATA_BACKFILL_GROUPS: &[(u32, usize)] = &[
     (101, 0),
     // 0113_memory_item_defaults: fills NONE pillar/category/trust.
     (113, 0),
-    // 0119_desktop_record_privacy_backfill: redacts text, chords and titles
+    // 0120_desktop_record_privacy_backfill: redacts text, chords and titles
     // already written by the first desktop control revision.
-    (119, 0),
+    (120, 0),
 ];
 
 /// Boot migration groups that mutate data but are already applied, so they
@@ -470,6 +470,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 119, name: "0119_desktop_embodiment", content: include_str!("../migrations/0119_desktop_embodiment.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 120, name: "0120_desktop_record_privacy_backfill", content: include_str!("../migrations/0120_desktop_record_privacy_backfill.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 121, name: "0121_remove_unused_computed_fields", content: include_str!("../migrations/0121_remove_unused_computed_fields.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 122, name: "0122_subagent_batch_cancelled_counter", content: include_str!("../migrations/0122_subagent_batch_cancelled_counter.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -1112,7 +1113,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 257 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 259 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
@@ -1125,7 +1126,8 @@ mod tests {
     /// table groups, the 0116 evolution decision audit columns, the three
     /// 0117 reissued-DDL groups, the 0118 plan revision unique index, the
     /// five 0119 desktop record tables, the one 0120 desktop privacy
-    /// backfill group and the 0121 computed-field removal) plus one
+    /// backfill group, the 0121 computed-field removal and the 0122
+    /// subagent-batch cancelled counter) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -1135,7 +1137,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 257);
+        assert_eq!(migration_statements().len(), 259);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1251,18 +1253,18 @@ mod tests {
 
         // The append-only removal must drop exactly those fields, and only
         // through idempotent REMOVE FIELD IF EXISTS statements.
-        let removal = statements_for_version(116);
-        assert!(!removal.is_empty(), "0116 is embedded");
+        let removal = statements_for_version(121);
+        assert!(!removal.is_empty(), "0121 is embedded");
         assert!(
             removal
                 .iter()
                 .all(|statement| statement.contains("REMOVE FIELD IF EXISTS")),
-            "0116 only removes fields idempotently"
+            "0121 only removes fields idempotently"
         );
         assert_eq!(
-            removed_fields(116),
+            removed_fields(121),
             defined,
-            "0116 removes every computed field"
+            "0121 removes every computed field"
         );
 
         // Nothing under crates/ may name a removed field again: a query left
@@ -1275,7 +1277,7 @@ mod tests {
         let mentions = field_name_mentions(&crates, &defined);
         let allowed_files = [
             "platform/storage/phoenix-storage-schema/migrations/0020_surrealdb4_agentic.surql",
-            "platform/storage/phoenix-storage-schema/migrations/0116_remove_unused_computed_fields.surql",
+            "platform/storage/phoenix-storage-schema/migrations/0121_remove_unused_computed_fields.surql",
         ];
         let mut allowed = BTreeSet::new();
         for file in allowed_files {
@@ -1348,7 +1350,7 @@ mod tests {
             (1..=REBASELINE_MIGRATION_VERSION)
                 .chain([
                     99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114,
-                    115, 116, 117, 118, 119, 120, 121
+                    115, 116, 117, 118, 119, 120, 121, 122
                 ])
                 .collect::<Vec<_>>()
         );
@@ -1399,11 +1401,11 @@ mod tests {
         assert_eq!(reapply.version, 117);
         assert_eq!(reapply.kind, MigrationKind::Base);
         assert_eq!(reapply.statements.len(), 3, "one group per reissued source group");
-        assert_eq!(latest_base_migration_version(), 120);
+        assert_eq!(latest_base_migration_version(), 122);
         assert_eq!(
             versions.last().copied(),
-            Some(120),
-            "0120 is the highest boot migration; 0117 stays embedded"
+            Some(122),
+            "0122 is the highest boot migration; 0117 stays embedded"
         );
         assert!(
             versions.contains(&99),
@@ -1632,9 +1634,9 @@ mod tests {
         let all = migrations(OwnerConfig::defaults());
         let migration = all
             .iter()
-            .find(|migration| migration.version == 118)
+            .find(|migration| migration.version == 119)
             .expect("the desktop embodiment migration exists");
-        assert_eq!(migration.name, "0118_desktop_embodiment");
+        assert_eq!(migration.name, "0119_desktop_embodiment");
         assert_eq!(migration.kind, MigrationKind::Base);
         assert_eq!(migration.legacy_checksum, None);
         assert_eq!(migration.statements.len(), 5);
@@ -1673,9 +1675,9 @@ mod tests {
         let all = migrations(OwnerConfig::defaults());
         let migration = all
             .iter()
-            .find(|migration| migration.version == 119)
+            .find(|migration| migration.version == 120)
             .expect("the desktop privacy backfill exists");
-        assert_eq!(migration.name, "0119_desktop_record_privacy_backfill");
+        assert_eq!(migration.name, "0120_desktop_record_privacy_backfill");
         assert_eq!(migration.kind, MigrationKind::Base);
         assert_eq!(migration.legacy_checksum, None);
         assert_eq!(migration.statements.len(), 1, "one atomic backfill group");
@@ -2444,7 +2446,7 @@ mod tests {
         let expected = [
             (101, 0, "UPDATE task SET priority = priority ?? 0"),
             (113, 0, "pillar = pillar ?? 'experiential'"),
-            (119, 0, "redacted by migration 0119"),
+            (120, 0, "redacted by migration 0119"),
         ];
         assert_eq!(
             DATA_BACKFILL_GROUPS,

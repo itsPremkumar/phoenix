@@ -81,21 +81,21 @@ async fn external_app() -> (Router, SurrealRepositories, String) {
 async fn create_bot(repositories: &SurrealRepositories) -> phoenix_storage_surrealdb::BotRow {
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     store
-        .create_bot(
-            "control-worker",
-            Some("Control Worker"),
-            "general",
-            Some("You keep the control verbs honest."),
-            None,
-            None,
-            &[],
-            &[],
-            &[],
-            None,
-            1,
-            None,
-            "test",
-        )
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: "control-worker",
+            display_name: Some("Control Worker"),
+            role: "general",
+            soul: Some("You keep the control verbs honest."),
+            model: None,
+            department: None,
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: None,
+            actor: "test",
+        })
         .await
         .expect("create bot")
 }

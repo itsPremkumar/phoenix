@@ -1,14 +1,16 @@
 "use client";
 
 /**
- * Voice: enabled flag, TTS provider and wake word.
+ * Voice: enabled flag, TTS provider and wake word, plus the live runtime status.
  *
- * The runtime does not exist in this build, and the panel says so instead of
- * offering a microphone or a preview button that would pretend to work. The
- * values are still editable because the Gateway validates and stores them.
+ * The status note reads /api/multimodal/capabilities and only claims an engine
+ * the server marks available. The stored values stay editable because the
+ * Gateway validates and stores them.
  */
 
 import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
+import { getCapabilities, type CapabilitiesReport } from "@/lib/multimodal";
+import { speechOptions } from "@/lib/speech-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
 import { useSectionEditor } from "./section-editor";
@@ -19,7 +21,22 @@ export function VoiceSettingsPanel({ name }: { name: string }) {
     load: () => fetchBotSetting(name, "voice"),
     deps: [name],
   });
+  const capabilities = useAsyncRead<CapabilitiesReport>({ load: getCapabilities, deps: [] });
+  const speech = speechOptions(capabilities.read.state === "ok" ? capabilities.read.value : null);
   const editor = useSectionEditor(name, "voice", read);
+
+  const runtimeStatus = (() => {
+    switch (capabilities.read.state) {
+      case "loading":
+        return "Checking the voice runtime…";
+      case "error":
+        return `Voice runtime status could not be read: ${capabilities.read.reason}`;
+      case "ok":
+        if (speech.engine === "sherpa") return `Local speech engine is available. ${speech.detail}`;
+        if (speech.engine === "http") return `A remote speech provider is configured. ${speech.detail}`;
+        return `No speech engine is available. ${speech.detail}`;
+    }
+  })();
 
   return (
     <SettingsCard
@@ -30,11 +47,11 @@ export function VoiceSettingsPanel({ name }: { name: string }) {
     >
       <div
         className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 p-2.5 text-xs text-agent-status-attention"
-        role="note"
+        role="status"
       >
-        <span className="font-semibold">Voice runtime is not yet available in this build.</span>{" "}
-        These values are stored and validated by the Gateway, but no speech is captured or played
-        here — there is no microphone, no wake listener and no TTS playback to test.
+        {runtimeStatus}
+        {speech.sttModels.length > 0 ? <> STT model: {speech.sttModels.join(", ")}.</> : null}
+        {speech.ttsVoices.length > 0 ? <> TTS voice: {speech.ttsVoices.join(", ")}.</> : null}
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">

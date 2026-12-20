@@ -501,31 +501,9 @@ impl Store {
 
     pub async fn update_workflow_run(
         &self,
-        id: &str,
-        state: Option<&str>,
-        current_node: Option<&str>,
-        results: Option<&str>,
-        signals: Option<&str>,
-        events: Option<&str>,
-        drift: Option<&str>,
-        error: Option<Option<&str>>,
-        ended_at: Option<Option<&str>>,
+        update: crate::WorkflowRunUpdate<'_>,
     ) -> phoenix_core::Result<bool> {
-        self.repositories
-            .workflows
-            .update_workflow_run(crate::WorkflowRunUpdate {
-                id,
-                state,
-                current_node,
-                results,
-                signals,
-                events,
-                drift,
-                error,
-                ended_at,
-                expected_updated_at: None,
-            })
-            .await
+        self.repositories.workflows.update_workflow_run(update).await
     }
 
     pub async fn bind_run_project(&self, id: &str, project_id: &str) -> phoenix_core::Result<bool> {

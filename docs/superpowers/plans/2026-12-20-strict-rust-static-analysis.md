@@ -116,7 +116,7 @@ path = "junit.xml"
 ```
 
 - [ ] **Step 2: Verify the profile is loaded** - run `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo nextest show-config version --profile ci`. Expected: exit 0.
-- [ ] **Step 3: Verify it runs** - run `cargo nextest list -p phoenix-usage-types --profile ci --locked -j 1`. Expected: exit 0 and a test list.
+- [ ] **Step 3: Verify it runs** - run `cargo nextest list -p phoenix-usage-types --profile ci --locked --build-jobs 1`. Expected: exit 0 and a test list.
 - [ ] **Step 4: Record** - evidence log entry.
 
 ## Task 5: Strictness ratchet script

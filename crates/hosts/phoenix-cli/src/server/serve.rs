@@ -595,11 +595,15 @@ async fn run_startup(
     .await?;
     let startup_id = startup.startup_id.clone();
     let runtime_config = Arc::clone(&config);
+    let runtime_model_config = Arc::clone(&model_config_handle);
     let runtime_config_task = tokio::spawn(async move {
         let started = std::time::Instant::now();
-        let result =
-            super::runtime_config_boot::RuntimeConfigBoot::start(runtime_config, &config_base)
-                .await;
+        let result = super::runtime_config_boot::RuntimeConfigBoot::start_with_model_config(
+            runtime_config,
+            Some(runtime_model_config.as_ref()),
+            &config_base,
+        )
+        .await;
         (result, started.elapsed().as_millis() as u64)
     });
     let repositories_future = async {

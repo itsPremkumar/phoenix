@@ -8,7 +8,7 @@ approval/budget/audit controls, and persists every step so a run can be
 inspected or resumed.
 
 Primary implementation: `crates/plugins/agents/phoenix-agent`
-(`AgentRunner` at `src/lib.rs:425`, main loop `run_loop` at `lib.rs:7107`).
+(`AgentRunner` at `src/lib.rs:453`, main loop `run_loop` at `lib.rs:7216`).
 
 ## Responsibilities
 
@@ -34,8 +34,8 @@ Primary implementation: `crates/plugins/agents/phoenix-agent`
 ## Important traits and types
 
 - `AgentLoop` trait and `AgentLoopService` — `phoenix-agent/src/loop_contract.rs:65-87`;
-  service key `phoenix.agent.loop` (`loop_contract.rs:12`).
-- `AgentRunner` (`lib.rs:425`), `AgentStreamEvent` (`lib.rs:9761-9799`),
+  service key `phoenix.agent.loop` (`loop_contract.rs:14`).
+- `AgentRunner` (`lib.rs:453`), `AgentStreamEvent` (`lib.rs:10004-10042`),
   `TaskIdentity` (`lib.rs:124-136`).
 - `AgentMiddleware`, `ToolGate`, `MiddlewareStack` (`middleware.rs`).
 - `SelfHealDetector` (`selfheal/mod.rs:43`).
@@ -70,26 +70,26 @@ sequenceDiagram
 
 Key numbers (source): goal loop up to 32 turns
 (`AgentLoopPolicy::goal_loop_max_turns`, `loop_policy.rs:21`, consumed at
-`lib.rs:5042-5044`); step limit clamped to 1–200
+`lib.rs:5135-5137`); step limit clamped to 1–200
 (`AgentLoopPolicy::MAX_STEPS_CEILING`, `loop_policy.rs:31`); history load up to
-500 messages (`history_message_limit`, `lib.rs:7153-7156`); memory recall
-deadline 1,500 ms (`memory_recall_budget_ms`, `lib.rs:7249-7264`); self-heal
+500 messages (`history_message_limit`, `lib.rs:7262-7267`); memory recall
+deadline 1,500 ms (`memory_recall_budget_ms`, `lib.rs:7380-7381`); self-heal
 retries capped at 3 (`self_heal_max_retries`, `loop_policy.rs:23`). The defaults
-(32 / 200 / 500 / 1,500 / 3) are declared in `phoenix-config/src/lib.rs:6761-6774`.
+(32 / 200 / 500 / 1,500 / 3) are declared in `phoenix-config/src/lib.rs:6948-6967`.
 
 ## Lifecycle and recovery
 
 - Run states: 13 states with an explicit transition table
   (`phoenix-core/src/state.rs:7-114`); illegal transitions are rejected.
 - Cancellation: `CancellationToken` per run, registered by `ActiveRunGuard`
-  (`lib.rs:9844-9873`), persisted flag honored at run start
-  (`lib.rs:6932-6939`), checked at step boundaries and while awaiting model
+  (`lib.rs:10087-10116`), persisted flag honored at run start
+  (`lib.rs:7033-7040`), checked at step boundaries and while awaiting model
   or tool I/O.
 - Approval: a tool call that needs approval resolves to
-  `CallResolution::Parked` (`lib.rs:4557`); the store records the run as
-  `awaiting_approval` (`phoenix-storage-core-repos/src/repositories/core.rs:5014`)
-  and `resume_approved_call` (`lib.rs:5815`) resumes it.
-- Interrupted runs: `resume_interrupted_run` (`lib.rs:5534`) marks pending tool
+  `CallResolution::Parked` (`lib.rs:4650`); the store records the run as
+  `awaiting_approval` (`phoenix-storage-core-repos/src/repositories/core.rs:5144`)
+  and `resume_approved_call` (`lib.rs:5916`) resumes it.
+- Interrupted runs: `resume_interrupted_run` (`lib.rs:5627`) marks pending tool
   invocations indeterminate before replay.
 - Compaction: micro-compaction prunes old tool results; full compaction keeps
   the head and recent tail and writes a model summary with a deterministic
@@ -119,10 +119,11 @@ fingerprint rather than raw prompt or statement text where sensitive.
 
 ## Testing
 
-`phoenix-agent` has 338 test attributes (132 async), including cancellation,
-approval resume, interrupted-run recovery, delegation and compaction tests.
-Provider crates add 257 (`phoenix-ai-providers`), 298
-(`phoenix-model-providers`) and 229 (`phoenix-models`) test attributes.
+`phoenix-agent` has 351 test attributes (142 async; `#[test]` and
+`#[tokio::test]`), including cancellation, approval resume, interrupted-run
+recovery, delegation and compaction tests. Provider crates add 259
+(`phoenix-ai-providers`), 331 (`phoenix-model-providers`) and 226
+(`phoenix-models`) test attributes.
 
 Known testing gap: a duplicated stream test in
 `phoenix-agent-ai/src/stream.rs` still asserts `max_tokens == Some(400)` while
