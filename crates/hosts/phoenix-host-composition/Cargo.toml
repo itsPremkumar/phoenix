@@ -9,9 +9,26 @@ license.workspace = true
 [features]
 # Keep the standard composition lean; these are explicit opt-in features
 # (PA-10). The CLI feature flags forward to these when enabled.
-default = ["code-mode", "computer", "multimodal", "documents", "tree-sitter"]
+default = [
+    "code-mode",
+    "computer",
+    "desktop",
+    "multimodal",
+    "documents",
+    "tree-sitter",
+]
 code-mode = ["phoenix-tools/code-mode"]
 computer = ["phoenix-tools/computer"]
+# The desktop driver and control plugins are composed (at runtime) only when
+# `[tools] computer_control` is enabled; this feature compiles them in.
+desktop = [
+    "phoenix-tools/desktop",
+    "dep:phoenix-api-kernel",
+    "dep:phoenix-desktop-control",
+    "dep:phoenix-desktop-native",
+    "dep:phoenix-desktop-types",
+    "phoenix-mcp/computer-controller",
+]
 multimodal = ["phoenix-tools/multimodal"]
 documents = [
     "phoenix-tools/documents",
@@ -22,6 +39,7 @@ tree-sitter = ["phoenix-tools/tree-sitter"]
 
 [dependencies]
 phoenix-agent.workspace = true
+phoenix-api-kernel = { path = "../phoenix-api-kernel", optional = true }
 phoenix-bot.workspace = true
 phoenix-channels.workspace = true
 
@@ -29,6 +47,10 @@ phoenix-company.workspace = true
 phoenix-company-workspace.workspace = true
 phoenix-link.workspace = true
 phoenix-config.workspace = true
+phoenix-mcp = { workspace = true, optional = true }
+phoenix-desktop-control = { workspace = true, optional = true }
+phoenix-desktop-native = { workspace = true, optional = true }
+phoenix-desktop-types = { workspace = true, optional = true }
 
 phoenix-utils.workspace = true
 phoenix-core.workspace = true

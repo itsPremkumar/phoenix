@@ -21,20 +21,21 @@ required-features = ["verification-runtime"]
 verification-runtime = []
 tokio-console = ["dep:console-subscriber", "tokio/tracing"]
 # Feature matrix (docs/superpowers/plans/2026-12-06-dev-production-separation.md):
-#   dev/test - all defaults: code-mode + computer + multimodal + documents +
-#              tree-sitter. The edit loop and the full suite keep every
-#              subsystem reachable.
+#   dev/test - all defaults: code-mode + computer + desktop + multimodal +
+#              documents + tree-sitter. The edit loop and the full suite keep
+#              every subsystem reachable.
 #   server   - lean headless set: enable only the subsystems the deployment uses.
 #              --no-default-features drops this package's defaults; the PA-10
 #              source gating inside tools/host-composition is tracked separately.
-#   desktop  - interactive defaults: code-mode + computer + multimodal +
-#              documents + tree-sitter.
+#   desktop  - interactive defaults: code-mode + computer + desktop + multimodal
+#              + documents + tree-sitter.
 # Features are never deleted, only isolated; every feature stays reachable in at
 # least one profile.
 # The toolkit defaults live here (the host), not at the phoenix-tools leaf.
-default = ["code-mode", "computer", "multimodal", "documents", "tree-sitter"]
+default = ["code-mode", "computer", "desktop", "multimodal", "documents", "tree-sitter"]
 code-mode = ["phoenix-host-composition/code-mode", "phoenix-tools/code-mode"]
 computer = ["phoenix-host-composition/computer", "phoenix-tools/computer"]
+desktop = ["phoenix-host-composition/desktop", "phoenix-tools/desktop"]
 multimodal = ["phoenix-host-composition/multimodal", "phoenix-tools/multimodal"]
 documents = [
     "phoenix-host-composition/documents",

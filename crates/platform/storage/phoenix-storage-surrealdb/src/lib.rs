@@ -116,6 +116,7 @@ pub mod contracts {
 }
 pub use phoenix_storage_swarm_repos::delegation_repository;
 pub use delegation_repository::SurrealDelegationRepository;
+pub use repositories::desktop_repository::SurrealDesktopRepository;
 pub mod repositories;
 pub use contracts::*;
 

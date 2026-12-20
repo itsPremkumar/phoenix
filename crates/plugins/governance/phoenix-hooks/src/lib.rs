@@ -265,7 +265,10 @@ pub fn run_hook(
         let message = if trimmed_stderr.is_empty() {
             format!("hook `{}` exited with {code}", hook.command)
         } else {
-            format!("hook `{}` exited with {code}: {trimmed_stderr}", hook.command)
+            format!(
+                "hook `{}` exited with {code}: {trimmed_stderr}",
+                hook.command
+            )
         };
         return Ok(HookDecision::Failed(message));
     }
@@ -409,7 +412,9 @@ mod tests {
             timeout_ms: 5_000,
         };
         let decision = run_hook(&hook, &["cmd".to_string()], &json!({}));
-        assert!(matches!(decision, Ok(HookDecision::Failed(ref message)) if message.contains("boom")));
+        assert!(
+            matches!(decision, Ok(HookDecision::Failed(ref message)) if message.contains("boom"))
+        );
     }
 
     #[cfg(unix)]
@@ -424,7 +429,9 @@ mod tests {
             timeout_ms: 5_000,
         };
         let decision = run_hook(&hook, &["sh".to_string()], &json!({}));
-        assert!(matches!(decision, Ok(HookDecision::Failed(ref message)) if message.contains("boom")));
+        assert!(
+            matches!(decision, Ok(HookDecision::Failed(ref message)) if message.contains("boom"))
+        );
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub mod repositories {
     pub use phoenix_storage_company_repos::repositories::*;
     pub use phoenix_storage_evolution_repos::repositories::*;
     pub use phoenix_storage_governance_repos::repositories::*;
+    pub use phoenix_storage_desktop_repos::repositories::*;
     pub use phoenix_storage_swarm_repos::repositories::*;
     pub use phoenix_storage_work_repos::repositories::*;
     pub use phoenix_storage_memory_records::repositories::*;
@@ -139,7 +140,11 @@ pub use repositories::unification::{
 
 pub use phoenix_storage_swarm_repos::delegation_repository;
 pub use delegation_repository::SurrealDelegationRepository;
-pub use runtime::SurrealRepositories;
+pub use repositories::desktop_repository::SurrealDesktopRepository;
+pub use runtime::{
+    register_desktop_repository, DesktopRepositoryHandle, SurrealRepositories,
+    DESKTOP_REPOSITORY_SERVICE, DESKTOP_REPOSITORY_SERVICE_KEY,
+};
 pub use support::export;
 
 pub mod compat {

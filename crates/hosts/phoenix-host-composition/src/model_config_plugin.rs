@@ -600,34 +600,36 @@ mod tests {
             .await
             .expect("first activation succeeds");
 
-        let services = backend
-            .services
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        assert_eq!(
-            services
-                .iter()
-                .map(|(name, type_id, _)| (name.as_str(), *type_id))
-                .collect::<Vec<_>>(),
-            vec![(
-                MODEL_CONFIG_SERVICE.name(),
-                TypeId::of::<ModelConfigHandle>()
-            )],
-            "the typed service key must be registered exactly once"
-        );
-        drop(services);
+        {
+            let services = backend
+                .services
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            assert_eq!(
+                services
+                    .iter()
+                    .map(|(name, type_id, _)| (name.as_str(), *type_id))
+                    .collect::<Vec<_>>(),
+                vec![(
+                    MODEL_CONFIG_SERVICE.name(),
+                    TypeId::of::<ModelConfigHandle>()
+                )],
+                "the typed service key must be registered exactly once"
+            );
+        }
 
-        let routes = backend
-            .routes
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        assert_eq!(routes.len(), 1);
-        assert_eq!(routes[0].namespace(), ROUTE_NAMESPACE);
-        assert!(
-            routes[0].downcast_router::<Router>().is_some(),
-            "phoenix-api-kernel must be able to downcast the contribution to axum::Router"
-        );
-        drop(routes);
+        {
+            let routes = backend
+                .routes
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            assert_eq!(routes.len(), 1);
+            assert_eq!(routes[0].namespace(), ROUTE_NAMESPACE);
+            assert!(
+                routes[0].downcast_router::<Router>().is_some(),
+                "phoenix-api-kernel must be able to downcast the contribution to axum::Router"
+            );
+        }
 
         let second = plugin.activate(context).await;
         assert!(

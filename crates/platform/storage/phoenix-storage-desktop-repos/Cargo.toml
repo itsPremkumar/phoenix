@@ -1,0 +1,21 @@
+[package]
+name = "phoenix-storage-desktop-repos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-core.workspace = true
+phoenix-storage-contracts = { workspace = true }
+async-trait.workspace = true
+serde_json.workspace = true
+surrealdb.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

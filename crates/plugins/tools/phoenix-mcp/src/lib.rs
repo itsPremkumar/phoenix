@@ -413,7 +413,7 @@ impl McpClient {
         for (key, value) in &config.env {
             cmd.env(key, value);
         }
-        let mut child = cmd.spawn().map_err(|e| McpError::Io(e))?;
+        let mut child = cmd.spawn().map_err(McpError::Io)?;
         let stdin = child
             .stdin
             .take()
@@ -910,9 +910,9 @@ mod tests {
         runtime.block_on(async {
             registry.register_config(config.clone()).await;
             assert!(registry.tools("s").await.is_err());
-            assert!(registry.cached_tools().await.get("s").is_none());
+            assert!(!registry.cached_tools().await.contains_key("s"));
             let (catalog, warnings) = registry.refresh().await;
-            assert!(catalog.get("s").is_none());
+            assert!(!catalog.contains_key("s"));
             assert_eq!(warnings.len(), 1);
             config.enabled = false;
             registry.register_config(config).await;

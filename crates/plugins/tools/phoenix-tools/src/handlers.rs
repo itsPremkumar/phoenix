@@ -742,6 +742,10 @@ fn all() -> Vec<Box<dyn ToolHandler>> {
         TranscribeAudio::instance(),
         Browser::instance(),
         Utility::instance(),
+        #[cfg(feature = "computer")]
+        ComputerObserve::instance(),
+        #[cfg(feature = "computer")]
+        ComputerAct::instance(),
         DeepResearch::instance(),
         Checkpoint::instance(),
         CodeIndex::instance(),

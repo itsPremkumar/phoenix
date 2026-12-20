@@ -16,6 +16,10 @@ license.workspace = true
 default = []
 code-mode = ["dep:phoenix-code-mode"]
 computer = ["dep:phoenix-computer"]
+# The desktop control plugin owns the desktop driver/control session. The
+# `computer` feature above stays the legacy adapter path; this feature only
+# adds the plugin re-export and the desktop tool family.
+desktop = ["dep:phoenix-desktop-control"]
 multimodal = ["dep:phoenix-multimodal"]
 # Document tools, split so PDF parsing and XLSX read/write can be dropped
 # independently while DOCX/text handling stays available.
@@ -55,6 +59,7 @@ phoenix-web.workspace = true
 phoenix-filesystem.workspace = true
 phoenix-bash.workspace = true
 phoenix-computer = { workspace = true, optional = true }
+phoenix-desktop-control = { workspace = true, optional = true }
 phoenix-multimodal = { workspace = true, optional = true }
 phoenix-kanban.workspace = true
 phoenix-journal.workspace = true

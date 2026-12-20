@@ -813,6 +813,13 @@ shell_allowlist = []
 # stt_model = "whisper-1"
 # stt_api_key = "env:OPENAI_API_KEY"
 
+# Native realtime voice. The desktop session uses a live duplex provider when one is
+# named here (for example `gemini-live` or `openai-realtime`); unset keeps the existing
+# wake-word/VAD/STT/TTS WebSocket path. The other [tools.realtime_voice] limits
+# (sample rate, frame size, sessions, wake word) keep their defaults.
+# [tools.realtime_voice]
+# live_provider = "gemini-live"
+
 # Code execution. Off by default: the program is arbitrary. Each call is a fresh process,
 # runs inside the workspace, inherits only the shell environment allowlist, and is killed at
 # the timeout. The interpreters are operator configuration, not model input.
@@ -847,6 +854,23 @@ shell_allowlist = []
 # computer_control = true
 # computer_allow_paste = false
 # computer_allowed_windows = []
+# When an action needs the local review prompt: `destructive` (default) only for
+# actions classified as destructive, `always` for every action, `never` for none
+# (`never` removes only the local review; the destructive gate still requires the
+# approval dispatcher or refuses).
+# computer_confirm_policy = "destructive"
+# Capture rate of the desktop control loop, in frames per second (1-60).
+# computer_capture_fps = 30
+# Show the on-screen HUD overlay. The HUD region is excluded from capture.
+# computer_hud_enabled = true
+# Driver backend: `auto` (default) picks the native backend for the host; `x11`,
+# `wayland`, `win32` and `macos` force one, mostly for testing and diagnostics.
+# computer_backend = "auto"
+# A physical pointer move beyond this many pixels pauses the session (takeover);
+# 0 pauses on any movement (0-200).
+# computer_takeover_deadband_px = 8
+# Upper bound on dispatched computer actions per second (1-100).
+# computer_max_actions_per_second = 10
 
 # Deep research. Off by default: it reaches the network and spends model calls. The tool
 # runs a staged search (discovery, specific evidence, adversarial contradiction, fact

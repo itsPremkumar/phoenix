@@ -19,6 +19,8 @@ pub static APP_STRATEGY: Lazy<AppStrategyArgs> = Lazy::new(|| AppStrategyArgs {
 pub mod autovisualiser;
 #[cfg(feature = "computer-controller")]
 pub mod computercontroller;
+#[cfg(feature = "computer-controller")]
+pub mod desktop;
 #[cfg(any(
     feature = "autovisualiser",
     feature = "computer-controller",
@@ -41,6 +43,8 @@ pub mod tutorial;
 pub use autovisualiser::AutoVisualiserRouter;
 #[cfg(feature = "computer-controller")]
 pub use computercontroller::ComputerControllerServer;
+#[cfg(feature = "computer-controller")]
+pub use desktop::DesktopServer;
 #[cfg(feature = "memory-server")]
 pub use memory::MemoryServer;
 #[cfg(feature = "memory-server")]
@@ -94,6 +98,8 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, SpawnServerFn>> = Lazy
         builtin!(autovisualiser, AutoVisualiserRouter),
         #[cfg(feature = "computer-controller")]
         builtin!(computercontroller, ComputerControllerServer),
+        #[cfg(feature = "computer-controller")]
+        builtin!(desktop, DesktopServer),
         #[cfg(feature = "memory-server")]
         builtin!(memory, MemoryServer),
         #[cfg(feature = "memory-server")]

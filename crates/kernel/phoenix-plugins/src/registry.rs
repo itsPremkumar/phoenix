@@ -348,7 +348,10 @@ impl Registry {
     /// standalone command writes a file). Entry points pass
     /// [`crate::FilePluginStateStore`] only for tests and throwaway registries,
     /// and the Surreal-backed store everywhere real state lives.
-    pub fn new(root: impl Into<PathBuf>, state_store: std::sync::Arc<dyn PluginStateStore>) -> Self {
+    pub fn new(
+        root: impl Into<PathBuf>,
+        state_store: std::sync::Arc<dyn PluginStateStore>,
+    ) -> Self {
         Self {
             root: root.into(),
             state_store,

@@ -35,10 +35,15 @@ members = [
   "crates/contracts/phoenix-provider-contracts",
   "crates/contracts/phoenix-provider-formats",
   "crates/contracts/phoenix-model-config",
+  "crates/contracts/phoenix-desktop-types",
   "crates/plugins/models/phoenix-model-providers",
+  "crates/plugins/models/phoenix-grounding",
   "crates/hosts/phoenix-api-company-core",
   "crates/hosts/phoenix-api-parity-peer",
   "crates/hosts/phoenix-api-parity-completion",
+"crates/plugins/desktop/phoenix-desktop-control",
+"crates/plugins/desktop/phoenix-desktop-native",
+"crates/plugins/desktop/phoenix-desktop-hud",
 "crates/plugins/desktop/phoenix-tui-render",
   "crates/platform/storage/phoenix-storage-schema",
   "crates/platform/storage/phoenix-storage-records",
@@ -179,6 +184,7 @@ members = [
 "crates/platform/storage/phoenix-storage-company-repos",
 "crates/platform/storage/phoenix-storage-evolution-repos",
 "crates/platform/storage/phoenix-storage-governance-repos",
+"crates/platform/storage/phoenix-storage-desktop-repos",
     "crates/platform/speech/phoenix-speech",
 ]
 
@@ -304,6 +310,7 @@ phoenix-storage-memory-graph = { path = "crates/platform/storage/phoenix-storage
 phoenix-storage-company-repos = { path = "crates/platform/storage/phoenix-storage-company-repos" }
 phoenix-storage-evolution-repos = { path = "crates/platform/storage/phoenix-storage-evolution-repos" }
 phoenix-storage-governance-repos = { path = "crates/platform/storage/phoenix-storage-governance-repos" }
+phoenix-storage-desktop-repos = { path = "crates/platform/storage/phoenix-storage-desktop-repos" }
 phoenix-api-governance = { path = "crates/hosts/phoenix-api-governance" }
 phoenix-api-evolution = { path = "crates/hosts/phoenix-api-evolution" }
 phoenix-goal-engine = { path = "crates/plugins/delegation/phoenix-goal-engine" }
@@ -315,9 +322,13 @@ phoenix-sandbox-proxy = { path = "crates/platform/security/phoenix-sandbox-proxy
 phoenix-codegraph = { path = "crates/plugins/memory/phoenix-codegraph", default-features = false }
 phoenix-outbound-proxy = { path = "crates/platform/network/phoenix-outbound-proxy" }
 phoenix-model-providers = { path = "crates/plugins/models/phoenix-model-providers" }
+phoenix-grounding = { path = "crates/plugins/models/phoenix-grounding" }
 phoenix-api-company-core = { path = "crates/hosts/phoenix-api-company-core" }
 phoenix-api-parity-peer = { path = "crates/hosts/phoenix-api-parity-peer" }
 phoenix-api-parity-completion = { path = "crates/hosts/phoenix-api-parity-completion" }
+phoenix-desktop-control = { path = "crates/plugins/desktop/phoenix-desktop-control" }
+phoenix-desktop-native = { path = "crates/plugins/desktop/phoenix-desktop-native" }
+phoenix-desktop-hud = { path = "crates/plugins/desktop/phoenix-desktop-hud" }
 phoenix-tui-render = { path = "crates/plugins/desktop/phoenix-tui-render" }
 phoenix-storage-schema = { path = "crates/platform/storage/phoenix-storage-schema" }
 phoenix-storage-records = { path = "crates/platform/storage/phoenix-storage-records" }
@@ -407,8 +418,11 @@ phoenix-sanitization = { path = "crates/platform/security/phoenix-sanitization" 
 phoenix-usage-types = { path = "crates/contracts/phoenix-usage-types" }
 phoenix-provider-types = { path = "crates/contracts/phoenix-provider-types" }
 phoenix-model-config = { path = "crates/contracts/phoenix-model-config" }
+phoenix-speech = { path = "crates/platform/speech/phoenix-speech" }
+phoenix-desktop-types = { path = "crates/contracts/phoenix-desktop-types" }
 phoenix-context-management = { path = "crates/plugins/agents/phoenix-context-management" }
 phoenix-sdk-types = { path = "crates/contracts/phoenix-sdk-types" }
+phoenix-provider-contracts = { path = "crates/contracts/phoenix-provider-contracts" }
 phoenix-agent-ai = { path = "crates/plugins/agents/phoenix-agent-ai" }
 phoenix-utils = { path = "crates/platform/runtime/phoenix-utils" }
 phoenix-tui = { path = "crates/plugins/desktop/phoenix-tui" }
@@ -446,6 +460,7 @@ cap-fs-ext = "4.0.3"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4.6"
+enigo = "0.6.1"
 futures-util = "0.3"
 hex = "0.4"
 hmac = "0.13"
@@ -464,6 +479,7 @@ async-stream = "0.3"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+softbuffer = "0.4"
 subtle = "2.6"
 sha1 = "0.11"
 sha2 = "0.11"
@@ -475,6 +491,7 @@ tempfile = "3"
 # path opens a short-lived HTTP connection to the same external server.
 surrealdb = { version = "=4.1.0", default-features = false, features = ["protocol-ws", "protocol-http", "rustls"] }
 thiserror = "2"
+tiny-skia = "0.11"
 sysinfo = { version = "0.33", default-features = false, features = ["disk", "multithread", "system"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "signal", "net", "io-util", "io-std"] }
 console-subscriber = "0.4"
@@ -489,6 +506,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"]
 url = "2"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 walkdir = "3"
+winit = "0.30"
+x11rb = "0.13.2"
+xcap = "0.10.0"
 
 [profile.release]
 opt-level = 3

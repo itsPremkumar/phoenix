@@ -864,6 +864,10 @@ mod tests {
         let previous = reloader.layer("acme.status").unwrap();
 
         racing.store(true, Ordering::SeqCst);
+        // The tree must differ from the live layer, otherwise the reload
+        // short-circuits as unchanged and the loader (where the race is
+        // injected) never runs.
+        write_plugin(root.path(), "acme.status", "v1-racing");
         let error = reloader.reload("acme.status").unwrap_err();
 
         assert!(matches!(

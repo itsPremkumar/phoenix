@@ -22,6 +22,15 @@ pub(crate) const BOT_MODE_REGISTRY_SERVICE: &str = "phoenix.bots.mode_registry";
 pub(crate) const DECISIONS_PLUGIN_ID: &str = "phoenix.decisions";
 pub(crate) const DECISIONS_SERVICE: &str = "phoenix.decisions.cache.service";
 
+#[cfg(feature = "desktop")]
+pub(crate) const DESKTOP_NATIVE_PLUGIN_ID: &str = "phoenix.desktop.native";
+#[cfg(feature = "desktop")]
+pub(crate) const DESKTOP_CONTROL_PLUGIN_ID: &str = "phoenix.desktop.control";
+#[cfg(feature = "desktop")]
+pub(crate) const DESKTOP_DRIVER_SERVICE: &str = "phoenix.desktop.driver";
+#[cfg(feature = "desktop")]
+pub(crate) const DESKTOP_CONTROL_SERVICE: &str = "phoenix.desktop.control";
+
 pub(crate) const DELEGATION_REGISTRY_PLUGIN_ID: &str = "phoenix.subagents.provider_registry";
 pub(crate) const DELEGATION_REGISTRY_SERVICE: &str = "phoenix.subagents.provider_registry";
 
@@ -57,6 +66,20 @@ pub(crate) const SURFACE: &[(&str, &str, &str, bool)] = &[
         true,
     ),
     (DECISIONS_PLUGIN_ID, DECISIONS_SERVICE, "service", false),
+    #[cfg(feature = "desktop")]
+    (
+        DESKTOP_NATIVE_PLUGIN_ID,
+        DESKTOP_DRIVER_SERVICE,
+        "service",
+        false,
+    ),
+    #[cfg(feature = "desktop")]
+    (
+        DESKTOP_CONTROL_PLUGIN_ID,
+        DESKTOP_CONTROL_SERVICE,
+        "service",
+        false,
+    ),
     (
         DELEGATION_REGISTRY_PLUGIN_ID,
         DELEGATION_REGISTRY_SERVICE,

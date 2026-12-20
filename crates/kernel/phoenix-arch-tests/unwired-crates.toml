@@ -252,3 +252,13 @@ detail = "The JavaScript workflow runtime."
 name = "phoenix-agent-terminal-ui"
 reason = "feature"
 detail = "A second complete terminal UI, 4.9 MB. Phase 3 resolves it against phoenix-tui."
+
+[[crates]]
+name = "phoenix-desktop-hud"
+reason = "feature"
+detail = "The desktop HUD overlay. No host composes it yet; the embodiment lanes are still building its window backend."
+
+[[crates]]
+name = "phoenix-grounding"
+reason = "feature"
+detail = "Desktop target grounding. No host composes it yet; the provider adapter and plugin lifecycle are still in progress."

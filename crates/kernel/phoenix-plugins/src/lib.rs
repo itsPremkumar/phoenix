@@ -34,7 +34,7 @@ pub use manifest::{
 use std::{
     any::{Any, TypeId},
     collections::{BTreeMap, BTreeSet, HashMap},
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
 };
 
 use async_trait::async_trait;
@@ -276,6 +276,13 @@ type ServiceStoreKey = (String, TypeId);
 type ToolStore = HashMap<String, (String, Arc<dyn PhoenixTool>)>;
 pub(crate) type RouteStore = Vec<ApiRouteContribution>;
 
+/// Owner recorded for services the host itself registers.
+///
+/// The angle brackets cannot appear in a plugin id (ids admit only lowercase
+/// ASCII letters, digits, `-`, `_` and dots), so this marker can never collide
+/// with a plugin owner and plugin teardown never removes a host service.
+const HOST_SERVICE_OWNER: &str = "<host>";
+
 #[derive(Default)]
 struct ServiceStore {
     values: HashMap<ServiceStoreKey, (String, ErasedService)>,
@@ -283,6 +290,12 @@ struct ServiceStore {
 
 pub struct PluginHost {
     services: Arc<RwLock<ServiceStore>>,
+    /// Services registered by the host itself, removed when the host drops.
+    ///
+    /// They live in the same [`ServiceStore`] as plugin services so plugins
+    /// resolve them through the normal context path, but they are tracked
+    /// here so plugin teardown never removes them and host teardown does.
+    host_services: Mutex<BTreeSet<ServiceStoreKey>>,
     tools: Arc<RwLock<ToolStore>>,
     routes: Arc<RwLock<RouteStore>>,
     active: Vec<ActivePlugin>,
@@ -451,6 +464,7 @@ impl PluginHost {
     pub fn new() -> Self {
         Self {
             services: Arc::new(RwLock::new(ServiceStore::default())),
+            host_services: Mutex::new(BTreeSet::new()),
             tools: Arc::new(RwLock::new(HashMap::new())),
             routes: Arc::new(RwLock::new(Vec::new())),
             active: Vec::new(),
@@ -797,6 +811,70 @@ impl PluginHost {
         })
     }
 
+    /// Register a host-owned service for plugins to resolve.
+    ///
+    /// This is the composition-side counterpart of
+    /// [`PluginContext::register_service`]: the host owns the instance (for
+    /// example a storage repository built from the runtime it already holds)
+    /// instead of a plugin activation. Host-owned services are tracked
+    /// separately from plugin registrations and are removed when the
+    /// [`PluginHost`] drops, not when a plugin deactivates.
+    ///
+    /// Registration grants nothing by itself. A plugin still resolves the
+    /// service through [`PluginContext::service`], which checks the plugin
+    /// activation's `accessible_services`; a plugin without that grant gets
+    /// [`PluginError::ServiceAccessDenied`] exactly as for a plugin-owned
+    /// service.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError::InvalidManifest`] when `name` is not a valid
+    /// service name, and [`PluginError::DuplicateService`] when a service of
+    /// the same name and type is already registered (by the host or a
+    /// plugin).
+    pub fn register_service<T: Any + Send + Sync>(
+        &self,
+        name: impl Into<String>,
+        service: Arc<T>,
+    ) -> Result<(), PluginError> {
+        let name = name.into();
+        validate_service_name(&name)?;
+        let key = (name, TypeId::of::<T>());
+        let mut host_services = self
+            .host_services
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut store = self
+            .services
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some((owner, _)) = store.values.get(&key) {
+            return Err(PluginError::DuplicateService {
+                service: key.0.clone(),
+                owner: owner.clone(),
+            });
+        }
+        let service: ErasedService = service;
+        store
+            .values
+            .insert(key.clone(), (HOST_SERVICE_OWNER.to_owned(), service));
+        host_services.insert(key);
+        Ok(())
+    }
+
+    /// Typed convenience over [`PluginHost::register_service`].
+    ///
+    /// # Errors
+    ///
+    /// Same as [`PluginHost::register_service`].
+    pub fn register_service_key<T: Any + Send + Sync>(
+        &self,
+        key: &ServiceKey<T>,
+        service: Arc<T>,
+    ) -> Result<(), PluginError> {
+        self.register_service(key.name(), service)
+    }
+
     pub async fn health(&self) -> Vec<PluginHealth> {
         self.health_checker().check().await
     }
@@ -946,6 +1024,19 @@ impl Drop for PluginHost {
             active.scope.discard();
             self.kernel.effects.forget_plugin(&active.manifest.id);
             self.remove_services(&active.manifest.id);
+        }
+        // Host-owned services outlive plugin teardown and disappear with the
+        // host that registered them.
+        let host_services = self
+            .host_services
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut store = self
+            .services
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        for key in std::mem::take(host_services) {
+            store.values.remove(&key);
         }
     }
 }
@@ -1327,6 +1418,103 @@ mod tests {
             }]
         );
         host.shutdown().await.unwrap();
+    }
+
+    struct ServiceProbePlugin {
+        manifest: PluginManifest,
+        observed: Arc<Mutex<Option<Result<u32, PluginError>>>>,
+    }
+
+    #[async_trait]
+    impl PhoenixPlugin for ServiceProbePlugin {
+        fn manifest(&self) -> PluginManifest {
+            self.manifest.clone()
+        }
+
+        async fn activate(&self, context: PluginContext) -> Result<(), String> {
+            let observed = context
+                .service::<u32>("test.host.shared")
+                .map(|value| *value);
+            *self
+                .observed
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = Some(observed);
+            Ok(())
+        }
+    }
+
+    fn probe_plugin(
+        id: &str,
+        observed: Arc<Mutex<Option<Result<u32, PluginError>>>>,
+    ) -> Arc<dyn PhoenixPlugin> {
+        Arc::new(ServiceProbePlugin {
+            manifest: PluginManifest::new(id, "1.0.0"),
+            observed,
+        })
+    }
+
+    #[tokio::test]
+    async fn host_registered_services_resolve_only_for_plugins_granted_access(
+    ) -> Result<(), PluginError> {
+        let mut host = PluginHost::new();
+        host.register_service("test.host.shared", Arc::new(7_u32))?;
+
+        let granted = Arc::new(Mutex::new(None));
+        let denied = Arc::new(Mutex::new(None));
+        let config = BTreeMap::from([(
+            "test.probe.granted".to_string(),
+            PluginActivation {
+                accessible_services: BTreeSet::from(["test.host.shared".to_string()]),
+                ..PluginActivation::default()
+            },
+        )]);
+        host.mount(
+            vec![
+                probe_plugin("test.probe.granted", granted.clone()),
+                probe_plugin("test.probe.denied", denied.clone()),
+            ],
+            &config,
+        )
+        .await?;
+
+        let granted = granted
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        assert!(matches!(granted, Some(Ok(7))));
+        let denied = denied
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        assert!(matches!(
+            denied,
+            Some(Err(PluginError::ServiceAccessDenied { .. }))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn host_registered_services_reject_duplicates_and_disappear_with_the_host(
+    ) -> Result<(), PluginError> {
+        let host = PluginHost::new();
+        host.register_service("test.host.value", Arc::new(1_u32))?;
+        assert!(matches!(
+            host.register_service("test.host.value", Arc::new(2_u32)),
+            Err(PluginError::DuplicateService { .. })
+        ));
+        // The same name with a different type is a distinct service entry.
+        host.register_service("test.host.value", Arc::new("text".to_string()))?;
+        assert_eq!(*host.service::<u32>("test.host.value")?, 1);
+        assert_eq!(host.service::<String>("test.host.value")?.as_str(), "text");
+
+        let services = host.services.clone();
+        drop(host);
+        assert!(services
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .values
+            .is_empty());
+        Ok(())
     }
 
     struct StuckHealthPlugin;

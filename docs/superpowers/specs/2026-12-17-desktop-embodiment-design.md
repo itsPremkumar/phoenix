@@ -45,7 +45,11 @@ systems.
    Confirm gate that model/MCP calls cannot clear.
 4. A real-time control loop (target: capture p50 under 15 ms at 1080p, click
    ack under 30 ms, full step under 100 ms on the development host - measured,
-   then recorded in `PHOENIX_PERFORMANCE_BASELINE.md`).
+   then recorded in `PHOENIX_PERFORMANCE_BASELINE.md`). The step budget covers
+   only the local execution path: capture, envelope resolve, safety gate,
+   driver primitives and ack. The planner is the existing Phoenix agent tool
+   loop, and grounding/verification model calls are separate spans with their
+   own budgets - never inside the 100 ms step.
 5. Vision grounding (locate a target from a screenshot query) and
    per-action verification (OS predicate first, then a VLM verdict).
 6. Live duplex voice: native mic capture, VAD, a `LiveVoiceProvider` contract
@@ -221,6 +225,17 @@ planner -> Action/Update proposal
         -> SurrealDB record + journal audit
 ```
 
+Execution location (Windows): the desktop session runs in the interactive
+user process (CLI/TUI); the supervised gateway reaches it over a local IPC
+endpoint for stop, policy and status. A service in session 0 cannot capture
+or inject into the user's desktop.
+
+Verification semantics: cheap OS predicates run synchronously inside the
+step; model verification runs asynchronously after the action. `Failed`
+aborts the step and returns a typed error; `Uncertain` is recorded and
+returned to the planner with no automatic retry - retry policy belongs to
+the planner, not the control crate.
+
 ### Platform matrix
 
 | Platform | Capture | Input | Accessibility | HUD | Takeover listener |
@@ -234,6 +249,20 @@ Permissions are surfaced through `deskdive doctor`-style diagnostics
 (`phoenix doctor` already exists): macOS Accessibility/Screen Recording, Linux
 `input` group, Wayland portal consent. A missing permission degrades to
 observation-only with an actionable message.
+
+### Selected dependencies (audit 2026-12-17)
+
+- Injection: `enigo 0.6.1` - already in the graph via `phoenix-computer`.
+- HUD: `winit 0.30` (pin; avoid the 0.31 beta) + `softbuffer` + `tiny-skia`;
+  `cosmic-text` only if the HUD renders real text.
+- Accessibility trees: `xa11y` (Windows UIA, macOS AX, Linux AT-SPI2).
+- Global input: `monio` on Windows/macOS; its Linux grab is a documented gap,
+  so the Linux backend is re-verified before relying on it (fallback:
+  `inputs-rs` or evdev).
+- Voice: `cpal` for mic capture; `sherpa-onnx` for Silero VAD.
+- Optional local VLM: `llama-cpp-2` behind an off-by-default feature only.
+- All are permissive FOSS and inside `deny.toml`'s allowlist; re-run
+  `cargo deny check` on adoption.
 
 ### Configuration
 
@@ -257,6 +286,10 @@ Through `phoenix-storage-schema` migrations only (read
   status }`
 - `desktop_observation { session, observation_id, bounds, monitors, window,
   artifact_ref, at }` - frames as artifacts, never blobs in the row.
+
+Frames are not persisted by default: an artifact is written only when a
+session is explicitly recorded, and recorded artifacts expire after 7 days.
+The HUD region is always excluded from captured frames.
 - `desktop_action { session, observation_id, action, target, outcome,
   latency_ms, at }`
 - `desktop_approval { session, review_id, summary, decision, principal, at }`
@@ -280,13 +313,31 @@ Journal audit via `phoenix-journal`; semantic recall later via
 1. **Physical takeover**: a global input listener pauses the session when the
    physical pointer moves past a deadband or a key is pressed. Injected
    events must be tagged/filtered (input provenance) so the automation does
-   not pause itself.
+   not pause itself. Takeover also releases held keys/buttons. A resume is
+   accepted only while no physical input continues; otherwise the listener
+   re-pauses immediately.
 2. **Kill switch**: double-Escape or HUD Stop halts, releases held keys and
    buttons in reverse press order, and flushes audio.
 3. **Local Confirm**: destructive actions (`delete`, `send`, `submit`,
    `purchase`, `pay`, `checkout`, shell destructive verbs, ...) enter
-   `Reviewing`; only a physical click on the local HUD Confirm clears it.
-   MCP calls and synthetic inputs cannot.
+   `Reviewing`; only a click with proven physical provenance on the local HUD
+   Confirm clears it. MCP calls and synthetic inputs cannot.
+4. **Provenance is fail-closed**: where the OS cannot prove an input is
+   physical (or cannot distinguish our injected input), destructive actions
+   are refused and takeover pauses on any input. Mechanisms by platform:
+   Windows low-level hooks (`LLKHF_INJECTED`/`LLMHF_INJECTED` plus a session
+   tag in `dwExtraInfo`), X11 XRecord correlation with our XTest client,
+   macOS event-source fields, Linux evdev/libei device identity. A platform
+   without provenance support runs observation-only for destructive actions.
+5. **Every destructive action has an approval path**: local HUD Confirm when
+   available, otherwise Phoenix's existing approval dispatcher, otherwise it
+   is refused. A disabled or unsupported HUD never silently upgrades to
+   "proceed". `confirm_policy = never` removes only the *local* review; the
+   destructive gate still needs the dispatcher or refuses.
+6. **One owner per desktop**: ownership is an OS-level lock (named mutex on
+   Windows, lock file elsewhere) plus a `desktop_session` record; a second
+   controller is refused with a typed error - never queued and never
+   preempting.
 4. **Envelopes**: an action carrying a stale observation ID is refused.
 5. **Repeat guard**: the 4th identical click within tolerance is blocked.
 6. **Policy**: allowed-window list, paste policy, rate limit, and the existing
@@ -301,6 +352,10 @@ Journal audit via `phoenix-journal`; semantic recall later via
 - Audio I/O: `phoenix-multimodal` gains native mic capture (`cpal`) and
   playback; VAD (energy first, Silero ONNX optional).
 - Screen frames come from `phoenix-desktop-native` at a bounded rate.
+- This path is additive: the existing wake-word/VAD/STT/TTS WebSocket route
+  stays for web clients, and the native desktop session uses the live
+  provider only when `live_provider` is configured. Playback and barge-in are
+  owned by `phoenix-multimodal` (cpal), not by the API route.
 - Reuse `tools.realtime_voice` limits; add `live_provider` selection.
 
 ## Testing strategy
@@ -353,8 +408,8 @@ Journal audit via `phoenix-journal`; semantic recall later via
 - Exact placement of desktop repositories (dedicated `phoenix-storage-desktop-repos`
   vs extending existing repos) after reading the storage architecture.
 - The precise `SeamRegistry` seam names and manifest permission strings.
-- Whether the HUD uses `winit` or direct platform windows per OS.
 - The grounding prompt formats and coordinate conventions per provider.
-- Which global-input crate to adopt (`monio`, `inputs-rs`, `rdev`) after a
-  `deny.toml` license/advisory audit.
 - The Windows capture upgrade path (GDI vs WGC vs DXGI) after measurement.
+- Whether `xa11y` (MSRV 1.88) and `cosmic-text` (MSRV 1.89) are feature-gated
+  or the workspace MSRV floor (currently 1.87) is raised - an explicit
+  policy decision, not a silent bump.

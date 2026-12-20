@@ -99,6 +99,13 @@ pub const VIEW_FAMILY: &[&str] = &["view_image"];
 pub const CHECKPOINT_FAMILY: &[&str] = &["checkpoint"];
 pub const MODELS_FAMILY: &[&str] = &["mixture", "council"];
 pub const COMPUTER_FAMILY: &[&str] = &["computer_observe", "computer_act"];
+/// The desktop control family, available with the `desktop` feature.
+///
+/// Only the tools `phoenix-desktop-control` implements today are advertised:
+/// the session (`computer_session_*`) and annotation tools join the family
+/// when their implementations land, never before.
+#[cfg(feature = "desktop")]
+pub const DESKTOP_FAMILY: &[&str] = &["computer_observe", "computer_act"];
 /// The browser family is opt-in through `[tools] browser`; the names come from
 /// the browser crate itself so a newly added browser tool cannot be omitted.
 pub const BROWSER_FAMILY: &[&str] = crate::browser::ALL_TOOLS;
@@ -226,6 +233,16 @@ mod tests {
             disabled.is_none(),
             "no browser tool may be offered without the operator's opt-in"
         );
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn the_desktop_family_names_only_the_implemented_control_tools() {
+        // The control plugin registers exactly these two tools today; the
+        // session and annotation names must not be advertised before they
+        // exist.
+        assert_eq!(DESKTOP_FAMILY, &["computer_observe", "computer_act"]);
+        assert_eq!(crate::desktop::PLUGIN_ID, "phoenix.desktop.control");
     }
 }
 

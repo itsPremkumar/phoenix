@@ -2063,13 +2063,17 @@ mod tests {
     fn an_unverified_plugin_mount_fails_closed_when_the_catalog_is_required() {
         let mut host = ExternalPluginHost::new();
         host.require_verified_mounts();
-        let plugin = HostedPlugin::with_transport(manifest(), Box::new(FakeTransport::new("demo")))
-            .unwrap();
+        let plugin =
+            HostedPlugin::with_transport(manifest(), Box::new(FakeTransport::new("demo"))).unwrap();
         let error = host.try_mount_plugin(plugin).unwrap_err();
         assert!(matches!(error, HostError::UnverifiedMount(id) if id == "demo"));
         assert!(host.plugins().is_empty());
         assert!(host.statuses().iter().any(|status| {
-            status.id == "demo" && status.failure_reason.as_deref().is_some_and(|reason| reason.contains("not verified"))
+            status.id == "demo"
+                && status
+                    .failure_reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.contains("not verified"))
         }));
     }
 

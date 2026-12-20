@@ -415,9 +415,7 @@ pub(crate) fn validate_catalog_id(id: &str) -> Result<(), ManifestError> {
 }
 
 fn validate_catalog_subdir(subdir: &str) -> Result<(), ManifestError> {
-    let components = subdir
-        .split(['/', '\\'])
-        .collect::<Vec<_>>();
+    let components = subdir.split(['/', '\\']).collect::<Vec<_>>();
     let safe = !subdir.trim().is_empty()
         && subdir == subdir.trim()
         && !subdir.starts_with('/')

@@ -4,6 +4,9 @@ pub mod usage;
 
 mod plugin_surface;
 
+#[cfg(feature = "desktop")]
+mod desktop_dispatch;
+
 pub use usage::StoreUsageSink;
 
 use std::sync::Arc;
@@ -449,9 +452,11 @@ fn load_registry_packages(
             );
             continue;
         }
-        let mut activation = phoenix_plugins::PluginActivation::default();
-        activation.enabled = true;
-        activation.grants = package.granted_permissions.iter().cloned().collect();
+        let activation = phoenix_plugins::PluginActivation {
+            enabled: true,
+            grants: package.granted_permissions.iter().cloned().collect(),
+            ..phoenix_plugins::PluginActivation::default()
+        };
         loaded.push((package.manifest.id.clone(), package.manifest, activation));
     }
     loaded
@@ -755,7 +760,7 @@ async fn build_tooling_with_inner(
         &mut plugin_config,
         config_plugin,
     )?;
-    // Phoenix Link — worldwide E2E agent-to-agent messaging. Registered only
+    // Phoenix Link â€” worldwide E2E agent-to-agent messaging. Registered only
     // when enabled; the private key is resolved from an env:/file: reference.
     if config.phoenix_link.enabled {
         tracing::info!(
@@ -1037,8 +1042,7 @@ async fn build_tooling_with_inner(
         let service = phoenix_memory::letta::service_from_config(config)
             .await?
             .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::Other,
+                std::io::Error::other(
                     "the stateful-agent plugin was enabled but its service was absent",
                 )
             })?;
@@ -1062,7 +1066,20 @@ async fn build_tooling_with_inner(
             phoenix_session_format::SessionFormatPlugin::new(),
         )?;
     }
+    // Desktop embodiment: mount the native driver and the control session
+    // only when the operator enabled desktop control. The control plugin then
+    // owns `computer_observe`/`computer_act`, so the legacy computer family is
+    // not mounted a second time below.
+    #[cfg(feature = "desktop")]
+    let desktop_control_composed =
+        compose_desktop_plugins(config, &mut linked_plugins, &mut plugin_config)?;
+    #[cfg(not(feature = "desktop"))]
+    let desktop_control_composed = false;
     let mut plugin_host = phoenix_plugins::PluginHost::new();
+    #[cfg(feature = "desktop")]
+    if desktop_control_composed {
+        register_desktop_repository_service(&plugin_host, repositories.desktop.clone())?;
+    }
     if !plugin_host
         .kernel()
         .seams
@@ -1320,6 +1337,14 @@ async fn build_tooling_with_inner(
             phoenix_tools::builtins::BROWSER_FAMILY,
         ),
     ] {
+        if desktop_control_composed && id == "phoenix.tools.computer" {
+            // The desktop control plugin registers the same tool names; two
+            // owners would fail the mount with a duplicate tool.
+            tracing::info!(
+                "the desktop control plugin owns the computer tool family; the legacy bundle is not mounted"
+            );
+            continue;
+        }
         if let Some(bundle) =
             shared_bundle_plugin(id, category, subcategory, family, &shared_tool_registry)
         {
@@ -1586,7 +1611,38 @@ async fn build_tooling_with_inner(
     plugin_surface::report_composed_surface(&statuses, config);
     validate_plugin_identities(&statuses)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    // The desktop control session is composed before `AppState` exists, so the
+    // API seam is carried in the tool registry the later `AppState` owns.
+    #[cfg(feature = "desktop")]
+    {
+        tools = install_desktop_dispatch(tools, &plugin_host, desktop_control_composed)?;
+        // The MCP desktop server is spawned in this process and reads the
+        // process-wide locator; install the same control session there once.
+        desktop_dispatch::install_mcp_control(
+            phoenix_mcp::servers::desktop::process_locator(),
+            &plugin_host,
+            desktop_control_composed,
+        )?;
+    }
     Ok((tools, plugin_host, statuses))
+}
+
+/// Install the desktop dispatch seam when the desktop plugins were composed.
+///
+/// `AppState` is built later by `phoenix-api`, so the seam travels through the
+/// tool registry; when computer control is off nothing is registered and
+/// `AppState::desktop_dispatch` answers `None`.
+#[cfg(feature = "desktop")]
+fn install_desktop_dispatch(
+    tools: phoenix_tools::ToolRegistry,
+    plugin_host: &phoenix_plugins::PluginHost,
+    composed: bool,
+) -> Result<phoenix_tools::ToolRegistry, Box<dyn std::error::Error + Send + Sync>> {
+    if composed {
+        desktop_dispatch::install(tools, plugin_host)
+    } else {
+        Ok(tools)
+    }
 }
 
 fn validate_plugin_identities(statuses: &[phoenix_plugins::PluginStatus]) -> Result<(), String> {
@@ -1756,10 +1812,138 @@ where
     plugins.register(Arc::new(plugin))
 }
 
+/// Register the desktop driver and control plugins when desktop control is on.
+///
+/// Returns whether the control plugin was composed: it then owns
+/// `computer_observe`/`computer_act`, so the legacy computer family must not
+/// be mounted alongside it. An operator disable in `[plugins]` keeps the
+/// desktop plugins out even when `[tools] computer_control` is enabled.
+#[cfg(feature = "desktop")]
+fn compose_desktop_plugins(
+    config: &Config,
+    plugins: &mut phoenix_plugins::PluginSet,
+    plugin_config: &mut std::collections::BTreeMap<String, phoenix_plugins::PluginActivation>,
+) -> Result<bool, phoenix_plugins::PluginError> {
+    if !config.tools.computer_control
+        || config
+            .plugins
+            .get(phoenix_desktop_control::PLUGIN_ID)
+            .is_some_and(|activation| !activation.enabled)
+    {
+        return Ok(false);
+    }
+    add_builtin_plugin(
+        plugins,
+        plugin_config,
+        phoenix_desktop_native::DesktopNativePlugin::new(),
+    )?;
+    add_builtin_plugin(
+        plugins,
+        plugin_config,
+        phoenix_desktop_control::DesktopControlPlugin::new(),
+    )?;
+    let activation = plugin_config
+        .entry(phoenix_desktop_control::PLUGIN_ID.to_string())
+        .or_default();
+    activation
+        .accessible_services
+        .insert(phoenix_desktop_native::DRIVER_SERVICE.to_string());
+    // The storage runtime's owner-scoped desktop repository is registered by
+    // the host (see `register_desktop_repository_service`); the control
+    // activation may resolve it but treats it as optional.
+    activation.accessible_services.insert(
+        phoenix_storage_surrealdb::runtime::DESKTOP_REPOSITORY_SERVICE_KEY
+            .name()
+            .to_string(),
+    );
+    activation.settings = desktop_control_settings(&config.tools);
+    // The driver registers its service before the control session activates.
+    // Equal order values sort by plugin id, and `phoenix.desktop.control`
+    // sorts before `phoenix.desktop.native`.
+    activation.order = 1;
+    Ok(true)
+}
+
+/// Register the owner-scoped desktop record repository on the plugin host.
+///
+/// The repository comes from the storage runtime the composition already
+/// built: `Store::repositories().desktop` is scoped to the store's owner, so
+/// no second database connection is opened. It is a host-owned service, which
+/// means plugin teardown cannot remove it, and the desktop control activation
+/// lists it in `accessible_services` (see [`compose_desktop_plugins`]).
+///
+/// # Errors
+///
+/// Returns the plugin error when the service name is invalid or another
+/// service of the same name and type is already registered.
+#[cfg(feature = "desktop")]
+fn register_desktop_repository_service(
+    host: &phoenix_plugins::PluginHost,
+    repository: Arc<dyn phoenix_storage_surrealdb::DesktopRepository>,
+) -> Result<(), phoenix_plugins::PluginError> {
+    host.register_service_key(
+        &phoenix_storage_surrealdb::runtime::DESKTOP_REPOSITORY_SERVICE_KEY,
+        Arc::new(phoenix_storage_surrealdb::runtime::DesktopRepositoryHandle::new(
+            repository,
+        )),
+    )
+}
+
+/// Map the operator's `[tools]` computer settings onto the one desktop safety
+/// policy.
+///
+/// This is the single mapping authority: the control session receives it as
+/// its plugin settings, and the CLI seeds the API-side policy with the same
+/// value through
+/// [`phoenix_api_execution::execution::operator::install_computer_policy`],
+/// so the two sides cannot drift to different defaults.
+#[cfg(feature = "desktop")]
+#[must_use]
+pub fn desktop_safety_policy(
+    tools: &phoenix_config::ToolsConfig,
+) -> phoenix_desktop_types::SafetyPolicy {
+    let confirm = match tools.computer_confirm_policy {
+        phoenix_config::ComputerConfirmPolicy::Destructive => {
+            phoenix_desktop_types::ConfirmPolicy::Destructive
+        }
+        phoenix_config::ComputerConfirmPolicy::Always => {
+            phoenix_desktop_types::ConfirmPolicy::Always
+        }
+        phoenix_config::ComputerConfirmPolicy::Never => phoenix_desktop_types::ConfirmPolicy::Never,
+    };
+    phoenix_desktop_types::SafetyPolicy {
+        confirm,
+        allowed_windows: tools.computer_allowed_windows.clone(),
+        allow_paste: tools.computer_allow_paste,
+        max_actions_per_second: tools.computer_max_actions_per_second,
+        takeover_deadband_px: tools.computer_takeover_deadband_px,
+    }
+}
+
+/// Map the operator's `[tools]` computer settings onto the control plugin's
+/// activation settings.
+#[cfg(feature = "desktop")]
+fn desktop_control_settings(tools: &phoenix_config::ToolsConfig) -> serde_json::Value {
+    let safety = desktop_safety_policy(tools);
+    serde_json::json!({ "safety": safety })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use phoenix_security::execpolicy::{Decision, NetworkRuleProtocol};
+
+    #[cfg(feature = "desktop")]
+    use phoenix_storage_surrealdb::contracts::desktop::{
+        DesktopActionRow, DesktopAnnotationRow, DesktopApprovalRow, DesktopObservationRow,
+        DesktopSessionRow,
+    };
+    #[cfg(feature = "desktop")]
+    use phoenix_storage_surrealdb::runtime::{
+        DesktopRepositoryHandle, DESKTOP_REPOSITORY_SERVICE, DESKTOP_REPOSITORY_SERVICE_KEY,
+    };
+    #[cfg(feature = "desktop")]
+    use phoenix_storage_surrealdb::DesktopRepository;
 
     fn waiver_registry() -> serde_json::Value {
         serde_json::from_str(include_str!("../../../../qa/registration-waivers.json"))
@@ -1818,6 +2002,25 @@ mod tests {
             plugin_surface::SUBAGENT_EVENT_SINK_SERVICE,
             phoenix_subagents::SurrealSubagentStorePlugin::EVENT_SERVICE
         );
+        #[cfg(feature = "desktop")]
+        {
+            assert_eq!(
+                plugin_surface::DESKTOP_NATIVE_PLUGIN_ID,
+                phoenix_desktop_native::PLUGIN_ID
+            );
+            assert_eq!(
+                plugin_surface::DESKTOP_DRIVER_SERVICE,
+                phoenix_desktop_native::DRIVER_SERVICE
+            );
+            assert_eq!(
+                plugin_surface::DESKTOP_CONTROL_PLUGIN_ID,
+                phoenix_desktop_control::PLUGIN_ID
+            );
+            assert_eq!(
+                plugin_surface::DESKTOP_CONTROL_SERVICE,
+                phoenix_desktop_control::CONTROL_SERVICE
+            );
+        }
     }
 
     #[test]
@@ -1845,6 +2048,47 @@ mod tests {
             plugin_surface::SUBAGENT_EVENT_SINK_SERVICE,
         ] {
             assert!(keys.contains(&key), "composed surface key `{key}` is missing");
+        }
+        #[cfg(feature = "desktop")]
+        for plugin in [
+            plugin_surface::DESKTOP_NATIVE_PLUGIN_ID,
+            plugin_surface::DESKTOP_CONTROL_PLUGIN_ID,
+        ] {
+            assert_eq!(
+                plugin_surface::SURFACE
+                    .iter()
+                    .filter(|(surface_plugin, _, _, _)| *surface_plugin == plugin)
+                    .count(),
+                1,
+                "composed plugin `{plugin}` must be declared exactly once"
+            );
+        }
+        #[cfg(feature = "desktop")]
+        for key in [
+            plugin_surface::DESKTOP_DRIVER_SERVICE,
+            plugin_surface::DESKTOP_CONTROL_SERVICE,
+        ] {
+            assert_eq!(
+                plugin_surface::SURFACE
+                    .iter()
+                    .filter(|(_, surface_key, _, _)| *surface_key == key)
+                    .count(),
+                1,
+                "composed surface key `{key}` must be declared exactly once"
+            );
+        }
+    }
+
+    #[test]
+    fn every_surface_row_is_declared_once() {
+        // A repeated row would make the startup report ambiguous about which
+        // plugin owns a public key.
+        let mut seen = std::collections::BTreeSet::new();
+        for (plugin, key, _, _) in plugin_surface::SURFACE {
+            assert!(
+                seen.insert((*plugin, *key)),
+                "the surface row `{plugin}` / `{key}` is declared more than once"
+            );
         }
     }
 
@@ -1935,8 +2179,10 @@ mod tests {
         let id = phoenix_plugins::PhoenixPlugin::manifest(&plugin).id;
         let mut plugins = phoenix_plugins::PluginSet::new();
         let mut configuration = std::collections::BTreeMap::new();
-        let mut disabled = phoenix_plugins::PluginActivation::default();
-        disabled.enabled = false;
+        let disabled = phoenix_plugins::PluginActivation {
+            enabled: false,
+            ..phoenix_plugins::PluginActivation::default()
+        };
         configuration.insert(id.clone(), disabled);
 
         add_builtin_tool_plugin(&mut plugins, &mut configuration, plugin).unwrap();
@@ -1968,6 +2214,10 @@ mod tests {
             phoenix_tools::SkillManageTool::ID,
             phoenix_tools::automations::AutomationManageTool::ID,
             "phoenix.tools.core",
+            #[cfg(feature = "desktop")]
+            phoenix_desktop_control::PLUGIN_ID,
+            #[cfg(feature = "desktop")]
+            phoenix_desktop_native::PLUGIN_ID,
         ];
         let families = [
             "phoenix.tools.code",
@@ -2172,8 +2422,10 @@ mod tests {
         let mut host = base_plugin_host().await;
         let mut statuses = Vec::new();
         let mut config = phoenix_config::Config::default();
-        let mut activation = phoenix_plugins::PluginActivation::default();
-        activation.enabled = false;
+        let activation = phoenix_plugins::PluginActivation {
+            enabled: false,
+            ..phoenix_plugins::PluginActivation::default()
+        };
         config
             .plugins
             .insert("phoenix.test.additional".into(), activation);
@@ -2376,5 +2628,463 @@ mod tests {
 
         config.code_mode.dynamic_call_policy = "sometimes".into();
         assert!(code_mode_config(&config).is_err());
+    }
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn the_desktop_control_settings_map_the_tools_configuration(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let tools = phoenix_config::ToolsConfig {
+            computer_confirm_policy: phoenix_config::ComputerConfirmPolicy::Always,
+            computer_allowed_windows: vec!["Notepad".to_string()],
+            computer_allow_paste: true,
+            computer_max_actions_per_second: 25,
+            computer_takeover_deadband_px: 4,
+            ..phoenix_config::ToolsConfig::default()
+        };
+
+        let settings = desktop_control_settings(&tools);
+        let parsed = phoenix_desktop_control::plugin::ControlSettings::from_value(&settings)?;
+
+        assert_eq!(
+            parsed.safety,
+            phoenix_desktop_types::SafetyPolicy {
+                confirm: phoenix_desktop_types::ConfirmPolicy::Always,
+                allowed_windows: vec!["Notepad".to_string()],
+                allow_paste: true,
+                max_actions_per_second: 25,
+                takeover_deadband_px: 4,
+            }
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn the_desktop_plugins_are_not_composed_when_computer_control_is_off(
+    ) -> Result<(), phoenix_plugins::PluginError> {
+        let config = phoenix_config::Config::default();
+        assert!(
+            !config.tools.computer_control,
+            "desktop control is disabled by default"
+        );
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        let mut activations = std::collections::BTreeMap::new();
+
+        let composed = compose_desktop_plugins(&config, &mut plugins, &mut activations)?;
+
+        assert!(!composed);
+        assert!(activations.is_empty());
+        assert!(!plugins.contains(phoenix_desktop_native::PLUGIN_ID));
+        assert!(!plugins.contains(phoenix_desktop_control::PLUGIN_ID));
+        Ok(())
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn the_desktop_plugins_are_composed_with_the_mapped_policy_when_enabled(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut config = phoenix_config::Config::default();
+        config.tools.computer_control = true;
+        config.tools.computer_max_actions_per_second = 7;
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        let mut activations = std::collections::BTreeMap::new();
+
+        let composed = compose_desktop_plugins(&config, &mut plugins, &mut activations)?;
+
+        assert!(composed);
+        assert!(plugins.contains(phoenix_desktop_native::PLUGIN_ID));
+        assert!(plugins.contains(phoenix_desktop_control::PLUGIN_ID));
+        let native = activations
+            .get(phoenix_desktop_native::PLUGIN_ID)
+            .ok_or("the native activation is present")?;
+        let control = activations
+            .get(phoenix_desktop_control::PLUGIN_ID)
+            .ok_or("the control activation is present")?;
+        assert!(native.enabled && control.enabled);
+        assert_eq!(
+            control.grants,
+            phoenix_plugins::PhoenixPlugin::manifest(
+                &phoenix_desktop_control::DesktopControlPlugin::new()
+            )
+            .requested_permissions
+        );
+        assert!(control
+            .accessible_services
+            .contains(phoenix_desktop_native::DRIVER_SERVICE));
+        assert!(
+            control.order > native.order,
+            "the driver must activate before the control session"
+        );
+        let settings =
+            phoenix_desktop_control::plugin::ControlSettings::from_value(&control.settings)?;
+        assert_eq!(settings.safety.max_actions_per_second, 7);
+        Ok(())
+    }
+
+    /// Composition tests only need a desktop repository to register; every
+    /// operation reports that it is unused instead of fabricating records.
+    #[cfg(feature = "desktop")]
+    struct FakeDesktopRepository;
+
+    #[cfg(feature = "desktop")]
+    fn fake_desktop_unused() -> phoenix_core::PhoenixError {
+        phoenix_core::PhoenixError::Unavailable(
+            "the fake desktop repository is only used to prove service registration".into(),
+        )
+    }
+
+    #[cfg(feature = "desktop")]
+    #[async_trait::async_trait]
+    impl DesktopRepository for FakeDesktopRepository {
+        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn DesktopRepository> {
+            Arc::new(FakeDesktopRepository)
+        }
+
+        async fn start_session(
+            &self,
+            _session_id: &str,
+            _platform: &str,
+            _backend: &str,
+            _model_roles: &serde_json::Value,
+        ) -> phoenix_core::Result<DesktopSessionRow> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn session(
+            &self,
+            _session_id: &str,
+        ) -> phoenix_core::Result<Option<DesktopSessionRow>> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn update_session_status(
+            &self,
+            _session_id: &str,
+            _status: &str,
+        ) -> phoenix_core::Result<DesktopSessionRow> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn end_session(
+            &self,
+            _session_id: &str,
+        ) -> phoenix_core::Result<DesktopSessionRow> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn list_sessions(
+            &self,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<DesktopSessionRow>> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn record_observation(
+            &self,
+            _session_id: &str,
+            _observation_id: i64,
+            _bounds: &serde_json::Value,
+            _monitors: &serde_json::Value,
+            _window: Option<&str>,
+            _artifact_ref: Option<&str>,
+        ) -> phoenix_core::Result<DesktopObservationRow> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn list_observations(
+            &self,
+            _session_id: &str,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<DesktopObservationRow>> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn record_action(
+            &self,
+            _session_id: &str,
+            _observation_id: i64,
+            _action: &serde_json::Value,
+            _target: Option<&serde_json::Value>,
+            _outcome: &str,
+            _latency_ms: Option<i64>,
+        ) -> phoenix_core::Result<DesktopActionRow> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn list_actions(
+            &self,
+            _session_id: &str,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<DesktopActionRow>> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn request_approval(
+            &self,
+            _session_id: &str,
+            _review_id: i64,
+            _summary: &str,
+            _principal: &str,
+        ) -> phoenix_core::Result<DesktopApprovalRow> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn decide_approval(
+            &self,
+            _session_id: &str,
+            _review_id: i64,
+            _decision: &str,
+            _principal: &str,
+        ) -> phoenix_core::Result<DesktopApprovalRow> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn approval(
+            &self,
+            _session_id: &str,
+            _review_id: i64,
+        ) -> phoenix_core::Result<Option<DesktopApprovalRow>> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn list_approvals(
+            &self,
+            _session_id: &str,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<DesktopApprovalRow>> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn record_annotation(
+            &self,
+            _session_id: &str,
+            _shapes: &serde_json::Value,
+        ) -> phoenix_core::Result<DesktopAnnotationRow> {
+            Err(fake_desktop_unused())
+        }
+
+        async fn list_annotations(
+            &self,
+            _session_id: &str,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<DesktopAnnotationRow>> {
+            Err(fake_desktop_unused())
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn the_desktop_repository_service_is_registered_only_when_desktop_is_composed(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let off = phoenix_config::Config::default();
+        assert!(
+            !off.tools.computer_control,
+            "desktop control is disabled by default"
+        );
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        let mut activations = std::collections::BTreeMap::new();
+        assert!(!compose_desktop_plugins(
+            &off,
+            &mut plugins,
+            &mut activations
+        )?);
+        let host = phoenix_plugins::PluginHost::new();
+        assert!(matches!(
+            host.service::<DesktopRepositoryHandle>(DESKTOP_REPOSITORY_SERVICE),
+            Err(phoenix_plugins::PluginError::MissingService { .. })
+        ));
+
+        let mut on = phoenix_config::Config::default();
+        on.tools.computer_control = true;
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        let mut activations = std::collections::BTreeMap::new();
+        assert!(compose_desktop_plugins(&on, &mut plugins, &mut activations)?);
+        let control = activations
+            .get(phoenix_desktop_control::PLUGIN_ID)
+            .ok_or("the control activation is present")?;
+        assert!(control
+            .accessible_services
+            .contains(DESKTOP_REPOSITORY_SERVICE));
+
+        let repository: Arc<dyn DesktopRepository> = Arc::new(FakeDesktopRepository);
+        let host = phoenix_plugins::PluginHost::new();
+        register_desktop_repository_service(&host, repository.clone())?;
+        assert_eq!(
+            DESKTOP_REPOSITORY_SERVICE_KEY.name(),
+            DESKTOP_REPOSITORY_SERVICE
+        );
+        let handle = host.service::<DesktopRepositoryHandle>(DESKTOP_REPOSITORY_SERVICE)?;
+        assert!(
+            Arc::ptr_eq(&handle.repository(), &repository),
+            "the owner-scoped repository is registered as-is"
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "desktop")]
+    #[tokio::test]
+    async fn the_desktop_plugins_mount_and_register_the_control_service(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut config = phoenix_config::Config::default();
+        config.tools.computer_control = true;
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        let mut activations = std::collections::BTreeMap::new();
+        assert!(compose_desktop_plugins(
+            &config,
+            &mut plugins,
+            &mut activations
+        )?);
+
+        let mut host = phoenix_plugins::PluginHost::new();
+        plugins.mount_with_config(&mut host, &activations).await?;
+
+        host.service::<phoenix_desktop_control::ControlService>(
+            phoenix_desktop_control::CONTROL_SERVICE,
+        )?;
+        Ok(())
+    }
+
+    /// An empty registry to carry host runtime services in tests.
+    #[cfg(feature = "desktop")]
+    fn empty_tool_registry() -> Result<phoenix_tools::ToolRegistry, String> {
+        phoenix_tools::ToolRegistry::with_policy(&phoenix_tools::ToolPolicyConfig::default())
+    }
+
+    #[cfg(feature = "desktop")]
+    #[tokio::test]
+    async fn the_desktop_composition_populates_the_api_dispatch_seam(
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let mut config = phoenix_config::Config::default();
+        config.tools.computer_control = true;
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        let mut activations = std::collections::BTreeMap::new();
+        assert!(compose_desktop_plugins(
+            &config,
+            &mut plugins,
+            &mut activations
+        )?);
+        let mut host = phoenix_plugins::PluginHost::new();
+        plugins.mount_with_config(&mut host, &activations).await?;
+
+        let tools = install_desktop_dispatch(empty_tool_registry()?, &host, true)?;
+        let handle = tools
+            .runtime_service::<phoenix_api_kernel::DesktopDispatchHandle>()
+            .ok_or("the dispatch seam must be installed")?;
+        let status = handle.dispatch().status();
+        assert_eq!(status.state, phoenix_desktop_types::SessionState::Active);
+        assert!(status.revision >= 1, "the session revision starts at one");
+        Ok(())
+    }
+
+    #[cfg(feature = "desktop")]
+    #[tokio::test]
+    async fn the_desktop_dispatch_seam_is_absent_when_computer_control_is_off(
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let config = phoenix_config::Config::default();
+        assert!(
+            !config.tools.computer_control,
+            "desktop control is disabled by default"
+        );
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        let mut activations = std::collections::BTreeMap::new();
+        let composed = compose_desktop_plugins(&config, &mut plugins, &mut activations)?;
+        assert!(!composed);
+
+        let host = phoenix_plugins::PluginHost::new();
+        let tools = install_desktop_dispatch(empty_tool_registry()?, &host, composed)?;
+        assert!(tools
+            .runtime_service::<phoenix_api_kernel::DesktopDispatchHandle>()
+            .is_none());
+        Ok(())
+    }
+
+    /// Compose and mount the desktop plugins for `config`, reporting whether
+    /// desktop control was composed.
+    #[cfg(feature = "desktop")]
+    async fn mounted_desktop_host(
+        config: &phoenix_config::Config,
+    ) -> Result<(phoenix_plugins::PluginHost, bool), Box<dyn std::error::Error + Send + Sync>>
+    {
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        let mut activations = std::collections::BTreeMap::new();
+        let composed = compose_desktop_plugins(config, &mut plugins, &mut activations)?;
+        let mut host = phoenix_plugins::PluginHost::new();
+        plugins.mount_with_config(&mut host, &activations).await?;
+        Ok((host, composed))
+    }
+
+    #[cfg(feature = "desktop")]
+    #[tokio::test]
+    async fn the_desktop_composition_installs_the_mcp_control_adapter(
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let mut config = phoenix_config::Config::default();
+        config.tools.computer_control = true;
+        let (host, composed) = mounted_desktop_host(&config).await?;
+        assert!(composed);
+
+        let locator = phoenix_mcp::servers::desktop::DesktopControlLocator::new();
+        desktop_dispatch::install_mcp_control(&locator, &host, composed)?;
+        assert!(locator.is_installed());
+
+        let server = phoenix_mcp::servers::desktop::DesktopServer::with_locator(locator.clone());
+        let status = server.session_status().await;
+        assert_eq!(status.is_error, Some(false));
+        let structured = status
+            .structured_content
+            .ok_or("session_status must return structured content")?;
+        assert_eq!(structured["state"], serde_json::json!("active"));
+
+        // A second activation replaces the adapter instead of stacking one.
+        desktop_dispatch::install_mcp_control(&locator, &host, composed)?;
+        assert!(locator.is_installed());
+        Ok(())
+    }
+
+    #[cfg(feature = "desktop")]
+    #[tokio::test]
+    async fn no_mcp_control_adapter_is_installed_when_computer_control_is_off(
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let config = phoenix_config::Config::default();
+        assert!(
+            !config.tools.computer_control,
+            "desktop control is disabled by default"
+        );
+        let (host, composed) = mounted_desktop_host(&config).await?;
+        assert!(!composed);
+
+        let locator = phoenix_mcp::servers::desktop::DesktopControlLocator::new();
+        desktop_dispatch::install_mcp_control(&locator, &host, composed)?;
+        assert!(!locator.is_installed());
+
+        let server = phoenix_mcp::servers::desktop::DesktopServer::with_locator(locator);
+        let answer = server.session_status().await;
+        assert_eq!(answer.is_error, Some(true));
+        let structured = answer
+            .structured_content
+            .ok_or("the unavailable error must carry structured content")?;
+        assert_eq!(structured["error"], serde_json::json!("unavailable"));
+        Ok(())
+    }
+
+    #[cfg(feature = "desktop")]
+    #[tokio::test]
+    async fn the_mcp_control_adapter_is_removed_when_desktop_is_disabled(
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let mut config = phoenix_config::Config::default();
+        config.tools.computer_control = true;
+        let (host, composed) = mounted_desktop_host(&config).await?;
+        assert!(composed);
+
+        let locator = phoenix_mcp::servers::desktop::DesktopControlLocator::new();
+        desktop_dispatch::install_mcp_control(&locator, &host, true)?;
+        assert!(locator.is_installed());
+
+        // A reload with desktop control disabled must drop the stale session.
+        desktop_dispatch::install_mcp_control(&locator, &host, false)?;
+        assert!(!locator.is_installed());
+        let server = phoenix_mcp::servers::desktop::DesktopServer::with_locator(locator);
+        let answer = server.session_status().await;
+        assert_eq!(answer.is_error, Some(true));
+        Ok(())
     }
 }

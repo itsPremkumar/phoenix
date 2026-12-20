@@ -13,6 +13,8 @@ phoenix-agent.workspace = true
 phoenix-apply-patch.workspace = true
 phoenix-contracts.workspace = true
 phoenix-core.workspace = true
+# execution/operator.rs validates the desktop policy with SafetyPolicy.
+phoenix-desktop-types.workspace = true
 phoenix-memory.workspace = true
 phoenix-orchestrator.workspace = true
 phoenix-plugins.workspace = true

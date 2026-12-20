@@ -23,6 +23,8 @@ pub use phoenix_computer as computer;
 pub use phoenix_computer::computer_windows;
 pub use phoenix_scheduler::cron::cron_tool;
 pub use phoenix_decisions::decisions;
+#[cfg(feature = "desktop")]
+pub use phoenix_desktop_control as desktop;
 #[cfg(feature = "documents")]
 pub use phoenix_documents::documents;
 pub use phoenix_groupchat as group_chat;
@@ -977,7 +979,7 @@ pub struct ToolRegistry {
     computer_policy: computer::ControlPolicy,
     #[cfg(feature = "computer")]
     computer_last_capture:
-        std::sync::Arc<std::sync::Mutex<Option<computer_windows::CaptureHandles>>>,
+        std::sync::Arc<std::sync::Mutex<Option<computer::IssuedSnapshot>>>,
     research_model: Option<String>,
     research_output_root: Option<PathBuf>,
     skill_write_approval: bool,
@@ -3535,7 +3537,13 @@ impl ToolRegistry {
             let mut guard = last_capture
                 .lock()
                 .map_err(|_| "the desktop-control state lock is poisoned".to_string())?;
-            *guard = Some(handles);
+            // Keep the issued observation with its platform identities so a
+            // later action validates its token against what the caller saw,
+            // then re-identifies the target in the current UI.
+            *guard = Some(computer::IssuedSnapshot {
+                observation: observation.clone(),
+                identities: handles.handles.clone(),
+            });
             let mut structured = serde_json::to_value(&observation)
                 .map_err(|error| format!("the observation could not be encoded: {error}"))?;
             if let Some(bytes) = screenshot {
@@ -3607,44 +3615,52 @@ impl ToolRegistry {
                 ));
             }
         };
-        {
-            let guard = match self.computer_last_capture.lock() {
+        // One action per issued observation: taking the snapshot makes a
+        // replay impossible even if the action below is refused.
+        let issued = {
+            let mut guard = match self.computer_last_capture.lock() {
                 Ok(guard) => guard,
                 Err(_) => return ToolOutput::error("the desktop-control state lock is poisoned"),
             };
-            if guard.is_none() {
-                return ToolOutput::error(
-                    "observe first: an action is resolved against the observation that precedes it",
-                );
+            match guard.take() {
+                Some(issued) => issued,
+                None => {
+                    return ToolOutput::error(
+                        "observe first: an action is resolved against the observation that precedes it",
+                    );
+                }
             }
-        }
+        };
         let policy = self.computer_policy.clone();
         let task = tokio::task::spawn_blocking(move || -> Result<(String, Value), String> {
             let (fresh, handles, _) = computer_windows::capture(false)?;
-            match computer::resolve_dispatch(&policy, &fresh, &sentinel, &action) {
+            match computer::resolve_issued(
+                &policy,
+                &issued,
+                &fresh,
+                &handles.handles,
+                &sentinel,
+                &action,
+            ) {
                 computer::DispatchDecision::Refused(refusal) => Err(format!(
                     "refused ({}): the action did not run",
                     refusal.as_str()
                 )),
-                computer::DispatchDecision::Allowed { .. } => {
+                computer::DispatchDecision::Allowed { element, .. } => {
                     let handle = handles
                         .handles
-                        .get(action.index())
+                        .get(element.index)
                         .copied()
                         .ok_or_else(|| "the element is gone from the fresh capture".to_string())?;
                     computer_windows::perform(&action, handle, policy.allow_paste)?;
-                    let element = fresh.elements.get(&action.index()).cloned();
-                    let step = element
-                        .and_then(|element| {
-                            computer::to_step(
-                                &fresh,
-                                &computer::DispatchDecision::Allowed {
-                                    action: action.as_str().to_string(),
-                                    element,
-                                },
-                            )
-                        })
-                        .ok_or_else(|| "the dispatch could not be stepped".to_string())?;
+                    let step = computer::to_step(
+                        &fresh,
+                        &computer::DispatchDecision::Allowed {
+                            action: action.as_str().to_string(),
+                            element,
+                        },
+                    )
+                    .ok_or_else(|| "the dispatch could not be stepped".to_string())?;
                     Ok((
                         format!(
                             "done: {} on `{}` in `{}`",
