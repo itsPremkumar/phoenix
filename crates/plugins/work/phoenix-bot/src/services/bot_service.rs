@@ -298,9 +298,8 @@ impl BotService {
         // Persist the memory scope declaration at creation: a bot that names
         // none is private to itself (`bot:<id>`), never silently sharing the
         // operator's workspace memory with every other bot.
-        let (metadata, _added) = crate::scope::memory::with_persisted_memory_scope(
-            request.metadata.take(),
-        );
+        let (metadata, _added) =
+            crate::scope::memory::with_persisted_memory_scope(request.metadata.take());
         request.metadata = metadata;
         self.repo.create_bot(request).await
     }
@@ -479,11 +478,7 @@ impl BotService {
         self.repo.insert_routine(row).await
     }
 
-    pub async fn forge(
-        &self,
-        request: ForgeRequest,
-        actor: &str,
-    ) -> Result<ForgeResult, String> {
+    pub async fn forge(&self, request: ForgeRequest, actor: &str) -> Result<ForgeResult, String> {
         let started = Utc::now();
         let mut steps: Vec<String> = Vec::new();
         let mut warnings: Vec<String> = Vec::new();
@@ -509,14 +504,28 @@ impl BotService {
         }
         steps.push("duplicate_check".into());
 
+        // A template is a starter role, not decoration: the create route
+        // forwards the catalog slug, so it selects the role (and its preset's
+        // display name) instead of being dropped. An explicit role wins.
+        let template = request
+            .template
+            .as_deref()
+            .map(str::trim)
+            .filter(|template| !template.is_empty());
+        let preset = template.map(crate::presets::get_role_preset);
         let role = request
             .role
             .clone()
             .filter(|role| !role.trim().is_empty())
+            .or_else(|| template.map(str::to_string))
             .unwrap_or_else(|| "general".to_string());
+        let display_name = request
+            .display_name
+            .clone()
+            .or_else(|| preset.map(|preset| preset.display_name.to_string()));
         let new_bot = NewBot {
             name: name.clone(),
-            display_name: request.display_name.clone(),
+            display_name,
             role: role.clone(),
             soul: request.soul.clone(),
             model: request.model.clone(),
@@ -532,7 +541,12 @@ impl BotService {
         let bot = match self.create_bot(new_bot).await {
             Ok(bot) => bot,
             Err(reason) => {
-                return Ok(ForgeResult::refusal(&name, &reason, steps, elapsed(started)));
+                return Ok(ForgeResult::refusal(
+                    &name,
+                    &reason,
+                    steps,
+                    elapsed(started),
+                ));
             }
         };
         steps.push("register_profile".into());
@@ -578,7 +592,9 @@ impl BotService {
             bot.model.as_deref(),
             custom_agent,
         );
-        let settings = bot.custom_agent().and_then(|profile| profile.get("model_settings"));
+        let settings = bot
+            .custom_agent()
+            .and_then(|profile| profile.get("model_settings"));
         if let Some(settings) = settings {
             resolved.temperature = settings
                 .get("temperature")
@@ -1021,6 +1037,9 @@ mod tests {
         events: Vec<BotEvent>,
         requested_event_limits: Arc<Mutex<Vec<usize>>>,
         requested_inbox_ids: Arc<Mutex<Vec<String>>>,
+        /// Every bot creation the fake received, so a test can see exactly
+        /// what the forge asked the repository to persist.
+        created: Arc<Mutex<Vec<NewBot>>>,
         fail_settings: bool,
         fail_roster: bool,
     }
@@ -1046,6 +1065,7 @@ mod tests {
             events: Vec::new(),
             requested_event_limits: Arc::new(Mutex::new(Vec::new())),
             requested_inbox_ids: Arc::new(Mutex::new(Vec::new())),
+            created: Arc::new(Mutex::new(Vec::new())),
             fail_settings: false,
             fail_roster: false,
         }
@@ -1140,8 +1160,18 @@ mod tests {
             Err(unused())
         }
 
-        async fn create_bot(&self, _request: NewBot) -> Result<BotProfile, String> {
-            Err(unused())
+        async fn create_bot(&self, request: NewBot) -> Result<BotProfile, String> {
+            self.created
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(request.clone());
+            Ok(BotProfile {
+                id: format!("bot_{}", request.name),
+                name: request.name,
+                role: request.role,
+                display_name: request.display_name.unwrap_or_default(),
+                ..BotProfile::default()
+            })
         }
 
         async fn patch_bot(
@@ -1231,17 +1261,11 @@ mod tests {
             Err(unused())
         }
 
-        async fn get_model_config(
-            &self,
-            bot_name: &str,
-        ) -> Result<Option<BotModelConfig>, String> {
+        async fn get_model_config(&self, bot_name: &str) -> Result<Option<BotModelConfig>, String> {
             Ok(self.rows().models.get(bot_name).cloned())
         }
 
-        async fn set_model_config(
-            &self,
-            config: BotModelConfig,
-        ) -> Result<BotModelConfig, String> {
+        async fn set_model_config(&self, config: BotModelConfig) -> Result<BotModelConfig, String> {
             let mut rows = self.rows();
             rows.models.insert(config.bot_name.clone(), config.clone());
             Ok(config)
@@ -1983,7 +2007,10 @@ mod tests {
                 ..BotModelConfig::default()
             })
             .await?;
-        assert_eq!(saved.bot_name, "ops", "the saved row names the canonical bot");
+        assert_eq!(
+            saved.bot_name, "ops",
+            "the saved row names the canonical bot"
+        );
         {
             let rows = store.lock().unwrap_or_else(PoisonError::into_inner);
             assert_eq!(
@@ -2006,7 +2033,8 @@ mod tests {
 
         let read = service.get_model_config("ghost").await;
         assert!(
-            read.as_ref().is_err_and(|error| error.contains("not found")),
+            read.as_ref()
+                .is_err_and(|error| error.contains("not found")),
             "an unknown bot is named, not silently treated as unconfigured: {read:?}"
         );
         assert!(service
@@ -2018,5 +2046,50 @@ mod tests {
             .await
             .is_err());
         assert!(service.clear_model_config("ghost").await.is_err());
+    }
+
+    /// The create route forwards the catalog slug as `template`; the forge
+    /// must resolve it to the starter role instead of silently ignoring it.
+    #[tokio::test]
+    async fn a_forge_template_selects_the_role_instead_of_being_ignored(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let repository = repo("alice", store());
+        let created = repository.created.clone();
+        let service = BotService::new(Arc::new(repository));
+
+        let result = service
+            .forge(
+                ForgeRequest {
+                    name: "starter".to_string(),
+                    display_name: None,
+                    role: None,
+                    soul: None,
+                    template: Some("researcher".to_string()),
+                    department: None,
+                    model: None,
+                    capabilities: Vec::new(),
+                    toolsets: Vec::new(),
+                    skills: Vec::new(),
+                    budget: None,
+                    max_concurrency: None,
+                    metadata: None,
+                },
+                "operator",
+            )
+            .await?;
+        assert!(result.ok, "the forge should succeed: {}", result.reason);
+
+        let created = created.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(created.len(), 1, "one bot was created");
+        assert_eq!(
+            created[0].role, "researcher",
+            "the template must choose the starter role"
+        );
+        assert_eq!(
+            created[0].display_name.as_deref(),
+            Some("Deep Researcher"),
+            "the preset names the starter"
+        );
+        Ok(())
     }
 }

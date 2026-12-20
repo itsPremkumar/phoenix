@@ -602,7 +602,7 @@ fn log_migration_preflight(status: &MigrationStatus) {
 }
 
 /// Emit a failed migration apply (`phoenix.db.migration.failed`). Carries only the
-/// version and the static error kind Ã¢â‚¬â€ never the error payload or DDL. The
+/// version and the static error kind — never the error payload or DDL. The
 /// original error is still returned to the caller unchanged.
 fn log_migration_failed(version: u32, error: &SurrealError) {
     tracing::error!(
@@ -2120,7 +2120,7 @@ impl SurrealEngine {
     /// engine owns the WAL. This operation writes a monotonically increasing
     /// checkpoint record inside a committed SurrealQL transaction, which
     /// forces all earlier writes in this session to be committed and leaves
-    /// an auditable barrier. Callers must describe it accurately Ã¢â‚¬â€ it does
+    /// an auditable barrier. Callers must describe it accurately — it does
     /// not truncate a WAL file.
     pub async fn checkpoint(&self) -> SurrealResult<CheckpointReport> {
         let id = surrealdb::types::RecordId::new("engine_checkpoint", "last");
@@ -3429,7 +3429,7 @@ mod tests {
         let error = SurrealError::Query(format!("schema statement failed: {ddl}"));
         log_migration_failed(424_242, &error);
 
-        // The kind is derived from the error variant only Ã¢â‚¬â€ static strings,
+        // The kind is derived from the error variant only — static strings,
         // never from the error payload, which can embed statement text.
         let kinds = [
             (SurrealError::Connect("x".into()), "connect"),

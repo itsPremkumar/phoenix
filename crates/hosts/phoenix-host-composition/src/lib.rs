@@ -760,7 +760,7 @@ async fn build_tooling_with_inner(
         &mut plugin_config,
         config_plugin,
     )?;
-    // Phoenix Link â€” worldwide E2E agent-to-agent messaging. Registered only
+    // Phoenix Link — worldwide E2E agent-to-agent messaging. Registered only
     // when enabled; the private key is resolved from an env:/file: reference.
     if config.phoenix_link.enabled {
         tracing::info!(

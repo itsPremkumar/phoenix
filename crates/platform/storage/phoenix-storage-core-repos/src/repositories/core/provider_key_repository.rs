@@ -165,9 +165,7 @@ impl ProviderKeyRepository for SurrealProviderKeyRepository {
         rows.into_iter()
             .next()
             .map(ProviderKeyRecord::into_metadata)
-            .ok_or_else(|| {
-                PhoenixError::Storage("provider key write returned no row".to_string())
-            })
+            .ok_or_else(|| PhoenixError::Storage("provider key write returned no row".to_string()))
     }
 
     async fn get_provider_key(
@@ -183,7 +181,10 @@ impl ProviderKeyRepository for SurrealProviderKeyRepository {
             .query_with(
                 "SELECT * FROM $id WHERE owner_id = $owner LIMIT 1;",
                 vec![
-                    ("id", value(Self::id(&Self::record_key(owner_id, provider, name)))),
+                    (
+                        "id",
+                        value(Self::id(&Self::record_key(owner_id, provider, name))),
+                    ),
                     ("owner", value(owner_id.to_owned())),
                 ],
             )
@@ -234,19 +235,17 @@ impl ProviderKeyRepository for SurrealProviderKeyRepository {
             .engine()
             .query_with(
                 "DELETE $id RETURN BEFORE;",
-                vec![("id", value(Self::id(&Self::record_key(owner_id, provider, name))))],
+                vec![(
+                    "id",
+                    value(Self::id(&Self::record_key(owner_id, provider, name))),
+                )],
             )
             .await
             .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
-    async fn has_provider_key(
-        &self,
-        owner_id: &str,
-        provider: &str,
-        name: &str,
-    ) -> Result<bool> {
+    async fn has_provider_key(&self, owner_id: &str, provider: &str, name: &str) -> Result<bool> {
         Self::validate_key(owner_id, provider, name)?;
         let rows: Vec<ProviderKeyIdRecord> = self
             .core
@@ -254,7 +253,10 @@ impl ProviderKeyRepository for SurrealProviderKeyRepository {
             .query_with(
                 "SELECT record_id FROM $id WHERE owner_id = $owner LIMIT 1;",
                 vec![
-                    ("id", value(Self::id(&Self::record_key(owner_id, provider, name)))),
+                    (
+                        "id",
+                        value(Self::id(&Self::record_key(owner_id, provider, name))),
+                    ),
                     ("owner", value(owner_id.to_owned())),
                 ],
             )
@@ -370,7 +372,12 @@ mod tests {
             .await
             .expect("first write");
         let second = repository
-            .set_provider_key("owner", "openai", "rotating", &Secret::new("sk-second-0002"))
+            .set_provider_key(
+                "owner",
+                "openai",
+                "rotating",
+                &Secret::new("sk-second-0002"),
+            )
             .await
             .expect("second write");
         assert_eq!(second.created_at, first.created_at);

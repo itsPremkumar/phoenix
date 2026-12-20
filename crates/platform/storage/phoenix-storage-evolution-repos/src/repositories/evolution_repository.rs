@@ -664,7 +664,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
                 }
             })
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         match attempt {
             CommitAttempt::Committed(outcome) => Ok(*outcome),
             CommitAttempt::Conflict(reason) => Err(PhoenixError::Conflict(reason)),

@@ -416,7 +416,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 vec![("owner", crate::engine::value(self.owner_id.clone()))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.first().map_or(0, |row| row.total.max(0) as usize))
     }
 

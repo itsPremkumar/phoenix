@@ -82,7 +82,7 @@ impl SurrealUsageRepository {
             .engine()
             .query_with::<SessionDashboardRecord>(&sql, bindings)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 }
 

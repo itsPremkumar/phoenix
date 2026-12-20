@@ -22,7 +22,7 @@
 //!
 //! Nothing here opens a database or touches the store; the persisted admin
 //! layer is loaded by `serve.rs` after the repositories open (architecture
-//! Â§2.2 step 4).
+//! §2.2 step 4).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

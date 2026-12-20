@@ -104,9 +104,11 @@ impl SurrealCompanyOsRepository {
             ));
         }
         let mut document: CompanyDoc =
-            serde_json::from_str(&record.payload).map_err(Self::storage)?;
+            serde_json::from_str(&record.payload)
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let declared: serde_json::Value =
-            serde_json::from_str(&record.payload).map_err(Self::storage)?;
+            serde_json::from_str(&record.payload)
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let owner_repaired = adopt_indexed_scope(
             &declared,
             "owner_id",
@@ -186,7 +188,8 @@ impl SurrealCompanyOsRepository {
         record: &CompanyDocumentRecord,
         document: &CompanyDoc,
     ) -> Result<bool> {
-        let payload = serde_json::to_string(document).map_err(Self::storage)?;
+        let payload = serde_json::to_string(document)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let now = chrono::Utc::now().to_rfc3339();
         let updated: Vec<CompanyDocumentRecord> = self
             .engine
@@ -211,7 +214,7 @@ impl SurrealCompanyOsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!updated.is_empty())
     }
 

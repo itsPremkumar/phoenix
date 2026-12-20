@@ -149,7 +149,7 @@ impl ScorecardRepository for SurrealScorecardRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(ScorecardRow::into_record).collect())
     }
 

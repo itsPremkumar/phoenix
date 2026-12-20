@@ -222,17 +222,13 @@ impl SurrealWorkflowRepository {
         let envelope = Self::envelope(
             id,
             &row,
-            Some(row.workflow_id.clone()),
-            None,
-            Some(row.created_at.clone()),
-            Some(row.plan_version),
-            None,
-            None,
-            Some(row.state.clone()),
-            None,
-            None,
-            None,
-            None,
+            EnvelopeMetadata {
+                workflow_id: Some(row.workflow_id.clone()),
+                created_at: Some(row.created_at.clone()),
+                version: Some(row.plan_version),
+                state: Some(row.state.clone()),
+                ..EnvelopeMetadata::default()
+            },
         )
         .map_err(|error| SurrealError::Record(error.to_string()))?;
         let mut response = transaction

@@ -311,7 +311,7 @@ impl SkillRepository for SurrealSkillRepository {
                 1,
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
     async fn get_skill_tier(&self, skill_name: &str) -> Result<Option<SkillTierRow>> {

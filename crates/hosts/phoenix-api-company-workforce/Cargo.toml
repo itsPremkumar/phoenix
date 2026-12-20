@@ -19,6 +19,7 @@ phoenix-config.workspace = true
 phoenix-storage-surrealdb = { workspace = true }
 phoenix-agent.workspace = true
 phoenix-memory.workspace = true
+phoenix-scheduler-cron.workspace = true
 phoenix-models.workspace = true
 phoenix-workforce.workspace = true
 phoenix-company.workspace = true

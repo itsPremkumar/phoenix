@@ -70,7 +70,7 @@ fn logical_ticket_id(object: &serde_json::Map<String, Json>) -> Option<String> {
     let raw = object.get("id")?.as_str()?;
     let key = raw.split_once(':').map(|(_, key)| key).unwrap_or(raw);
     Some(
-        key.trim_matches(|c| c == 'âŸ¨' || c == 'âŸ©' || c == '`')
+        key.trim_matches(|c| c == '⟨' || c == '⟩' || c == '`')
             .to_string(),
     )
 }
@@ -369,16 +369,16 @@ pub async fn ticket_event_stream(
     let notifications = hub.subscribe(LiveScopeFilter::for_owner(hubs.owner_id()));
     let wanted_workspace = workspace;
     Ok(futures_util::stream::unfold(
-        (notifications, scope_id),
-        |(mut notifications, scope_id)| async move {
+        (notifications, wanted_workspace),
+        |(mut notifications, wanted_workspace)| async move {
             loop {
                 match notifications.recv().await {
                     Some(event) => {
                         if !record_matches_workspace(&event.record, wanted_workspace.as_deref()) {
                             continue;
                         }
-                        if let Some(event) =
-                            ticket_event_from_record(ticket_action(event.action), event.record)
+                        if let Some(event) = ticket_action(event.action)
+                            .and_then(|action| ticket_event_from_record(action, event.record))
                         {
                             return Some((event, (notifications, wanted_workspace)));
                         }
@@ -390,11 +390,15 @@ pub async fn ticket_event_stream(
     ))
 }
 
-fn ticket_action(action: LiveAction) -> Action {
+fn ticket_action(action: LiveAction) -> Option<Action> {
     match action {
-        LiveAction::Create => Action::Create,
-        LiveAction::Update => Action::Update,
-        LiveAction::Delete => Action::Delete,
+        LiveAction::Create => Some(Action::Create),
+        LiveAction::Update => Some(Action::Update),
+        LiveAction::Delete => Some(Action::Delete),
+        // A resync control event carries no ticket record. The SSE consumer
+        // re-reads the authoritative list on reconnect (`onReopen`), so the
+        // control event itself has nothing to render here.
+        LiveAction::Resync => None,
     }
 }
 
@@ -832,7 +836,7 @@ mod tests {
     #[tokio::test]
     async fn ticket_event_projection_handles_sparse_records() {
         let record: Json = serde_json::json!({
-            "id": "superagent_ticket:âŸ¨abc-123âŸ©",
+            "id": "superagent_ticket:⟨abc-123⟩",
             "stage": "working",
         });
         let event = ticket_event_from_record(Action::Update, record).expect("event");
@@ -847,6 +851,23 @@ mod tests {
         });
         let event = ticket_event_from_record(Action::Delete, stamped).expect("event");
         assert_eq!(event.id, "logical-9");
+    }
+
+    /// Whether a live record belongs to the subscriber's scope.
+    ///
+    /// This mirrors every repository read's `(scope_id ?? 'local') = $scope`
+    /// predicate: a row with no `scope_id` is the legacy local scope, and any
+    /// other owner/workspace/project is filtered out before its title or
+    /// attention prompt can reach the subscriber.
+    fn record_matches_scope(record: &Json, scope_id: &str) -> bool {
+        let Some(object) = record.as_object() else {
+            return false;
+        };
+        let actual = object
+            .get("scope_id")
+            .and_then(Json::as_str)
+            .unwrap_or("local");
+        actual == scope_id
     }
 
     #[test]

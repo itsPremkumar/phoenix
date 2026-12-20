@@ -1417,8 +1417,61 @@ async fn delete_bot_routine(
     }
 }
 
+/// The schedule fields a routine stores: the UI nests them under
+/// `trigger.spec`, older clients write them flat on the trigger.
+fn routine_schedule_spec(trigger: &Value) -> &Value {
+    trigger
+        .get("spec")
+        .filter(|spec| spec.is_object())
+        .unwrap_or(trigger)
+}
+
+/// The interval in seconds, from either the nested spec or the flat trigger.
+fn routine_interval_seconds(trigger: &Value, spec: &Value) -> Option<u64> {
+    ["every_seconds", "interval_seconds"]
+        .iter()
+        .find_map(|key| spec.get(*key).or_else(|| trigger.get(*key)))
+        .and_then(Value::as_u64)
+        .filter(|seconds| *seconds > 0)
+}
+
+/// Cron due: the next fire after the last run has passed. `None` when the
+/// trigger carries no cron expression, so the legacy daily comparison applies.
+fn routine_cron_due(
+    trigger: &Value,
+    spec: &Value,
+    last_stamp: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<(bool, String)> {
+    let expression = spec
+        .get("cron")
+        .or_else(|| trigger.get("cron"))?
+        .as_str()?
+        .trim();
+    if expression.is_empty() {
+        return None;
+    }
+    let timezone = trigger
+        .get("timezone")
+        .or_else(|| spec.get("timezone"))
+        .and_then(Value::as_str)
+        .unwrap_or("UTC");
+    let schedule = match phoenix_scheduler_cron::cron::CronSchedule::parse(expression, timezone) {
+        Ok(schedule) => schedule,
+        Err(error) => return Some((false, format!("cron trigger is invalid: {error}"))),
+    };
+    match schedule.next_after(last_stamp) {
+        Some(next) => Some((
+            next <= now,
+            format!("cron `{expression}` ({timezone}), next run {next}"),
+        )),
+        None => Some((false, format!("cron `{expression}` never fires"))),
+    }
+}
+
 fn routine_is_due(routine: &BotRoutineRow, now: chrono::DateTime<chrono::Utc>) -> (bool, String) {
     let trigger: Value = serde_json::from_str(&routine.trigger).unwrap_or(Value::Null);
+    let spec = routine_schedule_spec(&trigger);
     let kind = trigger
         .get("schedule_type")
         .and_then(Value::as_str)
@@ -1432,26 +1485,27 @@ fn routine_is_due(routine: &BotRoutineRow, now: chrono::DateTime<chrono::Utc>) -
         .unwrap_or(now);
     match kind {
         "interval" => {
-            let seconds = trigger
-                .get("every_seconds")
-                .or_else(|| trigger.get("interval_seconds"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            if seconds == 0 {
+            let Some(seconds) = routine_interval_seconds(&trigger, spec) else {
                 return (false, "interval trigger has no every_seconds".into());
-            }
+            };
+            let elapsed = now.timestamp() - last_stamp.timestamp();
             (
-                now.timestamp() - last_stamp.timestamp() >= seconds as i64,
+                elapsed >= i64::try_from(seconds).unwrap_or(i64::MAX),
                 format!("every {seconds}s, last run {last}"),
             )
         }
-        "cron" | "daily" => {
+        "cron" => match routine_cron_due(&trigger, spec, last_stamp, now) {
+            Some(answer) => answer,
+            None => {
+                let last_day = last_stamp.format("%Y-%m-%d").to_string();
+                let today = now.format("%Y-%m-%d").to_string();
+                (last_day != today, format!("daily trigger, last run {last}"))
+            }
+        },
+        "daily" => {
             let last_day = last_stamp.format("%Y-%m-%d").to_string();
             let today = now.format("%Y-%m-%d").to_string();
-            (
-                last_day != today,
-                format!("daily trigger, last run {last}"),
-            )
+            (last_day != today, format!("daily trigger, last run {last}"))
         }
         other => (false, format!("unknown trigger kind '{other}'")),
     }
@@ -1484,10 +1538,7 @@ async fn bot_routines_due(
     // `?limit=` is declared by the scheduler client, so it is honoured with the
     // same rule as every other list route instead of being silently ignored.
     rows.truncate(query.resolve(100));
-    let due_count = rows
-        .iter()
-        .filter(|row| row["due"] == json!(true))
-        .count();
+    let due_count = rows.iter().filter(|row| row["due"] == json!(true)).count();
     Json(json!({
         "bot": bot_id,
         "routines": rows,
@@ -1507,12 +1558,7 @@ async fn run_bot_routine(
     };
     let routines = match state.bot_config().list_routines(&bot.name).await {
         Ok(routines) => routines,
-        Err(error) => {
-            return api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                error.public_message(),
-            )
-        }
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let routine = match routines
         .into_iter()
@@ -1529,7 +1575,10 @@ async fn run_bot_routine(
     if routine.state != "active" {
         return api_error(
             StatusCode::CONFLICT,
-            format!("routine '{routine_name}' is {} and cannot run", routine.state),
+            format!(
+                "routine '{routine_name}' is {} and cannot run",
+                routine.state
+            ),
         );
     }
     let steps: Value = match serde_json::from_str(&routine.steps) {
@@ -1582,9 +1631,7 @@ async fn run_bot_routine(
         Ok(Some(raw)) => match serde_json::from_str(&raw) {
             Ok(channels) => channels,
             Err(error) => {
-                channel_warnings.push(format!(
-                    "the bot's bound channels are unreadable: {error}"
-                ));
+                channel_warnings.push(format!("the bot's bound channels are unreadable: {error}"));
                 Vec::new()
             }
         },
@@ -1852,13 +1899,7 @@ async fn bot_evolve(
         .count();
     let errors = events
         .iter()
-        .filter(|event| {
-            event
-                .kind
-                .contains("error") || event
-                .kind
-                .contains("fail")
-        })
+        .filter(|event| event.kind.contains("error") || event.kind.contains("fail"))
         .count();
 
     let mut focus: Vec<String> = Vec::new();
@@ -1878,7 +1919,9 @@ async fn bot_evolve(
         ));
     }
     if usage.runs == 0 {
-        focus.push("no runs recorded yet — the first evolution lands after the bot has worked".into());
+        focus.push(
+            "no runs recorded yet — the first evolution lands after the bot has worked".into(),
+        );
     }
 
     let mut evidence = json!({
@@ -1896,21 +1939,30 @@ async fn bot_evolve(
             let mut evolved = if soul.trim().is_empty() {
                 "## Evolution notes".to_string()
             } else {
-                format!("
+                format!(
+                    "
 
 ## Evolution notes (auto-draft, {} runs measured)
-", usage.runs)
+",
+                    usage.runs
+                )
             };
             for item in &focus {
-                evolved.push_str(&format!("- {item}
-"));
+                evolved.push_str(&format!(
+                    "- {item}
+"
+                ));
             }
             if focus.is_empty() {
                 evolved.push_str("- No adverse signals detected. Hold the current soul and measure again after the next work window.
 ");
             }
-            format!("{}
-{}", soul.trim(), evolved)
+            format!(
+                "{}
+{}",
+                soul.trim(),
+                evolved
+            )
         }
     };
     if let Some(suggested) = body.get("suggested_skills").and_then(Value::as_array) {
@@ -2314,10 +2366,7 @@ async fn bot_chat(
             let all_bots = match state.store.list_bots(None, None, 1000).await {
                 Ok(bots) => bots,
                 Err(error) => {
-                    return api_error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        error.public_message(),
-                    )
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
                 }
             };
             match all_bots
@@ -2437,8 +2486,7 @@ fn retain_matching_events(
         }
         bots.iter()
             .filter(|bot| {
-                bot.id.eq_ignore_ascii_case(reference)
-                    || bot.name.eq_ignore_ascii_case(reference)
+                bot.id.eq_ignore_ascii_case(reference) || bot.name.eq_ignore_ascii_case(reference)
             })
             .flat_map(|bot| [bot.id.to_lowercase(), bot.name.to_lowercase()])
             .collect()
@@ -4448,7 +4496,12 @@ async fn swarm_leader(
         Err(error) => return phoenix_error(error),
     };
     let owner = crate::memory_owner_for_principal(&principal);
-    let bots = match state.bots().scoped_to(&owner).list_bots(None, None, 1000).await {
+    let bots = match state
+        .bots()
+        .scoped_to(&owner)
+        .list_bots(None, None, 1000)
+        .await
+    {
         Ok(bots) => bots,
         Err(error) => return phoenix_error(error),
     };
@@ -4479,7 +4532,11 @@ async fn swarm_memory(
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let messages = match state.store.list_agent_messages(Some(&swarm.id), None, 200).await {
+    let messages = match state
+        .store
+        .list_agent_messages(Some(&swarm.id), None, 200)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return phoenix_error(error),
     };
@@ -4703,7 +4760,12 @@ async fn swarm_governor_status(
     principal: crate::Principal,
 ) -> Response {
     let owner = crate::memory_owner_for_principal(&principal);
-    let swarms = match state.swarms().scoped_to(&owner).list_swarms(None, None, 1000).await {
+    let swarms = match state
+        .swarms()
+        .scoped_to(&owner)
+        .list_swarms(None, None, 1000)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return phoenix_error(error),
     };
@@ -4808,9 +4870,7 @@ async fn swarm_task_claim(
     let swarm = match state.store.get_swarm(&swarm_id).await {
         Ok(Some(swarm)) => swarm,
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "swarm not found"),
-        Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
-        }
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     if swarm.state != "running" {
         return api_error(
@@ -4835,9 +4895,7 @@ async fn swarm_task_complete(
     match state.store.get_swarm(&swarm_id).await {
         Ok(Some(_)) => {}
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "swarm not found"),
-        Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
-        }
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
     // This parity route used to return {"completed":true} without persisting a
     // result or terminal state, so completed work was never recorded and the
@@ -4850,7 +4908,10 @@ async fn swarm_task_complete(
 }
 
 async fn list_subagents(State(state): State<AppState>) -> Response {
-    let subagents = match state.managed_subagents().list().await { Ok(subagents) => subagents, Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()), };
+    let subagents = match state.managed_subagents().list().await {
+        Ok(subagents) => subagents,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
     Json(json!({
         "data": subagents.iter().map(subagent_json).collect::<Vec<_>>()
     }))
@@ -5041,10 +5102,7 @@ async fn cancel_managed_subagent(
 ///
 /// `Ok(false)` is the only "not found": the store reached a verdict. A failed
 /// write is a server error and keeps its own message.
-fn managed_subagent_cancel_answer(
-    name: &str,
-    outcome: phoenix_core::Result<bool>,
-) -> Response {
+fn managed_subagent_cancel_answer(name: &str, outcome: phoenix_core::Result<bool>) -> Response {
     match outcome {
         Ok(true) => Json(json!({"id": name, "state": "cancelled"})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
@@ -5113,7 +5171,10 @@ async fn plan_subagents(State(_state): State<AppState>, Json(body): Json<Value>)
 }
 
 async fn subagent_control(State(state): State<AppState>) -> Response {
-    let subagents = match state.managed_subagents().list().await { Ok(subagents) => subagents, Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()), };
+    let subagents = match state.managed_subagents().list().await {
+        Ok(subagents) => subagents,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
     let active = subagents.iter().filter(|s| s.state == "active").count();
     Json(json!({
         "subagents": subagents.len(),
@@ -5437,11 +5498,7 @@ fn subagent_json(subagent: &ManagedSubagentRow) -> Value {
     // `subagent_id` mirrors. Emitting only the legacy flat keys made every live
     // row render "Objective not reported by the server" and an unknown status.
     let now = chrono::Utc::now();
-    let liveness = subagent_liveness(
-        &subagent.state,
-        subagent.last_heartbeat_at.as_deref(),
-        now,
-    );
+    let liveness = subagent_liveness(&subagent.state, subagent.last_heartbeat_at.as_deref(), now);
     let heartbeat_age_seconds = subagent
         .last_heartbeat_at
         .as_deref()
@@ -5922,10 +5979,24 @@ async fn bot_skills(
         Ok(entries) => entries,
         Err(error) => return library_error_response(error),
     };
-    let installed = match state.skills().list_skills().await {
-        Ok(rows) => rows,
-        Err(error) => return phoenix_error(error),
-    };
+    // The skill repository is paginated; drain it in bounded pages so a
+    // catalog larger than one page is never silently truncated.
+    const SKILL_PAGE: usize = 500;
+    let mut installed = Vec::new();
+    let mut offset = 0;
+    loop {
+        match state.skills().list_skills(SKILL_PAGE, offset).await {
+            Ok(page) if page.len() == SKILL_PAGE => {
+                installed.extend(page);
+                offset += SKILL_PAGE;
+            }
+            Ok(page) => {
+                installed.extend(page);
+                break;
+            }
+            Err(error) => return phoenix_error(error),
+        }
+    }
     let catalog = phoenix_skills::discover_all(&phoenix_skills::default_skill_dirs(
         bot_skills_workspace_root(&state),
     ));
@@ -6001,7 +6072,8 @@ async fn enable_authored_skill(
         selection.push(skill.name.clone());
         selection.sort();
         selection.dedup();
-        if let Err(response) = patch_bot_skills(&state, &principal, &bot.id, selection.clone()).await
+        if let Err(response) =
+            patch_bot_skills(&state, &principal, &bot.id, selection.clone()).await
         {
             return response;
         }
@@ -6323,7 +6395,9 @@ mod hermes_parity_tests {
             &["Fetch open PRs".into(), "Label by risk".into()],
             Some("run-123 passed"),
         );
-        assert!(md.starts_with("---\nname: triage-prs\ndescription: Triage open pull requests\n---\n"));
+        assert!(
+            md.starts_with("---\nname: triage-prs\ndescription: Triage open pull requests\n---\n")
+        );
         assert!(md.contains("1. Fetch open PRs"));
         assert!(md.contains("2. Label by risk"));
         assert!(md.contains("run-123 passed"));
@@ -6612,6 +6686,61 @@ mod bot_surface_honesty_tests {
         assert_eq!(deleted["task_deletion"], json!("no_task_recorded"));
     }
 
+    fn routine_with(trigger: &str, last: &str) -> BotRoutineRow {
+        BotRoutineRow {
+            trigger: trigger.to_owned(),
+            created_at: last.to_owned(),
+            updated_at: Some(last.to_owned()),
+            ..routine()
+        }
+    }
+
+    fn at(text: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .expect("a valid timestamp")
+            .with_timezone(&chrono::Utc)
+    }
+
+    /// The UI nests the schedule under `trigger.spec`, so a routine created
+    /// from the panel must still become due when its interval elapses.
+    #[test]
+    fn a_ui_interval_routine_is_due_when_its_interval_elapsed() {
+        let row = routine_with(
+            r#"{"schedule_type":"interval","spec":{"every_seconds":60}}"#,
+            "2026-12-17T00:00:00Z",
+        );
+        let (due, reason) = routine_is_due(&row, at("2026-12-17T00:00:30Z"));
+        assert!(!due, "half an interval is not due: {reason}");
+        let (due, reason) = routine_is_due(&row, at("2026-12-17T00:01:30Z"));
+        assert!(due, "a full interval elapsed: {reason}");
+
+        // Older clients write the interval flat on the trigger; both shapes
+        // name the same schedule and must agree.
+        let flat = routine_with(r#"{"every_seconds":60}"#, "2026-12-17T00:00:00Z");
+        assert!(routine_is_due(&flat, at("2026-12-17T00:01:30Z")).0);
+    }
+
+    /// A cron routine fires at its cron instants, not once per calendar day:
+    /// a five-minute schedule is due every five minutes.
+    #[test]
+    fn a_cron_routine_is_due_at_its_next_fire_not_once_a_day() {
+        let row = routine_with(
+            r#"{"schedule_type":"cron","spec":{"cron":"*/5 * * * *"},"timezone":"UTC"}"#,
+            "2026-12-17T00:00:00Z",
+        );
+        let (due, reason) = routine_is_due(&row, at("2026-12-17T00:03:00Z"));
+        assert!(!due, "before the next fire: {reason}");
+        let (due, reason) = routine_is_due(&row, at("2026-12-17T00:05:30Z"));
+        assert!(due, "the 00:05 fire passed: {reason}");
+
+        let mut ran = row;
+        ran.updated_at = Some("2026-12-17T00:05:30Z".to_owned());
+        let (due, reason) = routine_is_due(&ran, at("2026-12-17T00:07:00Z"));
+        assert!(!due, "already ran after the 00:05 fire: {reason}");
+        let (due, reason) = routine_is_due(&ran, at("2026-12-17T00:10:01Z"));
+        assert!(due, "the 00:10 fire passed: {reason}");
+    }
+
     #[test]
     fn every_declared_event_filter_is_applied() {
         let bots = vec![bot("bot-1", "alpha"), bot("bot-2", "beta")];
@@ -6681,8 +6810,8 @@ mod bot_surface_honesty_tests {
 
     #[tokio::test]
     async fn a_bot_storage_error_is_a_server_error_not_a_missing_bot() {
-        let missing = bot_lookup_answer("alpha", Ok(None))
-            .expect_err("Ok(None) is the only not-found");
+        let missing =
+            bot_lookup_answer("alpha", Ok(None)).expect_err("Ok(None) is the only not-found");
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
         let failure = bot_lookup_answer(
@@ -6816,10 +6945,10 @@ mod managed_subagent_tests {
         let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T12:00:00Z")
             .expect("a fixed clock")
             .with_timezone(&chrono::Utc);
-        let fresh = (now - chrono::Duration::seconds(SUBAGENT_HEARTBEAT_WINDOW_SECONDS - 1))
-            .to_rfc3339();
-        let stale = (now - chrono::Duration::seconds(SUBAGENT_HEARTBEAT_WINDOW_SECONDS + 1))
-            .to_rfc3339();
+        let fresh =
+            (now - chrono::Duration::seconds(SUBAGENT_HEARTBEAT_WINDOW_SECONDS - 1)).to_rfc3339();
+        let stale =
+            (now - chrono::Duration::seconds(SUBAGENT_HEARTBEAT_WINDOW_SECONDS + 1)).to_rfc3339();
         assert_eq!(
             subagent_liveness("active", Some(&fresh), now),
             SubagentLiveness::Live
@@ -6850,8 +6979,9 @@ mod managed_subagent_tests {
         subagent.state = "active".into();
         // One window and a minute past it: stale whatever the wall clock says.
         subagent.last_heartbeat_at = Some(
-            (chrono::Utc::now() - chrono::Duration::seconds(SUBAGENT_HEARTBEAT_WINDOW_SECONDS + 60))
-                .to_rfc3339(),
+            (chrono::Utc::now()
+                - chrono::Duration::seconds(SUBAGENT_HEARTBEAT_WINDOW_SECONDS + 60))
+            .to_rfc3339(),
         );
         let stale = subagent_json(&subagent);
         assert_eq!(stale["status"], json!("stalled"));
@@ -6897,10 +7027,7 @@ mod supervisor_tests {
             TaskState::Skipped,
             TaskState::Blocked,
         ] {
-            assert!(
-                swarm_task_terminal(state.as_str()),
-                "{state:?} is terminal"
-            );
+            assert!(swarm_task_terminal(state.as_str()), "{state:?} is terminal");
         }
         for state in [
             TaskState::Pending,

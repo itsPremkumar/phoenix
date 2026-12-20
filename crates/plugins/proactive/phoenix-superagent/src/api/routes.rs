@@ -935,7 +935,7 @@ mod tests {
             .expect_err("unknown ticket is refused");
         assert!(
             matches!(err, PanelApiError::NotFound(ref msg) if msg.contains("ghost")),
-            "unknown ticket â†’ NotFound, got {err}"
+            "unknown ticket → NotFound, got {err}"
         );
 
         panel
@@ -956,7 +956,7 @@ mod tests {
             .expect_err("wrong-stage ticket is refused");
         assert!(
             matches!(err, PanelApiError::Conflict(ref msg) if msg.contains("not awaiting an approval decision")),
-            "wrong stage â†’ Conflict, got {err}"
+            "wrong stage → Conflict, got {err}"
         );
 
         panel
@@ -987,7 +987,7 @@ mod tests {
             .expect_err("ended ticket is refused");
         assert!(
             matches!(err, PanelApiError::Conflict(ref msg) if msg.contains("ended")),
-            "ended ticket â†’ Conflict, got {err}"
+            "ended ticket → Conflict, got {err}"
         );
     }
 

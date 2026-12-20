@@ -655,7 +655,7 @@ impl AutomationRepository for SurrealAutomationRepository {
     }
 
     async fn list_due_automations(&self, now: &str, limit: usize) -> Result<Vec<AutomationRow>> {
-        let now = Self::datetime(now).map_err(Self::storage_error)?;
+        let now = Self::datetime(now).map_err(storage_error)?;
         let limit = limit.clamp(1, 64) as i64;
         let due: Vec<AutomationRecord> = self
             .engine
@@ -665,7 +665,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 vec![("now", value(now)), ("limit", value(limit))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(due.into_iter().map(Self::automation_row).collect())
     }
 
@@ -677,12 +677,12 @@ impl AutomationRepository for SurrealAutomationRepository {
             job_key: Self::id("automation", request.job_id),
             job_id: request.job_id.to_string(),
             trigger: request.trigger.to_string(),
-            now: Self::datetime(request.now).map_err(Self::storage_error)?,
+            now: Self::datetime(request.now).map_err(storage_error)?,
             next: request
                 .next_run_at
                 .map(Self::datetime)
                 .transpose()
-                .map_err(Self::storage_error)?,
+                .map_err(storage_error)?,
             due_only: request.due_only,
             lease: Duration::seconds(request.lease_seconds.max(1)),
         };
@@ -694,7 +694,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 }
             })
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn recover_automation_occurrences(
@@ -703,8 +703,8 @@ impl AutomationRepository for SurrealAutomationRepository {
         older_than: &str,
         limit: usize,
     ) -> Result<Vec<ClaimedAutomationOccurrence>> {
-        let now = Self::datetime(now).map_err(Self::storage_error)?;
-        let cutoff = Self::datetime(older_than).map_err(Self::storage_error)?;
+        let now = Self::datetime(now).map_err(storage_error)?;
+        let cutoff = Self::datetime(older_than).map_err(storage_error)?;
         let limit = limit.clamp(1, 64) as i64;
         let abandoned: Vec<AutomationReceiptRecord> = self
             .engine
@@ -714,7 +714,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 vec![("cutoff", value(cutoff)), ("limit", value(limit))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let mut recovered = Vec::with_capacity(abandoned.len());
         for receipt in abandoned {
             let claim = self
@@ -728,7 +728,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                     }
                 })
                 .await
-                .map_err(Self::storage_error)?;
+                .map_err(storage_error)?;
             if let Some(claim) = claim {
                 recovered.push(claim);
             }
@@ -743,8 +743,8 @@ impl AutomationRepository for SurrealAutomationRepository {
         fence: &str,
         now: &str,
     ) -> Result<bool> {
-        let now = Self::datetime(now).map_err(Self::storage_error)?;
-        let fence = Self::datetime(fence).map_err(Self::storage_error)?;
+        let now = Self::datetime(now).map_err(storage_error)?;
+        let fence = Self::datetime(fence).map_err(storage_error)?;
         let run_key = Self::id("automation_run", run_id);
         let receipt_key = Self::id("automation_receipt", receipt_id);
         self.engine
@@ -773,7 +773,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 }
             })
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn complete_automation_occurrence(
@@ -782,8 +782,8 @@ impl AutomationRepository for SurrealAutomationRepository {
     ) -> Result<bool> {
         let run_key = Self::id("automation_run", &completion.run_id);
         let receipt_key = Self::id("automation_receipt", &completion.receipt_id);
-        let fence = Self::datetime(&completion.fence).map_err(Self::storage_error)?;
-        let finished = Self::datetime(&completion.finished_at).map_err(Self::storage_error)?;
+        let fence = Self::datetime(&completion.fence).map_err(storage_error)?;
+        let finished = Self::datetime(&completion.finished_at).map_err(storage_error)?;
         let status = completion.status.clone();
         // A failed execution is terminal for the attempt but is deliberately
         // not "completed": history must distinguish it from a delivered run.
@@ -849,7 +849,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 }
             })
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn find_in_flight_automation_run(
@@ -864,7 +864,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 vec![("job", value(Self::id("automation", job_id)))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let Some(receipt) = receipts.into_iter().next() else {
             return Ok(None);
         };
@@ -876,7 +876,7 @@ impl AutomationRepository for SurrealAutomationRepository {
             .db()
             .select(run_key)
             .await
-            .map_err(Self::storage_error)
+            .map_err(|error| storage_error(SurrealError::Query(error.to_string())))
             .map(|run: Option<AutomationRunRecord>| run.map(Self::run_row))
     }
 

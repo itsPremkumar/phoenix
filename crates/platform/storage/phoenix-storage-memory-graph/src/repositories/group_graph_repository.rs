@@ -987,7 +987,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows
             .first()
             .map(|row| usize::try_from(row.count).unwrap_or_default())

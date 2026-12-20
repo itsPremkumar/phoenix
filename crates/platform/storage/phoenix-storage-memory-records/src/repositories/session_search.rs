@@ -5,7 +5,7 @@ use crate::{
     SearchHit, SearchMode, SearchQuery, SearchResults, SessionSearchRepository, SessionSummary,
 };
 use async_trait::async_trait;
-use phoenix_core::Result;
+use phoenix_core::{PhoenixError, Result};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -63,11 +63,6 @@ impl SurrealSessionSearchRepository {
         }
     }
 
-    async fn thread_summary(&self, thread_id: &str) -> Result<Option<SessionSummary>> {
-        let thread_ids = [thread_id.to_string()];
-        Ok(self.thread_summaries(&thread_ids).await?.into_iter().next())
-    }
-
     async fn thread_summary_batch(&self, thread_ids: &[String]) -> Result<Vec<SessionSummary>> {
         if thread_ids.is_empty() {
             return Ok(Vec::new());
@@ -95,7 +90,7 @@ impl SurrealSessionSearchRepository {
                 vec![("owner", owner), ("threads", Value::from_t(thread_records)),],
             ),
         )
-        .map_err(Self::storage_error)?;
+        .map_err(storage_error)?;
 
         let mut stats_by_thread = HashMap::with_capacity(message_stats.len());
         for stats in message_stats {
@@ -116,7 +111,9 @@ impl SurrealSessionSearchRepository {
             let stats = stats_by_thread.get(thread_id);
             let message_count = match stats {
                 Some(row) => u64::try_from(row.count).map_err(|error| {
-                    Self::storage_error(format!("session message count is out of range: {error}"))
+                    PhoenixError::Storage(format!(
+                        "session message count is out of range: {error}"
+                    ))
                 })?,
                 None => 0,
             };
@@ -181,7 +178,7 @@ impl SurrealSessionSearchRepository {
             .core
             .list_threads(&self.owner_id, limit.saturating_mul(3))
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let mut candidate_ids = Vec::new();
         for thread in threads {
             let hidden = thread
@@ -235,7 +232,9 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                     .limit
                     .unwrap_or(DISCOVER_MAX_RESULTS)
                     .clamp(1, DISCOVER_MAX_RESULTS);
-                let scan_limit = i64::try_from(DISCOVER_SCAN_LIMIT).map_err(Self::storage_error)?;
+                let scan_limit = i64::try_from(DISCOVER_SCAN_LIMIT).map_err(|error| {
+                    PhoenixError::Storage(format!("discover scan limit is out of range: {error}"))
+                })?;
                 let statement = "SELECT record_id, thread_id, role, parts, created_at, search::score(0) AS score FROM message \
                     WHERE owner_id = $owner AND role IN ['user','assistant','system'] \
                     AND thread_id IN (SELECT VALUE id FROM thread WHERE owner_id = $owner) \
@@ -367,7 +366,9 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                     .limit
                     .unwrap_or(SCROLL_DEFAULT_WINDOW)
                     .clamp(1, SCROLL_MAX_WINDOW);
-                let query_limit = i64::try_from(window).map_err(Self::storage_error)?;
+                let query_limit = i64::try_from(window).map_err(|error| {
+                    PhoenixError::Storage(format!("scroll window is out of range: {error}"))
+                })?;
                 let anchor_created_at = anchor_row.created_at;
                 let anchor_id = anchor_row.record_id.clone();
                 let before_statement = "SELECT record_id, thread_id, role, parts, created_at, 0.0 AS score FROM message \
@@ -431,7 +432,9 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                     return Ok(empty("read"));
                 }
                 let limit = request.limit.unwrap_or(200).clamp(1, 1_000);
-                let query_limit = i64::try_from(limit).map_err(Self::storage_error)?;
+                let query_limit = i64::try_from(limit).map_err(|error| {
+                    PhoenixError::Storage(format!("read limit is out of range: {error}"))
+                })?;
                 let statement = "SELECT record_id, thread_id, role, parts, created_at, 0.0 AS score FROM message \
                     WHERE owner_id = $owner AND thread_id = $thread \
                     AND ($after = '' OR created_at >= <datetime>$after) \
@@ -532,11 +535,11 @@ mod tests {
 
     #[test]
     fn truncation_stops_at_the_character_limit_without_splitting_unicode() {
-        let input = "Ã©".repeat(READ_MAX_CONTENT.saturating_add(1));
+        let input = "é".repeat(READ_MAX_CONTENT.saturating_add(1));
         let (output, truncated) = truncate(&input);
         assert!(truncated);
         assert_eq!(output.chars().count(), READ_MAX_CONTENT);
-        assert_eq!(output, "Ã©".repeat(READ_MAX_CONTENT));
+        assert_eq!(output, "é".repeat(READ_MAX_CONTENT));
     }
 
     #[test]

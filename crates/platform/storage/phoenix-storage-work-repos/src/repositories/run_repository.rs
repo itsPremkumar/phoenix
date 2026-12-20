@@ -316,7 +316,7 @@ impl RunRepository for SurrealRunRepository {
                 vec![("owner", value(self.owner_id.clone()))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.first().map_or(0, |row| row.total.max(0) as usize))
     }
 
@@ -457,14 +457,14 @@ impl RunRepository for SurrealRunRepository {
         self.core
             .is_resumable_root_chat_for_owner(&id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn is_resumable_subagent(&self, id: RunId) -> Result<bool> {
         self.core
             .is_resumable_subagent_for_owner(&id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn list_child_run_activity(

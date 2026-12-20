@@ -2178,7 +2178,7 @@ impl ToolRegistry {
             return Err("plugin tool must declare a non-empty owner ID".into());
         }
         if spec.name.is_empty() || spec.name.len() > 128 {
-            return Err("plugin tool name must be 1â€“128 bytes".into());
+            return Err("plugin tool name must be 1–128 bytes".into());
         }
         if self.specs.iter().any(|current| current.name == spec.name) {
             return Err(format!("tool `{}` is already registered", spec.name));
@@ -3402,7 +3402,7 @@ impl ToolRegistry {
                     let reasons = if score.reasons.is_empty() {
                         String::new()
                     } else {
-                        format!(" â€” {}", score.reasons.join("; "))
+                        format!(" – {}", score.reasons.join("; "))
                     };
                     format!("- {} (score {}){reasons}", score.name, score.score)
                 })
@@ -4797,7 +4797,7 @@ impl ToolRegistry {
                     .iter()
                     .map(|job| {
                         format!(
-                            "- {} ({}): {} ΓÇö next at {}",
+                            "- {} ({}): {} — next at {}",
                             job.id, job.name, job.schedule, job.next_run_at
                         )
                     })
@@ -5013,7 +5013,7 @@ impl ToolRegistry {
                 session
                     .title
                     .as_deref()
-                    .map(|title| format!(" ΓÇö {title}"))
+                    .map(|title| format!(" — {title}"))
                     .unwrap_or_default()
             ));
         }

@@ -66,12 +66,8 @@ pub trait ProviderKeyRepository: Send + Sync {
     ) -> Result<Vec<ProviderKeyMetadata>>;
 
     /// Remove one key; `true` when a row was removed, `false` when absent.
-    async fn delete_provider_key(
-        &self,
-        owner_id: &str,
-        provider: &str,
-        name: &str,
-    ) -> Result<bool>;
+    async fn delete_provider_key(&self, owner_id: &str, provider: &str, name: &str)
+        -> Result<bool>;
 
     /// Whether one key exists, without resolving its value.
     async fn has_provider_key(&self, owner_id: &str, provider: &str, name: &str) -> Result<bool> {

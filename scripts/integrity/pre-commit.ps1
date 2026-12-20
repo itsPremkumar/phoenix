@@ -5,7 +5,8 @@
 .DESCRIPTION
     Runs on every commit:
       1. node scripts/integrity/check-integrity.mjs  (unsafe / allow-expect ratchet)
-      2. If no cargo.exe process is running and staged Rust files changed:
+      2. node scripts/qa/rust-strictness-ratchet.mjs  (lint inheritance / forbid ratchet)
+      3. If no cargo.exe process is running and staged Rust files changed:
          cargo fmt --check, then cargo clippy -D warnings for each changed crate.
 
     Cargo checks are skipped while another cargo process is running (shared
@@ -39,6 +40,13 @@ try {
     node scripts/integrity/check-integrity.mjs
     if ($LASTEXITCODE -ne 0) {
         Write-Error "[integrity] ratchet failed; commit blocked."
+        exit 1
+    }
+
+    Write-Host "[integrity] checking Rust strictness ratchet..."
+    node scripts/qa/rust-strictness-ratchet.mjs
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "[integrity] Rust strictness ratchet failed; commit blocked."
         exit 1
     }
 

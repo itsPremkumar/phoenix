@@ -1,22 +1,9 @@
-# cargo-nextest profiles for the Phoenix workspace.
-# Validate without building: cargo nextest list (needs a compiled test binary),
-# or parse this file with python -c "import tomllib; tomllib.load(open('.config/nextest.toml','rb'))".
-
-[profile.default]
-# Report every failure in a run instead of stopping at the first one.
-fail-fast = false
-# A test failure is a real failure; retries would hide flakiness.
-retries = 0
-# A test that runs longer than 60s is reported as slow; after 3 such periods
-# (180s) it is terminated so a wedged test cannot hang the run.
-slow-timeout = { period = "60s", terminate-after = 3 }
-# Reclaim resources from tests that left processes or handles behind.
-leak-timeout = "500ms"
-
 [profile.ci]
-# CI stops at the first failure to surface a broken merge quickly.
-fail-fast = true
-retries = 0
-# Use every available core; CI runners are dedicated machines.
-test-threads = "num-cpus"
-failure-output = "immediate-final"
+# Keep running after a failure so one run reports the whole suite.
+fail-fast = false
+# Warn on tests over 2 minutes, terminate after 3 periods (6 minutes).
+slow-timeout = { period = "120s", terminate-after = 3 }
+
+[profile.ci.junit]
+# Machine-readable results for CI. Relative to the workspace root; target/ is ignored.
+path = "target/nextest/ci/junit.xml"

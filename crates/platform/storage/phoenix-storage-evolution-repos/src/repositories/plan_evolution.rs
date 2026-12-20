@@ -82,7 +82,7 @@ impl SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next())
     }
 
@@ -97,7 +97,7 @@ impl SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)
+            .map_err(storage_error)
     }
 
     /// One attempt of [`PlanEvolutionRepository::apply_revision`]: reads the
@@ -172,7 +172,7 @@ impl SurrealPlanEvolutionRepository {
                     ],
                 )
                 .await
-                .map_err(|error| ApplyFailure::Failed(Self::storage(error)))?;
+                .map_err(|error| ApplyFailure::Failed(storage_error(error)))?;
             if rejected.is_empty() {
                 return Err(ApplyFailure::Conflict);
             }
@@ -229,7 +229,7 @@ impl SurrealPlanEvolutionRepository {
                 if error.is_conflict() {
                     ApplyFailure::Conflict
                 } else {
-                    ApplyFailure::Failed(Self::storage(error))
+                    ApplyFailure::Failed(storage_error(error))
                 }
             })?;
         match updated.into_iter().next() {
@@ -311,7 +311,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                     attempt += 1;
                     continue;
                 }
-                Err(error) => return Err(Self::storage(error)),
+                Err(error) => return Err(storage_error(error)),
             };
             let record = records.into_iter().next().ok_or_else(|| {
                 PhoenixError::Storage("plan revision insert returned no record".into())
@@ -357,7 +357,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         updated.into_iter().next().map(Self::row).ok_or_else(|| {
             PhoenixError::Invalid(format!(
                 "no proposed plan revision {revision_id} for this owner"

@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::common::storage_error;
 use crate::engine::{optional, value, SurrealEngine};
-use crate::repositories::common::{conflict_retry_decision, storage_error, RetryDecision};
+use crate::repositories::common::{conflict_retry_decision, RetryDecision};
 use crate::{SurrealError, SurrealResult, TaskRecord, TaskRouteRecord};
 
 /// Attempts before a repeatedly conflicting write is reported instead of
@@ -2848,7 +2848,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let rows = self.engine.query_with::<ProactiveNotificationOutboxRecord>(
             "UPDATE proactive_notification_outbox SET state = $state, available_at = $available_at, cycle_attempts = $cycle_attempts, delivered_at = $delivered_at, last_error = $error, lease_token = NONE, lease_until = NONE, updated_at = $now WHERE owner_id = $owner AND record_id = $id AND state = 'leased' RETURN AFTER;",
             vec![("owner", value(owner_id.to_owned())), ("id", value(id.to_owned())), ("state", value(state.to_owned())), ("available_at", value(available_at)), ("cycle_attempts", value(cycle_attempts)), ("delivered_at", value(if delivered { Some(now) } else { None })), ("error", value(bounded_error)), ("now", value(now))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::notification_row))
     }
 

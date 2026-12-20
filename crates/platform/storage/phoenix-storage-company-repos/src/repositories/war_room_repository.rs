@@ -214,7 +214,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .map(|row| WarStanceCount {

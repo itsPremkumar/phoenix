@@ -472,7 +472,10 @@ async fn add_provider_key_with(
     let owner = crate::memory_owner_for_principal(principal);
     let name = provider_key_name(submitted);
     let secret = Secret::new(submitted.to_owned());
-    match keys.set_provider_key(&owner, provider, &name, &secret).await {
+    match keys
+        .set_provider_key(&owner, provider, &name, &secret)
+        .await
+    {
         // The receipt is ref/status only: the key is write-only.
         Ok(metadata) => Json(json!({
             "provider": metadata.provider,
@@ -1587,7 +1590,10 @@ mod tests {
 
         let (_, body) =
             body_json(list_provider_keys_with(&keys, &providers, &second, "openai").await).await;
-        assert_eq!(body["count"], 0, "the second owner must not see the key: {body}");
+        assert_eq!(
+            body["count"], 0,
+            "the second owner must not see the key: {body}"
+        );
 
         let (status, body) = body_json(
             remove_provider_key_with(&keys, &providers, &second, "openai", &reference).await,
@@ -1650,8 +1656,8 @@ mod tests {
         let providers = vec!["openai".to_string()];
         let principal = viewer();
 
-        let list = body_json(list_provider_keys_with(&keys, &providers, &principal, "openai").await)
-            .await;
+        let list =
+            body_json(list_provider_keys_with(&keys, &providers, &principal, "openai").await).await;
         assert_eq!(list.0, StatusCode::FORBIDDEN);
         let add = body_json(
             add_provider_key_with(&keys, &providers, &principal, "openai", "sk-x-1234").await,
@@ -2060,29 +2066,29 @@ mod tests {
         let secret = "sk-live-ctr6-9-abcdef-9876";
         let path = "/api/admin/providers/openai/keys";
 
-        let (status, body) =
-            send(&fixture.app, "POST", path, Some(json!({"key": secret}))).await;
+        let (status, body) = send(&fixture.app, "POST", path, Some(json!({"key": secret}))).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let reference = body["ref"]
             .as_str()
             .expect("the receipt names the stored key")
             .to_string();
-        assert!(!body.to_string().contains(secret), "receipt echoed the secret: {body}");
+        assert!(
+            !body.to_string().contains(secret),
+            "receipt echoed the secret: {body}"
+        );
 
         let (status, body) = send(&fixture.app, "GET", path, None).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["count"], 1, "{body}");
         assert_eq!(body["keys"][0]["ref"], reference);
         assert_eq!(body["keys"][0]["last4"], "9876");
-        assert!(!body.to_string().contains(secret), "list echoed the secret: {body}");
+        assert!(
+            !body.to_string().contains(secret),
+            "list echoed the secret: {body}"
+        );
 
-        let (status, body) = send(
-            &fixture.app,
-            "DELETE",
-            &format!("{path}/{reference}"),
-            None,
-        )
-        .await;
+        let (status, body) =
+            send(&fixture.app, "DELETE", &format!("{path}/{reference}"), None).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["removed"], true);
         assert!(!body.to_string().contains(secret));

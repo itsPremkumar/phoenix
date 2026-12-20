@@ -5,7 +5,7 @@ use crate::engine::{optional, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
 use crate::repositories::swarm_repository::{PlanVersionRecord, SwarmPlanRevisionRecord};
 
-pub mod provider_key_repository;
+mod provider_key_repository;
 pub use provider_key_repository::SurrealProviderKeyRepository;
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -1404,9 +1404,6 @@ impl SurrealCoreStore {
                 Err(error) => return Err(error),
             }
         }
-        Err(SurrealError::Record(
-            "task claim could not be admitted after repeated write conflicts".into(),
-        ))
     }
 
     pub async fn renew_task_lease_for_owner(
@@ -2747,14 +2744,6 @@ impl SurrealCoreStore {
         self.engine
             .transaction(move |transaction| {
                 Box::pin(async move {
-                    let mut response = transaction
-                        .query("SELECT id, record_id, state, cancel_requested, parent_run_id, goal_id, agent_id, thread_id FROM run WHERE owner_id = $owner AND state NOT IN ['completed','failed','cancelled','paused'] ORDER BY created_at ASC;")
-                        .bind(("owner", value(owner.clone())))
-                        .await
-                        .map_err(|error| SurrealError::Query(format!("cannot list interrupted runs: {error}")))?
-                        .check()
-                        .map_err(|error| SurrealError::Query(format!("cannot list interrupted runs: {error}")))?;
-                    let runs: Vec<InterruptedRun> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted runs: {error}")))?;
                     let mut summary = crate::RunRecoverySummary::default();
                     for decision in decisions {
                         let run_id = decision.run.id.clone();

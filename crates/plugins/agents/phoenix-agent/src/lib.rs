@@ -34,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 /// S-13: a failed audit write must be visible. The agent never lets an audit
 /// failure mask the primary run outcome, but it also must not drop the error
-/// silently â€” bounded retries have already been attempted by the recorder.
+/// silently — bounded retries have already been attempted by the recorder.
 trait AuditWriteExt {
     fn log_if_failed(self, event: &str);
 }
@@ -7484,7 +7484,6 @@ impl AgentRunner {
                             "could not persist the memory retrieval event; continuing with retrieved context"
                         );
                     }
-                    memory_event_result?;
                 }
                 recall.text
             }
@@ -8155,7 +8154,7 @@ impl AgentRunner {
                 "provider response phase completed"
             );
             // AL-05: derived from the provider payload for both the streamed
-            // and buffered paths â€” absent usage is explicitly "unknown".
+            // and buffered paths — absent usage is explicitly "unknown".
             let usage_reported = response.usage.is_some();
             let reported_input_tokens = response.usage.map(|usage| usage.input_tokens);
             let reported_output_tokens = response.usage.map(|usage| usage.output_tokens);
@@ -8779,11 +8778,11 @@ fn bounded_failure_summary(content: &str) -> String {
     if normalized.len() <= MAX_BYTES {
         return normalized;
     }
-    let mut end = MAX_BYTES - 'â€¦'.len_utf8();
+    let mut end = MAX_BYTES - '…'.len_utf8();
     while !normalized.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}â€¦", &normalized[..end])
+    format!("{}…", &normalized[..end])
 }
 
 fn deferred_batch_output(parked_tool: &str) -> ToolOutput {
@@ -8841,7 +8840,7 @@ fn summarize_history(messages: &[Message]) -> String {
     }
     if messages.len() > MAX_ENTRIES {
         lines.push(format!(
-            "- (ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ {} more messages)",
+            "- (… {} more messages)",
             messages.len() - MAX_ENTRIES
         ));
     }
@@ -9827,7 +9826,7 @@ impl AgentRunner {
         let can_discover = has(&ToolCapability::tool_search());
 
         let mut guidance = String::from(
-            "Capability and action accuracy: use the tools supplied with this model request to do requested research or actions. Do not make a platform-wide claim such as â€˜I have no internet accessâ€™ or â€˜I cannot download or clone repositoriesâ€™ based only on uncertainty. For web research, search first and use the available page-reading tool for a supplied URL; base claims on the returned evidence. For repository cloning, use an available process tool only when its path, approval, and execution policy permit the requested destination. Never claim an action succeeded without confirming tool output. If the needed tool is absent or the host denies it, state that it is unavailable in this session and identify the relevant limit; do not tell the user it is impossible for Phoenix generally.",
+            "Capability and action accuracy: use the tools supplied with this model request to do requested research or actions. Do not make a platform-wide claim such as ‘I have no internet access’ or ‘I cannot download or clone repositories’ based only on uncertainty. For web research, search first and use the available page-reading tool for a supplied URL; base claims on the returned evidence. For repository cloning, use an available process tool only when its path, approval, and execution policy permit the requested destination. Never claim an action succeeded without confirming tool output. If the needed tool is absent or the host denies it, state that it is unavailable in this session and identify the relevant limit; do not tell the user it is impossible for Phoenix generally.",
         );
         guidance.push_str("\nCurrent session capabilities: ");
         guidance.push_str(if can_search_web {

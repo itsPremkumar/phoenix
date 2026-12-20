@@ -163,7 +163,7 @@ impl NotificationRepository for SurrealNotificationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!records.is_empty())
     }
 

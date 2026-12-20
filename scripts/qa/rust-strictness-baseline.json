@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "note": "Reviewed baseline for the Rust strictness ratchet. nonInheritors and cratesMissingForbid may only shrink.",
+  "nonInheritors": 167,
+  "cratesMissingForbid": 5
+}

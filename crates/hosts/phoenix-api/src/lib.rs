@@ -58,7 +58,7 @@ use tracing::Instrument as _;
 use crate::auth::AuthService;
 use crate::runtime_config_state::RuntimeConfigState;
 
-/// Peer-discovery runtime lives in `routes::parity::peer_discovery` â€” re-exported
+/// Peer-discovery runtime lives in `routes::parity::peer_discovery` — re-exported
 /// here so AppState, bootstrap and every route family share one type.
 pub use phoenix_api_kernel::PeerDiscoveryRuntime;
 pub use phoenix_api_shared_helpers::{approval_json, parse_goal_task_ids, resolve_owner};
@@ -594,7 +594,7 @@ pub fn router_with_extras(
             "execution",
             routes::execution::router(),
         ))
-        // The parity surface composes HERE â€” inside the layer stack â€” because
+        // The parity surface composes HERE — inside the layer stack — because
         // the auth middleware below only wraps routes added BEFORE it. Merging
         // it after `router_with_extras` returned left every parity route
         // unauthenticated.
@@ -918,8 +918,8 @@ pub fn router_with_extras(
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
             handle_panic,
         ))
-        // Outermost layer: every response â€” auth rejections, fallback 404s,
-        // plugin surfaces and panic conversions alike â€” carries the same
+        // Outermost layer: every response — auth rejections, fallback 404s,
+        // plugin surfaces and panic conversions alike — carries the same
         // correlation id in its header, span and (for errors) envelope.
         .layer(middleware::from_fn(correlation_middleware))
 }
@@ -4311,7 +4311,7 @@ async fn create_goal(
     {
         return api_error(
             StatusCode::BAD_REQUEST,
-            "title must be 1â€“512 bytes; description and plan are bounded to 16 KiB and 64 KiB",
+            "title must be 1–512 bytes; description and plan are bounded to 16 KiB and 64 KiB",
         );
     }
     let goal = GoalRow {
@@ -5173,7 +5173,7 @@ async fn create_goal_task(
     {
         return api_error(
             StatusCode::BAD_REQUEST,
-            "invalid task fields: title is 1â€“512 bytes, priority is -100..100, attempts are 1..10, and text fields are bounded to 16 KiB",
+            "invalid task fields: title is 1–512 bytes, priority is -100..100, attempts are 1..10, and text fields are bounded to 16 KiB",
         );
     }
     let parent_id = match input.parent_id {

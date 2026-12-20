@@ -567,12 +567,12 @@ async fn run_startup(
     // never aborted. The watcher applies fixes to the last-good snapshot.
     let model_config_handle =
         tokio::task::spawn_blocking(setup::model_config_plugin::load_handle).await?;
-    // S2/S3 seam (architecture doc Â§7/Â§9): register the handle as the runtime
+    // S2/S3 seam (architecture doc §7/§9): register the handle as the runtime
     // provider-overlay source so provider construction reads the editable
     // `config/providers.toml` through the service instead of the include_dir!
     // embed. The embed stays the PHOENIX_MODEL_CONFIG_V2=off rollback path.
     // First registration wins (process-wide OnceLock); a `false` return means
-    // another source is already installed â€” never a half-built swap.
+    // another source is already installed — never a half-built swap.
     if !phoenix_model_providers::providers::declarative::set_runtime_overlay_source(
         model_config_handle.clone(),
     ) {
@@ -2394,7 +2394,7 @@ async fn run_startup(
         }
     };
     // Phoenix Link: announce the agent's profile so peers can find it by
-    // handle without a manual command. One-shot and non-blocking â€” relay
+    // handle without a manual command. One-shot and non-blocking — relay
     // latency must never delay startup; a failure still leaves the agent
     // reachable by npub.
     if config.phoenix_link.enabled {
@@ -2730,7 +2730,7 @@ fn spawn_automation_scheduler(
 
 /// The cron scheduler executes `/api/cron/jobs` prompts on their schedule.
 ///
-/// `CronScheduler::run` loops on its own tick and only exits on cancellation â€”
+/// `CronScheduler::run` loops on its own tick and only exits on cancellation —
 /// exactly the shape `spawn_supervised` expects: a panic or stall is restarted
 /// with backoff, a clean shutdown is not logged as a false restart.
 /// Timing and catch-up knobs for the cron scheduler worker.
@@ -3035,7 +3035,7 @@ fn bounded_text(text: &str, budget: usize) -> String {
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}â€¦", &text[..end])
+    format!("{}…", &text[..end])
 }
 
 fn deterministic_worker_thread_id(seed: &str) -> phoenix_core::ThreadId {

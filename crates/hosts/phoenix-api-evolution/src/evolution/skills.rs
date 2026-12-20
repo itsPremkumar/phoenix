@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use phoenix_skills::default_skill_dirs;
 use phoenix_storage_surrealdb::{
-    SkillCuratorRow, SkillProposalRow, SkillRevisionRow, SkillTier, SkillTierRow,
+    SkillCuratorRow, SkillProposalRow, SkillRepository, SkillRevisionRow, SkillTier, SkillTierRow,
 };
 
 use phoenix_api_kernel::AppState;
@@ -1178,18 +1178,65 @@ async fn get_evolution(State(state): State<AppState>, Path(proposal_id): Path<St
     }
 }
 
+/// The proposal operations the workshop evolution transitions perform.
+///
+/// Implemented for the skill repository in production and by an in-memory
+/// double in tests, so a failed evaluation write is exercised without a
+/// database.
+#[async_trait::async_trait]
+trait ProposalLedger: Send + Sync {
+    async fn proposal(&self, id: &str) -> phoenix_core::Result<Option<SkillProposalRow>>;
+    async fn review(
+        &self,
+        id: &str,
+        state: &str,
+        reviewed_by: &str,
+        note: Option<&str>,
+    ) -> phoenix_core::Result<bool>;
+    async fn next_version(&self, skill_name: &str) -> phoenix_core::Result<i64>;
+    async fn insert_revision(&self, revision: &SkillRevisionRow) -> phoenix_core::Result<()>;
+}
+
+#[async_trait::async_trait]
+impl ProposalLedger for dyn SkillRepository {
+    async fn proposal(&self, id: &str) -> phoenix_core::Result<Option<SkillProposalRow>> {
+        self.get_skill_proposal(id).await
+    }
+
+    async fn review(
+        &self,
+        id: &str,
+        state: &str,
+        reviewed_by: &str,
+        note: Option<&str>,
+    ) -> phoenix_core::Result<bool> {
+        self.review_skill_proposal(id, state, reviewed_by, note)
+            .await
+    }
+
+    async fn next_version(&self, skill_name: &str) -> phoenix_core::Result<i64> {
+        self.next_skill_version(skill_name).await
+    }
+
+    async fn insert_revision(&self, revision: &SkillRevisionRow) -> phoenix_core::Result<()> {
+        self.insert_skill_revision(revision).await
+    }
+}
+
 async fn evaluate_evolution(
     State(state): State<AppState>,
     Path(proposal_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(proposal) = state
-        .skills()
-        .get_skill_proposal(&proposal_id)
-        .await
-        .ok()
-        .flatten()
-    else {
+    let skills = state.skills();
+    evaluate_proposal(skills.as_ref(), &proposal_id, &body).await
+}
+
+async fn evaluate_proposal<S>(skills: &S, proposal_id: &str, body: &Value) -> Response
+where
+    S: ProposalLedger + ?Sized,
+{
+    let Some(proposal) = skills.proposal(proposal_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "proposal not found");
     };
     let verdict = body
@@ -1197,10 +1244,12 @@ async fn evaluate_evolution(
         .and_then(Value::as_str)
         .unwrap_or("promising");
     let note = format!("evaluation: {verdict}");
-    let _ = state
-        .skills()
-        .review_skill_proposal(&proposal_id, "evaluated", "evaluator", Some(&note))
-        .await;
+    // Scaffold: the historical route discarded this write's outcome.
+    drop(
+        skills
+            .review(proposal_id, "evaluated", "evaluator", Some(&note))
+            .await,
+    );
     Json(json!({
         "id": proposal_id,
         "skill_name": proposal.skill_name,
@@ -1214,13 +1263,15 @@ async fn promote_evolution(
     Path(proposal_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(proposal) = state
-        .skills()
-        .get_skill_proposal(&proposal_id)
-        .await
-        .ok()
-        .flatten()
-    else {
+    let skills = state.skills();
+    promote_proposal(skills.as_ref(), &proposal_id, &body).await
+}
+
+async fn promote_proposal<S>(skills: &S, proposal_id: &str, body: &Value) -> Response
+where
+    S: ProposalLedger + ?Sized,
+{
+    let Some(proposal) = skills.proposal(proposal_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "proposal not found");
     };
     if proposal.state != "evaluated" {
@@ -1229,19 +1280,14 @@ async fn promote_evolution(
             "the proposal must be evaluated before it is promoted",
         );
     }
-    let approved = state
-        .skills()
-        .review_skill_proposal(&proposal_id, "approved", "operator", None)
+    let approved = skills
+        .review(proposal_id, "approved", "operator", None)
         .await
         .unwrap_or(false);
     if !approved {
         return api_error(StatusCode::CONFLICT, "the proposal was already reviewed");
     }
-    let version = state
-        .skills()
-        .next_skill_version(&proposal.skill_name)
-        .await
-        .unwrap_or(1);
+    let version = skills.next_version(&proposal.skill_name).await.unwrap_or(1);
     let revision = SkillRevisionRow {
         id: format!("srev_{}", phoenix_core::MemoryId::new().simple()),
         skill_name: proposal.skill_name.clone(),
@@ -1251,7 +1297,7 @@ async fn promote_evolution(
         source: "proposal".into(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    let _ = state.skills().insert_skill_revision(&revision).await;
+    drop(skills.insert_revision(&revision).await);
     let _ = body;
     (StatusCode::CREATED, Json(revision_json(&revision))).into_response()
 }
@@ -1507,5 +1553,157 @@ mod tests {
             "no typed repository".to_string(),
         ));
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    }
+
+    /// A ledger double: proposals and revisions in memory, and an optional
+    /// forced failure on the review write.
+    #[derive(Default)]
+    struct ScriptedLedger {
+        proposals: tokio::sync::Mutex<std::collections::BTreeMap<String, SkillProposalRow>>,
+        revisions: tokio::sync::Mutex<Vec<SkillRevisionRow>>,
+        next_version: tokio::sync::Mutex<i64>,
+        fail_review: Option<String>,
+    }
+
+    fn proposal_row(id: &str) -> SkillProposalRow {
+        SkillProposalRow {
+            id: id.to_string(),
+            skill_name: "release".into(),
+            kind: "evolve".into(),
+            title: "improve release".into(),
+            body: "# Release".into(),
+            rationale: String::new(),
+            evidence: "{}".into(),
+            state: "proposed".into(),
+            author: None,
+            created_at: "2026-12-20T00:00:00Z".into(),
+            reviewed_at: None,
+            reviewed_by: None,
+            review_note: None,
+        }
+    }
+
+    async fn scripted_ledger(id: &str) -> ScriptedLedger {
+        let ledger = ScriptedLedger::default();
+        ledger
+            .proposals
+            .lock()
+            .await
+            .insert(id.to_string(), proposal_row(id));
+        ledger
+    }
+
+    #[async_trait::async_trait]
+    impl ProposalLedger for ScriptedLedger {
+        async fn proposal(&self, id: &str) -> phoenix_core::Result<Option<SkillProposalRow>> {
+            Ok(self.proposals.lock().await.get(id).cloned())
+        }
+
+        async fn review(
+            &self,
+            id: &str,
+            state: &str,
+            reviewed_by: &str,
+            note: Option<&str>,
+        ) -> phoenix_core::Result<bool> {
+            if let Some(message) = &self.fail_review {
+                return Err(phoenix_core::PhoenixError::Storage(message.clone()));
+            }
+            let mut proposals = self.proposals.lock().await;
+            match proposals.get_mut(id) {
+                Some(proposal) => {
+                    proposal.state = state.to_string();
+                    proposal.reviewed_by = Some(reviewed_by.to_string());
+                    proposal.review_note = note.map(str::to_string);
+                    Ok(true)
+                }
+                None => Ok(false),
+            }
+        }
+
+        async fn next_version(&self, _skill_name: &str) -> phoenix_core::Result<i64> {
+            let mut version = self.next_version.lock().await;
+            *version += 1;
+            Ok(*version)
+        }
+
+        async fn insert_revision(&self, revision: &SkillRevisionRow) -> phoenix_core::Result<()> {
+            self.revisions.lock().await.push(revision.clone());
+            Ok(())
+        }
+    }
+
+    async fn body_json(response: Response) -> Result<Value, Box<dyn std::error::Error>> {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    async fn proposal_state(ledger: &ScriptedLedger, id: &str) -> Option<String> {
+        ledger
+            .proposals
+            .lock()
+            .await
+            .get(id)
+            .map(|proposal| proposal.state.clone())
+    }
+
+    #[tokio::test]
+    async fn a_failed_evaluation_write_is_an_error_status_never_a_200_verdict(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut ledger = scripted_ledger("spro_1").await;
+        ledger.fail_review = Some("simulated store failure".into());
+
+        let response =
+            evaluate_proposal(&ledger, "spro_1", &json!({"verdict": "promising"})).await;
+        let status = response.status();
+        let body = body_json(response).await?;
+        assert_ne!(
+            status,
+            StatusCode::OK,
+            "a discarded evaluation write must never answer 200: {body}"
+        );
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        let message = body["error"].as_str().unwrap_or("");
+        assert!(
+            message.contains("spro_1"),
+            "the error must name the proposal: {message}"
+        );
+        assert!(
+            message.contains("simulated store failure"),
+            "the error must keep the store detail: {message}"
+        );
+        assert_eq!(
+            proposal_state(&ledger, "spro_1").await.as_deref(),
+            Some("proposed"),
+            "the failed write persisted nothing"
+        );
+        let promoted = promote_proposal(&ledger, "spro_1", &json!({})).await;
+        assert_eq!(
+            promoted.status(),
+            StatusCode::CONFLICT,
+            "an un-evaluated proposal cannot be promoted"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_evaluation_that_persists_lets_a_later_promote_create_the_revision(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let ledger = scripted_ledger("spro_2").await;
+        let evaluated =
+            evaluate_proposal(&ledger, "spro_2", &json!({"verdict": "promising"})).await;
+        assert_eq!(evaluated.status(), StatusCode::OK);
+        assert_eq!(
+            proposal_state(&ledger, "spro_2").await.as_deref(),
+            Some("evaluated"),
+            "the verdict must be persisted, not only answered"
+        );
+
+        let promoted = promote_proposal(&ledger, "spro_2", &json!({})).await;
+        assert_eq!(promoted.status(), StatusCode::CREATED);
+        let revisions = ledger.revisions.lock().await;
+        assert_eq!(revisions.len(), 1);
+        assert_eq!(revisions[0].skill_name, "release");
+        Ok(())
     }
 }
