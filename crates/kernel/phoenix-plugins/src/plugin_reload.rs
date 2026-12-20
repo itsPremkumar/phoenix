@@ -396,6 +396,13 @@ impl PluginReloader {
         state.live.keys().cloned().collect()
     }
 
+    /// The number of layers published in this process, including versions
+    /// that are no longer live.
+    pub fn published_layer_count(&self) -> usize {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.layers.len()
+    }
+
     /// Reloads one plugin from its tree.
     ///
     /// The tree is fingerprinted first; an unchanged fingerprint is

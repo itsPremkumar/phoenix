@@ -70,6 +70,21 @@ impl RegistryEvent {
     }
 }
 
+/// A snapshot of the registry for status views.
+///
+/// The fields are read one accessor at a time, so a reload that lands between
+/// them may show up in some fields and not others; each field is exact on its
+/// own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistryStatus {
+    /// Ids with a live layer, in stable order.
+    pub live_ids: Vec<String>,
+    /// Layers published in this process, including non-live versions.
+    pub published_layers: usize,
+    /// The most recently published event, if any.
+    pub latest_event: Option<RegistryEvent>,
+}
+
 /// A clonable view of one plugin registry generation.
 ///
 /// Clones share the same [`PluginReloader`], so a reload through any clone is
@@ -119,6 +134,16 @@ impl PluginRegistryHandle {
     /// The most recently published event, if any.
     pub fn latest_event(&self) -> Option<RegistryEvent> {
         self.events.borrow().clone()
+    }
+
+    /// One snapshot of the registry: live ids, published layer count and the
+    /// latest event.
+    pub fn status(&self) -> RegistryStatus {
+        RegistryStatus {
+            live_ids: self.live_ids(),
+            published_layers: self.reloader.published_layer_count(),
+            latest_event: self.latest_event(),
+        }
     }
 
     /// Reloads one plugin and, when a layer was published, notifies
@@ -284,6 +309,41 @@ mod tests {
             first.fingerprint(),
             "the previous layer stays accessible"
         );
+    }
+
+    #[test]
+    fn the_status_follows_publishes() {
+        let root = tempdir().unwrap();
+        write_plugin(root.path(), "acme.status", "v1");
+        let handle = registry_handle(root.path());
+
+        let before = handle.status();
+        assert!(before.live_ids.is_empty());
+        assert_eq!(before.published_layers, 0);
+        assert_eq!(before.latest_event, None);
+
+        handle.reload("acme.status").unwrap();
+        let after = handle.status();
+        assert_eq!(after.live_ids, vec!["acme.status".to_string()]);
+        assert_eq!(after.published_layers, 1);
+        assert_eq!(
+            after.latest_event,
+            Some(RegistryEvent::Added {
+                plugin_id: "acme.status".into()
+            })
+        );
+
+        // A replacement keeps one live id but publishes a second layer: the
+        // count covers every published version, not just the live ones.
+        write_plugin(root.path(), "acme.status", "v2");
+        handle.reload("acme.status").unwrap();
+        let replaced = handle.status();
+        assert_eq!(replaced.live_ids, vec!["acme.status".to_string()]);
+        assert_eq!(replaced.published_layers, 2);
+        assert!(matches!(
+            replaced.latest_event,
+            Some(RegistryEvent::Replaced { .. })
+        ));
     }
 
     #[test]
