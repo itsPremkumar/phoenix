@@ -114,6 +114,18 @@ Measured assets this plan starts from: entry 794.6 kB (921.75 before FE-B2), tot
 | 6 | Audio worker (T6) | L | only with a profile proving it |
 | 7 | Metrics ritual (T7) | S | regressions visible in the log |
 
+## Measured so far (2026-12-20)
+
+| Measurement | Value | Tool |
+|---|---|---|
+| Idle CPU on the landing view | **99.3% idle** - 10,014.9 ms idle of 10,081.6 ms over 10 s; ~7 ms/s of real work; no hot function above 1.6 ms | in-app browser CPU profile |
+| Production JS heap at first paint | **13.3 MB** used, **678 DOM nodes** | in-app browser `performance.memory` |
+| Heap after 10 view switches | snapshot exceeded the tool's 5 MiB compressed-transfer cap - growth indicated, class attribution not possible | in-app browser heap snapshot |
+| Idle-cost audit | 23 poll sites through `followVisibility` (pause + catch-up), shared clock sleeps when hidden, `ThreadBatchRunBoard` backs off | code + timer tests (28 new) |
+| Room cache | `boundedRecord()` LRU limit 20, open room never evicted | 8 TDD tests |
+
+Still OPEN: heap class comparison (needs an uncapped DevTools session), cold-start timing in the real Tauri window, the audio CPU profile, and field INP/LCP/CLS.
+
 ## Non-goals
 - No web-delivery work: CDN headers, Early Hints, zstd, PWA offline completeness.
 - No `<Activity>`-hiding of views (unmount-on-navigate keeps resting memory low).
