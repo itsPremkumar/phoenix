@@ -172,11 +172,17 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
             Your session expired. Sign in again to continue — your saved data was not deleted.
           </output>
         )}
-        {error && <ErrorBox message={error} />}
+        {/* Reserved slots for both async notices (see the retry row below):
+            the read settles after mount, and unreserved rows made the centred
+            card jump - the only layout shift in the production profile. */}
+        <div className="min-h-12">{error && <ErrorBox message={error} />}</div>
         {!state && (
           <>
             <output className="block text-sm text-muted-foreground">{error ? "The backend has not confirmed a connection." : "Checking the runtime and browser session…"}</output>
-            {error && <Btn onClick={() => setRetry((value) => value + 1)}>Retry connection</Btn>}
+            {/* Reserved slot: the retry row appears after the async session
+                read settles, and an unreserved row made the centred card jump
+                (the only layout shift in the production profile). */}
+            <div className="min-h-10">{error && <Btn onClick={() => setRetry((value) => value + 1)}>Retry connection</Btn>}</div>
           </>
         )}
         {state?.status === "sign_in" && (
