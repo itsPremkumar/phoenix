@@ -75,7 +75,7 @@ import {
   reconcileEffortForModel,
   type EffortChoice,
 } from "@/lib/reasoning-effort";
-import { type FrameBatcher } from "@/lib/frame-batch";
+import type { FrameBatcher } from "@/lib/frame-batch";
 import {
   chatRequestErrorMessage,
 } from "@/lib/chat-request-error";
