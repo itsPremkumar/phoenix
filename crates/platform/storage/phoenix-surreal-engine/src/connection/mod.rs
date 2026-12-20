@@ -685,7 +685,11 @@ impl SurrealEngine {
     /// Inspect the migration ledger without applying anything. Safe on a
     /// database whose schema is older, newer or incompatible with this binary.
     pub async fn migration_status(&self) -> SurrealResult<MigrationStatus> {
-        let applied = self.read_applied_migrations().await?;
+        // Both ledger readers need the database table catalog. Read it once
+        // so the status check costs one metadata round trip, including on an
+        // empty database where neither ledger exists yet.
+        let tables = self.table_names().await?;
+        let applied = self.read_applied_migrations(&tables).await?;
         let owners = resolve_owner_values();
         let embedded = migrations::all_embedded_migrations(owners.as_config());
         let drift = migrations::verify_applied_migrations(&applied, &embedded).err();
@@ -707,13 +711,13 @@ impl SurrealEngine {
             applied,
             supported_latest,
             pending,
-            pending_data_backfills: self.pending_data_backfills().await?,
+            pending_data_backfills: self.pending_data_backfills(&tables).await?,
             drift,
         })
     }
 
     /// Data groups a previous boot recorded but did not execute.
-    async fn pending_data_backfills(&self) -> SurrealResult<Vec<(u32, usize)>> {
+    async fn pending_data_backfills(&self, tables: &[String]) -> SurrealResult<Vec<(u32, usize)>> {
         #[derive(surrealdb::types::SurrealValue)]
         struct PendingBackfill {
             version: i64,
@@ -722,12 +726,7 @@ impl SurrealEngine {
 
         // A database that predates the backfill ledger has no table at all;
         // SurrealDB errors on SELECT from a missing table, so check first.
-        if !self
-            .table_names()
-            .await?
-            .iter()
-            .any(|name| name == "schema_backfill")
-        {
+        if !tables.iter().any(|name| name == "schema_backfill") {
             return Ok(Vec::new());
         }
         let rows: Vec<PendingBackfill> = self
@@ -755,19 +754,17 @@ impl SurrealEngine {
             .collect()
     }
 
-    async fn read_applied_migrations(&self) -> SurrealResult<Vec<migrations::AppliedMigration>> {
+    async fn read_applied_migrations(
+        &self,
+        tables: &[String],
+    ) -> SurrealResult<Vec<migrations::AppliedMigration>> {
         // A brand-new database has no ledger table at all; SurrealDB errors on
         // SELECT from a missing table, so check first (the same guard
         // `pending_data_backfills` uses). This keeps the read-only
         // `open_for_verification` path working on an empty database without
         // creating anything. An unreadable schema or a malformed row below
         // still fails closed.
-        if !self
-            .table_names()
-            .await?
-            .iter()
-            .any(|name| name == "schema_version")
-        {
+        if !tables.iter().any(|name| name == "schema_version") {
             return Ok(Vec::new());
         }
         let rows: Vec<SchemaVersionRecord> = self
@@ -1058,8 +1055,8 @@ impl SurrealEngine {
         Ok(())
     }
 
-    /// Execute one DDL statement, retrying SurrealDB's transient metadata
-    /// write conflicts. The retry policy is unchanged from the legacy path.
+    /// Execute schema DDL, retrying SurrealDB's transient metadata write
+    /// conflicts. The query may contain multiple idempotent statements.
     async fn execute_schema_statement(&self, statement: &str) -> SurrealResult<()> {
         let mut last_error = String::new();
         for attempt in 0..6 {
@@ -1096,9 +1093,12 @@ impl SurrealEngine {
         &self,
         policy: SchemaBootPolicy,
     ) -> SurrealResult<()> {
-        for statement in SCHEMA_VERSION_DDL {
-            self.execute_schema_statement(statement).await?;
-        }
+        // These 12 IF NOT EXISTS statements only bootstrap the migration
+        // ledger. Send them in one WebSocket request instead of paying one
+        // round trip per DDL statement; retrying a partially applied batch is
+        // safe because every definition is idempotent.
+        let ledger_bootstrap = SCHEMA_VERSION_DDL.join("\n");
+        self.execute_schema_statement(&ledger_bootstrap).await?;
 
         // Preflight through `migration_status()` so `phoenix db status` and
         // the boot decision are the same computation, announced once per
@@ -3901,6 +3901,23 @@ mod tests {
             1,
             "nothing is applied after a drift refusal"
         );
+    }
+
+    /// Checking status must not create migration tables on a fresh database.
+    #[tokio::test]
+    async fn migration_status_leaves_an_uninitialized_database_unchanged(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let engine = SurrealEngine::open_uninitialized(&isolated_config()).await?;
+        let tables_before = engine.table_names().await?;
+        assert!(tables_before.is_empty());
+
+        let status = engine.migration_status().await?;
+        assert!(status.applied.is_empty());
+        assert!(!status.pending.is_empty());
+
+        let tables_after = engine.table_names().await?;
+        assert_eq!(tables_after, tables_before);
+        Ok(())
     }
 
     /// A malformed ledger row is an error, never an empty ledger: the missing

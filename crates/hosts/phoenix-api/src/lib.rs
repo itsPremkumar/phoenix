@@ -6096,7 +6096,7 @@ async fn saved_model_runtime(
                 || profile
                     .as_ref()
                     .is_some_and(|profile| profile.auth_type == phoenix_config::AuthType::None);
-            let egress = config.security.egress_policy();
+            let egress = config.egress_policy();
             let (hostname, addresses) =
                 routes::parity::surfaces::resolve_provider_runtime_addresses(
                     &base_url,
@@ -6352,20 +6352,56 @@ async fn prepare_thread_run(
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
         .scoped_to(&memory_owner_for_principal(principal));
-    match conversations.get_thread(thread_id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return Err(api_error(StatusCode::NOT_FOUND, "thread not found")),
-        Err(error) => return Err(phoenix_error(error)),
+    let thread_lookup = async {
+        let started = std::time::Instant::now();
+        let result = conversations.get_thread(thread_id).await;
+        (result, started.elapsed().as_millis() as u64)
+    };
+    let agent_selection = async {
+        let started = std::time::Instant::now();
+        let result = agent_for_run(
+            state,
+            principal,
+            input.assistant_id.as_deref(),
+            settings.model.as_deref(),
+            settings.reasoning_effort.as_deref(),
+            settings.autonomous,
+        )
+        .await;
+        (result, started.elapsed().as_millis() as u64)
+    };
+    // These reads do not depend on each other. Await both, then retain the
+    // established error precedence: an unknown thread stays a 404 even when
+    // assistant selection also fails.
+    tokio::pin!(thread_lookup, agent_selection);
+    let mut agent_result = None;
+    let (thread_result, thread_lookup_ms) = tokio::select! {
+        thread = &mut thread_lookup => thread,
+        agent = &mut agent_selection => {
+            agent_result = Some(agent);
+            thread_lookup.await
+        }
+    };
+    tracing::debug!(
+        thread_lookup_ms,
+        agent_selection_ms = agent_result.as_ref().map(|(_, elapsed_ms)| *elapsed_ms),
+        "thread run preparation reads completed"
+    );
+    match thread_result {
+        Ok(Some(_)) => tracing::debug!(thread_lookup_ms, "thread run target loaded"),
+        Ok(None) => {
+            tracing::debug!(thread_lookup_ms, "thread run target was not found");
+            return Err(api_error(StatusCode::NOT_FOUND, "thread not found"));
+        }
+        Err(error) => {
+            tracing::debug!(thread_lookup_ms, "thread run target lookup failed");
+            return Err(phoenix_error(error));
+        }
     }
-    let agent = agent_for_run(
-        state,
-        principal,
-        input.assistant_id.as_deref(),
-        settings.model.as_deref(),
-        settings.reasoning_effort.as_deref(),
-        settings.autonomous,
-    )
-    .await?;
+    let agent = match agent_result {
+        Some((result, _)) => result?,
+        None => agent_selection.await.0?,
+    };
     Ok(PreparedThreadRun {
         thread_id,
         content,
@@ -6644,9 +6680,9 @@ fn terminal_event_stream(
 /// events. Each row's payload is one serialized
 /// [`phoenix_agent::AgentStreamEvent`].
 const CHAT_STREAM_EVENT_KIND: &str = "chat.stream";
-/// Poll cadence of the durable chat-stream subscription. The subscription is
-/// driven by the run journal, not by the HTTP connection, so a slow or absent
-/// reader never blocks the run.
+/// Recovery poll cadence for the durable chat-stream subscription. In-process
+/// journal commits notify observers immediately; this poll still finds events
+/// after a notification is lost or the process restarts.
 const CHAT_STREAM_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 /// Once the run reaches a terminal state the journaler may still be flushing
 /// its last events; allow this long before closing the observation stream.
@@ -6671,6 +6707,74 @@ const CHAT_STREAM_APPEND_ATTEMPTS: u32 = 5;
 /// database write per token. Coalescing preserves order and text exactly.
 const CHAT_STREAM_TEXT_BATCH_BYTES: usize = 4096;
 const CHAT_STREAM_TEXT_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(80);
+
+static CHAT_STREAM_NOTIFIERS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, tokio::sync::watch::Sender<u64>>>,
+> = std::sync::OnceLock::new();
+
+fn begin_chat_stream_notifications(run_id: RunId) {
+    let notifiers = CHAT_STREAM_NOTIFIERS
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut notifiers = notifiers
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    notifiers
+        .entry(run_id.to_string())
+        .or_insert_with(|| tokio::sync::watch::channel(0).0);
+}
+
+fn chat_stream_subscribe(run_id: RunId) -> Option<tokio::sync::watch::Receiver<u64>> {
+    let notifiers = CHAT_STREAM_NOTIFIERS.get()?;
+    let notifiers = notifiers
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    notifiers
+        .get(&run_id.to_string())
+        .map(|sender| sender.subscribe())
+}
+
+fn notify_chat_stream_observers(run_id: RunId) {
+    let Some(notifiers) = CHAT_STREAM_NOTIFIERS.get() else {
+        return;
+    };
+    let notifiers = notifiers
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(notifier) = notifiers.get(&run_id.to_string()) {
+        notifier.send_modify(|revision| *revision = revision.saturating_add(1));
+    }
+}
+
+fn finish_chat_stream_notifications(run_id: RunId) {
+    let Some(notifiers) = CHAT_STREAM_NOTIFIERS.get() else {
+        return;
+    };
+    drop(
+        notifiers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&run_id.to_string()),
+    );
+}
+
+async fn wait_for_chat_stream_update(
+    notifications: Option<&mut tokio::sync::watch::Receiver<u64>>,
+) {
+    let wait = tokio::time::sleep(CHAT_STREAM_POLL_INTERVAL);
+    tokio::pin!(wait);
+    if let Some(notifications) = notifications {
+        tokio::select! {
+            changed = notifications.changed() => {
+                if changed.is_err() {
+                    wait.await;
+                }
+            }
+            _ = &mut wait => {}
+        }
+    } else {
+        wait.await;
+    }
+}
 
 fn run_repository_for(
     state: &AppState,
@@ -6706,10 +6810,17 @@ async fn append_chat_stream_event(
             return;
         }
     };
-    let event_type = serde_json::to_value(event)
-        .ok()
-        .and_then(|value| value.get("type").and_then(Value::as_str).map(str::to_owned))
-        .unwrap_or_else(|| "unknown".to_string());
+    let event_type = match serde_json::to_value(event) {
+        Ok(value) => value
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_owned(),
+        Err(error) => {
+            tracing::warn!(%error, %run_id, "an agent stream event type could not be serialized");
+            "unknown".to_owned()
+        }
+    };
     let row = phoenix_storage_surrealdb::EventRow {
         id: phoenix_core::EventId::new().to_string(),
         run_id: run_id.to_string(),
@@ -6720,19 +6831,36 @@ async fn append_chat_stream_event(
         payload,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
+    let append_started = std::time::Instant::now();
     for attempt in 1..=CHAT_STREAM_APPEND_ATTEMPTS {
         match repository.append_event(&row).await {
-            Ok(_) => return,
+            Ok(_) => {
+                notify_chat_stream_observers(run_id);
+                tracing::debug!(
+                    %run_id,
+                    event_type = %event_type,
+                    append_attempt = attempt,
+                    chat_stream_journal_append_ms = append_started.elapsed().as_millis() as u64,
+                    "chat stream event committed to the durable journal"
+                );
+                return;
+            }
             Err(error) if attempt < CHAT_STREAM_APPEND_ATTEMPTS => {
                 tracing::debug!(
                     %error, %run_id, attempt,
                     "the run stream event append conflicted; retrying"
                 );
-                tokio::time::sleep(std::time::Duration::from_millis(20 * u64::from(attempt)))
-                    .await;
+                tokio::time::sleep(std::time::Duration::from_millis(20 * u64::from(attempt))).await;
             }
             Err(error) => {
-                tracing::warn!(%error, %run_id, "an agent stream event could not be journaled");
+                tracing::warn!(
+                    %error,
+                    %run_id,
+                    event_type = %event_type,
+                    append_attempt = attempt,
+                    chat_stream_journal_append_ms = append_started.elapsed().as_millis() as u64,
+                    "an agent stream event could not be journaled"
+                );
                 return;
             }
         }
@@ -6759,6 +6887,14 @@ async fn flush_chat_stream_text(
     .await;
 }
 
+struct ChatStreamNotificationGuard(RunId);
+
+impl Drop for ChatStreamNotificationGuard {
+    fn drop(&mut self) {
+        finish_chat_stream_notifications(self.0);
+    }
+}
+
 /// Drain the admitted run's live events into its durable journal. This task
 /// owns the receiver for the whole run, independent of any HTTP connection:
 /// a disconnected SSE client cannot close the channel and therefore cannot
@@ -6768,6 +6904,7 @@ async fn journal_chat_stream(
     run_id: RunId,
     mut events: tokio::sync::mpsc::Receiver<phoenix_agent::AgentStreamEvent>,
 ) {
+    let _notification_guard = ChatStreamNotificationGuard(run_id);
     let mut pending_text = String::new();
     let mut flush = tokio::time::interval(CHAT_STREAM_TEXT_FLUSH_INTERVAL);
     flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -6832,14 +6969,20 @@ async fn pump_journaled_chat_stream(
     skip: usize,
     sender: tokio::sync::mpsc::Sender<phoenix_agent::AgentStreamEvent>,
 ) {
+    let mut notifications = chat_stream_subscribe(run_id);
+    let observer_started_at = std::time::Instant::now();
     let mut high_water = 0i64;
     let mut delivered_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut seen = 0usize;
     let mut terminal: Option<phoenix_agent::AgentStreamEvent> = None;
     let mut last_progress = tokio::time::Instant::now();
+    let mut first_text_observed = false;
     loop {
         let after = (high_water - CHAT_STREAM_CURSOR_LAG).max(0);
-        let rows = match repository.list_events_after(run_id, after, 256).await {
+        let journal_read_started = std::time::Instant::now();
+        let rows_result = repository.list_events_after(run_id, after, 256).await;
+        let journal_read_ms = journal_read_started.elapsed().as_millis() as u64;
+        let rows = match rows_result {
             Ok(rows) => rows,
             Err(error) => {
                 let terminal = phoenix_agent::AgentStreamEvent::Error {
@@ -6855,6 +6998,12 @@ async fn pump_journaled_chat_stream(
                 return;
             }
         };
+        tracing::debug!(
+            %run_id,
+            journal_read_ms,
+            journal_rows_read = rows.len(),
+            "chat stream observer read the durable journal"
+        );
         let mut progressed = false;
         for row in rows {
             if row.seq > high_water {
@@ -6882,8 +7031,18 @@ async fn pump_journaled_chat_stream(
                 progressed = true;
                 continue;
             }
+            let first_text = !first_text_observed
+                && matches!(&event, phoenix_agent::AgentStreamEvent::TextDelta { .. });
             if sender.send(event).await.is_err() {
                 return;
+            }
+            if first_text {
+                first_text_observed = true;
+                tracing::debug!(
+                    run_id = %run_id,
+                    observer_to_first_text_ms = observer_started_at.elapsed().as_millis() as u64,
+                    "first journaled text reached the active chat observer"
+                );
             }
         }
         if progressed {
@@ -6898,7 +7057,7 @@ async fn pump_journaled_chat_stream(
                 }
                 return;
             }
-            tokio::time::sleep(CHAT_STREAM_POLL_INTERVAL).await;
+            wait_for_chat_stream_update(notifications.as_mut()).await;
             continue;
         }
         if !progressed {
@@ -6911,7 +7070,7 @@ async fn pump_journaled_chat_stream(
             if run_terminal && last_progress.elapsed() >= CHAT_STREAM_TERMINAL_GRACE {
                 return;
             }
-            tokio::time::sleep(CHAT_STREAM_POLL_INTERVAL).await;
+            wait_for_chat_stream_update(notifications.as_mut()).await;
         }
     }
 }
@@ -6973,6 +7132,7 @@ async fn stream_message(
                 .await
             {
                 Ok(Some(events)) => {
+                    begin_chat_stream_notifications(run_id);
                     tokio::spawn(journal_chat_stream(repository.clone(), run_id, events));
                 }
                 Ok(None) => {
@@ -7180,6 +7340,25 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::tempdir;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn committed_stream_notifications_wake_current_and_late_observers(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let run_id = RunId::new();
+        begin_chat_stream_notifications(run_id);
+        let mut observer =
+            chat_stream_subscribe(run_id).ok_or("stream notification channel was not created")?;
+        notify_chat_stream_observers(run_id);
+        observer.changed().await?;
+        assert_eq!(*observer.borrow(), 1);
+
+        let late_observer =
+            chat_stream_subscribe(run_id).ok_or("stream notification channel was removed early")?;
+        assert_eq!(*late_observer.borrow(), 1);
+        finish_chat_stream_notifications(run_id);
+        assert!(observer.changed().await.is_err());
+        Ok(())
+    }
 
     /// One span captured by [`SpanCapture`]: its name and stringified fields.
     #[derive(Clone, Debug)]
@@ -12444,7 +12623,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_github_webhook_verifies_its_signature_and_narrows_its_events() {
-        use hmac::{Hmac, Mac};
+        use hmac::{Hmac, KeyInit, Mac};
         use sha2::Sha256;
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();

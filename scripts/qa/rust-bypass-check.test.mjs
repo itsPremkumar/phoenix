@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const CHECK_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "rust-bypass-check.mjs");
 
-function createFixture(t, { rustFiles, baseline }) {
+function createFixture(t, { rustFiles, configFiles = {}, baseline }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rust-bypass-check-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
   fs.mkdirSync(path.join(root, "scripts", "qa"), { recursive: true });
@@ -28,11 +28,16 @@ function createFixture(t, { rustFiles, baseline }) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, source);
   }
+  for (const [relativePath, source] of Object.entries(configFiles)) {
+    const target = path.join(root, relativePath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, source);
+  }
   if (baseline) {
     fs.writeFileSync(path.join(root, "scripts", "qa", "rust-bypass-baseline.json"), `${JSON.stringify(baseline, null, 2)}\n`);
   }
   execFileSync("git", ["init", "-q"], { cwd: root });
-  execFileSync("git", ["-c", "core.autocrlf=false", "add", "-A"], { cwd: root });
+  execFileSync("git", ["-c", "core.autocrlf=false", "add", "-A", "--force"], { cwd: root });
   return root;
 }
 
@@ -317,6 +322,58 @@ test("--force-baseline still refuses broad diagnostic suppressions", (t) => {
   assert.notEqual(force.status, 0);
   assert.match(force.stderr, /broad diagnostic suppression is forbidden/);
   assert.equal(fs.existsSync(path.join(root, "scripts", "qa", "rust-bypass-baseline.json")), false);
+});
+
+test("rejects compiler lint caps and warning overrides in build configuration", (t) => {
+  const bypasses = [
+    [".cargo/config.toml", 'RUSTFLAGS = "--cap-lints warn"\n'],
+    [".cargo/config.toml", 'RUSTFLAGS = "-Adead_code"\n'],
+    [".cargo/config.toml", '[build]\nwarnings = "warn"\n'],
+    [".github/workflows/ci.yml", 'env:\n  CARGO_BUILD_WARNINGS: warn\n'],
+    [".github/workflows/ci.yml", 'run: cargo check -- --force-warn unused_variables\n'],
+    [".github/workflows/ci.yml", 'run: cargo rustc -p sample -- -Adead_code\n'],
+    ["powershell/build/check.ps1", 'rustc src/main.rs -A dead_code\n'],
+  ];
+
+  for (const [file, source] of bypasses) {
+    const root = createFixture(t, {
+      rustFiles: { "src/lib.rs": "pub fn a() {}\n" },
+      configFiles: { [file]: source },
+      baseline: {
+        schema_version: 1,
+        files: {
+          "src/lib.rs": { unsafeSites: [], suppressions: [] },
+        },
+      },
+    });
+
+    const check = runCheck(root);
+    assert.equal(check.status, 1, `${file}: ${source}\n${check.stderr}`);
+    assert.match(check.stderr, /compiler lint suppression\/cap override is forbidden/);
+  }
+});
+
+test("does not treat PowerShell switches as Rust compiler flags", (t) => {
+  const root = createFixture(t, {
+    rustFiles: { "src/lib.rs": "pub fn a() {}\n" },
+    configFiles: {
+      "powershell/build/clean-dev-artifacts.ps1": [
+        "param([switch]$Apply, [switch]$AcknowledgeSharedTarget)",
+        "cargo clean-dev-artifacts -Apply -AcknowledgeSharedTarget",
+        "Start-Process -FilePath cargo.exe -ArgumentList @('build', '-AcknowledgeSharedTarget')",
+        "",
+      ].join("\n"),
+    },
+    baseline: {
+      schema_version: 1,
+      files: {
+        "src/lib.rs": { unsafeSites: [], suppressions: [] },
+      },
+    },
+  });
+
+  const check = runCheck(root);
+  assert.equal(check.status, 0, check.stderr);
 });
 
 test("rejects using --update-baseline and --force-baseline together", (t) => {

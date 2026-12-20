@@ -112,7 +112,7 @@ impl AgentRunner {
                 .with_contained_process_policy(policy.clone())
                 .map_err(PhoenixError::PermissionDenied)?;
         }
-        runner.config.security.workspace_roots = vec![root];
+        Arc::make_mut(&mut runner.config).security.workspace_roots = vec![root];
         if let Some(reference) = envelope.bot.as_deref() {
             if reference.trim().is_empty() || reference.len() > 256 {
                 return Err(PhoenixError::Invalid("invalid scoped bot reference".into()));
@@ -778,8 +778,7 @@ mod tests {
             (Some("workspace"), Some("workspace")),
         ];
         for (index, (declared, expected)) in cases.into_iter().enumerate() {
-            let metadata = declared
-                .map(|scope| serde_json::json!({"memory_scope": scope}));
+            let metadata = declared.map(|scope| serde_json::json!({"memory_scope": scope}));
             let bot =
                 bot_with_metadata(&repositories, &format!("variant-bot-{index}"), metadata).await;
             let scoped = specialized_for(&runner, &repositories, directory.path(), &bot).await;
@@ -795,8 +794,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_codeword_written_in_one_bot_scope_is_invisible_to_another_and_recalled_by_its_owner(
-    ) {
+    async fn a_codeword_written_in_one_bot_scope_is_invisible_to_another_and_recalled_by_its_owner()
+    {
         let directory = tempfile::tempdir().unwrap();
         let (runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
         let alpha = bot_with_metadata(
@@ -877,8 +876,7 @@ mod tests {
         assert_eq!(before.memory_scope(), after.memory_scope());
         assert_eq!(after.memory_scope(), "project:alpha");
 
-        let plain =
-            bot_with_metadata(&repositories, "reloaded-default-bot", None).await;
+        let plain = bot_with_metadata(&repositories, "reloaded-default-bot", None).await;
         let before = specialized_for(&runner, &repositories, directory.path(), &plain).await;
         let reloaded = repositories
             .bots
@@ -897,7 +895,10 @@ mod tests {
         let (runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
         let bot = bot_with_metadata(&repositories, "operator-isolation-bot", None).await;
         let turn = specialized_for(&runner, &repositories, directory.path(), &bot).await;
-        let memory = turn.memory.as_ref().expect("the fixture mounts a memory service");
+        let memory = turn
+            .memory
+            .as_ref()
+            .expect("the fixture mounts a memory service");
         memory
             .remember(
                 phoenix_memory::MemoryType::Semantic,
@@ -1128,7 +1129,7 @@ mod tests {
     async fn an_unpriced_first_scoped_request_is_refused_before_provider_dispatch() {
         let directory = tempfile::tempdir().unwrap();
         let (mut runner, provider, repositories) = fixture(directory.path(), "fs_read").await;
-        runner.config.models[0].tags.clear();
+        Arc::make_mut(&mut runner.config).models[0].tags.clear();
         runner.models = ModelRouter::new(
             vec![provider.clone()],
             ModelRegistry::build(&runner.config.models, &runner.config.providers),
@@ -1181,7 +1182,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("proof.txt"), "proof").unwrap();
         let (mut runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
-        runner.config.agent.budget.max_wall_clock_secs = Some(0);
+        Arc::make_mut(&mut runner.config)
+            .agent
+            .budget
+            .max_wall_clock_secs = Some(0);
         let request = request(&repositories, directory.path()).await;
         let result = runner.execute_host_scoped_turn(request).await;
         assert!(

@@ -62,3 +62,10 @@ local and associate regression points with redacted trace IDs.
 These are integration query-count and disk snapshots, not latency or daily-growth
 benchmarks. The warning-denying Clippy gate, completed strict rustdoc run, and
 remaining feature matrix are still open.
+
+### Synthetic config model validation (no datastore connection)
+
+| Date | Command / profile | Workload | Observed | Result |
+|---|---|---|---|---|
+| 2026-12-19 | `cargo test -p phoenix-config --test model_validation_perf -j 1 -- --nocapture`; `C:\phx-t`; default features; unoptimized test profile; source baseline from `3737abc5e3ec044588c85ddbe83cea90e31c68d5` | Pure `Config::validate()` call on 9,049 models with one unique alias each; 15 samples per run. Config carried an unused `ws://127.0.0.1:8000` value only to satisfy validation; no connection was opened. Host: AMD Ryzen 7 5800H, Windows 11 Home build 22631, 6,139,972 KiB visible memory. | Two baseline medians: 552,604 µs and 535,607 µs. Each run had one 5.1–5.3 s scheduling outlier; remaining samples ranged 532–603 ms. | Both commands exited 0; each selected 1 test, with 1 passed, 0 failed, 0 ignored. |
+| 2026-12-19 | Same command, target, workload and host; optimized `phoenix-config/src/lib.rs` working-tree source | Same two 15-sample runs | Optimized medians: 541,842 µs and 569,828 µs. The first was 1.95% below its baseline; the adjacent run was 6.39% above its baseline. Each also had one multi-second outlier. | Both commands exited 0; each selected 1 test, with 1 passed, 0 failed, 0 ignored. These results do not establish a reliable speedup; the change is not counted as a performance win. |

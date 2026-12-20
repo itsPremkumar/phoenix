@@ -1,13 +1,19 @@
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use std::process::Command;
+
 use phoenix_config::Config;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::process::{Child, Command as TokioCommand};
 
 // The version comes from config/versions.json through the shared resolver.
 // There is deliberately no second version literal in this module.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const VERSION_CACHE_FILE: &str = "surrealdb-version-cache.json";
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -16,31 +22,92 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 /// kill. The path comes from the supervisor's shared constant; this module is
 /// the sole writer of the file.
 pub struct SurrealSidecar {
-    child: Child,
+    child: Option<Child>,
+    pid: u32,
     marker: Option<PathBuf>,
+}
+
+async fn stop_child(child: &mut Child, _pid: u32) {
+    #[cfg(windows)]
+    {
+        let status = TokioCommand::new("taskkill")
+            .args(["/PID", &_pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .await;
+        match status {
+            Ok(status) if status.success() => {}
+            Ok(status) => tracing::debug!(%status, "SurrealDB sidecar tree stop returned"),
+            Err(error) => {
+                tracing::debug!(%error, "could not stop the SurrealDB sidecar process tree")
+            }
+        }
+    }
+    if let Err(error) = child.start_kill() {
+        tracing::debug!(%error, "SurrealDB sidecar stop request returned");
+    }
+    if let Err(error) = child.wait().await {
+        tracing::warn!(%error, "could not reap SurrealDB sidecar");
+    }
+}
+
+impl SurrealSidecar {
+    /// Stop and reap the owned sidecar after its repositories have shut down.
+    pub async fn shutdown(mut self) {
+        if let Some(mut child) = self.child.take() {
+            stop_child(&mut child, self.pid).await;
+        }
+        if let Some(marker) = self.marker.take() {
+            remove_pid_marker_async(&marker, self.pid).await;
+        }
+    }
 }
 
 impl Drop for SurrealSidecar {
     fn drop(&mut self) {
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            let _ = Command::new("taskkill")
-                .args(["/PID", &self.child.id().to_string(), "/T", "/F"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .status();
-        }
-        if let Err(error) = self.child.kill() {
-            tracing::debug!(%error, "SurrealDB sidecar stop request returned");
-        }
-        if let Err(error) = self.child.wait() {
-            tracing::warn!(%error, "could not reap SurrealDB sidecar");
-        }
-        if let Some(marker) = &self.marker {
-            remove_pid_marker(marker, self.child.id());
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let marker = self.marker.take();
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                let pid = self.pid;
+                runtime.spawn(async move {
+                    stop_child(&mut child, pid).await;
+                    if let Some(marker) = marker {
+                        remove_pid_marker_async(&marker, pid).await;
+                    }
+                });
+            }
+            Err(error) => {
+                tracing::warn!(%error, pid = self.pid, "SurrealDB sidecar was dropped outside a Tokio runtime; its PID marker is retained for stale-process recovery");
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    match Command::new("taskkill")
+                        .args(["/PID", &self.pid.to_string(), "/T", "/F"])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .status()
+                    {
+                        Ok(status) if status.success() => {}
+                        Ok(status) => {
+                            tracing::debug!(%status, "SurrealDB sidecar tree stop returned during drop")
+                        }
+                        Err(error) => {
+                            tracing::debug!(%error, "could not stop the SurrealDB sidecar tree during drop")
+                        }
+                    }
+                }
+                if let Err(error) = child.start_kill() {
+                    tracing::debug!(%error, "SurrealDB sidecar stop request returned");
+                }
+            }
         }
     }
 }
@@ -51,24 +118,78 @@ fn marker_path() -> PathBuf {
         .join(phoenix_supervisor::SIDECAR_PID_FILE)
 }
 
-fn write_pid_marker(path: &Path, pid: u32) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+fn version_cache_path() -> PathBuf {
+    marker_path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| phoenix_supervisor::state::state_home().join("service"))
+        .join(VERSION_CACHE_FILE)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct SidecarVersionCache {
+    executable: PathBuf,
+    file_len: u64,
+    modified_unix_nanos: u64,
+    created_unix_nanos: Option<u64>,
+    required_version: String,
+}
+
+impl SidecarVersionCache {
+    async fn for_executable(executable: &Path, required_version: &str) -> std::io::Result<Self> {
+        let executable = tokio::fs::canonicalize(executable).await?;
+        let metadata = tokio::fs::metadata(&executable).await?;
+        let modified_unix_nanos = metadata
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(std::io::Error::other)?
+            .as_nanos();
+        let modified_unix_nanos = u64::try_from(modified_unix_nanos).map_err(|error| {
+            std::io::Error::other(format!(
+                "executable modification time is out of range: {error}"
+            ))
+        })?;
+        let created_unix_nanos = metadata
+            .created()
+            .ok()
+            .and_then(|created| created.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|created| u64::try_from(created.as_nanos()).ok());
+
+        Ok(Self {
+            executable,
+            file_len: metadata.len(),
+            modified_unix_nanos,
+            created_unix_nanos,
+            required_version: required_version.to_owned(),
+        })
     }
-    // Write-then-rename would be marginally safer, but a partially written
-    // decimal is rejected by the supervisor's recovery pass and reclaimed on
-    // the next start, so a plain write cannot wedge the service.
-    std::fs::write(path, pid.to_string())
+}
+
+async fn write_pid_marker_async(path: &Path, pid: u32) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    tokio::fs::write(path, pid.to_string()).await
 }
 
 /// Only remove a marker that still names *our* process; a second sidecar may
 /// have replaced it between spawn and shutdown.
-fn remove_pid_marker(path: &Path, pid: u32) {
-    let matches = std::fs::read_to_string(path)
-        .ok()
-        .is_some_and(|raw| raw.trim().parse::<u32>().ok() == Some(pid));
-    if matches && std::fs::remove_file(path).is_err() {
-        tracing::debug!(marker = %path.display(), "could not remove the sidecar pid marker");
+async fn remove_pid_marker_async(path: &Path, pid: u32) {
+    let matches = match tokio::fs::read_to_string(path).await {
+        Ok(raw) => raw.trim().parse::<u32>().ok() == Some(pid),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            tracing::debug!(marker = %path.display(), %error, "could not read the sidecar pid marker");
+            return;
+        }
+    };
+    if matches {
+        match tokio::fs::remove_file(path).await {
+            Ok(()) => {}
+            Err(error) => {
+                tracing::debug!(marker = %path.display(), %error, "could not remove the sidecar pid marker")
+            }
+        }
     }
 }
 
@@ -81,27 +202,36 @@ fn marker_pid_is_live(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
-fn reclaim_stale_marker(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return Ok(());
+async fn reclaim_stale_marker(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let raw = match tokio::fs::read_to_string(path).await {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
     };
     let Ok(pid) = raw.trim().parse::<u32>() else {
         tracing::warn!(marker = %path.display(), "discarding an unreadable sidecar pid marker");
-        std::fs::remove_file(path)?;
+        tokio::fs::remove_file(path).await?;
         return Ok(());
     };
-    if marker_pid_is_live(pid) {
+    let live = tokio::task::spawn_blocking(move || marker_pid_is_live(pid)).await?;
+    if live {
         return Err(format!(
             "a SurrealDB sidecar (pid {pid}) still holds the local data-directory lock; stop that process or the other Phoenix instance before starting another one"
         )
         .into());
     }
     tracing::info!(pid, "reclaiming a stale SurrealDB sidecar pid marker");
-    std::fs::remove_file(path)?;
+    tokio::fs::remove_file(path).await?;
     Ok(())
 }
 
-pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std::error::Error>> {
+pub async fn start(
+    config: &mut Config,
+    cancellation: &tokio_util::sync::CancellationToken,
+) -> Result<Option<SurrealSidecar>, Box<dyn std::error::Error>> {
+    if cancellation.is_cancelled() {
+        return Ok(None);
+    }
     let settings = &mut config.database.surreal;
     if settings.endpoint.is_some() {
         return Ok(None);
@@ -116,25 +246,51 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
         return Err("managed local SurrealDB runs unauthenticated on loopback; remove database.surreal credentials or configure database.surreal.endpoint to use an external authenticated server".into());
     }
 
-    let version = phoenix_config::versions::surrealdb_version();
-    let executable = match find_surreal_executable(version) {
+    let version = phoenix_config::versions::surrealdb_version().to_owned();
+    let executable_lookup_started = Instant::now();
+    let lookup_version = version.clone();
+    let executable_lookup = tokio::select! {
+        _ = cancellation.cancelled() => return Ok(None),
+        result = tokio::task::spawn_blocking(move || find_surreal_executable(&lookup_version)) => result?,
+    };
+    let executable = match executable_lookup {
         Some(executable) => executable,
-        None if std::env::var_os("PHOENIX_SURREAL_INSTALLER").is_some() => install_surrealdb(version)?,
+        None if std::env::var_os("PHOENIX_SURREAL_INSTALLER").is_some() => {
+            tokio::select! {
+                _ = cancellation.cancelled() => return Ok(None),
+                result = install_surrealdb(&version) => result?,
+            }
+        }
         None => return Err(format!("SurrealDB {version} is not installed. Install it with `iwr https://windows.surrealdb.com -useb | iex`, then restart Phoenix.").into()),
     };
-    verify_version(&executable, version)?;
+    tracing::debug!(
+        executable_resolution_ms = executable_lookup_started.elapsed().as_millis() as u64,
+        "managed SurrealDB executable resolved"
+    );
+    let version_check_started = Instant::now();
+    tokio::select! {
+        _ = cancellation.cancelled() => return Ok(None),
+        result = verify_version(&executable, &version) => result?,
+    }
+    tracing::debug!(
+        sidecar_version_check_ms = version_check_started.elapsed().as_millis() as u64,
+        "managed SurrealDB version verified"
+    );
 
     // SL-12: never start over a marker that still names a live SurrealDB
     // process. A stale marker (forced kill, PID reuse) is reclaimed here so
     // the new sidecar can take the data-directory lock.
     let marker = marker_path();
-    reclaim_stale_marker(&marker)?;
+    reclaim_stale_marker(&marker).await?;
 
-    std::fs::create_dir_all(&data_path)?;
-    let port = reserve_loopback_port()?;
+    tokio::fs::create_dir_all(&data_path).await?;
+    if cancellation.is_cancelled() {
+        return Ok(None);
+    }
+    let port = reserve_loopback_port().await?;
     let address: SocketAddr = format!("{}:{port}", phoenix_config::ports::host()).parse()?;
     let endpoint = format!("ws://{}:{port}", phoenix_config::ports::host());
-    let mut command = Command::new(&executable);
+    let mut command = TokioCommand::new(&executable);
     command
         .args(command_prefix(&executable))
         .arg("start")
@@ -153,17 +309,26 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
         .env("SURREAL_LOG", "warn")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    let child_spawn_started = Instant::now();
     let mut child = command.spawn()?;
-    let pid = child.id();
-    if let Err(error) = write_pid_marker(&marker, pid) {
-        let _ = child.kill();
-        let _ = child.wait();
+    tracing::debug!(
+        sidecar_spawn_ms = child_spawn_started.elapsed().as_millis() as u64,
+        "managed SurrealDB process spawned"
+    );
+    let Some(pid) = child.id() else {
+        return Err("SurrealDB process started without a process id".into());
+    };
+    if let Err(error) = write_pid_marker_async(&marker, pid).await {
+        if let Err(stop_error) = child.kill().await {
+            tracing::warn!(%stop_error, "could not stop SurrealDB after pid marker creation failed");
+        }
+        remove_pid_marker_async(&marker, pid).await;
         return Err(format!(
             "the SurrealDB pid marker at {} could not be written: {error}",
             marker.display()
@@ -171,38 +336,60 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
         .into());
     }
     let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let readiness_started = Instant::now();
     loop {
+        if cancellation.is_cancelled() {
+            stop_child(&mut child, pid).await;
+            remove_pid_marker_async(&marker, pid).await;
+            return Ok(None);
+        }
         if let Some(status) = child.try_wait()? {
-            remove_pid_marker(&marker, pid);
+            remove_pid_marker_async(&marker, pid).await;
             return Err(format!("SurrealDB exited before it became ready ({status}); check that its data directory is not already open by another Phoenix process").into());
         }
-        if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok() {
-            break;
+        match tokio::time::timeout(Duration::from_millis(200), TcpStream::connect(address)).await {
+            Ok(Ok(_stream)) => {
+                tracing::debug!(
+                    sidecar_listen_ms = readiness_started.elapsed().as_millis() as u64,
+                    "managed SurrealDB listener became reachable"
+                );
+                break;
+            }
+            Ok(Err(_)) | Err(_) => {}
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            remove_pid_marker(&marker, pid);
+            if let Err(error) = child.kill().await {
+                tracing::warn!(%error, "could not stop SurrealDB after its startup deadline expired");
+            }
+            remove_pid_marker_async(&marker, pid).await;
             return Err(format!(
                 "SurrealDB did not listen on loopback within {} seconds",
                 STARTUP_TIMEOUT.as_secs()
             )
             .into());
         }
-        std::thread::sleep(Duration::from_millis(100));
+        tokio::select! {
+            _ = cancellation.cancelled() => {
+                stop_child(&mut child, pid).await;
+                remove_pid_marker_async(&marker, pid).await;
+                return Ok(None);
+            }
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+        }
     }
 
     settings.endpoint = Some(endpoint);
     settings.path = None;
     tracing::info!(pid, database = %executable.display(), "started managed loopback SurrealDB");
     Ok(Some(SurrealSidecar {
-        child,
+        child: Some(child),
+        pid,
         marker: Some(marker),
     }))
 }
 
-fn reserve_loopback_port() -> std::io::Result<u16> {
-    let listener = TcpListener::bind((phoenix_config::ports::host(), 0))?;
+async fn reserve_loopback_port() -> std::io::Result<u16> {
+    let listener = TcpListener::bind((phoenix_config::ports::host(), 0)).await?;
     Ok(listener.local_addr()?.port())
 }
 
@@ -296,11 +483,18 @@ pub(crate) fn find_surreal_executable(version: &str) -> Option<PathBuf> {
     find_surreal_executable_in(&candidates)
 }
 
-fn install_surrealdb(version: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+async fn install_surrealdb(version: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let installer = std::env::var_os("PHOENIX_SURREAL_INSTALLER")
         .map(PathBuf::from)
-        .filter(|path| path.is_file())
         .ok_or("bundled SurrealDB installer is unavailable")?;
+    match tokio::fs::metadata(&installer).await {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err("bundled SurrealDB installer is unavailable".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("bundled SurrealDB installer is unavailable".into());
+        }
+        Err(error) => return Err(error.into()),
+    }
     #[cfg(not(windows))]
     {
         let _ = (installer, version);
@@ -310,11 +504,8 @@ fn install_surrealdb(version: &str) -> Result<PathBuf, Box<dyn std::error::Error
     }
     #[cfg(windows)]
     {
-        // creation_flags is provided by CommandExt and is only available
-        // on Windows, so the import belongs in this cfg block.
-        use std::os::windows::process::CommandExt;
-
-        let status = Command::new("powershell.exe")
+        let mut command = TokioCommand::new("powershell.exe");
+        command
             .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
             .arg(installer)
             .arg("-Version")
@@ -323,30 +514,63 @@ fn install_surrealdb(version: &str) -> Result<PathBuf, Box<dyn std::error::Error
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
-            .status()?;
+            .kill_on_drop(true);
+        let status = command.status().await?;
         if !status.success() {
             return Err(format!("SurrealDB installer failed ({status})").into());
         }
-        find_surreal_executable(version).ok_or_else(|| {
-            "SurrealDB installer completed but neither surreal-db.exe nor surreal.exe was found"
-                .into()
-        })
+        let lookup_version = version.to_owned();
+        tokio::task::spawn_blocking(move || find_surreal_executable(&lookup_version))
+            .await?
+            .ok_or_else(|| {
+                "SurrealDB installer completed but neither surreal-db.exe nor surreal.exe was found"
+                    .into()
+            })
     }
 }
 
-fn verify_version(
+async fn verify_version(
     executable: &Path,
     required_version: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut command = Command::new(executable);
+    let cache_identity = match SidecarVersionCache::for_executable(executable, required_version)
+        .await
+    {
+        Ok(identity) => Some(identity),
+        Err(error) => {
+            tracing::debug!(%error, executable = %executable.display(), "could not read SurrealDB executable metadata for the version cache");
+            None
+        }
+    };
+    let cache_path = version_cache_path();
+    if let Some(identity) = cache_identity.as_ref() {
+        match tokio::fs::read(&cache_path).await {
+            Ok(bytes) => match serde_json::from_slice::<SidecarVersionCache>(&bytes) {
+                Ok(cached) if &cached == identity => {
+                    tracing::debug!(executable = %executable.display(), "using cached SurrealDB version verification");
+                    return Ok(());
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::debug!(%error, cache = %cache_path.display(), "ignoring invalid SurrealDB version cache")
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::debug!(%error, cache = %cache_path.display(), "could not read SurrealDB version cache")
+            }
+        }
+    }
+
+    let mut command = TokioCommand::new(executable);
     command.args(command_prefix(executable));
     command.arg("--version");
+    command.kill_on_drop(true);
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let output = command.output()?;
+    let output = tokio::time::timeout(STARTUP_TIMEOUT, command.output()).await??;
     let version = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() || !version.contains(required_version) {
         return Err(format!(
@@ -355,6 +579,22 @@ fn verify_version(
         )
         .into());
     }
+    if let Some(identity) = cache_identity {
+        match serde_json::to_vec(&identity) {
+            Ok(bytes) => {
+                if let Some(parent) = cache_path.parent() {
+                    if let Err(error) = tokio::fs::create_dir_all(parent).await {
+                        tracing::debug!(%error, path = %parent.display(), "could not create SurrealDB version cache directory");
+                        return Ok(());
+                    }
+                }
+                if let Err(error) = tokio::fs::write(&cache_path, bytes).await {
+                    tracing::debug!(%error, cache = %cache_path.display(), "could not persist SurrealDB version cache");
+                }
+            }
+            Err(error) => tracing::debug!(%error, "could not encode SurrealDB version cache"),
+        }
+    }
     Ok(())
 }
 
@@ -362,30 +602,65 @@ fn verify_version(
 mod tests {
     use super::*;
 
-    #[test]
-    fn preserves_explicit_remote_endpoint_without_spawning() {
+    #[tokio::test]
+    async fn sidecar_version_cache_is_bound_to_executable_metadata(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let executable = std::env::current_exe()?;
+        let identity = SidecarVersionCache::for_executable(&executable, "9.8.7").await?;
+        let encoded = serde_json::to_vec(&identity)?;
+        let cached: SidecarVersionCache = serde_json::from_slice(&encoded)?;
+        assert_eq!(cached, identity);
+
+        let mut replaced = identity.clone();
+        replaced.file_len = replaced.file_len.saturating_add(1);
+        assert_ne!(replaced, identity);
+        assert_eq!(identity.required_version, "9.8.7");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn preserves_explicit_remote_endpoint_without_spawning(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut config = Config::default();
         config.database.surreal.endpoint = Some("ws://127.0.0.1:9999".to_string());
         config.database.surreal.path = None;
 
-        let sidecar = start(&mut config).expect("remote endpoint should be accepted");
+        let sidecar = start(&mut config, &tokio_util::sync::CancellationToken::new()).await?;
         assert!(sidecar.is_none());
         assert_eq!(
             config.database.surreal.endpoint.as_deref(),
             Some("ws://127.0.0.1:9999")
         );
+        Ok(())
     }
 
-    #[test]
-    fn rejects_credentials_for_managed_local_sidecar() {
+    #[tokio::test]
+    async fn cancelled_start_returns_without_resolving_or_spawning_a_sidecar(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut config = Config::default();
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        cancellation.cancel();
+
+        let sidecar = start(&mut config, &cancellation).await?;
+
+        assert!(sidecar.is_none());
+        assert!(config.database.surreal.endpoint.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rejects_credentials_for_managed_local_sidecar(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut config = Config::default();
         config.database.surreal.endpoint = None;
         config.database.surreal.username = Some("root".to_string());
 
-        let err = start(&mut config)
-            .err()
-            .expect("managed local sidecar must reject credentials");
+        let err = match start(&mut config, &tokio_util::sync::CancellationToken::new()).await {
+            Err(error) => error,
+            Ok(_) => return Err("managed local sidecar accepted credentials".into()),
+        };
         assert!(err.to_string().contains("unauthenticated"));
+        Ok(())
     }
 
     #[test]
@@ -401,45 +676,44 @@ mod tests {
         assert!(!phoenix_config::versions::surrealdb_version().is_empty());
     }
 
-    #[test]
-    fn drop_kills_and_reaps_child_process() {
+    #[tokio::test]
+    async fn shutdown_kills_and_reaps_child_process() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(windows)]
         let mut cmd = {
-            use std::os::windows::process::CommandExt;
-            let mut c = Command::new("cmd.exe");
+            let mut c = TokioCommand::new("cmd.exe");
             c.args(["/C", "ping -n 30 127.0.0.1 >NUL"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW);
+                .creation_flags(CREATE_NO_WINDOW)
+                .kill_on_drop(true);
             c
         };
         #[cfg(not(windows))]
         let mut cmd = {
-            let mut c = Command::new("sleep");
+            let mut c = TokioCommand::new("sleep");
             c.arg("30")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null());
+                .stderr(Stdio::null())
+                .kill_on_drop(true);
             c
         };
-        let child = cmd.spawn().expect("spawn test child");
-        let pid = child.id();
-        let dir = tempfile::tempdir().expect("a temporary directory");
+        let child = cmd.spawn()?;
+        let pid = child.id().ok_or("test child has no process id")?;
+        let dir = tempfile::tempdir()?;
         let marker = dir.path().join(phoenix_supervisor::SIDECAR_PID_FILE);
-        write_pid_marker(&marker, pid).expect("the pid marker must be writable");
-        assert_eq!(
-            std::fs::read_to_string(&marker).expect("read marker"),
-            pid.to_string()
-        );
+        write_pid_marker_async(&marker, pid).await?;
+        assert_eq!(std::fs::read_to_string(&marker)?, pid.to_string());
         let sidecar = SurrealSidecar {
-            child,
+            child: Some(child),
+            pid,
             marker: Some(marker.clone()),
         };
-        drop(sidecar);
+        sidecar.shutdown().await;
         assert!(
             !marker.exists(),
-            "a graceful Drop must remove the pid marker"
+            "a graceful shutdown must remove the pid marker"
         );
         #[cfg(windows)]
         {
@@ -447,9 +721,8 @@ mod tests {
             let out = Command::new("tasklist")
                 .args(["/FI", &format!("PID eq {pid}"), "/NH"])
                 .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .expect("tasklist");
-            let text = String::from_utf8_lossy(&out.stdout);
+                .output()?;
+            let text = String::from_utf8(out.stdout)?;
             assert!(
                 !text.contains(&pid.to_string()),
                 "child {pid} still alive: {text}"
@@ -457,24 +730,27 @@ mod tests {
         }
         #[cfg(not(windows))]
         {
-            let _ = pid;
+            assert!(pid > 0);
         }
+        Ok(())
     }
 
-    #[test]
-    fn a_stale_marker_is_reclaimed_but_an_unreadable_one_is_discarded() {
-        let dir = tempfile::tempdir().expect("a temporary directory");
+    #[tokio::test]
+    async fn a_stale_marker_is_reclaimed_but_an_unreadable_one_is_discarded(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
         let marker = dir.path().join(phoenix_supervisor::SIDECAR_PID_FILE);
 
         // The test binary is not a SurrealDB process, so a marker naming it is
         // stale (the forced-kill / PID-reuse case).
-        write_pid_marker(&marker, std::process::id()).expect("write marker");
-        reclaim_stale_marker(&marker).expect("stale marker must be reclaimed");
+        write_pid_marker_async(&marker, std::process::id()).await?;
+        reclaim_stale_marker(&marker).await?;
         assert!(!marker.exists());
 
-        std::fs::write(&marker, "not-a-pid").expect("write corrupt marker");
-        reclaim_stale_marker(&marker).expect("unreadable marker must be discarded");
+        std::fs::write(&marker, "not-a-pid")?;
+        reclaim_stale_marker(&marker).await?;
         assert!(!marker.exists());
+        Ok(())
     }
 
     #[test]
@@ -543,14 +819,16 @@ mod tests {
         assert_eq!(find_surreal_executable_in(&empty), None);
     }
 
-    #[test]
-    fn removing_a_marker_only_affects_our_own_pid() {
-        let dir = tempfile::tempdir().expect("a temporary directory");
+    #[tokio::test]
+    async fn removing_a_marker_only_affects_our_own_pid() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
         let marker = dir.path().join(phoenix_supervisor::SIDECAR_PID_FILE);
-        write_pid_marker(&marker, 42).expect("write marker");
-        remove_pid_marker(&marker, 43);
+        write_pid_marker_async(&marker, 42).await?;
+        remove_pid_marker_async(&marker, 43).await;
         assert!(marker.is_file(), "another sidecar's marker must survive");
-        remove_pid_marker(&marker, 42);
+        remove_pid_marker_async(&marker, 42).await;
         assert!(!marker.exists());
+        Ok(())
     }
 }

@@ -435,7 +435,7 @@ pub struct AgentRunner {
     tool_ledger_repository: Option<Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>>,
     approval_repository: Option<Arc<dyn phoenix_storage_surrealdb::ApprovalRepository>>,
     estop_repository: Option<Arc<dyn phoenix_storage_surrealdb::EstopRepository>>,
-    config: Config,
+    config: Arc<Config>,
     models: ModelRouter,
     tools: ToolRegistry,
     host_scoped: bool,
@@ -520,7 +520,7 @@ struct ApprovalRequest<'a> {
 
 impl AgentRunner {
     pub fn with_model_runtime(mut self, config: Config, models: ModelRouter) -> Self {
-        self.config = config;
+        self.config = Arc::new(config);
         self.models = models;
         self
     }
@@ -658,6 +658,18 @@ impl AgentRunner {
     }
 
     pub fn new(store: Store, config: Config, models: ModelRouter, tools: ToolRegistry) -> Self {
+        Self::new_shared(store, Arc::new(config), models, tools)
+    }
+
+    /// Build a runner that shares the immutable boot configuration with other
+    /// startup services and runners. Per-run configuration overrides detach
+    /// through `Arc::make_mut`, preserving the existing runner-local behavior.
+    pub fn new_shared(
+        store: Store,
+        config: Arc<Config>,
+        models: ModelRouter,
+        tools: ToolRegistry,
+    ) -> Self {
         let memory = tools.memory_service().or_else(|| {
             tools
                 .unavailable_plugin_reason(phoenix_memory::MemoryPlugin::ID)
@@ -849,7 +861,28 @@ impl AgentRunner {
     /// turn (or the spawned run) ends; `execute_turn_inner` never re-acquires
     /// it.
     fn admit_turn(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
-        self.run_admission.try_acquire()
+        let started = std::time::Instant::now();
+        let available_before = self.run_admission.available();
+        match self.run_admission.try_acquire() {
+            Ok(permit) => {
+                tracing::debug!(
+                    admission_ms = started.elapsed().as_millis() as u64,
+                    available_before,
+                    capacity = self.run_admission.capacity(),
+                    "agent run admitted"
+                );
+                Ok(permit)
+            }
+            Err(error) => {
+                tracing::debug!(
+                    admission_ms = started.elapsed().as_millis() as u64,
+                    available_before,
+                    capacity = self.run_admission.capacity(),
+                    "agent run admission rejected"
+                );
+                Err(error)
+            }
+        }
     }
 
     pub fn with_reasoning_effort(mut self, effort: Option<String>) -> Result<Self> {
@@ -858,7 +891,7 @@ impl AgentRunner {
         };
         let normalized = effort.trim().to_ascii_lowercase();
         if normalized == "none" {
-            self.config.agent.reasoning_effort = None;
+            Arc::make_mut(&mut self.config).agent.reasoning_effort = None;
             return Ok(self);
         }
         if phoenix_models::ReasoningEffort::parse(&normalized).is_none() {
@@ -866,7 +899,7 @@ impl AgentRunner {
                 "unknown reasoning_effort `{effort}`; use none, minimal, low, medium or high"
             )));
         }
-        self.config.agent.reasoning_effort = Some(normalized);
+        Arc::make_mut(&mut self.config).agent.reasoning_effort = Some(normalized);
         Ok(self)
     }
 
@@ -938,8 +971,9 @@ impl AgentRunner {
         if let Some(memory) = self.memory.as_ref() {
             memory.update_retention_policy(global_days, type_days.clone())?;
         }
-        self.config.memory.retention_days = global_days;
-        self.config.memory.type_retention_days = type_days;
+        let config = Arc::make_mut(&mut self.config);
+        config.memory.retention_days = global_days;
+        config.memory.type_retention_days = type_days;
         Ok(())
     }
 
@@ -967,8 +1001,9 @@ impl AgentRunner {
                 )
                 .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
         }
-        self.config.memory.type_capture_enabled = capture_enabled;
-        self.config.memory.type_retrieval_enabled = retrieval_enabled;
+        let config = Arc::make_mut(&mut self.config);
+        config.memory.type_capture_enabled = capture_enabled;
+        config.memory.type_retrieval_enabled = retrieval_enabled;
         Ok(())
     }
 
@@ -1286,7 +1321,7 @@ impl AgentRunner {
             .tools
             .with_workspace_roots(vec![canonical.clone()])
             .map_err(PhoenixError::PermissionDenied)?;
-        self.config.security.workspace_roots = vec![canonical];
+        Arc::make_mut(&mut self.config).security.workspace_roots = vec![canonical];
         Ok(self)
     }
 
@@ -1313,10 +1348,11 @@ impl AgentRunner {
             runner.identity = Some(identity);
         }
         if let Some(model) = model.filter(|model| !model.trim().is_empty()) {
-            runner.config.default_model = Some(model);
+            Arc::make_mut(&mut runner.config).default_model = Some(model);
         }
         if let Some(budget) = budget.filter(|budget| !budget.is_unlimited()) {
-            runner.config.agent.budget = runner.config.agent.budget.most_restrictive(budget);
+            let config = Arc::make_mut(&mut runner.config);
+            config.agent.budget = config.agent.budget.most_restrictive(budget);
         }
         runner
     }
@@ -1354,10 +1390,10 @@ impl AgentRunner {
             Some(plan.budget.clone()),
         );
         if let Some(effort) = plan.reasoning_effort.clone() {
-            runner.config.agent.reasoning_effort = Some(effort);
+            Arc::make_mut(&mut runner.config).agent.reasoning_effort = Some(effort);
         }
         if let Some(preset) = runner.bot_subagent_preset(bot)? {
-            apply_subagent_preset_limits(&mut runner.config, &preset)?;
+            apply_subagent_preset_limits(Arc::make_mut(&mut runner.config), &preset)?;
         }
         // Every parsed variant is the turn's memory scope: `bot` resolves to
         // `bot:<id>`, `project:<id>` and `shared:<name>` stay as declared, and
@@ -1721,7 +1757,15 @@ impl AgentRunner {
             attempts = trace.attempts.len(),
             "model routing was degraded"
         );
-        if let Err(error) = self
+        let payload = match serde_json::to_string(trace) {
+            Ok(payload) => payload,
+            Err(error) => {
+                tracing::warn!(%error, %run_id, "a routing-degradation event could not be serialized");
+                return;
+            }
+        };
+        let event_write_started = std::time::Instant::now();
+        let event_result = self
             .runs()
             .append_event(&EventRow {
                 id: EventId::new().to_string(),
@@ -1730,11 +1774,16 @@ impl AgentRunner {
                 kind: "model.routing".into(),
                 severity: severity.as_str().into(),
                 message,
-                payload: serde_json::to_string(trace).unwrap_or_default(),
+                payload,
                 created_at: chrono::Utc::now().to_rfc3339(),
             })
-            .await
-        {
+            .await;
+        tracing::debug!(
+            run_id = %run_id,
+            degraded_route_event_write_ms = event_write_started.elapsed().as_millis() as u64,
+            "degraded model route event persistence completed"
+        );
+        if let Err(error) = event_result {
             tracing::warn!(%error, %run_id, "a routing-degradation event could not be recorded");
         }
     }
@@ -2336,13 +2385,13 @@ impl AgentRunner {
         );
         let mut child = child;
         if let Some(effort) = plan.reasoning_effort.clone() {
-            child.config.agent.reasoning_effort = Some(effort);
+            Arc::make_mut(&mut child.config).agent.reasoning_effort = Some(effort);
         }
         if let Some(preset) = self
             .bot_subagent_preset(bot)
             .map_err(|error| error.to_string())?
         {
-            apply_subagent_preset_limits(&mut child.config, &preset)
+            apply_subagent_preset_limits(Arc::make_mut(&mut child.config), &preset)
                 .map_err(|error| error.to_string())?;
         }
         if let Some(effort) = route
@@ -2363,7 +2412,7 @@ impl AgentRunner {
                     route.route.backend
                 ));
             }
-            child.config.agent.reasoning_effort = Some(effort.to_string());
+            Arc::make_mut(&mut child.config).agent.reasoning_effort = Some(effort.to_string());
         }
         child.delegation_depth = self.delegation_depth.saturating_add(1);
         child.delegated_child = true;
@@ -2380,7 +2429,7 @@ impl AgentRunner {
                 .tools
                 .with_workspace_roots(vec![path.clone()])
                 .map_err(|error| format!("cannot isolate the child tools: {error}"))?;
-            child.config.security.workspace_roots = vec![path.clone()];
+            Arc::make_mut(&mut child.config).security.workspace_roots = vec![path.clone()];
             child_worktree = Some(path);
         }
         let title = format!(
@@ -5610,10 +5659,10 @@ impl AgentRunner {
                     Some(profile_budget),
                 );
                 if let Some(effort) = plan.reasoning_effort.clone() {
-                    runner.config.agent.reasoning_effort = Some(effort);
+                    Arc::make_mut(&mut runner.config).agent.reasoning_effort = Some(effort);
                 }
                 if let Some(preset) = self.bot_subagent_preset(&bot)? {
-                    apply_subagent_preset_limits(&mut runner.config, &preset)?;
+                    apply_subagent_preset_limits(Arc::make_mut(&mut runner.config), &preset)?;
                 }
                 runner.delegated_child = true;
                 child_model = bot.model;
@@ -7012,7 +7061,15 @@ impl AgentRunner {
                 )
                 .to_string();
                 let runs = self.runs();
+                let terminal_persistence_started = std::time::Instant::now();
                 retry_run_write(|| runs.complete_run_with_output(run_id, &output)).await?;
+                tracing::debug!(
+                    run_id = %run_id,
+                    terminal_persistence_ms = terminal_persistence_started
+                        .elapsed()
+                        .as_millis() as u64,
+                    "agent terminal result persisted"
+                );
                 self.audit
                     .run_finished(
                         &run_id.to_string(),
@@ -7154,10 +7211,33 @@ impl AgentRunner {
             }
         }
         let history_limit = AgentLoopPolicy::from_config(&self.config.agent).history_message_limit;
-        let rows = self
-            .conversations()
-            .list_messages(thread_id, history_limit)
-            .await?;
+        let archive_settings = self.config.agent.context_archive.clone();
+        let conversations = self.conversations();
+        let history_future = async {
+            let started = std::time::Instant::now();
+            let result = conversations.list_messages(thread_id, history_limit).await;
+            (result, started.elapsed().as_millis() as u64)
+        };
+        let lineage_future = async {
+            let started = std::time::Instant::now();
+            if archive_settings.enabled {
+                let lineage = self
+                    .load_context_lineage(thread_id, archive_settings.lineage_windows)
+                    .await;
+                (lineage, started.elapsed().as_millis() as u64)
+            } else {
+                (Vec::new(), started.elapsed().as_millis() as u64)
+            }
+        };
+        let ((rows_result, history_lookup_ms), (lineage, context_lineage_ms)) =
+            tokio::join!(history_future, lineage_future);
+        tracing::debug!(
+            history_lookup_ms,
+            context_lineage_ms,
+            lineage_enabled = archive_settings.enabled,
+            "agent history and lineage preparation completed"
+        );
+        let rows = rows_result?;
         let mut history = rows
             .into_iter()
             .filter_map(stored_message)
@@ -7168,13 +7248,8 @@ impl AgentRunner {
         let mut compaction_summary: Option<String> = None;
         let threshold = self.config.agent.compaction_threshold;
         let keep_recent = self.config.agent.compaction_keep_recent.clamp(1, 500);
-        let archive_settings = self.config.agent.context_archive.clone();
-        let mut lineage = if archive_settings.enabled {
-            self.load_context_lineage(thread_id, archive_settings.lineage_windows)
-                .await
-        } else {
-            Vec::new()
-        };
+        let mut lineage = lineage;
+        let compaction_started = std::time::Instant::now();
         let full_window = if threshold > 0 && history.len() > threshold {
             Some(history.clone())
         } else {
@@ -7249,103 +7324,135 @@ impl AgentRunner {
                     .await;
             }
         }
+        tracing::debug!(
+            compaction_ms = compaction_started.elapsed().as_millis() as u64,
+            "agent history compaction phase completed"
+        );
         let memory_context_budget =
             std::time::Duration::from_millis(self.config.agent.memory_recall_budget_ms);
-        let memory_context = if self.config.memory.retrieval_enabled {
-            let query = history
-                .iter()
-                .rev()
-                .find(|message| message.role == Role::User)
-                .map(Message::text)
-                .unwrap_or_default();
-            let query = truncate_text_bytes(&query, 512);
-            let retrieval = tokio::select! {
-                _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
-                result = tokio::time::timeout(
-                    memory_context_budget,
-                    self.recall_context(&query),
-                ) => result,
+        let context_query = history
+            .iter()
+            .rev()
+            .find(|message| message.role == Role::User)
+            .map(Message::text)
+            .unwrap_or_default();
+        let context_query = truncate_text_bytes(&context_query, 512);
+        let memory_enabled = self.config.memory.retrieval_enabled;
+        let memory_started = std::time::Instant::now();
+        let memory_future = async {
+            let result = if memory_enabled {
+                tokio::select! {
+                    _ = cancellation.cancelled() => Err(PhoenixError::Cancelled),
+                    result = tokio::time::timeout(
+                        memory_context_budget,
+                        self.recall_context(&context_query),
+                    ) => Ok(Some(result)),
+                }
+            } else {
+                Ok(None)
             };
-            match retrieval {
-                Ok(Ok(recall)) => {
-                    if !recall.memory_ids.is_empty() {
-                        let _ = self
-                            .runs()
-                            .append_event(&EventRow {
-                                id: EventId::new().to_string(),
-                                run_id: run_id.to_string(),
-                                seq: 0,
-                                kind: "memory.retrieved".into(),
-                                severity: Severity::Info.as_str().into(),
-                                message: format!(
-                                    "Retrieved {} scoped memory records",
-                                    recall.memory_ids.len()
-                                ),
-                                payload: json!({
-                                    "scope":self.memory_scope(),
-                                    "memory_ids":recall.memory_ids.clone(),
-                                    "context_bytes":recall.text.len(),
-                                })
-                                .to_string(),
-                                created_at: chrono::Utc::now().to_rfc3339(),
+            (result, memory_started.elapsed())
+        };
+        let cognition_started = std::time::Instant::now();
+        let cognition_future = async {
+            let result = match (self.cognition.as_ref(), self.cognition_context.as_ref()) {
+                (Some(service), Some(capability)) if service.enabled() => {
+                    let budget =
+                        (self.config.memory.context_budget_bytes.clamp(512, 8192) / 2).max(256);
+                    tokio::select! {
+                        _ = cancellation.cancelled() => Err(PhoenixError::Cancelled),
+                        result = tokio::time::timeout(
+                            memory_context_budget,
+                            capability.assemble(&context_query, budget),
+                        ) => Ok(Some(result)),
+                    }
+                }
+                _ => Ok(None),
+            };
+            (result, cognition_started.elapsed())
+        };
+        // Both context providers use the same already-authorized user query,
+        // but independent repositories and budgets. Collect both outcomes so
+        // cancellation or failure in one does not abandon the other future.
+        let ((memory_result, memory_elapsed), (cognition_result, cognition_elapsed)) =
+            tokio::join!(memory_future, cognition_future);
+        tracing::debug!(
+            memory_context_ms = memory_elapsed.as_millis() as u64,
+            cognition_context_ms = cognition_elapsed.as_millis() as u64,
+            memory_enabled,
+            cognition_enabled = self
+                .cognition
+                .as_ref()
+                .zip(self.cognition_context.as_ref())
+                .is_some_and(|(service, _)| service.enabled()),
+            "agent context preparation phases completed"
+        );
+        let cognition_context = match cognition_result? {
+            Some(Ok(Ok(text))) if !text.trim().is_empty() => {
+                format!("<cognition-memory>\n{text}\n</cognition-memory>")
+            }
+            Some(Ok(Ok(_))) | None => String::new(),
+            Some(Ok(Err(error))) => {
+                tracing::warn!(%error, "cognition context assembly failed; continuing without it");
+                String::new()
+            }
+            Some(Err(_)) => {
+                tracing::warn!(
+                    "cognition context exceeded the {} ms turn budget; continuing without it",
+                    self.config.agent.memory_recall_budget_ms
+                );
+                String::new()
+            }
+        };
+        let memory_context = match memory_result? {
+            Some(Ok(Ok(recall))) => {
+                if !recall.memory_ids.is_empty() {
+                    let memory_event_result = self
+                        .runs()
+                        .append_event(&EventRow {
+                            id: EventId::new().to_string(),
+                            run_id: run_id.to_string(),
+                            seq: 0,
+                            kind: "memory.retrieved".into(),
+                            severity: Severity::Info.as_str().into(),
+                            message: format!(
+                                "Retrieved {} scoped memory records",
+                                recall.memory_ids.len()
+                            ),
+                            payload: json!({
+                                "scope":self.memory_scope(),
+                                "memory_ids":recall.memory_ids.clone(),
+                                "context_bytes":recall.text.len(),
                             })
-                            .await?;
-                    }
-                    recall.text
-                }
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "memory retrieval failed; continuing without retrieved context");
-                    String::new()
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        "memory retrieval exceeded the {} ms turn budget; continuing without retrieved context",
-                        self.config.agent.memory_recall_budget_ms
-                    );
-                    String::new()
-                }
-            }
-        } else {
-            String::new()
-        };
-        let cognition_context = match (self.cognition.as_ref(), self.cognition_context.as_ref()) {
-            (Some(service), Some(capability)) if service.enabled() => {
-                let budget =
-                    (self.config.memory.context_budget_bytes.clamp(512, 8192) / 2).max(256);
-                let cognition_query = history
-                    .iter()
-                    .rev()
-                    .find(|message| message.role == Role::User)
-                    .map(Message::text)
-                    .unwrap_or_default();
-                let cognition_query = truncate_text_bytes(&cognition_query, 512);
-                match tokio::time::timeout(
-                    memory_context_budget,
-                    capability.assemble(&cognition_query, budget),
-                )
-                .await
-                {
-                    Ok(Ok(text)) if !text.trim().is_empty() => {
-                        format!("<cognition-memory>\n{text}\n</cognition-memory>")
-                    }
-                    Ok(_) => String::new(),
-                    Err(_) => {
+                            .to_string(),
+                            created_at: chrono::Utc::now().to_rfc3339(),
+                        })
+                        .await;
+                    if let Err(error) = &memory_event_result {
                         tracing::warn!(
-                            "cognition context exceeded the {} ms turn budget; continuing without it",
-                            self.config.agent.memory_recall_budget_ms
+                            %error,
+                            run_id = %run_id,
+                            "could not persist the memory retrieval event"
                         );
-                        String::new()
                     }
+                    memory_event_result?;
                 }
+                recall.text
             }
-            _ => String::new(),
+            Some(Ok(Err(error))) => {
+                tracing::warn!(%error, "memory retrieval failed; continuing without retrieved context");
+                String::new()
+            }
+            Some(Err(_)) => {
+                tracing::warn!(
+                    "memory retrieval exceeded the {} ms turn budget; continuing without retrieved context",
+                    self.config.agent.memory_recall_budget_ms
+                );
+                String::new()
+            }
+            None => String::new(),
         };
-        let memory_context = match (memory_context.is_empty(), cognition_context.is_empty()) {
-            (false, false) => format!("{memory_context}\n\n{cognition_context}"),
-            (false, true) => memory_context,
-            (true, false) => cognition_context,
-            (true, true) => String::new(),
-        };
+        let memory_context = combine_memory_context(memory_context, cognition_context);
         let ide_context = self.ide_context.clone();
         let mut tool_specs = self.tools.visible_specs();
         if let Some(identity) = self
@@ -7719,6 +7826,7 @@ impl AgentRunner {
                 Some(service) => self.letta_context(service, self.memory_scope()).await,
                 None => String::new(),
             };
+            let skill_discovery_started = std::time::Instant::now();
             let mut skills = discover_skills_off_thread(phoenix_skills::default_skill_dirs(
                 self.config
                     .security
@@ -7727,6 +7835,7 @@ impl AgentRunner {
                     .map(|p| p.as_path()),
             ))
             .await;
+            let discovered_skill_count = skills.len();
             if let Some(allowed) = self
                 .identity
                 .as_ref()
@@ -7738,6 +7847,14 @@ impl AgentRunner {
                         .any(|name| name.eq_ignore_ascii_case(&skill.name))
                 });
             }
+            tracing::debug!(
+                run_id = %run_id,
+                step,
+                skill_discovery_ms = skill_discovery_started.elapsed().as_millis() as u64,
+                discovered_skill_count,
+                selected_skill_count = skills.len(),
+                "agent skill discovery phase completed"
+            );
             let skill_index = phoenix_skills::render_index(&skills, 4 * 1024);
             let system_text = prompt_template.render(&letta_context, &skill_index);
             let fragments =
@@ -7836,6 +7953,7 @@ impl AgentRunner {
                 tool_search = tool_capabilities["tool_search"].as_bool().unwrap_or(false),
                 "agent model request prepared"
             );
+            let model_request_audit_started = std::time::Instant::now();
             record_model_event(
                 self.runs(),
                 run_id,
@@ -7854,6 +7972,13 @@ impl AgentRunner {
                 }),
             )
             .await;
+            tracing::debug!(
+                run_id = %run_id,
+                step,
+                model_request_audit_ms = model_request_audit_started.elapsed().as_millis() as u64,
+                "model request audit phase completed"
+            );
+            let provider_request_started = std::time::Instant::now();
             let mut response = if let Some(event_tx) = events.as_ref() {
                 let request_deadline = tokio::time::Instant::now()
                     + std::time::Duration::from_secs(
@@ -7870,6 +7995,12 @@ impl AgentRunner {
                     }
                     result = self.models.stream_traced(request, Some(run_id.to_string())) => result?,
                 };
+                tracing::debug!(
+                    run_id = %run_id,
+                    step,
+                    provider_stream_open_ms = provider_request_started.elapsed().as_millis() as u64,
+                    "provider stream opened"
+                );
                 self.observe_route(run_id, &route_trace).await;
                 let mut chunks = stream;
                 let mut text = String::new();
@@ -7879,6 +8010,8 @@ impl AgentRunner {
                 let mut finish_reason = phoenix_core::FinishReason::Unknown(
                     "stream ended without finish reason".into(),
                 );
+                let mut first_provider_chunk_seen = false;
+                let mut first_provider_text_seen = false;
                 while let Some(item) = tokio::select! {
                     _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
                     _ = event_tx.closed() => return Err(PhoenixError::Cancelled),
@@ -7891,7 +8024,25 @@ impl AgentRunner {
                     item = chunks.next() => item,
                 } {
                     let chunk = item?;
+                    if !first_provider_chunk_seen {
+                        first_provider_chunk_seen = true;
+                        tracing::debug!(
+                            run_id = %run_id,
+                            step,
+                            provider_first_chunk_ms = provider_request_started.elapsed().as_millis() as u64,
+                            "provider emitted its first stream chunk"
+                        );
+                    }
                     if !chunk.delta_text.is_empty() {
+                        if !first_provider_text_seen {
+                            first_provider_text_seen = true;
+                            tracing::debug!(
+                                run_id = %run_id,
+                                step,
+                                provider_first_text_ms = provider_request_started.elapsed().as_millis() as u64,
+                                "provider emitted its first text"
+                            );
+                        }
                         text.push_str(&chunk.delta_text);
                         if event_tx
                             .send(AgentStreamEvent::TextDelta {
@@ -7948,6 +8099,12 @@ impl AgentRunner {
                 self.observe_route(run_id, &route_trace).await;
                 response
             };
+            tracing::debug!(
+                run_id = %run_id,
+                step,
+                provider_response_ms = provider_request_started.elapsed().as_millis() as u64,
+                "provider response phase completed"
+            );
             // AL-05: derived from the provider payload for both the streamed
             // and buffered paths — absent usage is explicitly "unknown".
             let usage_reported = response.usage.is_some();
@@ -8277,6 +8434,7 @@ impl AgentRunner {
                         ToolGate::Allow => None,
                         ToolGate::Deny(reason) => Some(reason),
                     };
+                let tool_resolution_started = std::time::Instant::now();
                 let outcome = if let Some(reason) = middleware_denial {
                     ToolOutcome {
                         call_id: call.id.clone(),
@@ -8373,6 +8531,7 @@ impl AgentRunner {
                     approval = ?&outcome.approval,
                     status = ?status,
                     is_error = output.is_error,
+                    tool_resolution_ms = tool_resolution_started.elapsed().as_millis() as u64,
                     duration_ms = output.duration_ms,
                     "agent tool invocation finished"
                 );
@@ -9318,6 +9477,16 @@ struct MemoryRecall {
     text: String,
     memory_ids: Vec<String>,
 }
+
+fn combine_memory_context(memory: String, cognition: String) -> String {
+    match (memory.is_empty(), cognition.is_empty()) {
+        (false, false) => format!("{memory}\n\n{cognition}"),
+        (false, true) => memory,
+        (true, false) => cognition,
+        (true, true) => String::new(),
+    }
+}
+
 const REVIEW_SYSTEM_PROMPT: &str = "\
 You are reviewing one completed user/assistant turn to decide whether anything from it is \
 worth keeping. You may use the read-only tools to look at the workspace or the web to check \
@@ -9678,7 +9847,8 @@ impl AgentRunner {
             return context_files::ContextFiles::default();
         };
         let settings = &self.config.agent.context_files;
-        context_files::load_context_files_async(
+        let started = std::time::Instant::now();
+        let files = context_files::load_context_files_async(
             root,
             &context_files::ContextFileConfig {
                 enabled: settings.enabled,
@@ -9687,7 +9857,19 @@ impl AgentRunner {
                 read_timeout_ms: settings.read_timeout_ms,
             },
         )
-        .await
+        .await;
+        tracing::debug!(
+            context_file_load_ms = started.elapsed().as_millis() as u64,
+            loaded_file_count = files.loaded.len(),
+            blocked_file_count = files.blocked.len(),
+            loaded_bytes = files
+                .loaded
+                .iter()
+                .map(|file| file.content.len())
+                .sum::<usize>(),
+            "agent context files loaded"
+        );
+        files
     }
 
     fn context_fragments(
@@ -10489,6 +10671,23 @@ mod tests {
         assert_eq!(fragments[0].bytes, "system text".len());
         assert_eq!(fragments[3].bytes, "hello".len() + "hi".len());
         assert_eq!(fragments[3].messages, 2);
+    }
+
+    #[test]
+    fn memory_context_combines_retrieval_before_cognition() {
+        assert_eq!(
+            combine_memory_context("retrieved".to_string(), "cognition".to_string()),
+            "retrieved\n\ncognition"
+        );
+        assert_eq!(
+            combine_memory_context("retrieved".to_string(), String::new()),
+            "retrieved"
+        );
+        assert_eq!(
+            combine_memory_context(String::new(), "cognition".to_string()),
+            "cognition"
+        );
+        assert!(combine_memory_context(String::new(), String::new()).is_empty());
     }
 
     #[test]
@@ -12344,7 +12543,7 @@ mod tests {
             .set_run_model(run_id, "budget-model-id")
             .await
             .unwrap();
-        runner.config.default_model = Some("other-model-id".into());
+        Arc::make_mut(&mut runner.config).default_model = Some("other-model-id".into());
         runner.resume_approved_call(id).await.unwrap();
         assert_eq!(
             counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),

@@ -1620,7 +1620,11 @@ mod tests {
             ),
             0
         );
-        for state in [HealthState::Degraded, HealthState::Unreachable] {
+        for state in [
+            HealthState::Starting,
+            HealthState::Degraded,
+            HealthState::Unreachable,
+        ] {
             assert_eq!(
                 status_exit_code(&ServiceState::Running, false, Some(&health_report(state))),
                 1,

@@ -125,8 +125,14 @@ jobs:
 
       - name: Verification and packaging contracts
         run: node --test --test-concurrency=1 scripts/inventory/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/storage-architecture.test.mjs scripts/inventory/surrealdb-audit.test.mjs scripts/packaging/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/packaging/package-production.test.mjs scripts/packaging/production-build.test.mjs scripts/voice-catalog.test.mjs
-      - name: Complete declared workspace check
-        run: cargo check --workspace --locked -j 1
+      - name: Complete declared workspace check with warnings denied
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: cargo check --workspace --all-targets --locked -j 1
+      - name: Check the CLI without default features with warnings denied
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: cargo check -p phoenix-cli --no-default-features --locked -j 1
       - name: Clippy all workspace targets
         run: cargo strict-clippy
       - name: Install pinned SurrealDB (Linux)
@@ -246,6 +252,8 @@ jobs:
       - name: Complete declared workspace documentation tests
         run: cargo test --workspace --doc --locked -j 1
       - name: Build workspace API documentation
+        env:
+          RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --locked -j 1
       - name: All frontend checks including the nested relay suite
         working-directory: frontend
