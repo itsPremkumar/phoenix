@@ -11,7 +11,7 @@ use phoenix_storage_surrealdb::engine::{value, SurrealEngine};
 use phoenix_storage_surrealdb::{SurrealConfig, SurrealEndpoint, SurrealRepositories};
 use surrealdb::types::SurrealValue;
 
-use crate::skill_evolution::MetricScore;
+use crate::skill_evolution::{MetricScore, SkillConstraints};
 
 #[derive(Debug, Error)]
 pub enum RegistryError {
@@ -29,6 +29,18 @@ pub enum RegistryError {
     NotApproved,
     #[error("maximum number of concurrent evolution jobs ({0}) is already running")]
     ConcurrencyLimit(usize),
+    #[error(
+        "run `{0}` has no acceptance report; refusing to use a candidate without its run's evidence"
+    )]
+    MissingRunReport(String),
+    #[error("run `{0}` report is invalid: {1}")]
+    InvalidRunReport(String, String),
+    #[error("candidate `{0}` was not accepted by its run report")]
+    CandidateNotAccepted(String),
+    #[error("candidate `{0}` content no longer matches its stored digest")]
+    CandidateChanged(String),
+    #[error("candidate `{0}` has a non-finite quality score")]
+    InvalidCandidateScore(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,7 +69,7 @@ pub struct CandidateRecord {
 
 #[derive(Deserialize, SurrealValue)]
 struct RunRow {
-    id: String,
+    record_id: String,
     target: String,
     status: String,
     created_at: String,
@@ -66,7 +78,7 @@ struct RunRow {
 
 #[derive(Deserialize, SurrealValue)]
 struct CandidateRow {
-    id: String,
+    record_id: String,
     run_id: String,
     target: String,
     content: String,
@@ -82,7 +94,7 @@ struct CandidateRow {
 impl RunRow {
     fn into_record(self) -> Result<RunRecord, RegistryError> {
         Ok(RunRecord {
-            id: self.id,
+            id: self.record_id,
             target: self.target,
             status: self.status,
             created_at: parse_stamp(&self.created_at)?,
@@ -94,7 +106,7 @@ impl RunRow {
 impl CandidateRow {
     fn into_record(self) -> Result<CandidateRecord, RegistryError> {
         Ok(CandidateRecord {
-            id: self.id,
+            id: self.record_id,
             run_id: self.run_id,
             target: self.target,
             content: self.content,
@@ -113,6 +125,70 @@ fn parse_stamp(stamp: &str) -> Result<DateTime<Utc>, RegistryError> {
     DateTime::parse_from_rfc3339(stamp)
         .map(|dt| dt.with_timezone(&Utc))
         .map_err(|e| RegistryError::Store(e.to_string()))
+}
+
+/// The evidence a candidate's run must provide before the candidate may be
+/// approved or promoted: an acceptance report that names the candidate, and
+/// the constraints the run evaluated it under.
+///
+/// The run record has no separate constraints column; the report written by the
+/// evolution pipeline is the run's stored record of the limits it enforced
+/// (`max_skill_bytes`, `max_growth_ratio`). A report that does not carry them is
+/// refused instead of falling back to the defaults.
+#[derive(Debug, Clone)]
+pub(crate) struct PromotionEvidence {
+    pub(crate) constraints: SkillConstraints,
+}
+
+impl PromotionEvidence {
+    /// Checks the candidate and its run and returns the constraints the run
+    /// evaluated under. Every refusal is typed; nothing is skipped.
+    pub(crate) fn checked(
+        candidate: &CandidateRecord,
+        run: &RunRecord,
+    ) -> Result<Self, RegistryError> {
+        if hex_digest(&candidate.content) != candidate.sha256 {
+            return Err(RegistryError::CandidateChanged(candidate.id.clone()));
+        }
+        if !candidate.score.quality.is_finite() {
+            return Err(RegistryError::InvalidCandidateScore(candidate.id.clone()));
+        }
+        let report_json = run
+            .report_json
+            .as_deref()
+            .ok_or_else(|| RegistryError::MissingRunReport(run.id.clone()))?;
+        let report: serde_json::Value = serde_json::from_str(report_json)
+            .map_err(|error| RegistryError::InvalidRunReport(run.id.clone(), error.to_string()))?;
+        if report.get("accepted").and_then(serde_json::Value::as_bool) != Some(true)
+            || report
+                .get("best_candidate_id")
+                .and_then(serde_json::Value::as_str)
+                != Some(candidate.id.as_str())
+        {
+            return Err(RegistryError::CandidateNotAccepted(candidate.id.clone()));
+        }
+        let constraints = constraints_from_report(&report)
+            .map_err(|reason| RegistryError::InvalidRunReport(run.id.clone(), reason))?;
+        Ok(Self { constraints })
+    }
+}
+
+fn constraints_from_report(report: &serde_json::Value) -> Result<SkillConstraints, String> {
+    let max_bytes = report
+        .get("max_skill_bytes")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .ok_or_else(|| "missing or zero max_skill_bytes".to_owned())?;
+    let max_growth_ratio = report
+        .get("max_growth_ratio")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .ok_or_else(|| "missing or invalid max_growth_ratio".to_owned())?;
+    Ok(SkillConstraints {
+        max_bytes,
+        max_growth_ratio,
+    })
 }
 
 #[derive(Clone)]
@@ -151,14 +227,14 @@ impl EvolutionRegistry {
         engine
             .query_with::<serde_json::Value>(
                 "DEFINE TABLE IF NOT EXISTS evolution_runs SCHEMAFULL;
-                 DEFINE FIELD IF NOT EXISTS id ON TABLE evolution_runs TYPE string;
+                 DEFINE FIELD IF NOT EXISTS record_id ON TABLE evolution_runs TYPE string;
                  DEFINE FIELD IF NOT EXISTS target ON TABLE evolution_runs TYPE string;
                  DEFINE FIELD IF NOT EXISTS status ON TABLE evolution_runs TYPE string;
                  DEFINE FIELD IF NOT EXISTS created_at ON TABLE evolution_runs TYPE string;
                  DEFINE FIELD IF NOT EXISTS report_json ON TABLE evolution_runs TYPE option<string>;
                  DEFINE INDEX IF NOT EXISTS evolution_runs_target ON TABLE evolution_runs FIELDS target, created_at;
                  DEFINE TABLE IF NOT EXISTS evolution_candidates SCHEMAFULL;
-                 DEFINE FIELD IF NOT EXISTS id ON TABLE evolution_candidates TYPE string;
+                 DEFINE FIELD IF NOT EXISTS record_id ON TABLE evolution_candidates TYPE string;
                  DEFINE FIELD IF NOT EXISTS run_id ON TABLE evolution_candidates TYPE string;
                  DEFINE FIELD IF NOT EXISTS target ON TABLE evolution_candidates TYPE string;
                  DEFINE FIELD IF NOT EXISTS content ON TABLE evolution_candidates TYPE string;
@@ -217,7 +293,7 @@ impl EvolutionRegistry {
         let now = Utc::now().to_rfc3339();
         self.engine
             .query_with::<serde_json::Value>(
-                "CREATE ONLY evolution_runs CONTENT { id: $id, target: $target, status: 'running', created_at: $now };",
+                "CREATE ONLY evolution_runs CONTENT { record_id: $id, target: $target, status: 'running', created_at: $now };",
                 vec![
                     ("id", value(id.clone())),
                     ("target", value(target)),
@@ -239,7 +315,7 @@ impl EvolutionRegistry {
         let json = serde_json::to_string(report)?;
         self.engine
             .query_with::<serde_json::Value>(
-                "UPDATE evolution_runs SET status = $status, report_json = $report WHERE id = $id;",
+                "UPDATE evolution_runs SET status = $status, report_json = $report WHERE record_id = $id;",
                 vec![
                     ("id", value(id)),
                     ("status", value(status)),
@@ -267,7 +343,7 @@ impl EvolutionRegistry {
         self.engine
             .query_with::<serde_json::Value>(
                 "CREATE ONLY evolution_candidates CONTENT {
-                    id: $id,
+                    record_id: $id,
                     run_id: $run_id,
                     target: $target,
                     content: $content,
@@ -332,12 +408,21 @@ impl EvolutionRegistry {
         Ok(records.into_iter().next())
     }
 
+    /// Approves a candidate only after its own run's evidence has been
+    /// checked: stored digest, finite quality, acceptance report and the
+    /// constraints the run evaluated under (see [`PromotionEvidence`]).
     pub async fn approve(&self, id: &str) -> Result<(), RegistryError> {
         let _guard = self.gate.lock().await;
+        let candidate = self
+            .candidate_row(id)
+            .await?
+            .ok_or_else(|| RegistryError::CandidateNotFound(id.to_owned()))?;
+        let run = self.run_row(&candidate.run_id).await?;
+        PromotionEvidence::checked(&candidate, &run)?;
         let changed: Vec<serde_json::Value> = self
             .engine
             .query_with(
-                "UPDATE evolution_candidates SET approved = true WHERE id = $id RETURN BEFORE;",
+                "UPDATE evolution_candidates SET approved = true WHERE record_id = $id RETURN BEFORE;",
                 vec![("id", value(id))],
             )
             .await
@@ -357,7 +442,7 @@ impl EvolutionRegistry {
         let approved: Vec<serde_json::Value> = self
             .engine
             .query_with(
-                "SELECT approved FROM evolution_candidates WHERE id = $id LIMIT 1;",
+                "SELECT approved FROM evolution_candidates WHERE record_id = $id LIMIT 1;",
                 vec![("id", value(id))],
             )
             .await
@@ -369,7 +454,7 @@ impl EvolutionRegistry {
         }
         self.engine
             .query_with::<serde_json::Value>(
-                "UPDATE evolution_candidates SET promoted = true, previous_content = $previous_content WHERE id = $id;",
+                "UPDATE evolution_candidates SET promoted = true, previous_content = $previous_content WHERE record_id = $id;",
                 vec![
                     ("id", value(id)),
                     ("previous_content", value(previous_content)),
@@ -385,7 +470,7 @@ impl EvolutionRegistry {
         let rows: Vec<serde_json::Value> = self
             .engine
             .query_with(
-                "SELECT previous_content FROM evolution_candidates WHERE id = $id AND promoted = true LIMIT 1;",
+                "SELECT previous_content FROM evolution_candidates WHERE record_id = $id AND promoted = true LIMIT 1;",
                 vec![("id", value(id))],
             )
             .await
@@ -406,7 +491,7 @@ impl EvolutionRegistry {
         let rows: Vec<CandidateRow> = self
             .engine
             .query_with(
-                "SELECT * FROM evolution_candidates WHERE target = $target AND promoted = true AND id != $id ORDER BY created_at DESC LIMIT 1;",
+                "SELECT * FROM evolution_candidates WHERE target = $target AND promoted = true AND record_id != $id ORDER BY created_at DESC LIMIT 1;",
                 vec![
                     ("target", value(target)),
                     ("id", value(id)),
@@ -422,10 +507,16 @@ impl EvolutionRegistry {
 
     pub async fn run(&self, id: &str) -> Result<RunRecord, RegistryError> {
         let _guard = self.gate.lock().await;
+        self.run_row(id).await
+    }
+
+    /// Reads one run without taking the gate; callers either hold it or are
+    /// outside any registry state change.
+    async fn run_row(&self, id: &str) -> Result<RunRecord, RegistryError> {
         let rows: Vec<RunRow> = self
             .engine
             .query_with(
-                "SELECT * FROM evolution_runs WHERE id = $id LIMIT 1;",
+                "SELECT * FROM evolution_runs WHERE record_id = $id LIMIT 1;",
                 vec![("id", value(id))],
             )
             .await
@@ -440,7 +531,7 @@ impl EvolutionRegistry {
         let rows: Vec<CandidateRow> = self
             .engine
             .query_with(
-                "SELECT * FROM evolution_candidates WHERE id = $id LIMIT 1;",
+                "SELECT * FROM evolution_candidates WHERE record_id = $id LIMIT 1;",
                 vec![("id", value(id))],
             )
             .await
@@ -454,4 +545,68 @@ impl EvolutionRegistry {
 
 fn hex_digest(value: &str) -> String {
     hex::encode(Sha256::digest(value.as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONTENT: &str =
+        "---\nname: demo\ndescription: a demo skill\n---\n\n# Demo\nFollow the requested procedure.\n";
+
+    async fn registry() -> EvolutionRegistry {
+        EvolutionRegistry::open(":memory:").await.unwrap()
+    }
+
+    async fn candidate(registry: &EvolutionRegistry, run: &str) -> String {
+        registry
+            .insert_candidate(
+                run,
+                "demo",
+                CONTENT,
+                &hex_digest(CONTENT),
+                &MetricScore::default(),
+                "",
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn approving_a_candidate_without_a_run_report_is_refused() {
+        let registry = registry().await;
+        let run = registry.create_run("demo", 1).await.unwrap();
+        let candidate = candidate(&registry, &run).await;
+
+        let error = registry.approve(&candidate).await.unwrap_err();
+
+        assert!(
+            matches!(&error, RegistryError::MissingRunReport(id) if id == &run),
+            "{error}"
+        );
+        assert!(!registry.candidate(&candidate).await.unwrap().approved);
+    }
+
+    #[tokio::test]
+    async fn approving_a_candidate_without_stored_constraints_is_refused() {
+        let registry = registry().await;
+        let run = registry.create_run("demo", 1).await.unwrap();
+        let candidate = candidate(&registry, &run).await;
+        registry
+            .finish_run(
+                &run,
+                "candidate_ready",
+                &serde_json::json!({"accepted": true, "best_candidate_id": candidate}),
+            )
+            .await
+            .unwrap();
+
+        let error = registry.approve(&candidate).await.unwrap_err();
+
+        assert!(
+            matches!(&error, RegistryError::InvalidRunReport(id, _) if id == &run),
+            "{error}"
+        );
+        assert!(!registry.candidate(&candidate).await.unwrap().approved);
+    }
 }
