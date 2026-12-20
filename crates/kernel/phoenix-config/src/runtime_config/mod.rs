@@ -30,8 +30,8 @@ pub use snapshot::{
 };
 pub use view::{ConfigView, ModelSource, SectionSource};
 pub use watch::{
-    backoff_delay, read_target_layers, reload_from_targets, spawn_watcher, DebounceAction,
-    Debouncer, ReloadOutcome, RuntimeWatchHandle, TargetError, TargetErrorKind, WatchParams,
-    WatchTargets, DEFAULT_BACKOFF_BASE, DEFAULT_BACKOFF_MAX, DEFAULT_DEBOUNCE,
-    DEFAULT_POLL_INTERVAL,
+    backoff_delay, read_target_layers, reload_from_targets, reload_from_targets_with_source,
+    spawn_watcher, DebounceAction, Debouncer, ReloadOutcome, RuntimeWatchHandle, TargetError,
+    TargetErrorKind, WatchParams, WatchTargets, DEFAULT_BACKOFF_BASE, DEFAULT_BACKOFF_MAX,
+    DEFAULT_DEBOUNCE, DEFAULT_POLL_INTERVAL,
 };

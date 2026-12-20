@@ -2003,6 +2003,9 @@ async fn run_startup(
         runtime_config: Some(std::sync::Arc::clone(
             runtime_config_boot.handle().coordinator(),
         )),
+        // The admin reload endpoint re-reads the same targets through that
+        // coordinator; without this hook it can only report `not_applied`.
+        runtime_config_reload: Some(runtime_config_boot.admin_reload_hook()),
         ..Default::default()
     };
     extras.mcp_task_worker_available = mcp_task_service.is_some();

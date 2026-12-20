@@ -28,9 +28,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use phoenix_api::RuntimeConfigReload;
 use phoenix_config::runtime_config::{
-    spawn_watcher, ConfigCoordinator, ConfigLayers, RuntimeConfig, RuntimeConfigHandle,
-    RuntimeWatchHandle, SectionError, WatchParams, WatchTargets,
+    reload_from_targets_with_source, spawn_watcher, ConfigCoordinator, ConfigLayers, ReloadOutcome,
+    ReloadSource, RuntimeConfig, RuntimeConfigHandle, RuntimeWatchHandle, Section, SectionError,
+    WatchParams, WatchTargets,
 };
 use phoenix_config::Config;
 use tokio_util::sync::CancellationToken;
@@ -111,6 +113,11 @@ pub(crate) struct RuntimeConfigBoot {
     /// `None` when the watch targets were unavailable at boot: the boot
     /// snapshot keeps serving and the process continues (non-fatal).
     watcher: Option<RuntimeWatchHandle>,
+    /// The watched files and boot layers, kept so an admin-triggered reload
+    /// re-reads exactly what the watcher polls through the same precedence
+    /// chain. The watcher owns its own clones.
+    targets: WatchTargets,
+    layers: ConfigLayers,
 }
 
 impl std::fmt::Debug for RuntimeConfigBoot {
@@ -175,6 +182,10 @@ impl RuntimeConfigBoot {
         let coordinator = Arc::new(ConfigCoordinator::new(boot));
         let handle = RuntimeConfigHandle::new(Arc::clone(&coordinator)).with_legacy_config(config);
         let shutdown = CancellationToken::new();
+        // The admin reload hook re-reads the same resolved targets the
+        // watcher polls: unresolved paths would make it fail in exactly the
+        // deployments the watcher repairs through the model-config locator.
+        let reload_targets = targets.resolved();
 
         let watcher = match unavailable_targets(&targets) {
             Some(reason) => {
@@ -193,8 +204,8 @@ impl RuntimeConfigBoot {
             }
             None => Some(spawn_watcher(
                 targets,
-                layers,
-                coordinator,
+                layers.clone(),
+                Arc::clone(&coordinator),
                 shutdown.clone(),
                 WatchParams::default(),
             )),
@@ -204,12 +215,29 @@ impl RuntimeConfigBoot {
             handle,
             shutdown,
             watcher,
+            targets: reload_targets,
+            layers,
         })
     }
 
     /// The reader handle shared with every snapshot consumer.
     pub(crate) fn handle(&self) -> &RuntimeConfigHandle {
         &self.handle
+    }
+
+    /// The admin-API reload hook backed by this boot's watched targets and
+    /// coordinator.
+    ///
+    /// It re-reads exactly what the file watcher polls (through the same
+    /// shared read-validate-swap body) and attributes the publish to the admin
+    /// API, so the route can never apply a snapshot the watcher would not
+    /// have produced.
+    pub(crate) fn admin_reload_hook(&self) -> Arc<dyn RuntimeConfigReload> {
+        Arc::new(AdminRuntimeConfigReload {
+            targets: self.targets.clone(),
+            layers: self.layers.clone(),
+            coordinator: Arc::clone(self.handle.coordinator()),
+        })
     }
 
     /// Whether the file watcher is running (`false` on the non-fatal
@@ -241,6 +269,55 @@ impl RuntimeConfigBoot {
                 timeout_ms = SHUTDOWN_TIMEOUT.as_millis() as u64,
                 "runtime config watcher did not stop in time; it exits at its next poll"
             ),
+        }
+    }
+}
+
+/// Applies an admin-triggered reload through the boot coordinator.
+///
+/// Holds clones, not the [`RuntimeConfigBoot`] itself: the hook is installed in
+/// the API `Extras` and outlives the boot value's move into shutdown.
+struct AdminRuntimeConfigReload {
+    targets: WatchTargets,
+    layers: ConfigLayers,
+    coordinator: Arc<ConfigCoordinator>,
+}
+
+#[async_trait::async_trait]
+impl RuntimeConfigReload for AdminRuntimeConfigReload {
+    async fn reload(&self) -> Result<u64, Vec<SectionError>> {
+        let targets = self.targets.clone();
+        let layers = self.layers.clone();
+        let coordinator = Arc::clone(&self.coordinator);
+        // Reading, parsing and validating the files is blocking work; keep it
+        // off the async workers, exactly like the watcher thread does.
+        let outcome = tokio::task::spawn_blocking(move || {
+            reload_from_targets_with_source(&targets, &layers, &coordinator, ReloadSource::AdminApi)
+        })
+        .await;
+        match outcome {
+            Ok(ReloadOutcome::Applied { version }) => Ok(version),
+            Ok(ReloadOutcome::Rejected { failures, .. }) => Err(failures
+                .into_iter()
+                .map(|failure| SectionError {
+                    section: failure.section,
+                    reason: failure.reason,
+                })
+                .collect()),
+            Ok(ReloadOutcome::Unavailable { errors, .. }) => Err(errors
+                .into_iter()
+                .map(|error| SectionError {
+                    section: error.section,
+                    reason: error.to_string(),
+                })
+                .collect()),
+            // The blocking task only fails if it panicked or the runtime is
+            // shutting down; the section is a carrier for the reason because
+            // no candidate was validated.
+            Err(join_error) => Err(vec![SectionError {
+                section: Section::WorkspaceSettings,
+                reason: format!("the runtime-config reload task failed: {join_error}"),
+            }]),
         }
     }
 }
@@ -548,6 +625,51 @@ default_model = "{default_model}"
             .expect("watcher unavailability is non-fatal");
         assert!(!boot.watcher_running());
         assert_eq!(boot.handle().version(), 0);
+        boot.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn admin_reload_hook_applies_targets_through_the_coordinator() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let boot =
+            RuntimeConfigBoot::start_with_targets(Config::default(), seed_targets(temp.path()))
+                .await
+                .expect("boot wiring");
+        assert!(boot.watcher_running());
+        assert!(
+            wait_for_version(boot.handle(), 1, Duration::from_secs(5)),
+            "the watcher applies the seeded files first"
+        );
+        let hook = boot.admin_reload_hook();
+
+        // The same unchanged files still apply: the admin path is a writer,
+        // not a change detector.
+        let version = hook.reload().await.expect("valid target files apply");
+        assert_eq!(version, 2);
+        assert_eq!(boot.handle().version(), version);
+        assert_eq!(
+            boot.handle().current().operator.default_model(),
+            Some("p/m")
+        );
+
+        std::fs::write(temp.path().join(MODELS_FILE), "schema_version = [broken")
+            .expect("corrupt models");
+        let errors = hook
+            .reload()
+            .await
+            .expect_err("malformed target is rejected");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.section == Section::ModelCatalog),
+            "{errors:?}"
+        );
+        assert_eq!(
+            boot.handle().version(),
+            version,
+            "a rejection keeps the previous snapshot"
+        );
+
         boot.shutdown().await;
     }
 

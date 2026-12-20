@@ -180,11 +180,27 @@ pub fn router_with_automations(
             overnight_run_repository: None,
             company_os_repository: None,
             runtime_config: None,
+            runtime_config_reload: None,
         },
     )
 }
 
-pub use phoenix_api_kernel::{Extras, PluginApiRoutes};
+pub use phoenix_api_kernel::{Extras, PluginApiRoutes, RuntimeConfigReload};
+
+/// The runtime-config adapter for one router assembly.
+///
+/// A host coordinator is the single authority when present: the adapter reads
+/// its published snapshot, so watcher and admin-API reloads reach routes
+/// without a restart. Without one (tests and hosts that have no coordinator)
+/// the boot configuration is rebuilt into a local snapshot.
+fn runtime_config_state(extras: &Extras, config: &Config) -> RuntimeConfigState {
+    match extras.runtime_config {
+        Some(coordinator) => {
+            RuntimeConfigState::from_coordinator(std::sync::Arc::clone(coordinator), config)
+        }
+        None => RuntimeConfigState::from_boot(config),
+    }
+}
 
 pub fn router_with_extras(
     store: Store,
@@ -729,10 +745,7 @@ pub fn router_with_extras(
         council_cases: std::sync::Arc::default(),
         capability_ledger: extras.capability_ledger.clone(),
         config: config.clone(),
-        runtime_config: match extras.runtime_config {
-            Some(coordinator) => RuntimeConfigState::from_coordinator(coordinator, &config),
-            None => RuntimeConfigState::from_boot(&config),
-        },
+        runtime_config: runtime_config_state(&extras, &config),
         autopilot: extras.autopilot,
         agent: runner,
         tools,
@@ -913,6 +926,14 @@ pub fn router_with_extras(
         elapsed_ms = plugin_routes_started_at.elapsed().as_millis() as u64,
         "API startup phase: plugin routes merged"
     );
+    // The admin reload hook is a request extension like the route report:
+    // installed only when the host provided one, so the route's
+    // `Option<Extension<..>>` extractor stays honest instead of relying on a
+    // raw extension that could silently type-mismatch.
+    let app = match extras.runtime_config_reload {
+        Some(reload) => app.layer(Extension(reload)),
+        None => app,
+    };
     app.layer(Extension(route_report))
         .layer(cors)
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
@@ -7344,6 +7365,63 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::tempdir;
     use tower::ServiceExt;
+
+    /// The `Some(coordinator)` arm of [`runtime_config_state`]: the adapter
+    /// follows the live coordinator, including reloads published after it was
+    /// built.
+    #[test]
+    fn runtime_config_state_uses_the_coordinator_when_present() {
+        use phoenix_config::runtime_config::{ConfigCoordinator, ReloadSource, RuntimeConfig};
+
+        let coordinator = std::sync::Arc::new(ConfigCoordinator::new(RuntimeConfig::from_boot(
+            &Config::default(),
+        )));
+        let extras = Extras {
+            runtime_config: Some(std::sync::Arc::clone(&coordinator)),
+            ..Extras::default()
+        };
+        let config = Config::default();
+        let state = runtime_config_state(&extras, &config);
+
+        let mut candidate = RuntimeConfig::from_boot(&config);
+        candidate.workspace.toolsets.insert(
+            "coordinator-toolset".to_string(),
+            phoenix_config::ToolsetConfig::default(),
+        );
+        coordinator
+            .apply(candidate, ReloadSource::AdminApi)
+            .expect("the candidate is valid");
+
+        assert_eq!(state.handle().version(), coordinator.version());
+        assert!(
+            state
+                .view()
+                .toolsets()
+                .snapshot()
+                .is_some_and(|toolsets| toolsets.contains_key("coordinator-toolset")),
+            "a published reload is visible through the state"
+        );
+    }
+
+    /// The `None` arm rebuilds the adapter from the boot configuration.
+    #[test]
+    fn runtime_config_state_rebuilds_from_boot_without_a_coordinator() {
+        let mut config = Config::default();
+        config.server.port = 19445;
+
+        let state = runtime_config_state(&Extras::default(), &config);
+
+        assert_eq!(
+            state.legacy_config().expect("boot view").server.port,
+            19445,
+            "the boot configuration is attached as the fallback"
+        );
+        assert_eq!(
+            state.handle().version(),
+            0,
+            "the boot snapshot was never swapped"
+        );
+    }
 
     #[tokio::test]
     async fn committed_stream_notifications_wake_current_and_late_observers(

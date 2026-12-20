@@ -915,7 +915,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
-    use phoenix_config::runtime_config::snapshot::SectionError;
+    use phoenix_config::runtime_config::SectionError;
     use phoenix_security::identity::UserId;
     use phoenix_storage_surrealdb::{
         provider_key_fingerprint, provider_key_last4, RuntimeConfigAuditRow,
@@ -1049,11 +1049,18 @@ mod tests {
         }
     }
 
-    async fn body_json(response: Response) -> (StatusCode, Value) {
+    /// Read the response body once; the JSON and raw-text helpers below share
+    /// this so the size cap and read error handling cannot drift.
+    async fn body_bytes(response: Response) -> (StatusCode, Vec<u8>) {
         let status = response.status();
         let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
             .await
             .expect("response body");
+        (status, bytes.to_vec())
+    }
+
+    async fn body_json(response: Response) -> (StatusCode, Value) {
+        let (status, bytes) = body_bytes(response).await;
         (
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
@@ -1382,20 +1389,17 @@ mod tests {
 
     /// Raw response text, so the no-hook contract can be pinned byte-for-byte.
     async fn body_text(response: Response) -> (StatusCode, String) {
-        let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
-            .await
-            .expect("response body");
+        let (status, bytes) = body_bytes(response).await;
         (
             status,
-            String::from_utf8(bytes.to_vec()).expect("utf-8 response body"),
+            String::from_utf8(bytes).expect("utf-8 response body"),
         )
     }
 
     #[tokio::test]
     async fn reload_with_a_hook_reports_the_published_version() {
         let hook: Arc<dyn RuntimeConfigReload> = Arc::new(StubReload { outcome: Ok(7) });
-        let (status, body) = body_json(force_reload_with(&owner(), Some(hook)).await).await;
+        let (status, body) = body_json(force_reload(owner(), Some(Extension(hook))).await).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["applied"], true);
         assert_eq!(body["version"], 7);
@@ -1409,7 +1413,7 @@ mod tests {
                 reason: "bad model".to_string(),
             }]),
         });
-        let (status, body) = body_json(force_reload_with(&owner(), Some(hook)).await).await;
+        let (status, body) = body_json(force_reload(owner(), Some(Extension(hook))).await).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["applied"], false);
         let rejected = body["rejected"].as_array().expect("rejected list");
@@ -1420,7 +1424,7 @@ mod tests {
 
     #[tokio::test]
     async fn reload_without_a_hook_keeps_the_not_applied_response_verbatim() {
-        let (status, body) = body_text(force_reload_with(&owner(), None).await).await;
+        let (status, body) = body_text(force_reload(owner(), None).await).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             body,

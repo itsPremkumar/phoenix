@@ -96,7 +96,7 @@ impl WatchTargets {
     /// Existing paths are always kept, so injected targets (tests, explicit
     /// operator paths) are never second-guessed. An absent optional plugin
     /// overlay is dropped instead of being polled forever.
-    fn resolved(&self) -> Self {
+    pub fn resolved(&self) -> Self {
         if self.is_fully_present() {
             return self.clone();
         }
@@ -382,6 +382,20 @@ pub fn reload_from_targets(
     base: &ConfigLayers,
     coordinator: &ConfigCoordinator,
 ) -> ReloadOutcome {
+    reload_from_targets_with_source(targets, base, coordinator, ReloadSource::FileWatcher)
+}
+
+/// [`reload_from_targets`] with an explicit writer source.
+///
+/// The file watcher is one writer; the admin API is another and must be
+/// attributed as such in the structured `config.*` events. Both share this
+/// one read-validate-swap body so the two paths can never diverge.
+pub fn reload_from_targets_with_source(
+    targets: &WatchTargets,
+    base: &ConfigLayers,
+    coordinator: &ConfigCoordinator,
+    source: ReloadSource,
+) -> ReloadOutcome {
     let kept_version = coordinator.version();
     let mut layers = match read_target_layers(targets, base) {
         Ok(layers) => layers,
@@ -389,7 +403,7 @@ pub fn reload_from_targets(
             for error in &errors {
                 tracing::warn!(
                     event = "config.reload.rejected",
-                    source = %ReloadSource::FileWatcher,
+                    source = %source,
                     section = error.section.as_str(),
                     reason = %error,
                     kept_version,
@@ -421,7 +435,7 @@ pub fn reload_from_targets(
     layers.environment = Layer::from_env();
 
     match resolve_layers(&layers) {
-        Ok(candidate) => match coordinator.apply(candidate, ReloadSource::FileWatcher) {
+        Ok(candidate) => match coordinator.apply(candidate, source) {
             Ok(applied) => ReloadOutcome::Applied {
                 version: applied.version,
             },
@@ -442,7 +456,7 @@ pub fn reload_from_targets(
             for failure in &failures {
                 tracing::warn!(
                     event = "config.reload.rejected",
-                    source = %ReloadSource::FileWatcher,
+                    source = %source,
                     section = failure.section.as_str(),
                     reason = %failure.reason,
                     kept_version,
@@ -817,6 +831,23 @@ enabled = true
         assert!(layers.repo_defaults.providers.is_some());
         assert!(layers.operator.operator.is_some());
         assert!(layers.workspace.plugins.contains_key("alpha"));
+    }
+
+    #[test]
+    fn reload_with_an_explicit_source_shares_the_read_validate_swap_body() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed(temp.path());
+        let coordinator = ConfigCoordinator::new(RuntimeConfig::default());
+
+        let outcome = reload_from_targets_with_source(
+            &targets,
+            &ConfigLayers::default(),
+            &coordinator,
+            ReloadSource::AdminApi,
+        );
+
+        assert_eq!(outcome, ReloadOutcome::Applied { version: 1 });
+        assert_eq!(coordinator.snapshot().operator.default_model(), Some("p/m"));
     }
 
     #[test]

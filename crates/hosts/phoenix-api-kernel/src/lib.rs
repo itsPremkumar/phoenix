@@ -44,7 +44,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use axum::Router;
 use phoenix_agent::AgentRunner;
-use phoenix_config::runtime_config::snapshot::SectionError;
+use phoenix_config::runtime_config::SectionError;
 use phoenix_config::Config;
 use phoenix_core::{GoalId, PhoenixError, RunId, TaskId, ThreadId};
 use phoenix_memory::MemoryService;
@@ -656,11 +656,13 @@ impl<S: Send + Sync> FromRequestParts<S> for RequireAuth {
 /// Host-installed hook that forces a runtime-config reload.
 ///
 /// The admin reload route extracts
-/// `Option<axum::Extension<std::sync::Arc<dyn RuntimeConfigReload>>>`; the
+/// `Option<axum::Extension<std::sync::Arc<dyn RuntimeConfigReload>>>`, which
+/// [`Extras::runtime_config_reload`] installs when the host provides one. The
 /// serve wiring implements this over the boot
-/// [`phoenix_config::runtime_config::ConfigCoordinator`] so the route never
-/// touches the coordinator (or its writer lock) directly. Without an installed
-/// hook the route keeps reporting `not_applied`.
+/// [`phoenix_config::runtime_config::ConfigCoordinator`] (the `phoenix-cli`
+/// `RuntimeConfigBoot`), so the route never touches the coordinator (or its
+/// writer lock) directly. Without an installed hook the route keeps reporting
+/// `not_applied`.
 #[async_trait::async_trait]
 pub trait RuntimeConfigReload: Send + Sync {
     /// Re-read every configured target, apply the candidate through the
@@ -789,6 +791,13 @@ pub struct Extras {
     /// restart. `None` keeps the boot-config-only adapter for tests and hosts
     /// that have no coordinator.
     pub runtime_config: Option<std::sync::Arc<phoenix_config::runtime_config::ConfigCoordinator>>,
+    /// The host's reload hook for the admin reload route, when one is
+    /// installed.
+    ///
+    /// `router_with_extras` inserts it as an `Extension` so the route can
+    /// force a reload through the coordinator without owning it. `None`
+    /// keeps the route's honest `not_applied` response.
+    pub runtime_config_reload: Option<std::sync::Arc<dyn RuntimeConfigReload>>,
 }
 
 #[derive(Clone)]
