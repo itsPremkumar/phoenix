@@ -142,6 +142,12 @@ pub fn score_skill(
                 .push(format!("the keyword `{keyword}` matched"));
         }
     }
+    for tag in &criteria.tags {
+        if contains_phrase(query, tag) {
+            result.score += KEYWORD_EXACT_SCORE;
+            result.reasons.push(format!("the tag `{tag}` matched"));
+        }
+    }
     if !criteria.patterns.is_empty() {
         match criteria.compile_patterns() {
             Ok(patterns) => {
@@ -314,6 +320,39 @@ mod tests {
             &ActivationStrategy::CriteriaOnly,
         );
         assert!(!score.is_active());
+    }
+
+    #[test]
+    fn a_tag_scores_like_a_keyword() {
+        let criteria = ActivationCriteria::default().with_tags(&["deploy"]);
+        let scored = score_skill(
+            "x",
+            "x",
+            &criteria,
+            "how do I deploy this",
+            &ActivationStrategy::NameAndDescription,
+        );
+        let without_tag = score_skill(
+            "x",
+            "x",
+            &criteria,
+            "how do I ship this",
+            &ActivationStrategy::NameAndDescription,
+        );
+        assert!(scored.score > without_tag.score);
+    }
+
+    #[test]
+    fn a_tag_inside_another_word_does_not_score() {
+        let criteria = ActivationCriteria::default().with_tags(&["deploy"]);
+        let scored = score_skill(
+            "x",
+            "x",
+            &criteria,
+            "redeployment notes",
+            &ActivationStrategy::NameAndDescription,
+        );
+        assert_eq!(scored.score, 0);
     }
 
     #[test]
