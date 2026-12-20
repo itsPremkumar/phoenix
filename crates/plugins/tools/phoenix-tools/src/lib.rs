@@ -3418,18 +3418,7 @@ impl ToolRegistry {
                         let _ = library.record_use(name);
                     }
                 }
-                let body = bounded_skill_body(
-                    skill.exposed_body(),
-                    skill_context_budget(&skill.activation),
-                );
-                ToolOutput::ok(format!(
-                    "Skill: {}\nSource: {}\nTrust: {}\nPath: {}\n\n{}",
-                    skill.name,
-                    skill.source.as_str(),
-                    skill.trust.as_str(),
-                    skill.path.display(),
-                    body
-                ))
+                ToolOutput::ok(render_skill(&skill))
             }
             Err(error) => ToolOutput::error(error.to_string()),
         }
@@ -6551,7 +6540,7 @@ fn bounded_skill_body(body: &str, max_tokens: Option<usize>) -> std::borrow::Cow
     let Some(max_tokens) = max_tokens else {
         return std::borrow::Cow::Borrowed(body);
     };
-    let limit = max_tokens.saturating_mul(4);
+    let limit = spill_store::bytes_for_tokens(max_tokens);
     if body.len() <= limit {
         return std::borrow::Cow::Borrowed(body);
     }
@@ -6565,6 +6554,23 @@ fn bounded_skill_body(body: &str, max_tokens: Option<usize>) -> std::borrow::Cow
     bounded.push_str(&body[..cut]);
     bounded.push_str("\n...");
     std::borrow::Cow::Owned(bounded)
+}
+
+/// Renders a loaded skill for the `skill` tool: a metadata header followed by
+/// the body, cut at the skill's configured context budget.
+fn render_skill(skill: &phoenix_skills::Skill) -> String {
+    let body = bounded_skill_body(
+        skill.exposed_body(),
+        skill_context_budget(&skill.activation),
+    );
+    format!(
+        "Skill: {}\nSource: {}\nTrust: {}\nPath: {}\n\n{}",
+        skill.name,
+        skill.source.as_str(),
+        skill.trust.as_str(),
+        skill.path.display(),
+        body
+    )
 }
 
 fn valid_process_env_name(name: &str) -> bool {
@@ -7026,9 +7032,7 @@ fn exec_poll_output(
 }
 
 fn truncate_to_token_budget(text: &str, max_tokens: usize) -> (String, Option<usize>) {
-    let budget = max_tokens
-        .saturating_mul(4)
-        .clamp(1_024, UNIFIED_EXEC_OUTPUT_BYTES);
+    let budget = spill_store::bytes_for_tokens(max_tokens).clamp(1_024, UNIFIED_EXEC_OUTPUT_BYTES);
     if text.len() <= budget {
         return (text.to_string(), None);
     }
@@ -8656,7 +8660,8 @@ mod tests {
     fn the_cut_respects_multibyte_characters() {
         let body = "é".repeat(100);
         let bounded = bounded_skill_body(&body, Some(3));
-        assert!(std::str::from_utf8(bounded.as_bytes()).is_ok());
+        let kept = "é".repeat(6);
+        assert_eq!(&*bounded, format!("{kept}\n...").as_str());
     }
 
     #[test]
@@ -8675,6 +8680,49 @@ mod tests {
         let bounded = bounded_skill_body(&body, skill_context_budget(&configured));
         assert!(bounded.len() <= 1_200 * 4 + 4);
         assert!(bounded.ends_with("..."));
+    }
+
+    fn demo_skill(
+        body: &str,
+        activation: phoenix_skills::ActivationCriteria,
+    ) -> phoenix_skills::Skill {
+        phoenix_skills::Skill {
+            name: "demo".to_string(),
+            description: "a demo skill".to_string(),
+            aliases: Vec::new(),
+            path: std::path::PathBuf::from("skills/demo/SKILL.md"),
+            body: body.to_string(),
+            source: phoenix_skills::SkillSource::Project,
+            version: None,
+            activation,
+            trust: phoenix_skills::SkillTrust::Trusted,
+            required_tools: Vec::new(),
+            auto_activate: true,
+        }
+    }
+
+    #[test]
+    fn a_rendered_skill_without_a_budget_keeps_the_whole_body() {
+        let body = "x".repeat(10 * 1024);
+        let rendered = render_skill(&demo_skill(
+            &body,
+            phoenix_skills::ActivationCriteria::default(),
+        ));
+        assert!(rendered.ends_with(&body));
+    }
+
+    #[test]
+    fn a_rendered_skill_uses_its_configured_budget() {
+        let body = "x".repeat(10 * 1024);
+        let activation = phoenix_skills::ActivationCriteria {
+            max_context_tokens: 1_200,
+            ..Default::default()
+        };
+        let rendered = render_skill(&demo_skill(&body, activation));
+        assert!(rendered.ends_with("..."));
+        assert!(!rendered.contains(&body));
+        let (_, bounded) = rendered.split_once("\n\n").unwrap();
+        assert!(bounded.len() <= 1_200 * 4 + 4);
     }
 
     #[tokio::test]

@@ -297,6 +297,11 @@ pub(crate) fn parse_skill_contents(
     for line in front.lines() {
         let indent = line.len() - line.trim_start().len();
         let line = line.trim();
+        // Comments are never structural: a column-0 `#` inside the activation
+        // mapping must not end the nested context.
+        if line.starts_with('#') {
+            continue;
+        }
         // Lines nested under `activation:` belong to the activation block
         // parser and must not be read as top-level manifest keys.
         if let Some(base_indent) = activation_indent {
@@ -561,6 +566,30 @@ mod tests {
     fn a_top_level_auto_activate_wins() {
         let skill = parse_manifest(
             "---\nname: both\ndescription: d\nauto_activate: true\nactivation:\n  auto_activate: false\n---\nbody\n",
+        );
+        assert!(skill.auto_activate);
+    }
+
+    #[test]
+    fn a_top_level_auto_activate_false_beats_a_nested_true() {
+        let skill = parse_manifest(
+            "---\nname: both\ndescription: d\nauto_activate: false\nactivation:\n  auto_activate: true\n---\nbody\n",
+        );
+        assert!(!skill.auto_activate);
+    }
+
+    #[test]
+    fn a_column_zero_comment_inside_the_block_keeps_the_top_level_switch() {
+        let skill = parse_manifest(
+            "---\nname: both\ndescription: d\nauto_activate: false\nactivation:\n# a note\n  auto_activate: true\n---\nbody\n",
+        );
+        assert!(!skill.auto_activate);
+    }
+
+    #[test]
+    fn an_invalid_nested_auto_activate_keeps_the_default() {
+        let skill = parse_manifest(
+            "---\nname: invalid\ndescription: d\nactivation:\n  auto_activate: sometimes\n---\nbody\n",
         );
         assert!(skill.auto_activate);
     }

@@ -356,6 +356,23 @@ mod tests {
     }
 
     #[test]
+    fn a_veto_keyword_overrides_a_matching_tag() {
+        let criteria = ActivationCriteria::default()
+            .with_tags(&["deploy"])
+            .with_exclude_keywords(&["deploy"]);
+        let scored = score_skill(
+            "deploy-helper",
+            "helps with deploy",
+            &criteria,
+            "deploy",
+            &ActivationStrategy::NameAndDescription,
+        );
+        assert!(scored.vetoed);
+        assert_eq!(scored.score, 0);
+        assert!(!scored.is_active());
+    }
+
+    #[test]
     fn the_stop_words_do_not_activate_a_skill() {
         let score = score_skill(
             "the commit helper",

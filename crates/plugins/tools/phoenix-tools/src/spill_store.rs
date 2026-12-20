@@ -278,8 +278,8 @@ impl SpillPolicy {
     }
 
     fn window(&self, content: &str) -> String {
-        let head_budget = self.config.head_tokens.saturating_mul(4);
-        let tail_budget = self.config.tail_tokens.saturating_mul(4);
+        let head_budget = bytes_for_tokens(self.config.head_tokens);
+        let tail_budget = bytes_for_tokens(self.config.tail_tokens);
         let head: String = content.chars().take(head_budget).collect();
         let tail_chars: Vec<char> = content.chars().rev().take(tail_budget).collect();
         let tail: String = tail_chars.into_iter().rev().collect();
@@ -287,8 +287,17 @@ impl SpillPolicy {
     }
 }
 
+/// The rough token estimate shared by every budgeted output path: four bytes
+/// per token.
+pub const BYTES_PER_TOKEN: usize = 4;
+
+/// The byte budget for a token budget, using [`BYTES_PER_TOKEN`].
+pub fn bytes_for_tokens(tokens: usize) -> usize {
+    tokens.saturating_mul(BYTES_PER_TOKEN)
+}
+
 pub fn approximate_tokens(content: &str) -> usize {
-    content.len().div_ceil(4)
+    content.len().div_ceil(BYTES_PER_TOKEN)
 }
 
 pub struct SpillPlugin {

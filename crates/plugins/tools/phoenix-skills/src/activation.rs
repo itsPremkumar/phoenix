@@ -196,23 +196,24 @@ impl ActivationCriteria {
     /// The context budget this skill declares, or `None` when it never
     /// configured one.
     ///
-    /// `0` means "unset". When a budget is configured it is returned already
-    /// clamped, exactly as [`Self::effective_max_context_tokens`] enforces it.
+    /// `0` means "unset". A configured budget is returned already clamped into
+    /// the accepted range.
     pub fn configured_max_context_tokens(&self) -> Option<u32> {
         if self.max_context_tokens == 0 {
             None
         } else {
-            Some(self.effective_max_context_tokens())
+            Some(
+                self.max_context_tokens
+                    .clamp(MIN_MAX_CONTEXT_TOKENS, MAX_MAX_CONTEXT_TOKENS),
+            )
         }
     }
 
+    /// The budget a consumer should use: the configured one, or the default
+    /// when the skill never configured one.
     pub fn effective_max_context_tokens(&self) -> u32 {
-        if self.max_context_tokens == 0 {
-            DEFAULT_MAX_CONTEXT_TOKENS
-        } else {
-            self.max_context_tokens
-                .clamp(MIN_MAX_CONTEXT_TOKENS, MAX_MAX_CONTEXT_TOKENS)
-        }
+        self.configured_max_context_tokens()
+            .unwrap_or(DEFAULT_MAX_CONTEXT_TOKENS)
     }
 
     pub fn compile_patterns(&self) -> Result<Vec<Regex>, ActivationError> {
@@ -266,7 +267,9 @@ pub fn parse_activation_block(front: &str) -> ActivationBlock {
         let mut nested: Vec<String> = Vec::new();
         while let Some((_, next)) = lines.peek() {
             let next_trimmed = next.trim();
-            if next_trimmed.is_empty() {
+            // Blank lines and comments never end the block: a column-0
+            // comment is still part of the nested mapping.
+            if next_trimmed.is_empty() || next_trimmed.starts_with('#') {
                 lines.next();
                 continue;
             }
@@ -474,5 +477,24 @@ mod tests {
         let compiled = criteria.compile_patterns().unwrap();
         assert!(compiled[0].is_match("Commitment digest"));
         assert!(!compiled[0].is_match("a commitment"));
+    }
+
+    #[test]
+    fn a_column_zero_comment_does_not_end_the_activation_block() {
+        let front =
+            "activation:\n  keywords: [alpha]\n# a note\n  tags: [beta]\n  auto_activate: true\n";
+        let block = parse_activation_block(front);
+        assert_eq!(block.criteria.keywords, vec!["alpha"]);
+        assert_eq!(block.criteria.tags, vec!["beta"]);
+        assert_eq!(block.auto_activate, Some(true));
+        assert!(block.notes.is_empty(), "{:?}", block.notes);
+    }
+
+    #[test]
+    fn an_invalid_nested_auto_activate_is_noted_and_left_unset() {
+        let block = parse_activation_block("activation:\n  auto_activate: sometimes\n");
+        assert_eq!(block.auto_activate, None);
+        assert_eq!(block.notes.len(), 1);
+        assert!(block.notes[0].contains("auto_activate"));
     }
 }
