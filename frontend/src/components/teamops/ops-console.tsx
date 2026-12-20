@@ -973,9 +973,9 @@ export function OpsConsole(props: OpsConsoleProps) {
               skeleton={<SkeletonList rows={4} />}
               onRetry={() => void loadEvents()}
             >
-              <ol className="max-h-96 space-y-3 overflow-y-auto pr-1">
+              <ol className="panel-scroll-contain max-h-96 space-y-3 overflow-y-auto pr-1">
                 {eventRows.map((event) => (
-                  <li key={event.key} className="relative border-l border-agent-line-subtle pl-3">
+                  <li key={event.key} className="cv-auto-row relative border-l border-agent-line-subtle pl-3">
                     <span aria-hidden="true" className="absolute -left-1 top-1.5 size-2 rounded-full bg-agent-ink-tertiary" />
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="rounded-full bg-agent-surface-raised px-2 py-0.5 text-xs font-medium text-agent-ink-secondary">{event.type}</span>

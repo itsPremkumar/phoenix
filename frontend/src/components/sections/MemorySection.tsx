@@ -1346,7 +1346,7 @@ export function MemorySection() {
                           const due = item.due_at ? timeText(item.due_at) : null;
                           const active = item.state === "pending";
                           return (
-                            <article key={item.id || item.intent} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                            <article key={item.id || item.intent} className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-2">
                               <div className="flex flex-wrap items-start justify-between gap-3">
                                 <div className="min-w-0 space-y-1">
                                   <p className="text-sm whitespace-pre-wrap break-words">{item.intent || "Intent not reported"}</p>
@@ -1443,7 +1443,7 @@ export function MemorySection() {
                           const title = item.title ?? (item.content || item.id || "Untitled hit");
                           const detail = item.content && item.content !== title ? item.content : null;
                           return (
-                            <div key={`${item.tier}-${item.id ?? title}`} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                            <div key={`${item.tier}-${item.id ?? title}`} className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-2">
                               <div className="flex items-start justify-between gap-2">
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span className="text-xs font-semibold text-foreground">{title}</span>
@@ -1520,7 +1520,7 @@ export function MemorySection() {
                     >
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                         {semanticNodes.map((node) => (
-                          <div key={node.id || `${node.subject}-${node.predicate}-${node.object}`} className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5">
+                          <div key={node.id || `${node.subject}-${node.predicate}-${node.object}`} className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-1.5">
                             <div className="flex items-center justify-between">
                               <span className="text-xs font-semibold text-foreground">{node.subject || "Subject not reported"}</span>
                               <div className="flex items-center gap-1.5">
@@ -1574,7 +1574,7 @@ export function MemorySection() {
                         <ul className="space-y-1.5">
                           {semanticEdges.map((edge) => {
                             return (
-                              <li key={edge.id} className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <li key={edge.id} className="cv-auto-row flex flex-wrap items-center gap-1.5 text-xs">
                                 <span className="text-foreground">{edge.from_id}</span>
                                 <span className="text-primary font-mono">{edge.relation}</span>
                                 <span className="text-foreground">{edge.to_id}</span>
@@ -1657,7 +1657,7 @@ export function MemorySection() {
                               ? skill.success_count / total
                               : null;
                           return (
-                            <div key={skill.id || skill.skill_id} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                            <div key={skill.id || skill.skill_id} className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-2">
                               <div className="flex items-center justify-between">
                                 <div>
                                   <span className="text-xs font-bold text-foreground">{skill.title || "Title not reported"}</span>
@@ -1760,7 +1760,7 @@ export function MemorySection() {
                     >
                       <div className="space-y-2">
                         {workingItems.map((item) => (
-                          <div key={item.id} className="rounded-xl border border-border/60 bg-card p-3 space-y-1">
+                          <div key={item.id} className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <Badge tone="purple">{item.key || "key not reported"}</Badge>
                               <span className="text-xs text-foreground font-medium whitespace-pre-wrap break-words">
@@ -1856,7 +1856,7 @@ export function MemorySection() {
                                 type="button"
                                 key={record.id}
                                 onClick={() => void inspectSubstrate(record.id)}
-                                className={`w-full rounded-xl border px-4 py-2.5 text-left transition-colors ${
+                                className={`cv-auto-row w-full rounded-xl border px-4 py-2.5 text-left transition-colors ${
                                   inspectingSubstrate === record.id
                                     ? "border-primary bg-primary/5"
                                     : "border-border/60 bg-card hover:bg-muted"
@@ -2278,11 +2278,11 @@ export function MemorySection() {
                           }
                           onRetry={() => void loadDueIntentionsList()}
                         >
-                          <div className="space-y-2 max-h-60 overflow-y-auto">
+                          <div className="panel-scroll-contain space-y-2 max-h-60 overflow-y-auto">
                             {dueIntentions.map((item) => (
                               <div
                                 key={item.id}
-                                className="rounded-xl border border-border/60 bg-background/50 p-2.5 space-y-1"
+                                className="cv-auto-row rounded-xl border border-border/60 bg-background/50 p-2.5 space-y-1"
                               >
                                 <div className="flex items-center justify-between gap-2 flex-wrap">
                                   <div className="flex items-center gap-1.5 flex-wrap">
@@ -2463,7 +2463,7 @@ export function MemorySection() {
                           </Btn>
                         </div>
                         {benchmarkReport ? (
-                          <div className="space-y-2 max-h-60 overflow-y-auto">
+                          <div className="panel-scroll-contain space-y-2 max-h-60 overflow-y-auto">
                             <div className="flex items-center justify-between text-xs text-muted-foreground">
                               <span>Evaluated <strong className="text-foreground">{benchmarkReport.strategies_evaluated}</strong> strategies</span>
                               <Badge tone="blue">p50: {benchmarkReport.latency_p50_ms.toFixed(1)}ms · p95: {benchmarkReport.latency_p95_ms.toFixed(1)}ms</Badge>
@@ -2545,7 +2545,7 @@ export function MemorySection() {
                     >
                       <div className="space-y-2">
                         {facts.map((fact) => (
-                          <div key={fact.id} className="rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-2">
+                          <div key={fact.id} className="cv-auto-row rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-2">
                             <span className="flex-1 text-xs">{fact.content || "Content not reported"}</span>
                             <button
                               type="button"

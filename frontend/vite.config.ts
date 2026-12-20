@@ -243,6 +243,14 @@ export default defineConfig(({ command, mode }) => {
     cssMinify: "lightningcss",
     rollupOptions: {
       output: {
+        // Rolldown's Oxc minifier strips console.* calls and debugger
+        // statements from the production bundle. Vite passes `minify: true`
+        // for the client build, and a MinifyOptions object replaces it; the
+        // compress object keeps Oxc's default compression passes and only
+        // overrides these two drops.
+        minify: {
+          compress: { dropConsole: true, dropDebugger: true },
+        },
         // Rolldown (Vite 8) replaced Rollup's `manualChunks` with
         // `codeSplitting` groups; a `manualChunks` object is silently broken
         // here and would merge these vendors back into the entry chunk.

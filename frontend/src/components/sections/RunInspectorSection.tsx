@@ -1191,11 +1191,11 @@ function RunPicker(props: {
             : `No loaded run matches this filter. The Gateway reported ${props.runs.length} run${props.runs.length === 1 ? "" : "s"} for this conversation, so the conversation is not empty.`}
         </p>
       ) : (
-        <ul className="space-y-1.5 max-h-[32rem] overflow-y-auto pr-1">
+        <ul className="panel-scroll-contain space-y-1.5 max-h-[32rem] overflow-y-auto pr-1">
           {filter.runs.map((run, index) => {
             const selected = run.run_id !== null && run.run_id === props.selectedRunId;
             return (
-              <li key={run.run_id ?? run.created_at ?? `run-${index}`}>
+              <li key={run.run_id ?? run.created_at ?? `run-${index}`} className="cv-auto-row">
                 <button
                   type="button"
                   onClick={() => run.run_id && props.onSelect(run.run_id)}

@@ -371,13 +371,12 @@
   gap: 0.45rem;
   border: 1px solid rgb(251 191 36 / 0.35);
   border-radius: 0.85rem 0.85rem 0.2rem 0.85rem;
-  background: rgb(15 23 42 / 0.92);
+  background: rgb(15 23 42);
   padding: 0.55rem 0.7rem;
   color: rgb(255 251 235 / 0.94);
   font-size: 0.68rem;
   line-height: 1.35;
   box-shadow: 0 14px 30px rgb(15 23 42 / 0.3);
-  backdrop-filter: blur(14px);
   animation: lion-bubble-in 180ms ease-out;
 }
 
@@ -514,11 +513,10 @@
   gap: 0.65rem;
   border: 1px solid rgb(148 163 184 / 0.28);
   border-radius: 0.9rem;
-  background: rgb(15 23 42 / 0.96);
+  background: rgb(15 23 42);
   padding: 0.8rem;
   color: rgb(241 245 249 / 0.92);
   box-shadow: 0 22px 55px rgb(15 23 42 / 0.38);
-  backdrop-filter: blur(18px);
 }
 
 .lion-pet-menu-divider {

@@ -109,7 +109,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
         />
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="panel-scroll-contain flex-1 min-h-0 overflow-y-auto">
         {state === "loading" ? (
           <div className="p-3">
             <SkeletonList rows={6} />

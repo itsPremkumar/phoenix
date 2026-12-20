@@ -581,6 +581,42 @@ html[data-density="compact"] .composer-shell {
   contain-intrinsic-size: auto 140px;
 }
 
+/* ── Off-screen rows in long, non-virtualized lists ──────────────────────
+ *
+ * The same cheap half of virtualization as the transcript rows above, for
+ * lists that mount every row: run-inspector events, memory tables, the audit
+ * trail. `content-visibility: auto` skips layout and paint for rows outside
+ * the viewport; `contain-intrinsic-size: auto 64px` reserves a placeholder
+ * height until a row has been measured once, and the `auto` keyword then
+ * remembers its real height so scrollbars stay honest.
+ *
+ * Only repeated rows get this - never a list the virtualizer already owns
+ * (SubagentList, RoomTranscript, ConversationList, ThreadSidebar groups),
+ * where off-screen rows are unmounted and containment would be redundant -
+ * and never a scroll anchor whose height must be known synchronously.
+ */
+.cv-auto-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+
+/* ── Bounded panel scrollers ─────────────────────────────────────────────
+ *
+ * A scroll container with a bounded height (a `max-h-*` list, or `flex-1`
+ * inside a full-height shell) already clips its overflow; `contain: layout
+ * paint` additionally isolates its internal layout from the rest of the page
+ * and bounds paint to the scrollport, so a long list cannot invalidate layout
+ * outside itself.
+ *
+ * Only for containers that own their whole subtree: a fixed-position overlay
+ * rendered inside one (the page-level section scrollers mount ConfirmDialog
+ * inline) would be trapped by layout containment, so those keep plain
+ * overflow.
+ */
+.panel-scroll-contain {
+  contain: layout paint;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

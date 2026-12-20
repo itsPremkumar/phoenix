@@ -167,7 +167,7 @@ function FilterButton(props: {
 function EventRow(props: { event: TimelineEvent }) {
   const { event } = props;
   return (
-    <li className="rounded-lg bg-muted/30 px-2.5 py-1.5">
+    <li className="cv-auto-row rounded-lg bg-muted/30 px-2.5 py-1.5">
       <div className="flex items-center gap-2 flex-wrap text-[11px]">
         {/*
           The severity badge names its own source. `runEventSeverity` is a
@@ -303,7 +303,7 @@ export function RunInspectorTimeline(props: { timeline: Timeline | null; error: 
           {visible.length === 0 ? (
             <p className="text-[11px] text-muted-foreground">{timelineNoMatchMessage(filter, summary)}</p>
           ) : (
-            <ol className="space-y-1.5 max-h-[28rem] overflow-y-auto pr-1">
+            <ol className="panel-scroll-contain space-y-1.5 max-h-[28rem] overflow-y-auto pr-1">
               {visible.map((event) => (
                 <EventRow key={event.seq ?? JSON.stringify(event)} event={event} />
               ))}

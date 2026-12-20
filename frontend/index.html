@@ -5,7 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#09090b" />
     <title>Phoenix</title>
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- The manifest link is injected by vite-plugin-pwa (the manifest is
+         generated from the VitePWA config); declaring it here too emitted a
+         duplicate tag in every built document. -->
   </head>
   <body>
     <div id="root"></div>

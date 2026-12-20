@@ -116,7 +116,7 @@ export function AuditLogPanel() {
           {events.map((event) => {
             const open = expanded === event.id;
             return (
-              <li key={`${event.seq}-${event.id}`} className="py-2">
+              <li key={`${event.seq}-${event.id}`} className="cv-auto-row py-2">
                 <button
                   type="button"
                   className="w-full text-left flex items-start gap-2 flex-wrap"

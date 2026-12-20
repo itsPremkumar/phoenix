@@ -192,7 +192,7 @@ export function CommandPalette({
           id={`${baseId}-listbox`}
           role="listbox"
           aria-label="Workspace views"
-          className="min-h-0 flex-1 overflow-y-auto p-2"
+          className="panel-scroll-contain min-h-0 flex-1 overflow-y-auto p-2"
         >
           {groups.length === 0 ? (
             <p className="px-2 py-6 text-center text-sm text-agent-ink-secondary">
