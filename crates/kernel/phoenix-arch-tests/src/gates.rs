@@ -43,6 +43,13 @@ impl DependencySpec {
     }
 }
 
+/// The dependency sections of one crate manifest.
+///
+/// Only `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]` are
+/// captured. Target-specific sections such as
+/// `[target.'cfg(unix)'.dependencies]` are intentionally out of scope: a gate
+/// that reasons about the portable graph must not silently change its verdict
+/// with the host target. A gate that needs them must model them explicitly.
 #[derive(Debug, Clone, Default)]
 pub struct MemberManifest {
     pub package: String,
@@ -149,6 +156,12 @@ pub struct WorkspaceDependency {
     pub version: Option<String>,
     #[serde(default)]
     pub default_features: Option<bool>,
+    /// The real package name when `[workspace.dependencies]` renames one
+    /// (`boa = { package = "boa_engine", ... }`). A member inheriting the
+    /// dependency as `boa.workspace = true` then carries no `package` of its
+    /// own, so the rename is only visible here.
+    #[serde(default)]
+    pub package: Option<String>,
 }
 
 pub fn tree_crates(repo_root: &Path) -> Vec<Member> {
@@ -226,6 +239,8 @@ pub fn workspace_dependencies(
             version: Option<String>,
             #[serde(default, rename = "default-features")]
             default_features: Option<bool>,
+            #[serde(default)]
+            package: Option<String>,
         },
     }
 
@@ -241,13 +256,16 @@ pub fn workspace_dependencies(
             RawDependency::Simple(version) => WorkspaceDependency {
                 version: Some(version),
                 default_features: None,
+                package: None,
             },
             RawDependency::Detailed {
                 version,
                 default_features,
+                package,
             } => WorkspaceDependency {
                 version,
                 default_features,
+                package,
             },
         };
         dependencies.insert(key, entry);
@@ -2218,10 +2236,29 @@ aliased = { package = \"phoenix-core\", workspace = true }
     }
 
     #[test]
+    fn a_workspace_dependency_rename_keeps_its_package_name() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let manifest = directory.path().join("Cargo.toml");
+        std::fs::write(
+            &manifest,
+            "\
+[workspace.dependencies]
+boa = { package = \"boa_engine\", path = \"vendor/boa\" }
+plain = { path = \"vendor/plain\" }
+",
+        )
+        .unwrap();
+        let workspace = workspace_dependencies(&manifest).unwrap();
+        assert_eq!(workspace["boa"].package.as_deref(), Some("boa_engine"));
+        assert_eq!(workspace["plain"].package, None);
+    }
+
+    #[test]
     fn default_features_default_to_kept_unless_overridden() {
         let workspace_entry = WorkspaceDependency {
             version: Some("=4.0.0".to_string()),
             default_features: Some(false),
+            package: None,
         };
         let mut inherited = DependencySpec::default();
         inherited.workspace = true;
@@ -2338,6 +2375,7 @@ aliased = { package = \"phoenix-core\", workspace = true }
             WorkspaceDependency {
                 version: None,
                 default_features,
+                package: None,
             },
         )])
     }
@@ -2521,6 +2559,7 @@ surrealdb = { version = \"3.3.4\", optional = true, default-features = false }
             WorkspaceDependency {
                 version: Some("=4.0.0".to_string()),
                 default_features: Some(false),
+                package: None,
             },
         )]);
         let requirements = surrealdb_requirements(&members, &workspace);

@@ -1,4 +1,4 @@
-﻿# The dependency boundary matrix.
+# The dependency boundary matrix.
 #
 # This file says which workspace crate may depend on which. The gate in
 # `tests/gates.rs` fails when a crate gains an edge that is not declared here.
@@ -267,7 +267,6 @@ depends_on = [
     "phoenix-models",
     "phoenix-orchestrator",
     "phoenix-sandbox",
-    "phoenix-scheduler-cron",
     "phoenix-security",
     "phoenix-skills",
     "phoenix-storage-surrealdb",
@@ -464,13 +463,6 @@ depends_on = []
 [crates.phoenix-arch-tests]
 depends_on = []
 
-[crates.phoenix-automations]
-depends_on = [
-    "phoenix-config",
-    "phoenix-core",
-    "phoenix-storage-surrealdb",
-]
-
 [crates.phoenix-bash]
 depends_on = []
 
@@ -497,9 +489,6 @@ depends_on = [
     "phoenix-plugins",
     "phoenix-storage-surrealdb",
 ]
-
-[crates.phoenix-checkpoint]
-depends_on = []
 
 [crates.phoenix-cli]
 depends_on = [
@@ -572,15 +561,6 @@ depends_on = [
 [crates.phoenix-codegraph]
 depends_on = [
     "phoenix-core",
-]
-
-[crates.phoenix-cognition]
-depends_on = [
-    "phoenix-config",
-    "phoenix-core",
-    "phoenix-memory",
-    "phoenix-models",
-    "phoenix-storage-surrealdb",
 ]
 
 [crates.phoenix-company]
@@ -746,14 +726,6 @@ depends_on = [
     "phoenix-tools",
 ]
 
-[crates.phoenix-execpolicy]
-depends_on = []
-
-[crates.phoenix-extensions]
-depends_on = [
-    "phoenix-core",
-]
-
 [crates.phoenix-file-search]
 depends_on = []
 
@@ -769,11 +741,6 @@ depends_on = [
     "phoenix-plugins",
     "phoenix-security",
     "phoenix-storage-surrealdb",
-]
-
-[crates.phoenix-gateway]
-depends_on = [
-    "phoenix-core",
 ]
 
 [crates.phoenix-goal-engine]
@@ -799,6 +766,9 @@ depends_on = [
     "phoenix-storage-surrealdb",
 ]
 
+# The vendored Swiftide crates live in this crate's `vendor/` directory. Tree
+# walks prune `vendor/`, so they are not matrix nodes of their own; the path
+# edges phoenix-graph-engine really declares to them stay recorded here.
 [crates.phoenix-graph-engine]
 depends_on = [
     "phoenix-codegraph",
@@ -889,11 +859,6 @@ depends_on = [
     "phoenix-workforce",
 ]
 
-[crates.phoenix-identity]
-depends_on = [
-    "phoenix-core",
-]
-
 [crates.phoenix-journal]
 depends_on = [
     "phoenix-core",
@@ -917,12 +882,6 @@ depends_on = [
     "phoenix-plugin-sdk",
     "phoenix-security",
     "phoenix-skills",
-]
-
-[crates.phoenix-letta]
-depends_on = [
-    "phoenix-config",
-    "phoenix-core",
 ]
 
 [crates.phoenix-link]
@@ -1091,7 +1050,6 @@ depends_on = [
     "phoenix-plugin-sdk",
     "phoenix-provider-types",
     "phoenix-security",
-    "phoenix-speech",
     "phoenix-storage-surrealdb",
     "phoenix-utils",
 ]
@@ -1273,9 +1231,6 @@ depends_on = [
 [crates.phoenix-sdk-types]
 depends_on = []
 
-[crates.phoenix-secrets]
-depends_on = []
-
 [crates.phoenix-security]
 depends_on = [
     "phoenix-core",
@@ -1285,17 +1240,6 @@ depends_on = [
 [crates.phoenix-session-format]
 depends_on = [
     "phoenix-plugin-sdk",
-]
-
-[crates.phoenix-skill-evolution]
-depends_on = [
-    "phoenix-agent",
-    "phoenix-config",
-    "phoenix-core",
-    "phoenix-models",
-    "phoenix-skills",
-    "phoenix-storage-surrealdb",
-    "phoenix-tools",
 ]
 
 [crates.phoenix-skills]
@@ -1639,11 +1583,6 @@ depends_on = [
     "phoenix-web",
 ]
 
-[crates.phoenix-trust]
-depends_on = [
-    "phoenix-core",
-]
-
 [crates.phoenix-tui]
 depends_on = [
     "phoenix-agent-types",
@@ -1735,13 +1674,5 @@ depends_on = [
     "phoenix-plugins",
     "phoenix-security",
     "phoenix-storage-surrealdb",
-]
-
-[crates.swiftide-core]
-depends_on = []
-
-[crates.swiftide-indexing]
-depends_on = [
-    "swiftide-core",
 ]
 

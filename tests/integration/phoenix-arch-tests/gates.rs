@@ -232,9 +232,20 @@ fn g14_external_crate_boundaries_hold() {
         &declarations_dir().join("external_boundaries.toml"),
     )
     .expect("the external boundary matrix parses");
-    let members = phoenix_arch_tests::gates::workspace_members(&repo_root().join("Cargo.toml"))
-        .expect("the workspace members are readable");
-    let found = phoenix_arch_tests::external_boundaries::findings(&matrix, &members);
+    // Cargo also treats path dependencies as workspace members, so the
+    // explicit `[workspace] members` list misses crates that really build.
+    // Discover every crate in the tree instead of trusting the list.
+    let members = phoenix_arch_tests::gates::tree_crates(&repo_root());
+    let workspace = workspace();
+    let declarations = phoenix_arch_tests::external_boundaries::declaration_findings(
+        &matrix, &members, &workspace,
+    );
+    assert!(
+        declarations.is_empty(),
+        "the external boundary matrix is not enforceable:\n  {}",
+        declarations.join("\n  ")
+    );
+    let found = phoenix_arch_tests::external_boundaries::findings(&matrix, &members, &workspace);
     assert!(
         found.is_empty(),
         "external crates used outside their allowed workspace crates:\n{}",

@@ -142,13 +142,17 @@ pub fn workspace_edges(
 ///
 /// Crates live at varying depths (`crates/kernel/<crate>`,
 /// `crates/plugins/<zone>/<crate>`), so discovery cannot stop at the immediate
-/// children of `crates_dir`. Build output, version control metadata and hidden
-/// directories never hold workspace crates and are pruned before descending.
+/// children of `crates_dir`. Build output, version control metadata, hidden
+/// directories and vendored third-party sources never hold workspace crates
+/// and are pruned before descending.
+///
+/// The root is exempt from pruning: it is an explicit input, and a dot-named
+/// root (`.crates`, say) would otherwise yield an empty scan.
 fn manifests_under(crates_dir: &Path) -> Result<Vec<std::path::PathBuf>, BoundaryError> {
     let mut manifests = Vec::new();
     for entry in walkdir::WalkDir::new(crates_dir)
         .into_iter()
-        .filter_entry(|entry| !is_skipped(entry.path()))
+        .filter_entry(|entry| entry.depth() == 0 || !is_skipped(entry.path()))
     {
         let entry = entry.map_err(|error| {
             BoundaryError::Io(crates_dir.display().to_string(), error.to_string())
@@ -161,12 +165,14 @@ fn manifests_under(crates_dir: &Path) -> Result<Vec<std::path::PathBuf>, Boundar
     Ok(manifests)
 }
 
-/// Whether a path is build output, version control metadata or a hidden
-/// directory, judged by its file name alone.
+/// Whether a path is build output, version control metadata, a hidden
+/// directory or vendored sources, judged by its file name alone.
 fn is_skipped(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name == "target" || name == ".git" || name.starts_with('.'))
+        .is_some_and(|name| {
+            name == "target" || name == "vendor" || name == ".git" || name.starts_with('.')
+        })
 }
 
 fn workspace_path_dependencies(
@@ -353,6 +359,56 @@ mod tests {
         assert_eq!(
             edges.keys().cloned().collect::<Vec<_>>(),
             vec!["real".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_dot_named_root_is_still_scanned() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let crates = root.path().join(".crates");
+        let nested = crates.join("kernel/alpha");
+        std::fs::create_dir_all(&nested).expect("nested directory");
+        std::fs::write(
+            nested.join("Cargo.toml"),
+            "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("alpha manifest");
+        let workspace = root.path().join("Cargo.toml");
+        std::fs::write(&workspace, "[workspace]\nmembers = []\n").expect("workspace manifest");
+
+        let edges = workspace_edges(&crates, &workspace).expect("the root itself is not pruned");
+        assert!(edges.contains_key("alpha"), "the root must not be filtered");
+    }
+
+    #[test]
+    fn a_vendor_directory_is_not_a_crate() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let real = root.path().join("crates/kernel/real");
+        let vendored = root.path().join("crates/kernel/real/vendor/dependency");
+        std::fs::create_dir_all(&real).expect("real directory");
+        std::fs::create_dir_all(&vendored).expect("vendored directory");
+        std::fs::write(
+            real.join("Cargo.toml"),
+            "[package]\nname = \"real\"\nversion = \"0.1.0\"\n\n[dependencies]\ndependency = { path = \"vendor/dependency\" }\n",
+        )
+        .expect("real manifest");
+        std::fs::write(
+            vendored.join("Cargo.toml"),
+            "[package]\nname = \"dependency\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("vendored manifest");
+        let workspace = root.path().join("Cargo.toml");
+        std::fs::write(&workspace, "[workspace]\nmembers = []\n").expect("workspace manifest");
+
+        let edges = workspace_edges(&root.path().join("crates"), &workspace)
+            .expect("the nested manifests are readable");
+        assert_eq!(
+            edges.keys().cloned().collect::<Vec<_>>(),
+            vec!["real".to_string()]
+        );
+        assert!(
+            edges["real"].contains("dependency"),
+            "the path edge survives"
         );
     }
 }

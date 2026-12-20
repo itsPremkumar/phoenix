@@ -14,7 +14,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use phoenix_arch_tests::{
-    affected, boundaries, composition, declarations_dir, panics, registration, repo_root, sources,
+    affected, boundaries, composition, declarations_dir, gates, panics, registration, repo_root,
+    sources,
 };
 
 /// The dependency boundary matrix holds.
@@ -66,9 +67,23 @@ fn the_boundary_matrix_does_not_declare_edges_that_do_not_exist() {
     let edges =
         boundaries::workspace_edges(&repo_root().join("crates"), &repo_root().join("Cargo.toml"))
             .expect("the workspace manifests are readable");
+    assert!(
+        !edges.is_empty(),
+        "the workspace walk found no crates; an empty walk makes this gate vacuous"
+    );
+    let members = gates::workspace_members(&repo_root().join("Cargo.toml"))
+        .expect("the workspace members are readable");
+    for member in &members {
+        assert!(
+            edges.contains_key(&member.package),
+            "the workspace member `{}` is missing from the dependency edges",
+            member.package
+        );
+    }
     let mut stale: Vec<String> = Vec::new();
     for (crate_name, allowed) in &matrix.crates {
         let Some(actual) = edges.get(crate_name) else {
+            stale.push(format!("{crate_name} (it is not a crate in the tree)"));
             continue;
         };
         for dependency in allowed {
