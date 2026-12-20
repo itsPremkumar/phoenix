@@ -24,9 +24,13 @@ use serde_json::{json, Value};
 use phoenix_config::runtime_config::Section;
 use phoenix_core::PhoenixError;
 use phoenix_security::identity::{Principal, Role};
+use phoenix_security::secret_source::Secret;
+use phoenix_storage_surrealdb::repositories::core::SurrealProviderKeyRepository;
 use phoenix_storage_surrealdb::{
-    redact_secrets_in_value, redact_secrets_keeping_redacted, BotPatch, BotRepository,
-    RuntimeConfigRepository, RuntimeConfigRow,
+    provider_key_name, redact_secrets_in_value, redact_secrets_keeping_redacted,
+    validate_provider_key_name, validate_provider_key_secret, BotPatch, BotRepository,
+    ProviderKeyMetadata, ProviderKeyRepository, RuntimeConfigRepository, RuntimeConfigRow,
+    SurrealCoreStore,
 };
 
 use crate::AppState;
@@ -327,76 +331,216 @@ fn force_reload_with(
 // /api/admin/providers/{id}/keys
 // ---------------------------------------------------------------------------
 
-/// No provider-key storage contract exists in the repository yet. Rather
-/// than inventing a store (or writing key material into `runtime_config`),
-/// every key route reports the missing contract and where keys belong.
-fn provider_keys_unavailable(provider: &str, operation: &str, key_ref: Option<&str>) -> Response {
-    let mut payload = serde_json::Map::new();
-    payload.insert("available".to_string(), Value::Bool(false));
-    payload.insert("provider".to_string(), json!(provider));
-    payload.insert("operation".to_string(), json!(operation));
-    payload.insert("key_ref".to_string(), json!(key_ref));
-    if operation == "GET" {
-        // A list request gets an empty list, never key material.
-        payload.insert("keys".to_string(), json!([]));
+/// The durable key store of this server: the same SurrealDB engine the owner
+/// store uses. Provider keys are secrets, so they live in their own table -
+/// never in `runtime_config`, whose values are redacted on write.
+fn provider_key_store(state: &AppState) -> SurrealProviderKeyRepository {
+    SurrealProviderKeyRepository::new(SurrealCoreStore::new(
+        state.store.repositories().engine.clone(),
+    ))
+}
+
+/// JSON metadata for one stored key: no field carries the value.
+fn provider_key_metadata_json(metadata: &ProviderKeyMetadata) -> Value {
+    json!({
+        // `ref`/`added_at` are the names the frontend reads; the rest is the
+        // explicit metadata and safe hints.
+        "ref": metadata.name,
+        "name": metadata.name,
+        "provider": metadata.provider,
+        "status": metadata.status,
+        "added_at": metadata.created_at,
+        "created_at": metadata.created_at,
+        "updated_at": metadata.updated_at,
+        "last4": metadata.last4,
+        "fingerprint": metadata.fingerprint,
+    })
+}
+
+/// The secret store's state, reported on every provider-key response. It is
+/// `available` only because `ProviderKeyRepository` is now wired.
+fn secret_store_status() -> Value {
+    json!({
+        "available": true,
+        "repository": PROVIDER_KEY_STORE,
+    })
+}
+
+fn provider_not_found_response(provider: &str, configured: &[String]) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({
+            "code": "provider_not_found",
+            "provider": provider,
+            "configured_providers": configured,
+            "detail": format!("provider `{provider}` is not configured"),
+        })),
+    )
+        .into_response()
+}
+
+fn provider_key_not_found_response(provider: &str, key_ref: &str) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({
+            "code": "provider_key_not_found",
+            "provider": provider,
+            "ref": key_ref,
+            "detail": format!("provider key `{key_ref}` is not stored for provider `{provider}`"),
+        })),
+    )
+        .into_response()
+}
+
+/// Reject an empty or unconfigured provider before touching the store.
+fn require_known_provider(provider: &str, configured: &[String]) -> Result<(), Response> {
+    if provider.trim().is_empty() {
+        return Err(crate::api_error(
+            StatusCode::BAD_REQUEST,
+            "provider must be non-empty",
+        ));
     }
-    payload.insert("missing".to_string(), json!(PROVIDER_KEY_STORE));
-    payload.insert(
-        "detail".to_string(),
-        json!(format!(
-            "provider key storage is not available: `{PROVIDER_KEY_STORE}` is not defined in phoenix-storage-contracts"
-        )),
-    );
-    payload.insert(
-        "hint".to_string(),
-        json!(
-            "provider keys belong in the secret store (`phoenix_security::secret_source`), not in runtime_config"
-        ),
-    );
-    (StatusCode::NOT_IMPLEMENTED, Json(Value::Object(payload))).into_response()
+    if !configured.iter().any(|known| known == provider) {
+        return Err(provider_not_found_response(provider, configured));
+    }
+    Ok(())
 }
 
-fn list_keys_response(provider: &str) -> Response {
-    provider_keys_unavailable(provider, "GET", None)
+/// Request body for a key write.
+///
+/// Deliberately not `Debug`: it carries key material. `deny_unknown_fields`
+/// means an inline `name`/`provider` cannot smuggle extra fields in.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddProviderKeyBody {
+    key: String,
 }
 
-fn add_key_response(provider: &str, body: &Value) -> Response {
-    // Write-only: the submitted secret is never read back out of the request,
-    // logged, persisted in runtime_config, or echoed in the response.
-    let _ = body;
-    provider_keys_unavailable(provider, "POST", None)
+const ADD_PROVIDER_KEY_BODY_DETAIL: &str = "the body must be a JSON object with `key` (the provider API key); the key is write-only and is never returned";
+
+async fn list_provider_keys(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(provider): Path<String>,
+) -> Response {
+    let keys = provider_key_store(&state);
+    let providers = configured_provider_ids(&state);
+    list_provider_keys_with(&keys, &providers, &principal, &provider).await
 }
 
-fn remove_key_response(provider: &str, key_ref: &str) -> Response {
-    provider_keys_unavailable(provider, "DELETE", Some(key_ref))
-}
-
-async fn list_provider_keys(principal: Principal, Path(provider): Path<String>) -> Response {
-    if let Err(response) = require_config_admin(&principal) {
+async fn list_provider_keys_with(
+    keys: &dyn ProviderKeyRepository,
+    providers: &[String],
+    principal: &Principal,
+    provider: &str,
+) -> Response {
+    if let Err(response) = require_config_admin(principal) {
         return response;
     }
-    list_keys_response(&provider)
+    if let Err(response) = require_known_provider(provider, providers) {
+        return response;
+    }
+    let owner = crate::memory_owner_for_principal(principal);
+    match keys.list_provider_keys(&owner, provider).await {
+        Ok(rows) => Json(json!({
+            "provider": provider,
+            "keys": rows.iter().map(provider_key_metadata_json).collect::<Vec<_>>(),
+            "count": rows.len(),
+            "secret_store": secret_store_status(),
+        }))
+        .into_response(),
+        Err(error) => crate::phoenix_error(error),
+    }
 }
 
 async fn add_provider_key(
+    State(state): State<AppState>,
     principal: Principal,
     Path(provider): Path<String>,
-    Json(body): Json<Value>,
+    payload: Result<Json<AddProviderKeyBody>, JsonRejection>,
 ) -> Response {
-    if let Err(response) = require_config_admin(&principal) {
+    let Json(body) = match payload {
+        Ok(payload) => payload,
+        Err(_) => {
+            // The rejection text is replaced: nothing from the submitted body
+            // (which may contain a secret) is echoed.
+            return crate::api_error(StatusCode::BAD_REQUEST, ADD_PROVIDER_KEY_BODY_DETAIL);
+        }
+    };
+    let keys = provider_key_store(&state);
+    let providers = configured_provider_ids(&state);
+    add_provider_key_with(&keys, &providers, &principal, &provider, &body.key).await
+}
+
+async fn add_provider_key_with(
+    keys: &dyn ProviderKeyRepository,
+    providers: &[String],
+    principal: &Principal,
+    provider: &str,
+    submitted: &str,
+) -> Response {
+    if let Err(response) = require_config_admin(principal) {
         return response;
     }
-    add_key_response(&provider, &body)
+    if let Err(response) = require_known_provider(provider, providers) {
+        return response;
+    }
+    if let Err(error) = validate_provider_key_secret(submitted) {
+        return crate::phoenix_error(error);
+    }
+    let owner = crate::memory_owner_for_principal(principal);
+    let name = provider_key_name(submitted);
+    let secret = Secret::new(submitted.to_owned());
+    match keys.set_provider_key(&owner, provider, &name, &secret).await {
+        // The receipt is ref/status only: the key is write-only.
+        Ok(metadata) => Json(json!({
+            "provider": metadata.provider,
+            "ref": metadata.name,
+            "status": metadata.status,
+            "last4": metadata.last4,
+        }))
+        .into_response(),
+        Err(error) => crate::phoenix_error(error),
+    }
 }
 
 async fn remove_provider_key(
+    State(state): State<AppState>,
     principal: Principal,
     Path((provider, key_ref)): Path<(String, String)>,
 ) -> Response {
-    if let Err(response) = require_config_admin(&principal) {
+    let keys = provider_key_store(&state);
+    let providers = configured_provider_ids(&state);
+    remove_provider_key_with(&keys, &providers, &principal, &provider, &key_ref).await
+}
+
+async fn remove_provider_key_with(
+    keys: &dyn ProviderKeyRepository,
+    providers: &[String],
+    principal: &Principal,
+    provider: &str,
+    key_ref: &str,
+) -> Response {
+    if let Err(response) = require_config_admin(principal) {
         return response;
     }
-    remove_key_response(&provider, &key_ref)
+    if let Err(response) = require_known_provider(provider, providers) {
+        return response;
+    }
+    if let Err(error) = validate_provider_key_name(key_ref) {
+        return crate::phoenix_error(error);
+    }
+    let owner = crate::memory_owner_for_principal(principal);
+    match keys.delete_provider_key(&owner, provider, key_ref).await {
+        Ok(true) => Json(json!({
+            "removed": true,
+            "provider": provider,
+            "ref": key_ref,
+        }))
+        .into_response(),
+        Ok(false) => provider_key_not_found_response(provider, key_ref),
+        Err(error) => crate::phoenix_error(error),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -433,29 +577,20 @@ struct ProviderKeyReference {
     key_ref: String,
 }
 
-/// The secret store's state, reported on every reference response.
-///
-/// `ProviderKeyRepository` does not exist in `phoenix-storage-contracts`, so a
-/// reference can be stored but neither resolved nor verified. The response says
-/// exactly that instead of implying a resolvable key.
-fn secret_store_status() -> Value {
-    json!({
-        "available": false,
-        "missing": PROVIDER_KEY_STORE,
-        "reason": format!(
-            "`{PROVIDER_KEY_STORE}` is not defined in phoenix-storage-contracts, so a provider key reference can be stored but neither resolved nor verified"
-        ),
-    })
-}
-
-fn provider_key_reference_payload(bot_id: &str, reference: Option<&ProviderKeyReference>) -> Value {
+/// The reference payload: the pointer plus whether the pointed-at key
+/// currently resolves in the provider-key store. Never the key itself.
+fn provider_key_reference_payload(
+    bot_id: &str,
+    reference: Option<&ProviderKeyReference>,
+    resolvable: bool,
+) -> Value {
     match reference {
         Some(reference) => json!({
             "bot_id": bot_id,
             "state": "configured",
             "configured": true,
             "reference": {"provider": reference.provider, "key_ref": reference.key_ref},
-            "resolvable": false,
+            "resolvable": resolvable,
             "secret_store": secret_store_status(),
         }),
         None => json!({
@@ -582,7 +717,27 @@ fn configured_provider_ids(state: &AppState) -> Vec<String> {
         .unwrap_or_default()
 }
 
-async fn read_provider_key_reference(bots: &dyn BotRepository, bot_id: &str) -> Response {
+/// Whether the referenced key exists in the store. Only existence is read:
+/// the secret value is never resolved on a reference surface.
+async fn reference_resolves(
+    keys: &dyn ProviderKeyRepository,
+    owner: &str,
+    reference: Option<&ProviderKeyReference>,
+) -> Result<bool, Response> {
+    let Some(reference) = reference else {
+        return Ok(false);
+    };
+    keys.has_provider_key(owner, &reference.provider, &reference.key_ref)
+        .await
+        .map_err(crate::phoenix_error)
+}
+
+async fn read_provider_key_reference(
+    bots: &dyn BotRepository,
+    keys: &dyn ProviderKeyRepository,
+    owner: &str,
+    bot_id: &str,
+) -> Response {
     let bot = match bots.get_bot(bot_id).await {
         Ok(Some(bot)) => bot,
         Ok(None) => return bot_not_found_response(bot_id),
@@ -594,11 +749,22 @@ async fn read_provider_key_reference(bots: &dyn BotRepository, bot_id: &str) -> 
         Ok(reference) => reference,
         Err(response) => return response,
     };
-    Json(provider_key_reference_payload(&bot.id, reference.as_ref())).into_response()
+    let resolvable = match reference_resolves(keys, owner, reference.as_ref()).await {
+        Ok(resolvable) => resolvable,
+        Err(response) => return response,
+    };
+    Json(provider_key_reference_payload(
+        &bot.id,
+        reference.as_ref(),
+        resolvable,
+    ))
+    .into_response()
 }
 
 async fn set_provider_key_reference(
     bots: &dyn BotRepository,
+    keys: &dyn ProviderKeyRepository,
+    owner: &str,
     providers: &[String],
     bot_id: &str,
     body: &ProviderKeyReferenceBody,
@@ -637,11 +803,19 @@ async fn set_provider_key_reference(
             match metadata_object(updated.metadata.as_deref())
                 .and_then(|metadata| stored_reference(&metadata))
             {
-                Ok(reference) => Json(provider_key_reference_payload(
-                    &updated.id,
-                    reference.as_ref(),
-                ))
-                .into_response(),
+                Ok(reference) => {
+                    let resolvable = match reference_resolves(keys, owner, reference.as_ref()).await
+                    {
+                        Ok(resolvable) => resolvable,
+                        Err(response) => return response,
+                    };
+                    Json(provider_key_reference_payload(
+                        &updated.id,
+                        reference.as_ref(),
+                        resolvable,
+                    ))
+                    .into_response()
+                }
                 Err(response) => response,
             }
         }
@@ -682,7 +856,7 @@ async fn clear_provider_key_reference(
         Ok(reference) => reference,
         Err(response) => return response,
     };
-    let mut payload = provider_key_reference_payload(&stored.id, reference.as_ref());
+    let mut payload = provider_key_reference_payload(&stored.id, reference.as_ref(), false);
     if let Some(object) = payload.as_object_mut() {
         object.insert("cleared".to_string(), Value::Bool(removed));
     }
@@ -699,7 +873,8 @@ async fn read_bot_provider_key(
     }
     let owner = crate::memory_owner_for_principal(&principal);
     let bots = state.bots().scoped_to(&owner);
-    read_provider_key_reference(bots.as_ref(), &bot_id).await
+    let keys = provider_key_store(&state);
+    read_provider_key_reference(bots.as_ref(), &keys, &owner, &bot_id).await
 }
 
 async fn set_bot_provider_key(
@@ -722,9 +897,12 @@ async fn set_bot_provider_key(
     };
     let owner = crate::memory_owner_for_principal(&principal);
     let bots = state.bots().scoped_to(&owner);
+    let keys = provider_key_store(&state);
     let providers = configured_provider_ids(&state);
     set_provider_key_reference(
         bots.as_ref(),
+        &keys,
+        &owner,
         &providers,
         &bot_id,
         &body,
@@ -754,7 +932,10 @@ mod tests {
 
     use async_trait::async_trait;
     use phoenix_security::identity::UserId;
-    use phoenix_storage_surrealdb::{RuntimeConfigAuditRow, REDACTED_SECRET};
+    use phoenix_storage_surrealdb::{
+        provider_key_fingerprint, provider_key_last4, RuntimeConfigAuditRow,
+        PROVIDER_KEY_MAX_BYTES, REDACTED_SECRET,
+    };
 
     fn owner() -> Principal {
         Principal::user(UserId::new(), "owner@example.invalid", [Role::Owner].into())
@@ -1230,28 +1411,245 @@ mod tests {
         assert_eq!(body["version"], 7);
     }
 
+    /// Contract-compatible in-memory key store for route tests. It keeps the
+    /// value so a test can prove the route actually wrote it, but it stores no
+    /// `Debug` and no route ever receives the value back.
+    #[derive(Default)]
+    struct FakeProviderKeyRepository {
+        rows: Mutex<BTreeMap<(String, String, String), String>>,
+    }
+
+    impl FakeProviderKeyRepository {
+        fn stored(&self, owner: &str, provider: &str, name: &str) -> Option<String> {
+            self.rows
+                .lock()
+                .unwrap()
+                .get(&(owner.to_string(), provider.to_string(), name.to_string()))
+                .cloned()
+        }
+
+        fn is_empty(&self) -> bool {
+            self.rows.lock().unwrap().is_empty()
+        }
+    }
+
+    fn metadata(provider: &str, name: &str, secret: &str) -> ProviderKeyMetadata {
+        ProviderKeyMetadata {
+            provider: provider.to_string(),
+            name: name.to_string(),
+            status: "active".to_string(),
+            last4: provider_key_last4(secret),
+            fingerprint: provider_key_fingerprint(secret),
+            created_at: "2026-12-20T00:00:00Z".to_string(),
+            updated_at: "2026-12-20T00:00:00Z".to_string(),
+        }
+    }
+
+    #[async_trait]
+    impl ProviderKeyRepository for FakeProviderKeyRepository {
+        async fn set_provider_key(
+            &self,
+            owner_id: &str,
+            provider: &str,
+            name: &str,
+            secret: &Secret,
+        ) -> phoenix_core::Result<ProviderKeyMetadata> {
+            let exposed = secret.expose_secret().to_string();
+            self.rows.lock().unwrap().insert(
+                (owner_id.to_string(), provider.to_string(), name.to_string()),
+                exposed.clone(),
+            );
+            Ok(metadata(provider, name, &exposed))
+        }
+
+        async fn get_provider_key(
+            &self,
+            owner_id: &str,
+            provider: &str,
+            name: &str,
+        ) -> phoenix_core::Result<Option<Secret>> {
+            Ok(self.stored(owner_id, provider, name).map(Secret::new))
+        }
+
+        async fn list_provider_keys(
+            &self,
+            owner_id: &str,
+            provider: &str,
+        ) -> phoenix_core::Result<Vec<ProviderKeyMetadata>> {
+            let rows = self.rows.lock().unwrap();
+            Ok(rows
+                .iter()
+                .filter(|((owner, row_provider, _), _)| {
+                    owner == owner_id && row_provider == provider
+                })
+                .map(|((_, row_provider, name), secret)| metadata(row_provider, name, secret))
+                .collect())
+        }
+
+        async fn delete_provider_key(
+            &self,
+            owner_id: &str,
+            provider: &str,
+            name: &str,
+        ) -> phoenix_core::Result<bool> {
+            Ok(self
+                .rows
+                .lock()
+                .unwrap()
+                .remove(&(owner_id.to_string(), provider.to_string(), name.to_string()))
+                .is_some())
+        }
+    }
+
+    /// Negative first: no receipt, list, delete answer or metadata hint may
+    /// echo the stored secret, while the value is really written.
     #[tokio::test]
-    async fn provider_key_routes_name_the_missing_store_and_never_echo_a_secret() {
-        let (status, body) = body_json(list_keys_response("openai")).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(body["available"], false);
-        assert_eq!(body["keys"], json!([]));
-        assert_eq!(body["missing"], PROVIDER_KEY_STORE);
-        assert!(body["detail"]
-            .as_str()
-            .unwrap()
-            .contains("phoenix-storage-contracts"));
-        assert!(body["hint"].as_str().unwrap().contains("secret_source"));
+    async fn provider_key_routes_never_echo_a_stored_secret() {
+        let keys = FakeProviderKeyRepository::default();
+        let providers = vec!["openai".to_string()];
+        let principal = owner();
+        let owner_scope = crate::memory_owner_for_principal(&principal);
+        let secret = "sk-live-abcdef-9876";
 
-        let submitted = json!({"key": "sk-live-123", "label": "prod"});
-        let (status, body) = body_json(add_key_response("openai", &submitted)).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-        assert!(!body.to_string().contains("sk-live-123"), "{body}");
+        let (status, body) =
+            body_json(add_provider_key_with(&keys, &providers, &principal, "openai", secret).await)
+                .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let reference = body["ref"].as_str().expect("receipt ref").to_string();
+        assert_eq!(body["status"], "active");
+        assert_eq!(body["last4"], "9876");
+        assert!(
+            !body.to_string().contains(secret),
+            "the receipt must not echo the key: {body}"
+        );
+        assert!(
+            keys.stored(&owner_scope, "openai", &reference)
+                .is_some_and(|stored| stored == secret),
+            "the submitted key must actually be stored"
+        );
 
-        let (status, body) = body_json(remove_key_response("openai", "prod-key-1")).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(body["key_ref"], "prod-key-1");
-        assert_eq!(body["operation"], "DELETE");
+        let (status, body) =
+            body_json(list_provider_keys_with(&keys, &providers, &principal, "openai").await).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["count"], 1);
+        assert_eq!(body["keys"][0]["ref"], reference);
+        assert_eq!(body["keys"][0]["last4"], "9876");
+        assert_eq!(body["secret_store"]["available"], true);
+        assert!(
+            !body.to_string().contains(secret),
+            "the list must not echo the key: {body}"
+        );
+
+        let (status, body) = body_json(
+            remove_provider_key_with(&keys, &providers, &principal, "openai", &reference).await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["removed"], true);
+        assert!(!body.to_string().contains(secret));
+
+        let (_, body) =
+            body_json(list_provider_keys_with(&keys, &providers, &principal, "openai").await).await;
+        assert_eq!(body["count"], 0, "the delete must remove the row");
+    }
+
+    #[tokio::test]
+    async fn a_provider_key_of_one_owner_is_not_visible_to_another() {
+        let keys = FakeProviderKeyRepository::default();
+        let providers = vec!["openai".to_string()];
+        let first = owner();
+        let second = owner();
+        assert_ne!(
+            crate::memory_owner_for_principal(&first),
+            crate::memory_owner_for_principal(&second)
+        );
+
+        let (status, body) = body_json(
+            add_provider_key_with(&keys, &providers, &first, "openai", "sk-owner-a-1234").await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let reference = body["ref"].as_str().unwrap().to_string();
+
+        let (_, body) =
+            body_json(list_provider_keys_with(&keys, &providers, &second, "openai").await).await;
+        assert_eq!(body["count"], 0, "the second owner must not see the key: {body}");
+
+        let (status, body) = body_json(
+            remove_provider_key_with(&keys, &providers, &second, "openai", &reference).await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+        let (_, body) =
+            body_json(list_provider_keys_with(&keys, &providers, &first, "openai").await).await;
+        assert_eq!(body["count"], 1);
+    }
+
+    #[tokio::test]
+    async fn unknown_provider_and_key_name_are_typed_404s() {
+        let keys = FakeProviderKeyRepository::default();
+        let providers = vec!["openai".to_string()];
+        let principal = owner();
+
+        let (status, body) =
+            body_json(list_provider_keys_with(&keys, &providers, &principal, "unknown").await)
+                .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "provider_not_found");
+
+        let (status, body) = body_json(
+            remove_provider_key_with(&keys, &providers, &principal, "openai", "missing").await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "provider_key_not_found");
+        assert_eq!(body["ref"], "missing");
+    }
+
+    #[tokio::test]
+    async fn invalid_key_input_is_a_400_without_writing() {
+        let keys = FakeProviderKeyRepository::default();
+        let providers = vec!["openai".to_string()];
+        let principal = owner();
+
+        for submitted in ["", "   ", "sk-live-secret\n-tail"] {
+            let (status, body) = body_json(
+                add_provider_key_with(&keys, &providers, &principal, "openai", submitted).await,
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert!(!body.to_string().contains("sk-live-secret"), "{body}");
+        }
+        let oversized = "x".repeat(PROVIDER_KEY_MAX_BYTES + 1);
+        let (status, _) = body_json(
+            add_provider_key_with(&keys, &providers, &principal, "openai", &oversized).await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(keys.is_empty());
+    }
+
+    #[tokio::test]
+    async fn viewers_cannot_manage_provider_keys() {
+        let keys = FakeProviderKeyRepository::default();
+        let providers = vec!["openai".to_string()];
+        let principal = viewer();
+
+        let list = body_json(list_provider_keys_with(&keys, &providers, &principal, "openai").await)
+            .await;
+        assert_eq!(list.0, StatusCode::FORBIDDEN);
+        let add = body_json(
+            add_provider_key_with(&keys, &providers, &principal, "openai", "sk-x-1234").await,
+        )
+        .await;
+        assert_eq!(add.0, StatusCode::FORBIDDEN);
+        let remove = body_json(
+            remove_provider_key_with(&keys, &providers, &principal, "openai", "key-1").await,
+        )
+        .await;
+        assert_eq!(remove.0, StatusCode::FORBIDDEN);
+        assert!(keys.is_empty());
     }
 
     // -----------------------------------------------------------------------
@@ -1522,24 +1920,54 @@ mod tests {
         fixture.cleanup().await;
     }
 
-    /// The absent secret store is reported with its reason, never a bare 501
-    /// and never a silent success.
+    /// The store is now wired, so the reference surface reports it available
+    /// and only claims resolvability when the pointed-at key actually exists.
     #[tokio::test]
-    async fn the_missing_provider_key_store_is_reported_with_its_reason() {
+    async fn the_provider_key_store_is_reported_available_once_wired() {
         let fixture = ProviderKeyFixture::open().await;
-        let a = fixture.create_bot("key-store-status").await;
+        let bot = fixture.create_bot("key-store-status").await;
 
-        let (status, body) = send(&fixture.app, "GET", &reference_path(&a), None).await;
+        let (status, body) = send(&fixture.app, "GET", &reference_path(&bot), None).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_ne!(status, StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(body["secret_store"]["available"], false);
-        assert_eq!(body["secret_store"]["missing"], PROVIDER_KEY_STORE);
-        assert!(
-            body["secret_store"]["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.contains("phoenix-storage-contracts")),
-            "the unavailable state must carry its reason: {body}"
-        );
+        assert_eq!(body["secret_store"]["available"], true, "{body}");
+        assert!(body["secret_store"].get("missing").is_none(), "{body}");
+
+        // A reference to a key that is not stored is configured but does not
+        // claim to resolve.
+        let (status, body) = send(
+            &fixture.app,
+            "PUT",
+            &reference_path(&bot),
+            Some(json!({"provider": "openai", "key_ref": "not-stored"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["configured"], true);
+        assert_eq!(body["resolvable"], false, "{body}");
+
+        // Once the key exists, the same reference resolves - and the response
+        // still carries the reference only, never the key.
+        let key = "sk-live-resolve-1234";
+        let (status, receipt) = send(
+            &fixture.app,
+            "POST",
+            "/api/admin/providers/openai/keys",
+            Some(json!({"key": key})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{receipt}");
+        let reference = receipt["ref"].as_str().unwrap().to_string();
+        let (status, body) = send(
+            &fixture.app,
+            "PUT",
+            &reference_path(&bot),
+            Some(json!({"provider": "openai", "key_ref": reference})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["resolvable"], true, "{body}");
+        assert!(!body.to_string().contains(key));
 
         fixture.cleanup().await;
     }
@@ -1601,6 +2029,53 @@ mod tests {
         let stored = fixture.bot_metadata(&bot).await;
         assert!(stored.contains("\"avatar\":\"alpha\""), "{stored}");
         assert!(stored.contains("\"provider_key_ref\""), "{stored}");
+
+        fixture.cleanup().await;
+    }
+
+    // -----------------------------------------------------------------------
+    // Provider API keys (CTR6-9): DB-backed route tests against the durable
+    // ProviderKeyRepository. No embedded engine and no fake repository.
+    // -----------------------------------------------------------------------
+
+    /// Round trip through the real store: the POST receipt and every later
+    /// list/delete answer carry metadata only, never the submitted secret.
+    #[tokio::test]
+    async fn provider_keys_round_trip_through_the_isolated_store_without_echoing_the_secret() {
+        let fixture = ProviderKeyFixture::open().await;
+        let secret = "sk-live-ctr6-9-abcdef-9876";
+        let path = "/api/admin/providers/openai/keys";
+
+        let (status, body) =
+            send(&fixture.app, "POST", path, Some(json!({"key": secret}))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let reference = body["ref"]
+            .as_str()
+            .expect("the receipt names the stored key")
+            .to_string();
+        assert!(!body.to_string().contains(secret), "receipt echoed the secret: {body}");
+
+        let (status, body) = send(&fixture.app, "GET", path, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["count"], 1, "{body}");
+        assert_eq!(body["keys"][0]["ref"], reference);
+        assert_eq!(body["keys"][0]["last4"], "9876");
+        assert!(!body.to_string().contains(secret), "list echoed the secret: {body}");
+
+        let (status, body) = send(
+            &fixture.app,
+            "DELETE",
+            &format!("{path}/{reference}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["removed"], true);
+        assert!(!body.to_string().contains(secret));
+
+        let (status, body) = send(&fixture.app, "GET", path, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["count"], 0, "the delete must be durable: {body}");
 
         fixture.cleanup().await;
     }

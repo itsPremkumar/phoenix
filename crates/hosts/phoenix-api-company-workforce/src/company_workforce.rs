@@ -282,7 +282,7 @@ async fn bot_projects(
     let projects = match repository.list_projects(10_000).await {
         Ok(projects) => projects,
         Err(error) => {
-            return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, &error.public_message())
+            return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, error.public_message())
         }
     };
     let mut memberships = Vec::new();
@@ -429,7 +429,7 @@ async fn bot_subagent_preset(
 ) -> Response {
     let Some(bot) = (match state.bots().get_bot(&bot_id).await {
         Ok(bot) => bot,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }) else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
@@ -440,7 +440,7 @@ async fn bot_subagent_preset(
             Err(error) => {
                 return api_error(
                     StatusCode::CONFLICT,
-                    &format!("bot metadata is invalid JSON: {error}"),
+                    format!("bot metadata is invalid JSON: {error}"),
                 )
             }
         },
@@ -465,7 +465,7 @@ async fn set_bot_subagent_preset(
 ) -> Response {
     let Some(bot) = (match state.bots().get_bot(&bot_id).await {
         Ok(bot) => bot,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }) else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
@@ -503,7 +503,7 @@ async fn set_bot_subagent_preset(
             Err(error) => {
                 return api_error(
                     StatusCode::CONFLICT,
-                    &format!("bot metadata is invalid JSON: {error}"),
+                    format!("bot metadata is invalid JSON: {error}"),
                 )
             }
         },
@@ -1084,6 +1084,39 @@ fn resolve_model_config_envelope(
     })
 }
 
+/// The stored model block for one bot, looked up by id then by name.
+///
+/// A failed read stays an error: answering "no stored config" would let the
+/// next save replace keys that were merely unreadable.
+async fn stored_model_config<F>(
+    by_id: phoenix_core::Result<Option<BotModelConfigRow>>,
+    by_name: F,
+) -> phoenix_core::Result<Option<BotModelConfigRow>>
+where
+    F: std::future::Future<Output = phoenix_core::Result<Option<BotModelConfigRow>>>,
+{
+    match by_id? {
+        Some(row) => Ok(Some(row)),
+        None => by_name.await,
+    }
+}
+
+/// Decode one stored row's params.
+///
+/// Corrupt JSON is an error, not an empty block: a save built from "empty"
+/// would overwrite the very keys this build could not read.
+fn stored_model_config_json(row: Option<BotModelConfigRow>) -> phoenix_core::Result<Value> {
+    match row {
+        Some(row) => serde_json::from_str::<Value>(&row.params).map_err(|error| {
+            phoenix_core::PhoenixError::Storage(format!(
+                "the stored model configuration for `{}` is unreadable: {error}",
+                row.bot_name
+            ))
+        }),
+        None => Ok(json!({})),
+    }
+}
+
 async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     let bot = match bot_or_error(&state, &bot_id).await {
         Ok(bot) => bot,
@@ -1094,21 +1127,21 @@ async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<Stri
     let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
     known_models.sort();
 
-    let raw_config = match state
-        .bot_config()
-        .get_model_config(&bot.id)
-        .await
-        .ok()
-        .flatten()
-        .or(state
-            .bot_config()
-            .get_model_config(&bot.name)
-            .await
-            .ok()
-            .flatten())
+    // An unreadable or corrupt stored block is an error, never an empty one:
+    // answering `{}` would let the next save replace the keys this read could
+    // not see.
+    let stored = match stored_model_config(
+        state.bot_config().get_model_config(&bot.id).await,
+        state.bot_config().get_model_config(&bot.name),
+    )
+    .await
     {
-        Some(row) => serde_json::from_str::<Value>(&row.params).unwrap_or(json!({})),
-        None => json!({}),
+        Ok(stored) => stored,
+        Err(error) => return phoenix_error(error),
+    };
+    let raw_config = match stored_model_config_json(stored) {
+        Ok(config) => config,
+        Err(error) => return phoenix_error(error),
     };
 
     Json(resolve_model_config_envelope(
@@ -1182,12 +1215,12 @@ async fn set_bot_model_config(
         bot_name: bot.name.clone(),
         model: primary_model,
         provider: None,
-        params: serde_json::to_string(&raw_config).unwrap_or_else(|_| "{}".into()),
+        params: raw_config.to_string(),
         updated_at: chrono::Utc::now().to_rfc3339(),
     };
 
     if let Err(error) = state.bot_config().set_model_config(&config_row).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
 
     Json(envelope).into_response()
@@ -1295,7 +1328,7 @@ async fn create_bot_routine(
         updated_at: None,
     };
     if let Err(error) = state.bot_config().insert_routine(&routine).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(routine_json(&routine))).into_response()
 }
@@ -1380,7 +1413,7 @@ async fn delete_bot_routine(
         // "the task's disposal was not reported".
         Ok(true) => Json(routine_deletion_json(&routine_name)).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "routine not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1527,7 +1560,7 @@ async fn run_bot_routine(
         .await
     {
         Ok(delivered) => delivered,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let ran_at = chrono::Utc::now().to_rfc3339();
     if let Err(error) = state
@@ -1535,7 +1568,7 @@ async fn run_bot_routine(
         .mark_routine_run(&bot.name, &routine.name, &ran_at)
         .await
     {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     // The routine itself has already run; a channel-notification failure is
     // reported beside the success, never turned into a false "not delivered"
@@ -1860,10 +1893,14 @@ async fn bot_evolve(
         Some(drafted) if !drafted.trim().is_empty() => drafted,
         _ => {
             let soul = bot.soul.clone().unwrap_or_default();
-            let mut evolved = soul.trim().is_empty().then(|| "## Evolution notes".to_string()).unwrap_or_else(|| format!("
+            let mut evolved = if soul.trim().is_empty() {
+                "## Evolution notes".to_string()
+            } else {
+                format!("
 
 ## Evolution notes (auto-draft, {} runs measured)
-", usage.runs));
+", usage.runs)
+            };
             for item in &focus {
                 evolved.push_str(&format!("- {item}
 "));
@@ -1904,7 +1941,7 @@ async fn bot_evolve(
         .await
     {
         Ok(proposal) => proposal,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
 
     Json(json!({
@@ -1928,7 +1965,7 @@ async fn bot_ensure(State(state): State<AppState>, Path(bot_id): Path<String>) -
             Json(json!({"bot_id": bot.id, "exists": true, "state": bot.state})).into_response()
         }
         Ok(None) => api_error(StatusCode::NOT_FOUND, "bot not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1991,7 +2028,7 @@ async fn clone_bot(
         .await
     {
         Ok(row) => (StatusCode::CREATED, Json(bot_json(&row))).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -3405,7 +3442,7 @@ async fn swarm_supervisor_tick(
                 .await
                 .is_ok()
             {
-                blocked.push(task_id.clone());
+                blocked.push(task_id);
             }
         }
     }
@@ -3918,7 +3955,7 @@ async fn swarm_recover(
                     "cancelled_swarms": cancelled_swarms,
                     "note": "the planning goal is cancelled and its task graph retained for audit; never-started swarms were cancelled with a named reason and no row was dispatched",
                 })),
-                Err(error) => return phoenix_error(error),
+                Err(error) => phoenix_error(error),
             }
         }
         other => api_error(
@@ -4271,7 +4308,7 @@ async fn swarm_expand_inner(
             tracing::error!(swarm_id = %swarm.id, %error, "expansion task could not be inserted");
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
+                format!(
                     "expansion could not be persisted; recover or complete goal {} before retrying ({})",
                     goal_id,
                     error.public_message()
@@ -4288,7 +4325,7 @@ async fn swarm_expand_inner(
             tracing::error!(swarm_id = %swarm.id, %error, "expansion dependencies could not be written");
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
+                format!(
                     "expansion dependencies could not be persisted; recover goal {} before retrying",
                     goal_id
                 ),
@@ -4813,7 +4850,7 @@ async fn swarm_task_complete(
 }
 
 async fn list_subagents(State(state): State<AppState>) -> Response {
-    let subagents = match state.managed_subagents().list().await { Ok(subagents) => subagents, Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()), };
+    let subagents = match state.managed_subagents().list().await { Ok(subagents) => subagents, Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()), };
     Json(json!({
         "data": subagents.iter().map(subagent_json).collect::<Vec<_>>()
     }))
@@ -4834,7 +4871,7 @@ async fn store_new_subagent(state: &AppState, subagent: ManagedSubagentRow) -> R
     match repository.get(&subagent.name).await {
         Ok(Some(existing)) => api_error(
             StatusCode::CONFLICT,
-            &format!(
+            format!(
                 "a subagent named `{}` already exists (id {}); update or adopt it instead of re-creating it",
                 existing.name, existing.id
             ),
@@ -4848,11 +4885,11 @@ async fn store_new_subagent(state: &AppState, subagent: ManagedSubagentRow) -> R
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "the created subagent was not stored",
                 ),
-                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
             },
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         },
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -4901,7 +4938,7 @@ async fn get_subagent(State(state): State<AppState>, Path(key): Path<String>) ->
     match resolve_subagent(&state, &key).await {
         Ok(Some(subagent)) => Json(subagent_json(&subagent)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -4976,7 +5013,7 @@ async fn update_subagent(
     // One write for every accepted field: state is part of the same row, so a
     // failed write cannot leave the role changed without the state.
     if let Err(error) = state.managed_subagents().upsert(&subagent).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     Json(subagent_json(&subagent)).into_response()
 }
@@ -5011,7 +5048,7 @@ fn managed_subagent_cancel_answer(
     match outcome {
         Ok(true) => Json(json!({"id": name, "state": "cancelled"})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -5076,7 +5113,7 @@ async fn plan_subagents(State(_state): State<AppState>, Json(body): Json<Value>)
 }
 
 async fn subagent_control(State(state): State<AppState>) -> Response {
-    let subagents = match state.managed_subagents().list().await { Ok(subagents) => subagents, Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()), };
+    let subagents = match state.managed_subagents().list().await { Ok(subagents) => subagents, Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()), };
     let active = subagents.iter().filter(|s| s.state == "active").count();
     Json(json!({
         "subagents": subagents.len(),
@@ -5097,7 +5134,7 @@ async fn adopt_subagent(State(state): State<AppState>, Json(body): Json<Value>) 
     };
     subagent.state = "active".into();
     if let Err(error) = state.managed_subagents().upsert(&subagent).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     Json(subagent_json(&subagent)).into_response()
 }
@@ -5114,7 +5151,7 @@ async fn promote_subagent(State(state): State<AppState>, Json(body): Json<Value>
         .unwrap_or(&subagent.role)
         .to_string();
     if let Err(error) = state.managed_subagents().upsert(&subagent).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     Json(subagent_json(&subagent)).into_response()
 }
@@ -5162,7 +5199,7 @@ async fn cancel_subagent(
 ) -> Response {
     let Some(subagent) = (match resolve_subagent(&state, &subagent_id).await {
         Ok(subagent) => subagent,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }) else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
@@ -5173,7 +5210,7 @@ async fn cancel_subagent(
     {
         Ok(true) => Json(json!({"id": subagent.id, "state": "cancelled"})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -5184,7 +5221,7 @@ async fn checkpoint_subagent(
 ) -> Response {
     let Some(subagent) = (match resolve_subagent(&state, &subagent_id).await {
         Ok(subagent) => subagent,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }) else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
@@ -5196,7 +5233,7 @@ async fn checkpoint_subagent(
     {
         Ok(true) => Json(json!({"id": subagent.id, "checkpointed": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -5206,13 +5243,13 @@ async fn heartbeat_subagent(
 ) -> Response {
     let Some(mut subagent) = (match resolve_subagent(&state, &subagent_id).await {
         Ok(subagent) => subagent,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }) else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
     subagent.last_heartbeat_at = Some(chrono::Utc::now().to_rfc3339());
     if let Err(error) = state.managed_subagents().upsert(&subagent).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     Json(json!({"id": subagent.id, "heartbeat": true})).into_response()
 }
@@ -5224,7 +5261,7 @@ async fn replace_subagent(
 ) -> Response {
     let Some(mut subagent) = (match resolve_subagent(&state, &subagent_id).await {
         Ok(subagent) => subagent,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }) else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
@@ -5232,7 +5269,7 @@ async fn replace_subagent(
         subagent.bot_name = Some(bot_name.to_string());
     }
     if let Err(error) = state.managed_subagents().upsert(&subagent).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     Json(subagent_json(&subagent)).into_response()
 }
@@ -5251,7 +5288,7 @@ async fn subagent_result(
 ) -> Response {
     let Some(subagent) = (match resolve_subagent(&state, &subagent_id).await {
         Ok(subagent) => subagent,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }) else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
@@ -5276,7 +5313,7 @@ async fn record_subagent_result(
 ) -> Response {
     let Some(subagent) = (match resolve_subagent(&state, &subagent_id).await {
         Ok(subagent) => subagent,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }) else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
@@ -5300,7 +5337,7 @@ async fn record_subagent_result(
         }))
         .into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -5764,7 +5801,7 @@ fn bot_workspace(state: &AppState, bot: &BotRow) -> Result<BotSkillWorkspace, Re
     BotSkillWorkspace::resolve(bot_skills_workspace_root(state), &bot.id).map_err(|error| {
         api_error(
             StatusCode::BAD_REQUEST,
-            &format!(
+            format!(
                 "the skills workspace for bot `{}` cannot be resolved: {error}",
                 bot.name
             ),
@@ -5942,7 +5979,7 @@ async fn enable_authored_skill(
     let Some(skill) = workspace.find(&skill_name) else {
         return api_error(
             StatusCode::NOT_FOUND,
-            &format!(
+            format!(
                 "authored skill `{skill_name}` is missing on disk; a missing skill cannot be enabled"
             ),
         );
@@ -5996,7 +6033,7 @@ async fn disable_authored_skill(
         Ok(None) => {
             return api_error(
                 StatusCode::NOT_FOUND,
-                &format!("authored skill `{skill_name}` not found"),
+                format!("authored skill `{skill_name}` not found"),
             )
         }
         Err(error) => return library_error_response(error),
@@ -6043,7 +6080,7 @@ async fn remove_authored_skill(
     let Some(skill) = workspace.find(&skill_name) else {
         return api_error(
             StatusCode::NOT_FOUND,
-            &format!(
+            format!(
                 "authored skill `{skill_name}` is missing on disk; disable it to drop it from the selection"
             ),
         );
@@ -6067,7 +6104,7 @@ async fn remove_authored_skill(
             {
                 return api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    &format!(
+                    format!(
                         "the authored skill was archived ({archived}) but its selection entry could not be removed"
                     ),
                 );
@@ -6381,6 +6418,73 @@ mod model_config_validation_tests {
             &["fast-model".to_string()],
         );
         assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+    }
+
+    fn stored_row(name: &str, params: &str) -> BotModelConfigRow {
+        BotModelConfigRow {
+            bot_name: name.to_owned(),
+            model: "fast-model".to_owned(),
+            provider: None,
+            params: params.to_owned(),
+            updated_at: "2026-12-17T00:00:00Z".to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_stored_config_read_is_an_error_not_an_empty_block() {
+        let id_failed = stored_model_config(
+            Err(phoenix_core::PhoenixError::Storage("down".into())),
+            std::future::ready(Ok(Some(stored_row("by-name", "{}")))),
+        )
+        .await;
+        assert!(
+            id_failed.is_err(),
+            "a failed id read must not fall back silently"
+        );
+
+        let name_failed = stored_model_config(
+            Ok(None),
+            std::future::ready(Err(phoenix_core::PhoenixError::Storage("down".into()))),
+        )
+        .await;
+        assert!(
+            name_failed.is_err(),
+            "a failed name read is not an absent block"
+        );
+
+        let id_first = stored_model_config(
+            Ok(Some(stored_row("by-id", "{}"))),
+            std::future::ready(Ok(Some(stored_row("by-name", "{}")))),
+        )
+        .await
+        .expect("a stored id read resolves")
+        .expect("the id row is present");
+        assert_eq!(id_first.bot_name, "by-id");
+
+        let by_name = stored_model_config(
+            Ok(None),
+            std::future::ready(Ok(Some(stored_row("by-name", "{}")))),
+        )
+        .await
+        .expect("the name fallback read resolves")
+        .expect("the name row is present");
+        assert_eq!(by_name.bot_name, "by-name");
+    }
+
+    #[test]
+    fn an_unreadable_stored_block_is_an_error_not_an_empty_config() {
+        let corrupt = stored_model_config_json(Some(stored_row("alpha", "{not json")));
+        assert!(
+            corrupt.is_err(),
+            "a corrupt block must not read as an empty config"
+        );
+
+        let decoded = stored_model_config_json(Some(stored_row("alpha", r#"{"primary":"m"}"#)))
+            .expect("a valid block decodes");
+        assert_eq!(decoded["primary"], json!("m"));
+
+        let absent = stored_model_config_json(None).expect("no row is an empty block");
+        assert_eq!(absent, json!({}));
     }
 
     #[test]

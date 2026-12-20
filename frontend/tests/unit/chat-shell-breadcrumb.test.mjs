@@ -43,7 +43,10 @@ const header = readFileSync(
   new URL("../../src/components/chat-shell/ProjectContextHeader.tsx", import.meta.url),
   "utf8",
 );
-const chatView = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+const chatView = [
+  readFileSync(new URL("../../src/components/chat/use-draft-scope.ts", import.meta.url), "utf8"),
+  readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
+].join("\n");
 
 /**
  * The lead-agent branch of the ternary: from `<LeadGlyph />` up to the

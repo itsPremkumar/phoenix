@@ -146,7 +146,10 @@ test("sharing a conversation with the crew posts a summary without mentioning a 
 
 // ----------------------------------------------------------------- chat chip
 
-const chat = read("../../src/components/ChatView.tsx");
+const chat = [
+  read("../../src/components/chat/use-draft-scope.ts"),
+  read("../../src/components/ChatView.tsx"),
+].join("\n");
 
 test("the chat project chip repairs a folder-less project instead of flipping back", () => {
   assert.match(chat, /const ensureProjectWorkspace = async/);

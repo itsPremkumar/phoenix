@@ -76,6 +76,8 @@ pub use crate::records::project_instructions;
 pub mod project_repository;
 pub use crate::records::projects;
 pub mod provider_diagnostics;
+pub use crate::records::provider_key;
+pub mod provider_key_repository;
 pub use crate::records::queue;
 pub use crate::records::recipes;
 pub use crate::records::repair;
@@ -311,6 +313,13 @@ pub use self::plan_evolution::{
 pub use self::provider_diagnostics::{
     FailureClass, ProviderDiagnostic, ProviderDiagnosticEntry, ProviderDiagnosticsRepository,
     ProviderRoute,
+};
+pub use self::provider_key::ProviderKeyMetadata;
+pub use self::provider_key_repository::{
+    provider_key_fingerprint, provider_key_last4, provider_key_name,
+    validate_provider_key_name, validate_provider_key_provider, validate_provider_key_secret,
+    ProviderKeyRepository, PROVIDER_KEY_LAST4_MIN_CHARS, PROVIDER_KEY_MAX_BYTES,
+    PROVIDER_KEY_NAME_MAX_BYTES,
 };
 pub use self::run_recovery::{
     AmbiguousOutcome, RecoveryStatus, RunRecovery, RunRecoveryRepository,

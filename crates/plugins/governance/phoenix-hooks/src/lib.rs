@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
@@ -222,9 +222,10 @@ pub fn run_hook(
         .args(&hook.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()?;
     let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
     let payload_result = match child.stdin.as_mut() {
         Some(stdin) => write_payload(stdin, payload),
         None => Ok(()),
@@ -242,20 +243,31 @@ pub fn run_hook(
     let status = wait_with_timeout(&mut child, hook.timeout_ms)?;
     let mut stdout_bytes = Vec::new();
     if let Some(mut pipe) = stdout_pipe.take() {
-        use std::io::Read;
-        let _ = pipe.read_to_end(&mut stdout_bytes);
+        if let Err(error) = pipe.read_to_end(&mut stdout_bytes) {
+            tracing::warn!(%error, "hook stdout could not be read");
+        }
+    }
+    let mut stderr_bytes = Vec::new();
+    if let Some(mut pipe) = stderr_pipe.take() {
+        if let Err(error) = pipe.read_to_end(&mut stderr_bytes) {
+            tracing::warn!(%error, "hook stderr could not be read");
+        }
     }
     let output = std::process::Output {
         status,
         stdout: stdout_bytes,
-        stderr: Vec::new(),
+        stderr: stderr_bytes,
     };
     if !output.status.success() {
-        return Ok(HookDecision::Failed(format!(
-            "hook `{}` exited with {}",
-            hook.command,
-            output.status.code().unwrap_or(-1)
-        )));
+        let code = output.status.code().unwrap_or(-1);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let trimmed_stderr = stderr.trim();
+        let message = if trimmed_stderr.is_empty() {
+            format!("hook `{}` exited with {code}", hook.command)
+        } else {
+            format!("hook `{}` exited with {code}: {trimmed_stderr}", hook.command)
+        };
+        return Ok(HookDecision::Failed(message));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let trimmed = stdout.trim();
@@ -383,6 +395,36 @@ mod tests {
         };
         let decision = run_hook(&hook, &["cmd".to_string()], &json!({})).unwrap();
         assert!(matches!(decision, HookDecision::Failed(_)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failing_hook_reports_its_stderr() {
+        let hook = HookConfig {
+            event: HookEvent::PreToolUse,
+            command: "cmd".into(),
+            args: vec!["/C".into(), "echo boom 1>&2 & exit 1".into()],
+            tools: Vec::new(),
+            blocking: false,
+            timeout_ms: 5_000,
+        };
+        let decision = run_hook(&hook, &["cmd".to_string()], &json!({}));
+        assert!(matches!(decision, Ok(HookDecision::Failed(ref message)) if message.contains("boom")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_hook_reports_its_stderr() {
+        let hook = HookConfig {
+            event: HookEvent::PreToolUse,
+            command: "sh".into(),
+            args: vec!["-c".into(), "echo boom >&2; exit 1".into()],
+            tools: Vec::new(),
+            blocking: false,
+            timeout_ms: 5_000,
+        };
+        let decision = run_hook(&hook, &["sh".to_string()], &json!({}));
+        assert!(matches!(decision, Ok(HookDecision::Failed(ref message)) if message.contains("boom")));
     }
 
     #[test]

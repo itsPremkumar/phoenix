@@ -108,7 +108,7 @@ export function useRoomPresence({ setError }: RoomPresenceInput) {
       setCrumbs([]);
       setError(errMsg(e));
     }
-  }, [loadPresence]);
+  }, [loadPresence, setError]);
 
   /** room name -> measured busy count (working now), or absent when presence was never read. */
   const busyByRoom: Record<string, number> = {};

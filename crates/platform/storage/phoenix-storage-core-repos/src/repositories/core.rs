@@ -5,6 +5,9 @@ use crate::engine::{optional, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
 use crate::repositories::swarm_repository::{PlanVersionRecord, SwarmPlanRevisionRecord};
 
+pub mod provider_key_repository;
+pub use provider_key_repository::SurrealProviderKeyRepository;
+
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ThreadRecord {
     pub id: RecordId,

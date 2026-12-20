@@ -915,6 +915,7 @@ pub struct ToolRegistry {
     shell_enabled: bool,
     sandbox: Option<std::sync::Arc<SandboxRuntime>>,
     bot_sandbox: Option<BotSandbox>,
+    mcp_grants: Option<phoenix_mcp::grants::McpGrants>,
     unified_exec: std::sync::Arc<phoenix_unified_exec::SessionManager>,
     mcp: std::sync::Arc<phoenix_mcp::McpRegistry>,
     mcp_servers: Vec<phoenix_mcp::McpServerConfig>,
@@ -1014,6 +1015,46 @@ impl ToolRegistry {
     #[must_use]
     pub fn bot_sandbox(&self) -> Option<&BotSandbox> {
         self.bot_sandbox.as_ref()
+    }
+
+    /// Binds this runtime to one bot's MCP server grants.
+    ///
+    /// A server outside the grant set is hidden from the catalogue, never
+    /// started, and a dispatch naming it is refused with the typed
+    /// [`phoenix_mcp::McpError::NotGranted`] instead of being routed. The
+    /// grants only narrow the configured servers: an empty grant set exposes
+    /// no MCP server at all, and no grant set bound keeps the unconstrained
+    /// host behavior.
+    #[must_use]
+    pub fn with_mcp_grants(mut self, grants: phoenix_mcp::grants::McpGrants) -> Self {
+        self.mcp_grants = Some(grants);
+        self
+    }
+
+    #[must_use]
+    pub fn mcp_grants(&self) -> Option<&phoenix_mcp::grants::McpGrants> {
+        self.mcp_grants.as_ref()
+    }
+
+    /// Whether the bound bot grants allow `server_id`; unbound allows all.
+    fn mcp_server_allowed(&self, server_id: &str) -> bool {
+        self.mcp_grants
+            .as_ref()
+            .is_none_or(|grants| grants.allows(server_id))
+    }
+
+    /// The server of an `mcp.<server>.<tool>` name.
+    fn mcp_server_of(name: &str) -> Option<&str> {
+        name.strip_prefix("mcp.")
+            .and_then(|rest| rest.split('.').next())
+            .filter(|server| !server.is_empty())
+    }
+
+    /// The typed refusal for a dispatch naming an ungranted MCP server.
+    fn mcp_grant_refusal(&self, name: &str) -> Option<String> {
+        let server = Self::mcp_server_of(name)?;
+        (!self.mcp_server_allowed(server))
+            .then(|| phoenix_mcp::McpError::NotGranted(server.to_string()).to_string())
     }
 
     pub fn with_host_scope(mut self, scope: &str) -> Result<Self, String> {
@@ -1258,6 +1299,7 @@ impl ToolRegistry {
             shell_enabled: config.shell_enabled(),
             sandbox: config.sandbox_runtime().map(std::sync::Arc::new),
             bot_sandbox: None,
+            mcp_grants: None,
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             mcp: std::sync::Arc::new(phoenix_mcp::McpRegistry::new()),
             mcp_servers: config.mcp_servers.clone(),
@@ -1729,6 +1771,7 @@ impl ToolRegistry {
             shell_enabled: config.shell_enabled(),
             sandbox: config.sandbox_runtime().map(std::sync::Arc::new),
             bot_sandbox: None,
+            mcp_grants: None,
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             mcp: std::sync::Arc::new(phoenix_mcp::McpRegistry::new()),
             mcp_servers: config.mcp_servers.clone(),
@@ -1815,6 +1858,10 @@ impl ToolRegistry {
             if !server.enabled {
                 continue;
             }
+            // An ungranted server is never registered, started or listed.
+            if !self.mcp_server_allowed(&server.id) {
+                continue;
+            }
             self.mcp.register_config(server.clone()).await;
             let tools = match self.mcp.tools(&server.id).await {
                 Ok(tools) => tools,
@@ -1895,6 +1942,10 @@ impl ToolRegistry {
         arguments: &Value,
         context: InvocationContext,
     ) -> Result<String, String> {
+        // Refuse before any side effect (the file-intent row) is opened.
+        if let Some(refusal) = self.mcp_grant_refusal(name) {
+            return Err(refusal);
+        }
         let Some(repository) = self.file_intent_repository.as_ref() else {
             return Err("external MCP calls require the SurrealDB file-intent repository".into());
         };
@@ -2022,7 +2073,15 @@ impl ToolRegistry {
             }
             None => None,
         };
-        let result = match self.mcp.call(server, tool, arguments.clone()).await {
+        let call = match self.mcp_grants.as_ref() {
+            Some(grants) => {
+                self.mcp
+                    .call_granted(grants, server, tool, arguments.clone())
+                    .await
+            }
+            None => self.mcp.call(server, tool, arguments.clone()).await,
+        };
+        let result = match call {
             Ok(result) => result,
             Err(error) => {
                 if let Some(charge) = &charge {
@@ -2226,6 +2285,10 @@ impl ToolRegistry {
         let mut specs: Vec<ToolSpec> = self
             .specs
             .iter()
+            .filter(|spec| match Self::mcp_server_of(&spec.name) {
+                Some(server) => self.mcp_server_allowed(server),
+                None => true,
+            })
             .filter(|spec| match self.policy.evaluate(spec) {
                 ToolDecision::Allow => true,
                 ToolDecision::Ask { .. } => spec.name == REQUEST_PERMISSIONS_TOOL,
@@ -9903,6 +9966,107 @@ mod tests {
                 .unwrap_or_default()
                 .contains("no sandbox policy"),
             "{structured}"
+        );
+    }
+
+    fn mcp_probe_spec(name: &str) -> phoenix_core::ToolSpec {
+        phoenix_core::ToolSpec::new(
+            name,
+            "A test-only MCP-shaped probe",
+            json!({"type": "object", "properties": {}}),
+            RiskLevel::ReadOnly,
+        )
+    }
+
+    fn mcp_server(id: &str) -> phoenix_mcp::McpServerConfig {
+        phoenix_mcp::McpServerConfig {
+            id: id.into(),
+            command: "phoenix-test-mcp-server-does-not-exist".into(),
+            args: Vec::new(),
+            env: std::collections::HashMap::new(),
+            enabled: true,
+            allowed_tools: Vec::new(),
+            tool_costs: None,
+            spend_limit: None,
+            cost_unit: None,
+            events: None,
+            trust: None,
+            task_tools: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ungranted_mcp_server_is_hidden_and_its_dispatch_is_typed_refused() {
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        registry.specs.push(mcp_probe_spec("mcp.alpha.probe"));
+        registry.specs.push(mcp_probe_spec("mcp.beta.probe"));
+
+        // Unbound stays unconstrained: both servers are exposed.
+        let unbound: BTreeSet<String> =
+            registry.specs().into_iter().map(|spec| spec.name).collect();
+        assert!(unbound.contains("mcp.alpha.probe"));
+        assert!(unbound.contains("mcp.beta.probe"));
+
+        let bound =
+            registry.with_mcp_grants(phoenix_mcp::grants::McpGrants::from_servers(["alpha"]));
+        let exposed: BTreeSet<String> = bound.specs().into_iter().map(|spec| spec.name).collect();
+        assert!(exposed.contains("mcp.alpha.probe"), "{exposed:?}");
+        assert!(
+            !exposed.contains("mcp.beta.probe"),
+            "an ungranted server's tool must be absent: {exposed:?}"
+        );
+
+        // The ungranted dispatch is refused with the typed error before the
+        // registry lifecycle ever sees it.
+        let refusal = bound
+            .call_mcp_tool_response_untracked("mcp.beta.probe", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(refusal.contains("not granted to this bot"), "{refusal}");
+        // The granted server is not grant-refused: it reaches the real
+        // registry, which reports it unconfigured in this test.
+        let routed = bound
+            .call_mcp_tool_response_untracked("mcp.alpha.probe", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(routed.contains("not configured"), "{routed}");
+    }
+
+    #[tokio::test]
+    async fn an_empty_mcp_grant_set_exposes_no_mcp_tool_and_refuses_every_server() {
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        registry.specs.push(mcp_probe_spec("mcp.alpha.probe"));
+        let bound = registry.with_mcp_grants(phoenix_mcp::grants::McpGrants::none());
+        assert!(
+            bound
+                .specs()
+                .iter()
+                .all(|spec| !spec.name.starts_with("mcp.")),
+            "an empty grant set exposes no MCP tool"
+        );
+        let refusal = bound
+            .call_mcp_tool_response_untracked("mcp.alpha.probe", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(refusal.contains("not granted to this bot"), "{refusal}");
+    }
+
+    #[tokio::test]
+    async fn registering_mcp_tools_never_starts_an_ungranted_server() {
+        let mut bound = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            mcp_servers: vec![mcp_server("alpha"), mcp_server("beta")],
+            ..Default::default()
+        })
+        .unwrap()
+        .with_mcp_grants(phoenix_mcp::grants::McpGrants::from_servers(["alpha"]));
+        let warnings = bound.register_mcp_tools().await;
+        assert!(
+            warnings.iter().any(|warning| warning.contains("alpha")),
+            "the granted server is attempted: {warnings:?}"
+        );
+        assert!(
+            warnings.iter().all(|warning| !warning.contains("beta")),
+            "an ungranted server must never be started: {warnings:?}"
         );
     }
 

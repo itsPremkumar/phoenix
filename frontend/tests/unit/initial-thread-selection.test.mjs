@@ -5,6 +5,10 @@ import test from "node:test";
 import ts from "@typescript/typescript6";
 
 const source = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+const draftScopeSource = readFileSync(
+  new URL("../../src/components/chat/use-draft-scope.ts", import.meta.url),
+  "utf8",
+);
 const ast = ts.createSourceFile("ChatView.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let initialization;
 function find(node) {
@@ -49,7 +53,7 @@ test("initial hydration still selects a real default when there is no newer inte
 
 test("initial selection captures navigation intent and an explicit draft immediately fences old history", () => {
   assert.match(initialization.getText(ast), /const selectionGeneration = runGenerationRef\.current/);
-  const newChat = source.slice(source.indexOf("const handleNewChat"), source.indexOf("/** Owner of a thread"));
+  const newChat = draftScopeSource.slice(draftScopeSource.indexOf("const handleNewChat"), draftScopeSource.indexOf("/** Owner of a thread"));
   assert.match(newChat, /stopVoiceForNavigation\(\)/);
   const fence = newChat.indexOf("historyLoadGenerationRef.current += 1");
   assert.ok(fence >= 0 && fence < newChat.indexOf("setActiveThreadId(null)"));

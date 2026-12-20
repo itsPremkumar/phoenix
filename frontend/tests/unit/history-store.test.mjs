@@ -19,10 +19,14 @@ test("the session archive is IndexedDB-backed, bounded and never uses localStora
 });
 
 test("opening New Chat is ephemeral and only the first real action creates a thread", () => {
-  const source = read("../../src/components/ChatView.tsx");
-  const newChat = source.slice(
-    source.indexOf("const handleNewChat"),
-    source.indexOf("/** Owner of a thread"),
+  const source = [
+    read("../../src/components/chat/use-send-message.ts"),
+    read("../../src/components/ChatView.tsx"),
+  ].join("\n");
+  const draftScope = read("../../src/components/chat/use-draft-scope.ts");
+  const newChat = draftScope.slice(
+    draftScope.indexOf("const handleNewChat"),
+    draftScope.indexOf("/** Owner of a thread"),
   );
   assert.match(newChat, /setActiveThreadId\(null\)/);
   assert.doesNotMatch(newChat, /createThread\(/);
@@ -178,7 +182,10 @@ test("thread metadata merges field-wise, distinguishing an omitted field from an
 });
 
 test("the whole server history is archived on this computer in bounded background batches", () => {
-  const chatView = read("../../src/components/ChatView.tsx");
+  const chatView = [
+    read("../../src/components/ChatView.tsx"),
+    read("../../src/components/chat/use-thread-owner.ts"),
+  ].join("\n");
   const archiveModule = read("../../src/components/chat/history-archive.ts");
   const archive = archiveModule.slice(
     archiveModule.indexOf("async function archiveServerHistory"),
@@ -256,7 +263,10 @@ test("a Gateway outage is one banner, not two disagreeing ones", () => {
 });
 
 test("a stream that outlives its conversation and rapid duplicate uploads are both fenced", () => {
-  const chatView = read("../../src/components/ChatView.tsx");
+  const chatView = [
+    read("../../src/components/ChatView.tsx"),
+    read("../../src/components/chat/use-send-message.ts"),
+  ].join("\n");
   // Run generation: navigation invalidates the run's React state writes.
   assert.match(
     chatView,

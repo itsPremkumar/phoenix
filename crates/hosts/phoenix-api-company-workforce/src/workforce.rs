@@ -1092,10 +1092,130 @@ async fn create_bot(
     (status, Json(payload)).into_response()
 }
 
+/// Characters of a bot's newest inbox message that the activity projection
+/// previews. The full body stays available from the inbox route.
+const ACTIVITY_PREVIEW_CHARS: usize = 160;
+
+/// One bot's measured activity, projected by `GET /api/bots?activity=true`.
+///
+/// Every value comes from a real read; a field the store cannot answer stays
+/// `None`/`null` instead of a fabricated zero.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct BotActivity {
+    unread_count: u64,
+    last_message_preview: Option<String>,
+    last_message_at: Option<i64>,
+    last_message_sender: Option<String>,
+    last_message_withheld: bool,
+    task_stats: Value,
+    reputation_score: Option<u32>,
+}
+
+/// Merge the activity projection into one roster row.
+fn apply_activity_fields(row: &mut Value, activity: Option<&BotActivity>) {
+    let (Some(activity), Some(object)) = (activity, row.as_object_mut()) else {
+        return;
+    };
+    object.insert("unread_count".to_owned(), json!(activity.unread_count));
+    object.insert(
+        "last_message_preview".to_owned(),
+        json!(activity.last_message_preview),
+    );
+    object.insert(
+        "last_message_at".to_owned(),
+        json!(activity.last_message_at),
+    );
+    object.insert(
+        "last_message_sender".to_owned(),
+        json!(activity.last_message_sender),
+    );
+    object.insert(
+        "last_message_withheld".to_owned(),
+        json!(activity.last_message_withheld),
+    );
+    object.insert("task_stats".to_owned(), activity.task_stats.clone());
+    object.insert(
+        "reputation_score".to_owned(),
+        json!(activity.reputation_score),
+    );
+}
+
+/// Project one inbox message onto the roster's activity fields.
+///
+/// `redacted` is the body after the configured secrets were redacted. When it
+/// differs from the stored body the preview is withheld: the roster must not
+/// leak what redaction removed, and the flag explains the null instead of
+/// pretending the message carried no text.
+fn last_message_activity(
+    message: &AgentMessageRow,
+    redacted: String,
+) -> (Option<String>, Option<i64>, Option<String>, bool) {
+    let withheld = redacted != message.content;
+    let preview = (!withheld).then(|| {
+        message
+            .content
+            .chars()
+            .take(ACTIVITY_PREVIEW_CHARS)
+            .collect()
+    });
+    let at = match chrono::DateTime::parse_from_rfc3339(&message.created_at) {
+        Ok(timestamp) => Some(timestamp.timestamp()),
+        // A stored stamp this build cannot parse is "not reported", never a
+        // guessed time.
+        Err(_) => None,
+    };
+    let sender = Some(message.from_bot.clone()).filter(|sender| !sender.is_empty());
+    (preview, at, sender, withheld)
+}
+
+/// Read one bot's activity for the roster projection.
+///
+/// Activity is opt-in and bounded by the list limit. A failed read fails the
+/// request: a storage error must never render as "0 unread".
+async fn bot_activity(state: &AppState, bot: &BotRow) -> phoenix_core::Result<BotActivity> {
+    let unread_count = state.bots().bot_inbox_unread_count(&bot.id).await?;
+    let newest = state
+        .agent_messages()
+        .bot_inbox(&bot.id, false, 1)
+        .await?
+        .into_iter()
+        .next();
+    let (last_message_preview, last_message_at, last_message_sender, last_message_withheld) =
+        match &newest {
+            Some(message) => last_message_activity(
+                message,
+                redact_profile_text(&state.config, &message.content),
+            ),
+            None => (None, None, None, false),
+        };
+    let performance = state
+        .bot_service()
+        .get_performance(&bot.id)
+        .await
+        .map_err(phoenix_core::PhoenixError::Internal)?;
+    Ok(BotActivity {
+        unread_count,
+        last_message_preview,
+        last_message_at,
+        last_message_sender,
+        last_message_withheld,
+        task_stats: json!({
+            "total_runs": performance.total_runs,
+            "completed": performance.completed_runs,
+            "failed": performance.failed_runs,
+            "avg_duration_sec": performance.avg_duration_seconds,
+        }),
+        reputation_score: performance.reputation_score,
+    })
+}
+
 #[derive(Deserialize)]
 struct ListBotsQuery {
     status: Option<String>,
     department: Option<String>,
+    /// Opt-in activity projection (`?activity=true`). Off by default: each
+    /// projected bot costs three extra reads.
+    activity: Option<bool>,
     limit: Option<usize>,
 }
 
@@ -1116,7 +1236,19 @@ async fn list_bots(State(state): State<AppState>, Query(query): Query<ListBotsQu
         Ok(switch) => switch,
         Err(error) => return phoenix_error(error),
     };
-    let bot_list: Vec<Value> = rows.iter().map(bot_json).collect();
+    let include_activity = query.activity.unwrap_or(false);
+    let mut bot_list: Vec<Value> = Vec::with_capacity(rows.len());
+    for bot in &rows {
+        let mut row = bot_json(bot);
+        if include_activity {
+            let projection = match bot_activity(&state, bot).await {
+                Ok(projection) => projection,
+                Err(error) => return phoenix_error(error),
+            };
+            apply_activity_fields(&mut row, Some(&projection));
+        }
+        bot_list.push(row);
+    }
     Json(json!({
         "bots": bot_list,
         "data": bot_list,
@@ -4111,6 +4243,115 @@ mod tests {
             !confirm_names_bot("beta", "bot-1", "Alpha"),
             "another bot's name must never confirm this clear"
         );
+    }
+
+    fn inbox_message(content: &str) -> AgentMessageRow {
+        AgentMessageRow {
+            id: "msg-1".to_owned(),
+            swarm_id: None,
+            topic: None,
+            from_bot: "alpha".to_owned(),
+            to_bot: Some("bot-1".to_owned()),
+            kind: "note".to_owned(),
+            content: content.to_owned(),
+            payload: "{}".to_owned(),
+            correlation_id: None,
+            group_id: None,
+            reply_to: None,
+            pinned: false,
+            status: "unread".to_owned(),
+            read_at: None,
+            acked_at: None,
+            created_at: "2026-12-17T00:00:00Z".to_owned(),
+        }
+    }
+
+    /// The editor renders these profile fields locked because `BotPatch` does
+    /// not accept them (pinned by `frontend/tests/unit/bot-detail-panel.test.mjs`).
+    /// The refusal must name the field, so "unknown field" is not a blank 422.
+    #[test]
+    fn the_patch_contract_refuses_profile_only_fields_with_a_reason() {
+        for field in [
+            "avatar",
+            "reports_to",
+            "succession_fallback",
+            "responsibilities",
+            "routines",
+            "status",
+            "reputation_score",
+            "task_stats",
+            "heartbeat",
+            "last_active",
+        ] {
+            let error = serde_json::from_value::<BotPatch>(json!({field: "x"}))
+                .expect_err("a field the editor locks must be refused by the PATCH contract");
+            let message = error.to_string();
+            assert!(
+                message.contains(field),
+                "the refusal names `{field}`: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_roster_row_omits_activity_unless_it_was_requested() {
+        let mut row = json!({"name": "alpha"});
+        apply_activity_fields(&mut row, None);
+        assert_eq!(row, json!({"name": "alpha"}));
+    }
+
+    #[test]
+    fn the_activity_projection_publishes_every_measured_field() {
+        let activity = BotActivity {
+            unread_count: 3,
+            last_message_preview: Some("ship it".to_owned()),
+            last_message_at: Some(1_750_000_000),
+            last_message_sender: Some("alpha".to_owned()),
+            last_message_withheld: false,
+            task_stats: json!({
+                "total_runs": 2.0,
+                "completed": 1.0,
+                "failed": null,
+                "avg_duration_sec": null,
+            }),
+            reputation_score: None,
+        };
+        let mut row = json!({"name": "beta"});
+        apply_activity_fields(&mut row, Some(&activity));
+        assert_eq!(row["unread_count"], json!(3));
+        assert_eq!(row["last_message_preview"], json!("ship it"));
+        assert_eq!(row["last_message_at"], json!(1_750_000_000));
+        assert_eq!(row["last_message_sender"], json!("alpha"));
+        assert_eq!(row["last_message_withheld"], json!(false));
+        assert_eq!(row["task_stats"]["total_runs"], json!(2.0));
+        // An unmeasured reputation is null, never a fabricated score.
+        assert_eq!(row["reputation_score"], Value::Null);
+    }
+
+    #[test]
+    fn a_plain_message_is_previewed_with_a_bounded_body_and_epoch_seconds() {
+        let long = "x".repeat(ACTIVITY_PREVIEW_CHARS + 20);
+        let message = inbox_message(&long);
+        let redacted = long.clone();
+        let (preview, at, sender, withheld) = last_message_activity(&message, redacted);
+        assert_eq!(
+            preview.map(|text| text.chars().count()),
+            Some(ACTIVITY_PREVIEW_CHARS)
+        );
+        assert!(!withheld);
+        assert_eq!(at, Some(1_797_465_600));
+        assert_eq!(sender.as_deref(), Some("alpha"));
+    }
+
+    #[test]
+    fn a_secret_bearing_message_body_is_withheld_not_previewed() {
+        let message = inbox_message("the key is sk-abcdefghijklmnop");
+        let redacted = "the key is [REDACTED]".to_owned();
+        let (preview, at, sender, withheld) = last_message_activity(&message, redacted);
+        assert_eq!(preview, None, "the body must not leak what redaction removed");
+        assert!(withheld, "the flag explains the null preview");
+        assert_eq!(at, Some(1_797_465_600), "the message still happened");
+        assert_eq!(sender.as_deref(), Some("alpha"));
     }
 
     #[test]

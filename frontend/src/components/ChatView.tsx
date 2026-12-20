@@ -37,7 +37,6 @@ import {
   type QueuedSendState,
 } from "@/components/chat/composer/queued-send";
 import { readServerPreference, writeServerPreference } from "@/lib/preferences";
-import { buildSwarmSendRequest, SWARM_RUN_ASYNC_BODY } from "@/lib/swarm-send";
 import {
   earlierLabel,
   ensureIndexVisible,
@@ -55,7 +54,6 @@ import { useSwarmPreferenceSync } from "@/components/SwarmModeControl";
 import { AppRail, CommandPaletteHost } from "@/components/shell";
 import { WorkspaceVitals } from "@/components/WorkspaceVitals";
 import {
-  workspaceViewFromSearch,
   workspaceViewUrlFor,
   type WorkspaceView,
 } from "@/lib/workspace-view";
@@ -69,9 +67,7 @@ import {
   fetchThreadHistoryResult,
   fetchAvailableModels,
   fetchModelCatalog,
-  autoTriggerCommand,
 } from "@/lib/api";
-import { apiFetch, ApiClientError } from "@/lib/api-client";
 import {
   DEFAULT_EFFORT,
   FALLBACK_LABELS,
@@ -79,23 +75,17 @@ import {
   reconcileEffortForModel,
   type EffortChoice,
 } from "@/lib/reasoning-effort";
-import { consumeChatStream, StreamRunFailure } from "@/lib/chat-stream";
-import { createFrameBatcher, type FrameBatcher } from "@/lib/frame-batch";
-import { newIdempotencyKey, sendIdempotent } from "@/lib/idempotency";
-import type { StreamMessage } from "@/lib/sse-reducer";
+import { type FrameBatcher } from "@/lib/frame-batch";
 import {
   chatRequestErrorMessage,
-  type ChatRequestFailure,
 } from "@/lib/chat-request-error";
-import { chatSupportId } from "@/lib/chat-support-id";
-import { confirmApprovalPause } from "@/lib/utilities";
 import { branding } from "@/lib/branding";
 
 import { initialSelectedModel } from "@/lib/model-menu";
 import { freeCatalogHeadline } from "@/lib/freeCatalogView";
 import { currentOperatorIdentity, subscribeOperatorName } from "@/lib/operator";
 import { LION_PET_ENABLED, LionPet, useLionPetActivity } from "@/components/lion-pet";
-import { fetchBotsResult, touchBot } from "@/lib/bots";
+import { fetchBotsResult } from "@/lib/bots";
 import { fetchFeatures, fetchOpsStatus, type FeatureFlags } from "@/lib/workspace";
 import {
   listThreadRuns,
@@ -103,7 +93,6 @@ import {
   fetchRun,
   prepareRegenerate,
   prepareEditRegenerate,
-  type PreparedReplay,
 } from "@/lib/runs";
 import {
   createThreadReads,
@@ -114,17 +103,11 @@ import {
 import { rateMessage } from "@/lib/feedback";
 import {
   suggestionsEnabled,
-  suggestFollowUps,
   polishDraft,
 } from "@/lib/assist";
 import { listCommands, executeCommand, type SlashCommand } from "@/lib/commands";
-import { readAutoplayEnabled, autoplaySpeak, speak } from "@/lib/voice";
 import {
-  SpeechSegmenter,
   cancelSpeech,
-  enqueueSpeech,
-  isSpeechCancellation,
-  waitForSpeechIdle,
 } from "@/lib/speech";
 import {
   loadStore,
@@ -148,11 +131,9 @@ import {
   fetchTokenUsage,
   type TokenUsage,
   type ThreadGoal,
-  moveThread,
   deleteThread,
 } from "@/lib/threads-ext";
-import { ensureProjectFolder, listProjects, projectWorkspaceFolder, type Project } from "@/lib/projects";
-import type { InspectorTab } from "@/lib/project-hub";
+import { listProjects, type Project } from "@/lib/projects";
 import { fetchFreeCatalog, type FreeProviderHealth } from "@/lib/freeModels";
 import { freeCatalogTone, type FreeCatalogTone } from "@/lib/freeCatalogTone";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -164,8 +145,6 @@ import { ChatHeader } from "@/components/chat/ChatHeader";
 import { ChatInspectorColumn } from "@/components/chat/ChatInspectorColumn";
 import { ComposerFooter } from "@/components/chat/ComposerFooter";
 import {
-  isCompanyPanel,
-  type CompanyPanel,
   RegistrySection,
   SectionFallback,
   WorkspaceSections,
@@ -177,10 +156,14 @@ import { useThreadDraft } from "@/components/chat/composer/use-thread-draft";
 import { useInspectorWiring } from "@/components/chat/use-inspector-wiring";
 import { useBotsWiring } from "@/components/chat/use-bots-wiring";
 import { useProjectsWiring } from "@/components/chat/use-projects-wiring";
+import { useNavigationWiring } from "@/components/chat/use-navigation-wiring";
+import { useSurfaceRequests } from "@/components/chat/use-surface-requests";
+import { useDraftScope } from "@/components/chat/use-draft-scope";
+import { useThreadOwner } from "@/components/chat/use-thread-owner";
+import { useSendMessage } from "@/components/chat/use-send-message";
 import { useTranscriptSearch } from "@/components/chat/use-transcript-search";
 import { useTranscriptTools } from "@/components/chat/use-transcript-tools";
 import { useTranscriptFollow } from "@/components/chat/use-transcript-follow";
-import { inspectorTabFromSearch } from "@/components/chat/inspector-url";
 import {
   CHAT_INSPECTOR_TABS,
 } from "@/components/chat/ChatInspector";
@@ -192,7 +175,7 @@ import {
 import { subscribeClock } from "@/lib/clock";
 import { followVisibility } from "@/lib/visibility";
 import { Btn, ErrorBox } from "@/components/ui";
-import { errMsg, pick, send } from "@/lib/http";
+import { errMsg } from "@/lib/http";
 import {
   Shrink,
   ClipboardList,
@@ -585,33 +568,6 @@ export default function ChatView({
     },
     [applyView],
   );
-  // A mount that did not receive `initialView` (the bot profile route) resolves
-  // the URL itself — but only in an effect, which runs after hydration. Reading
-  // `window` during the first render is what caused the mismatch documented
-  // above, so it must never happen again on this path. The write is a
-  // `replace`: seeding the view from the URL is not a navigation.
-  useEffect(() => {
-    if (initialView) return;
-    const params = new URLSearchParams(window.location.search);
-    // A deep-link target owns the initial section: `?project=`, `?company=`,
-    // `?room=` and `?assignee=` are resolved by `applyUrlTargets` below, which
-    // also writes the matching `?view=`. Seeding here first would rewrite the
-    // URL to the bare section and destroy the target before the resolver
-    // could read it.
-    if (
-      params.get("project") ||
-      params.get("company") ||
-      params.get("room") ||
-      params.get("assignee")
-    ) {
-      return;
-    }
-    applyView(
-      workspaceViewFromSearch(window.location.search),
-      Object.fromEntries(params),
-      "replace",
-    );
-  }, [initialView, applyView]);
   /**
    * `ui.shell_v2` - the grouped rail shell.
    *
@@ -715,147 +671,39 @@ export default function ChatView({
    * again on the next mount of the view — a kept request would re-fire every
    * time the operator came back to the Projects tab.
    */
-  const [projectDetailRequest, setProjectDetailRequest] = useState<{
-    projectId: string;
-    nonce: number;
-    /**
-     * The inspector tab a caller asked for, when it named one.
-     *
-     * The sidebar's project menu uses this so "Knowledge" can land on the
-     * project's memory tab instead of its overview — a project's memory is
-     * project-scoped, while the workspace Memory view is scoped to the
-     * conversation, so the two are not interchangeable.
-     */
-    tab?: InspectorTab | undefined;
-  } | null>(null);
-  const projectDetailNonceRef = useRef(0);
-  const openProjectDetails = (projectId: string, tab?: InspectorTab) => {
-    projectDetailNonceRef.current += 1;
-    setProjectDetailRequest({ projectId, nonce: projectDetailNonceRef.current, tab });
-    setView("projects", { project: projectId });
-  };
-  /**
-   * One-shot request to open ONE project's board in the Kanban view.
-   *
-   * The board is shared across projects, so a bare view switch would land on
-   * every project at once and the operator would have to re-pick the filter.
-   * `KanbanSection` consumes this and clears it through the acknowledgement,
-   * the same discipline as `projectDetailRequest`: a request left standing
-   * re-fires on every later mount of the view.
-   */
-  const [projectBoardRequest, setProjectBoardRequest] = useState<{
-    projectId: string;
-    nonce: number;
-  } | null>(null);
-  const projectBoardNonceRef = useRef(0);
-  const openProjectBoard = (projectId: string) => {
-    projectBoardNonceRef.current += 1;
-    setProjectBoardRequest({ projectId, nonce: projectBoardNonceRef.current });
-    setView("kanban", { project: projectId });
-  };
-  /**
-   * One-shot request to open the board ALREADY filtered to one bot's cards —
-   * a bot page's "open their board" lands on THEIR lane, not every project
-   * at once. Same nonce/acknowledge contract as `projectBoardRequest`.
-   */
-  const [boardAssigneeRequest, setBoardAssigneeRequest] = useState<{
-    bot: string;
-    nonce: number;
-  } | null>(null);
-  const boardAssigneeNonceRef = useRef(0);
-  const openBoardAssignee = (bot: string) => {
-    boardAssigneeNonceRef.current += 1;
-    setBoardAssigneeRequest({ bot, nonce: boardAssigneeNonceRef.current });
-    setView("kanban", { assignee: bot });
-  };
-  /**
-   * One-shot request to open ONE message room in the Messages view.
-   *
-   * A project's room is named by the crew service, not by the client, so the
-   * caller passes the name the server gave. Same nonce/acknowledge contract as
-   * the two requests above.
-   */
-  const [roomOpenRequest, setRoomOpenRequest] = useState<{ name: string; nonce: number } | null>(null);
-  const roomOpenNonceRef = useRef(0);
-  const openRoomDetail = (name: string) => {
-    roomOpenNonceRef.current += 1;
-    setRoomOpenRequest({ name, nonce: roomOpenNonceRef.current });
-    setView("messages", { room: name });
-  };
-  /** One-shot request to open ONE company in the Companies view. */
-  const [companyOpenRequest, setCompanyOpenRequest] = useState<{
-    companyId: string;
-    nonce: number;
-    panel?: "overview" | "workforce" | "work" | "projects" | "groups" | "budget" | "loop" | "approvals";
-  } | null>(null);
-  const companyOpenNonceRef = useRef(0);
-  const openCompany = (companyId: string, panel?: "overview" | "workforce" | "work" | "projects" | "groups" | "budget" | "loop" | "approvals") => {
-    companyOpenNonceRef.current += 1;
-    setCompanyOpenRequest({ companyId, nonce: companyOpenNonceRef.current, ...(panel !== undefined ? { panel } : {}) });
-    setView("company", { company: companyId, ...(panel ? { panel } : {}) });
-  };
-  const openEmployeeBot = (handle: string) => {
-    const bot = bots.find((candidate) => candidate.name.toLowerCase() === handle.toLowerCase());
-    if (!bot) {
-      setNotice(`Bot profile ${handle} is not present in the roster`);
-      return;
-    }
-    setBotsTab("profiles");
-    setInspectedBot(bot);
-    setView("bots");
-  };
-  /**
-   * Resolve the deep-link targets in the current URL.
-   *
-   * Cross-route navigation cannot use the in-memory request above: the bot
-   * detail page (`/bots/[name]`) is a separate route, and the only thing that
-   * survives the jump is the URL. So the parameter is folded into the *same*
-   * one-shot request the shell already owns rather than into a second
-   * mechanism — one place decides which project/company/room is open, and the
-   * nonce/ack contract (a request left standing re-fires on every later mount)
-   * is inherited instead of reimplemented.
-   *
-   * `?project=` opens a project's full read, `?company=` (+ `?panel=`) opens a
-   * company, and `?room=` opens a message room. The parameter is deliberately
-   * left in the URL, so reloading or copying the link lands on the same target
-   * again — and `popstate` reuses this exact resolver, which is what makes
-   * Back/Forward restore the deep-linked target and not just the section.
-   */
-  //
-  // An effect event: it is invoked only from the two effects below (the
-  // post-hydration seed and the popstate listener), and it calls the current
-  // openers, so it needs no dependency list of per-render functions.
-  const applyUrlTargets = useEffectEvent(() => {
-    const params = new URLSearchParams(window.location.search);
-    const projectId = params.get("project");
-    const companyId = params.get("company");
-    const room = params.get("room");
-    const assignee = params.get("assignee");
-    const view = params.get("view");
-    if (view === "kanban") {
-      // The board owns these params: a project filters the board, an assignee
-      // filters to one bot's cards. Opening project DETAILS here would hijack
-      // a board URL (a reload on `?view=kanban&project=X` used to land on the
-      // project inspector with the board filter lost).
-      if (projectId) openProjectBoard(projectId);
-      else if (assignee) openBoardAssignee(assignee);
-      return;
-    }
-    if (projectId) openProjectDetails(projectId);
-    else if (companyId) openCompany(companyId, isCompanyPanel(params.get("panel")) ? params.get("panel") as CompanyPanel : undefined);
-    else if (room) openRoomDetail(room);
-  });
-  // It runs once, after hydration, for the same reason the view seed above
-  // does: reading `window` during the first render is what caused the SSR
-  // mismatch documented there.
-  useEffect(() => {
-    applyUrlTargets();
-  }, []);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     "general" | "models" | "connectivity" | "appearance" | "diagnostics"
   >("general");
   const [botsTab, setBotsTab] = useState<"profiles" | "ops">("profiles");
   const [inspectedBot, setInspectedBot] = useState<BotProfile | null>(null);
+  // One-shot surface requests (project read, board, assignee lane, room,
+  // company) and the employee-bot link live in their own module. Called after
+  // the Bots view state it writes, and before the URL resolver that reuses it.
+  const {
+    projectDetailRequest,
+    setProjectDetailRequest,
+    openProjectDetails,
+    projectBoardRequest,
+    setProjectBoardRequest,
+    openProjectBoard,
+    boardAssigneeRequest,
+    setBoardAssigneeRequest,
+    openBoardAssignee,
+    roomOpenRequest,
+    setRoomOpenRequest,
+    openRoomDetail,
+    companyOpenRequest,
+    setCompanyOpenRequest,
+    openCompany,
+    openEmployeeBot,
+  } = useSurfaceRequests({
+    setView,
+    bots,
+    setBotsTab,
+    setInspectedBot,
+    setNotice,
+  });
+
 
   // Platform state.
   //
@@ -921,6 +769,20 @@ export default function ChatView({
     inspectorBadge,
     closeWorkspace,
   } = useInspectorWiring({ messages });
+  // The URL is a view: the post-hydration seed, the deep-link resolver and the
+  // Back/Forward restore live in their own module. Called here because the
+  // restore writes the inspector tab setter useInspectorWiring owns.
+  useNavigationWiring({
+    initialView,
+    applyView,
+    setActiveContextTab,
+    openProjectDetails,
+    openProjectBoard,
+    openBoardAssignee,
+    openCompany,
+    openRoomDetail,
+  });
+
   /**
    * Whether a message may delegate work to background subagents.
    *
@@ -974,29 +836,6 @@ export default function ChatView({
   const [omnisearchOpen, setOmnisearchOpen] = useState(false);
   /** The shortcut legend dialog (opened with `?`). */
   const [shortcutLegendOpen, setShortcutLegendOpen] = useState(false);
-  // Back/Forward now walk the section URLs `setView` writes. Re-derive both the
-  // section and its deep-link target from the restored URL instead of leaving
-  // the previous section on screen under the new address. Declared after
-  // `activeContextTab` because it restores that tab from the URL too.
-  useEffect(() => {
-    const onPopState = () => {
-      applyView(
-        workspaceViewFromSearch(window.location.search),
-        Object.fromEntries(new URLSearchParams(window.location.search)),
-        "replace",
-      );
-      applyUrlTargets();
-      // The inspector tab rides in the same URL, so Back/Forward restores the
-      // panel too - not just the section around it.
-      const tab = inspectorTabFromSearch(
-        window.location.search,
-        CHAT_INSPECTOR_TABS,
-      );
-      if (tab) setActiveContextTab(tab);
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, [applyView]);
 
   const localThreadMetaRef = useRef<Record<string, ThreadMeta>>({});
   const historyLoadGenerationRef = useRef(0);
@@ -1315,34 +1154,30 @@ export default function ChatView({
     pendingProjectId,
   });
 
-  /**
-   * Give a folder-less project a usable workspace instead of refusing.
-   *
-   * D-26 keeps a project without a folder from owning a conversation, because
-   * the thread's workspace (the project folder) is the durable association and
-   * the agent's jail. Rather than dead-ending the operator, ask the server for
-   * the project's default folder under the configured workspace root (one
-   * PATCH), keep the loaded project list in step, and return the usable folder.
-   * `null` means the repair failed; the reason is flashed, never swallowed.
-   */
-  const ensureProjectWorkspace = async (projectId: string): Promise<string | null> => {
-    const project = projects.find((row) => row.id === projectId);
-    const existing = projectWorkspaceFolder(project);
-    if (existing) return existing;
-    try {
-      const updated = await ensureProjectFolder(projectId);
-      setProjects((previous) => previous.map((row) => (row.id === updated.id ? updated : row)));
-      const folder = projectWorkspaceFolder(updated);
-      if (!folder) throw new Error("The server answered without a project folder.");
-      flash(`“${updated.name}” had no project folder, so its default workspace was set to ${folder}.`);
-      return folder;
-    } catch (error) {
-      flash(
-        `“${project?.name ?? projectId}” has no project folder and no default workspace could be created. ${errMsg(error)}`,
-      );
-      return null;
-    }
-  };
+  // Draft scope: the project-repair, pick and New Chat handlers live in their
+  // own module; the generation ref they guard on is shared with the composer.
+  const { handleNewChat, handlePickProject } = useDraftScope({
+    activeThreadId,
+    activeThreadIdRef,
+    setActiveThreadId,
+    setThreads,
+    projects,
+    setProjects,
+    setPendingProjectId,
+    draftScopeGenerationRef,
+    historyLoadGenerationRef,
+    setMessages,
+    setGoalText,
+    setGoalDetails,
+    setGoalReadError,
+    setUsage,
+    setSuggestions,
+    setRequestError,
+    setView,
+    flash,
+    stopVoiceForNavigation,
+  });
+
 
 
   // The thread the network-bubble timeline is read for. `local-*` ids are
@@ -1374,49 +1209,6 @@ export default function ChatView({
     [threads, activeProjectId],
   );
 
-  /**
-   * Scope an unsent draft now, or move the current persisted thread.
-   *
-   * A project without a folder is repaired first - its default workspace is
-   * created under the configured workspace root - instead of the chip flipping
-   * back to "Standalone Chat • No project".
-   */
-  const handlePickProject = async (projectId: string | null) => {
-    const generation = ++draftScopeGenerationRef.current;
-    if (!activeThreadId || activeThreadId.startsWith("local-")) {
-      if (!projectId) {
-        setPendingProjectId(null);
-        flash("Project scope cleared.");
-        return;
-      }
-      const workspace = await ensureProjectWorkspace(projectId);
-      // The operator may have picked another project while the repair ran.
-      if (draftScopeGenerationRef.current !== generation) return;
-      setPendingProjectId(workspace ? projectId : null);
-      if (workspace) flash("This new conversation will open in the selected project.");
-      return;
-    }
-    try {
-      // The move route refuses a project with no folder, so repair it first.
-      if (projectId && !(await ensureProjectWorkspace(projectId))) return;
-      // The server persists the association (the project folder on the thread);
-      // only a confirmed move may update the chip, or "1 chats" is a lie.
-      await moveThread(activeThreadId, projectId);
-      setPendingProjectId(null);
-      setThreads((previous) =>
-        previous.map((thread) =>
-          thread.thread_id === activeThreadId
-            ? { ...thread, projectId }
-            : thread,
-        ),
-      );
-      flash(
-        projectId ? "Chat moved into project." : "Chat removed from project.",
-      );
-    } catch (error) {
-      flash(`Couldn't move this chat. ${errMsg(error)}`);
-    }
-  };
 
   // Keep the resolved identity in step with Settings, and with other browser
   // tabs. `storage` never fires in the tab that wrote the value, so the module
@@ -2192,18 +1984,17 @@ export default function ChatView({
     return () => { cancelled = true; };
   }, [activeThreadId, isLoading, threadReads, persistLocalHistory]);
 
-  // Restore this conversation's specialist bot once bots are known.
-  useEffect(() => {
-    if (!activeThreadId || bots.length === 0) return;
-    // A just-committed draft enters `threads` before the local metadata ref is
-    // rehydrated. Resolve the draft's botName too, or activating it clears the
-    // selected specialist in the middle of its first turn.
-    const name =
-      localThreadMetaRef.current[activeThreadId]?.botName ||
-      threads.find((thread) => thread.thread_id === activeThreadId)?.botName ||
-      null;
-    setActiveBot(name ? bots.find((bot) => bot.name === name) || null : null);
-  }, [activeThreadId, bots, threads]);
+  // Thread ownership (server metadata, local cache fallback) and the bot
+  // restore live in their own module; the restore effect stays at this
+  // position so its effect order is unchanged.
+  const { threadOwner } = useThreadOwner({
+    activeThreadId,
+    bots,
+    threads,
+    setActiveBot,
+    localThreadMetaRef,
+  });
+
 
   // Auto-follow and the "Latest" pill are wired in their own module: following
   // is armed on mount, disarmed only by a real scroll away from the bottom, and
@@ -2253,52 +2044,6 @@ export default function ChatView({
   const { exported, downloadTranscript, copyTranscript } =
     useTranscriptTools(messages);
 
-  const handleNewChat = (projectId: string | null = null) => {
-    stopVoiceForNavigation();
-    // Invalidate old history immediately, including when this explicit new
-    // draft is already null and React has no thread-change effect to run.
-    historyLoadGenerationRef.current += 1;
-    const generation = ++draftScopeGenerationRef.current;
-    // A blank composer is an unsent draft, not history. Do not create a local
-    // or server thread until the first real message/file/command exists.
-    // Keep its selected project on the draft itself; calling handlePickProject
-    // here would still see the previous render's activeThreadId and move the
-    // old conversation instead of scoping this new one.
-    setPendingProjectId(null);
-    setActiveThreadId(null);
-    setMessages([]);
-    setGoalText(null);
-    setGoalDetails(null);
-    setGoalReadError(null);
-    setUsage(null);
-    setSuggestions([]);
-    setRequestError(null);
-    setView("chat");
-    if (!projectId) return;
-    const project = projects.find((row) => row.id === projectId);
-    const workspace = projectWorkspaceFolder(project);
-    if (workspace) {
-      setPendingProjectId(projectId);
-      return;
-    }
-    // A folder-less project is repaired instead of refused: the server sets
-    // its default workspace, then this still-blank draft is scoped to it. A
-    // late answer is dropped when the operator has moved on (sent the draft,
-    // opened another chat, picked another project).
-    void ensureProjectFolder(projectId)
-      .then((updated) => {
-        setProjects((previous) => previous.map((row) => (row.id === updated.id ? updated : row)));
-        if (draftScopeGenerationRef.current !== generation || activeThreadIdRef.current !== null) return;
-        if (!projectWorkspaceFolder(updated)) return;
-        setPendingProjectId(updated.id);
-        flash(`“${updated.name}” got its default project folder, so this conversation is scoped to it.`);
-      })
-      .catch((error) => {
-        flash(
-          `“${project?.name ?? projectId}” has no project folder and no default workspace could be created. ${errMsg(error)}`,
-        );
-      });
-  };
 
   /**
    * The global shortcut handler.
@@ -2390,25 +2135,6 @@ export default function ChatView({
     setInput(prompt);
   };
 
-  /** Owner of a thread: server metadata first, local meta fallback.
-   *
-   * The fallback reads `localThreadMetaRef` during render on purpose. The ref
-   * is an asynchronous cache: it is filled from the local archive and server
-   * reads in effects that already schedule their own renders, and from event
-   * handlers that set state in the same turn. Mirroring it into state would
-   * add a render - and a `setState` inside those effects - for every cache
-   * write, while the next real render already reads the same value from the
-   * ref. The render-time consumers are the roster scope filter and the owner
-   * label below; everything else reads the ref from callbacks or effects.
-   * There is no existing state that carries this owner: the server `Thread`
-   * record and the local `ThreadMeta` store are separate by design, so a
-   * thread assigned to a bot locally has no `botName` in `threads` until the
-   * server records it.
-   */
-  const threadOwner = (thread: Thread): string | null => {
-    if (thread.botName) return thread.botName;
-    return localThreadMetaRef.current[thread.thread_id]?.botName || null;
-  };
 
   const {
     rememberBot,
@@ -2448,653 +2174,53 @@ export default function ChatView({
     flash,
   });
 
-  /** Core send: streams one answer, attaches its run id, stores everything locally. */
-  /**
-   * Send a turn, optionally as a **server-prepared replay**.
-   *
-   * `replay` is what turns "Regenerate" and "Edit & resend" from a second,
-   * appended turn into the thing the buttons promise. Both used to ignore
-   * their target entirely: regenerate re-sent the last user text as a *new*
-   * user message (so the question appeared twice and the old answer stayed
-   * above the new one), and edit discarded its `messageId` and appended the
-   * replacement after the unedited turn (so the transcript showed both the
-   * original and the edit, and the model still read the original — the edit
-   * never reached it). The Gateway's `runs/regenerate/prepare` and
-   * `runs/edit-regenerate/prepare` endpoints own the replay: they return the
-   * graph input at the checkpoint *before* the turn, the checkpoint to fork
-   * from, and the metadata that marks this run as a replay so the paged
-   * history hides the superseded attempt.
-   *
-   * `supersedeIds` are the local messages the replay replaces — dropped from
-   * the transcript before the turn starts. `appendUserMessage` distinguishes
-   * the two callers: a regenerate re-asks the question already on screen, an
-   * edit puts the replacement in its place.
-   */
-  const sendMessage = async (
-    text: string,
-    options: {
-      voiceTurn?: boolean;
-      replay?: {
-        prepared: PreparedReplay;
-        supersedeIds: string[];
-        appendUserMessage: boolean;
-      };
-    } = {},
-  ): Promise<boolean> => {
-    const content = text.trim();
-    // Ref is deliberately synchronous: two voice callbacks can arrive before
-    // React has committed isLoading=true, and a second run must still be blocked.
-    const runLock =
-      typeof activeRunRef !== "undefined" ? activeRunRef : { current: false };
-    const stopQueuedSpeech =
-      typeof cancelSpeech === "function" ? cancelSpeech : () => undefined;
-    if (!content || isLoading || runLock.current) return false;
-    runLock.current = true;
-    // Claim a run generation. Any user navigation bumps it, after which this
-    // run still archives its own transcript but no longer writes React state.
-    const runGeneration = runGenerationRef.current + 1;
-    runGenerationRef.current = runGeneration;
-    const runIsCurrent = () => runGenerationRef.current === runGeneration;
-    // One idempotency key per logical send. The Gateway scopes it to the
-    // authenticated owner and this thread, so a transport-level retry of the
-    // stream admission (the only failure `sendIdempotent` retries — a server
-    // answer, even a 5xx, is never re-sent) resolves to the SAME run record
-    // instead of admitting a duplicate. A regenerate/replay below is a new
-    // logical request and gets its own key, which is exactly right: it must
-    // not resolve to the run it replaces.
-    const runIdempotencyKey = newIdempotencyKey();
-    const voiceTurn = options.voiceTurn === true;
-    stopQueuedSpeech();
-    setInput("");
-    setIsLoading(true);
-    setRequestError(null);
-    // A new run starts from zero subagent tasks; the previous turn's receipt
-    // must not be read as live work for this one.
-    setSubagentTasks([]);
-    // Same for the pinned swarm board: the previous dispatch's swarm is the
-    // previous turn's work, and this turn has not dispatched one yet.
-    setPinnedSwarmId(null);
-    // Same reason: the previous turn's finished plan is not this run's plan.
-    // Leaving it up would claim work is outstanding when nothing is running.
-    setLivePlan(emptyTodoPlan());
-    setStreamReconnect(null);
-    // Fresh silence baseline: a dead byte counter from the previous turn would
-    // announce a stall before this run has had a chance to speak.
-    lastByteAtRef.current = Date.now();
-    updateLion("thinking", "Paw-sing the request...");
+  // The send path (admission, stream, replay, archive, failure card) lives in
+  // its own module. Every binding it mutates is owned here and passed in, so
+  // there is still exactly one copy of the transcript and the run refs.
+  const { sendMessage } = useSendMessage({
+    activeThreadId,
+    activeThreadIdRef,
+    setActiveThreadId,
+    activeBot,
+    messages,
+    setMessages,
+    threads,
+    setThreads,
+    pendingProjectId,
+    setPendingProjectId,
+    draftProjectScope,
+    localThreadMetaRef,
+    persistLocalHistory,
+    flash,
+    isLoading,
+    setIsLoading,
+    activeRunRef,
+    abortRef,
+    runGenerationRef,
+    lastByteAtRef,
+    streamBatchRef,
+    setInput,
+    setRequestError,
+    setSuggestions,
+    setUsage,
+    setSubagentTasks,
+    setPinnedSwarmId,
+    setLivePlan,
+    setStreamReconnect,
+    selectedModel,
+    planMode,
+    reasoningEffort,
+    delegationMode,
+    subagentConcurrency,
+    subagentTotal,
+    swarmModeEnabled,
+    swarmMode,
+    swarmConcurrency,
+    suggestionsOn,
+    updateLion,
+    readRunFailure,
+  });
 
-    let threadId = activeThreadId;
-    let threadAdmissionError: unknown = null;
-    if (!threadId || threadId.startsWith("local-")) {
-      // The first real prompt commits the draft to both the complete local
-      // archive and the Gateway. A local-only thread is also re-admitted here
-      // on Retry; it is never a valid server run target.
-      const localId = threadId || `local-${Date.now()}`;
-      const existingDraft = threads.find((thread) => thread.thread_id === localId);
-      const scope = draftProjectScope(pendingProjectId);
-      const draft: Thread = existingDraft ?? {
-        thread_id: localId,
-        title: content.slice(0, 30),
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        botName: activeBot?.name ?? null,
-        projectId: scope.projectId,
-      };
-      await persistLocalHistory(
-        () => upsertLocalThread(draft),
-        "The new chat could not be saved on this computer.",
-      );
-      if (!threadId) {
-        setThreads((previous) => [draft, ...previous]);
-        setActiveThreadId(localId);
-      }
-      threadId = localId;
-      let serverId: string | null = null;
-      try {
-        serverId = await createThread(content.slice(0, 30), {
-          botName: activeBot?.name ?? null,
-          projectId: scope.projectId,
-          workspace: scope.workspace,
-        });
-      } catch (error) {
-        threadAdmissionError = error;
-      }
-      if (serverId) {
-        const serverThread: Thread = { ...draft, thread_id: serverId };
-        try {
-          const savedMeta = await remapThreadId(localId, serverThread);
-          if (savedMeta) localThreadMetaRef.current[serverId] = savedMeta;
-        } catch (error) {
-          flash(
-            `The server chat was created, but its local id could not be remapped. ${errMsg(error)}`,
-          );
-        }
-        setThreads((previous) =>
-          previous.map((thread) =>
-            thread.thread_id === localId ? serverThread : thread,
-          ),
-        );
-        setActiveThreadId(serverId);
-        setPendingProjectId(null);
-        threadId = serverId;
-      }
-    }
-    const tid = threadId;
-    const replay = options.replay;
-    // Captured before the drop so a failed replay can put them back — a failed
-    // attempt supersedes nothing on the server either, and leaving the
-    // transcript with the original answer removed would be a silent deletion.
-    const supersededMessages =
-      replay && replay.supersedeIds.length > 0
-        ? messages.filter((m) => replay.supersedeIds.includes(m.id))
-        : [];
-    if (replay && supersededMessages.length > 0) {
-      // The superseded tail leaves the transcript *before* the replacement
-      // turn begins, so the transcript shows the turn that is actually
-      // running. The server's own filter drops the same rows from the paged
-      // history once the replay succeeds; a failed attempt restores them (see
-      // `showRequestFailure`), so reloading agrees with what is on screen.
-      const superseded = new Set(replay.supersedeIds);
-      setMessages((prev) =>
-        prev.filter((message) => !superseded.has(message.id)),
-      );
-    }
-
-    // Automatically detect and trigger slash command lifecycle at the right time
-    // — but never for a replay: the original turn already ran its command, and
-    // re-detecting here would fire it a second time for a regenerated prompt.
-    let detection: ChatMessage["autonomousDetection"];
-    if (!replay) {
-      try {
-        const d = await autoTriggerCommand(content, undefined, true, {
-          thread_id: tid,
-        });
-        if (d?.matched) {
-          detection = d;
-        }
-      } catch (e) {
-        console.warn("Autonomous trigger check:", e);
-      }
-    }
-
-    const userMsg: ChatMessage = {
-      id: `user-${Date.now()}`,
-      role: "user",
-      content,
-      autonomousDetection: detection,
-      createdAt: new Date().toISOString(),
-    };
-    if (!replay || replay.appendUserMessage) {
-      setMessages((prev) => [...prev, userMsg]);
-      await persistLocalHistory(
-        () => appendLocalMessages(tid, [userMsg]),
-        "Your message is visible, but its local archive write failed.",
-      );
-    }
-    // Record bot activity on the server (last_active / version bump).
-    if (activeBot) void touchBot(activeBot.name);
-    setSuggestions([]);
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const assistantMsgId = `asst-${Date.now()}`;
-    const assistantCreatedAt = new Date().toISOString();
-    let assistantText = "";
-    let responseStarted = false;
-    let streamedRunId: string | undefined;
-    let deliveredMessages: ChatMessage[] = [];
-    let completed = false;
-    const streamedIds = new Set<string>();
-    const speechSegmenter = voiceTurn ? new SpeechSegmenter() : null;
-    let speechFailureShown = false;
-    const enqueueVoiceSegment = (segment: string) => {
-      const value = segment.trim();
-      if (!value) return;
-      void enqueueSpeech(value, {
-        player: (valueToSpeak, signal) => speak(valueToSpeak, { signal }),
-      }).catch((error: unknown) => {
-        if (!isSpeechCancellation(error) && !speechFailureShown) {
-          speechFailureShown = true;
-          flash(
-            `Voice speech failed: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-      });
-    };
-    const showRequestFailure = async (failure: ChatRequestFailure) => {
-      let partialArchived = false;
-      const hasPartialContent =
-        responseStarted &&
-        (assistantText.trim() !== "" ||
-          deliveredMessages.some(
-            (message) =>
-              Array.isArray(message.toolCalls) && message.toolCalls.length > 0,
-          ));
-      if (hasPartialContent) {
-        // The partial transcript is archived even when the user has already
-        // navigated away — the local copy must not depend on the UI state.
-        partialArchived = await persistLocalHistory(
-          () => appendLocalMessages(tid, deliveredMessages),
-          "The incomplete response could not be added to the local archive.",
-        );
-      }
-      // After a navigation the visible thread is a different conversation, so
-      // the transcript/composer side effects below must not be painted under it.
-      if (!runIsCurrent()) return;
-      setMessages((prev) => {
-        const kept = prev.filter((message) => !streamedIds.has(message.id));
-        if (supersededMessages.length === 0) return kept;
-        // A replay that did not complete supersedes nothing: put its original
-        // turn back, and drop the replacement row this call appended (its text
-        // is in the retry panel, which is where the user can act on it).
-        const appendedId = replay?.appendUserMessage ? userMsg.id : null;
-        return [
-          ...kept.filter((message) => message.id !== appendedId),
-          ...supersededMessages,
-        ];
-      });
-      setRequestError({
-        threadId: tid,
-        message: chatRequestErrorMessage({ ...failure, partialArchived }),
-        draft: text,
-        partial: assistantText,
-        partialArchived,
-        partialTools: deliveredMessages.flatMap((message) => message.toolCalls ?? []),
-      });
-      setInput((current) => current || text);
-      if (failure.kind === "stopped") {
-        updateLion(
-          "idle",
-          "Stopping safely. The workspace is ready whenever you are.",
-        );
-      } else {
-        updateLion(
-          "error",
-          "That path needs another look. I kept the draft safe.",
-        );
-      }
-    };
-
-    // A local draft id is not a Gateway thread. Do not append a user turn or
-    // POST a run against it when server-side conversation admission failed.
-    if (threadAdmissionError || threadId.startsWith("local-")) {
-      const failure = threadAdmissionError;
-      await showRequestFailure(
-        failure instanceof ApiClientError && failure.kind === "http"
-          ? { kind: "http", status: failure.status, detail: failure.detail }
-          : { kind: "network" },
-      );
-      setIsLoading(false);
-      setStreamReconnect(null);
-      abortRef.current = null;
-      runLock.current = false;
-      return false;
-    }
-
-    // The swarm branch. `buildSwarmSendRequest` returns exactly one of the two
-    // shapes, so this branch and the `/runs/stream` admission below are mutually
-    // exclusive: the prompt is spent once, never as both a run and a swarm.
-    const sendRequest = buildSwarmSendRequest({
-      swarmModeEnabled,
-      content,
-      swarmMode,
-      swarmConcurrency,
-      assistantId: activeBot?.name || "lead_agent",
-      modelName: selectedModel,
-    });
-    if (sendRequest.kind === "swarm") {
-      try {
-        const created = await send<Record<string, unknown>>("/swarms", "POST", sendRequest.create);
-        const swarmId = String(pick(created, ["id", "swarm_id"], "") || "");
-        if (!swarmId) {
-          await showRequestFailure({ kind: "network" });
-          setIsLoading(false);
-          setStreamReconnect(null);
-          abortRef.current = null;
-          runLock.current = false;
-          return false;
-        }
-        await send(sendRequest.runAsyncPath(swarmId), "POST", SWARM_RUN_ASYNC_BODY);
-        setPinnedSwarmId(swarmId);
-        updateLion("working", "Swarm dispatched. Coordinating quietly.");
-        setIsLoading(false);
-        setStreamReconnect(null);
-        abortRef.current = null;
-        runLock.current = false;
-        return true;
-      } catch {
-        await showRequestFailure({ kind: "network" });
-        setIsLoading(false);
-        setStreamReconnect(null);
-        abortRef.current = null;
-        runLock.current = false;
-        return false;
-      }
-    }
-
-    try {
-      // The admission POST rides an idempotency key, so a transport
-      // failure (nothing was ever received) is retried with the same
-      // key, path and body and resolves to this one run. A server
-      // answer — success or any error status — propagates untouched:
-      // the retry never re-sends a request the Gateway already decided.
-      const res = await sendIdempotent(
-        apiFetch,
-        {
-          path: `/threads/${encodeURIComponent(threadId)}/runs/stream`,
-          idempotencyKey: runIdempotencyKey,
-          init: {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: controller.signal,
-            body: JSON.stringify({
-              assistant_id: activeBot?.name || "lead_agent",
-              // A transient browser/network drop must not cancel durable work;
-              // the explicit Stop action remains the cancellation boundary.
-              on_disconnect: "continue",
-              // `custom` carries the root-namespace `task_*` subagent events. Without
-              // it the transcript can show only a spinner while a delegation runs.
-              stream_mode: ["messages-tuple", "values", "custom"],
-              ...(replay
-                ? {
-                    // The prepared payload is authoritative: `input` is the graph
-                    // input recorded at the base checkpoint (a regenerate re-sends
-                    // the original question without a second user row; an edit
-                    // carries the replacement already spliced in), `checkpoint` is
-                    // the fork point *before* the superseded turn, and `metadata`
-                    // marks the run as a replay so the paged history hides the
-                    // attempt it replaces.
-                    input: replay.prepared.input,
-                    checkpoint: replay.prepared.checkpoint,
-                    metadata: replay.prepared.metadata,
-                  }
-                : { input: { messages: [{ role: "user", content }] } }),
-              config: {
-                configurable: {
-                  model_name: selectedModel,
-                  ...(planMode ? { is_plan_mode: true } : {}),
-                  // `default` is omitted rather than sent as a level: it means "no
-                  // explicit request", and sending the literal string would be
-                  // rejected by the run boundary.
-                  ...(reasoningEffort !== DEFAULT_EFFORT
-                    ? { reasoning_effort: reasoningEffort }
-                    : {}),
-                  ...(delegationMode.startsWith("type:")
-                    ? { preferred_subagent_type: delegationMode.slice("type:".length) }
-                    : {}),
-                  ...(delegationMode.startsWith("category:")
-                    ? { preferred_subagent_category: delegationMode.slice("category:".length) }
-                    : {}),
-                  ...(delegationMode !== "off"
-                    ? {
-                        max_concurrent_subagents: subagentConcurrency,
-                        max_total_subagents: subagentTotal,
-                      }
-                    : {}),
-                },
-              },
-              // The delegation opt-in. `RunCreateRequest.autonomous` is the
-              // server-owned switch: `start_run` applies `subagent_enabled` only
-              // after ordinary client context has been sanitized, so this cannot
-              // widen authorization, tool allowlists, sandbox policy, budgets or
-              // ownership - it changes whether the `task` tool exists.
-              //
-              // Sent only when on. `false` is the default posture, and writing the
-              // literal would be indistinguishable from a caller asserting it.
-              ...(delegationMode !== "off" ? { autonomous: true } : {}),
-            }),
-          },
-        },
-        {
-          onRetry: (status) => {
-            if (runIsCurrent()) setStreamReconnect(status);
-          },
-        },
-      );
-
-      responseStarted = true;
-      updateLion("working", "I'm on it. Roaring quietly.");
-      let lastMidStreamRefresh = 0;
-      const updateStream = (partial: StreamMessage[], runId?: string) => {
-        if (runId) streamedRunId = runId;
-        deliveredMessages = partial.map((message) => ({
-          id: message.runId
-            ? JSON.stringify([message.runId, message.id])
-            : assistantMsgId,
-          role: "assistant",
-          content: message.content,
-          thinking: message.thinking,
-          toolCalls: message.toolCalls,
-          createdAt: assistantCreatedAt,
-          runId: message.runId || undefined,
-        }));
-        assistantText = deliveredMessages
-          .map((message) => message.content)
-          .join("\n\n");
-        if (speechSegmenter) {
-          for (const segment of speechSegmenter.pushSnapshot(assistantText))
-            enqueueVoiceSegment(segment);
-        }
-        for (const message of deliveredMessages) streamedIds.add(message.id);
-        const hasSettledTool = deliveredMessages.some((m) =>
-          m.toolCalls?.some((tc) => tc.status !== undefined && tc.status !== "running"),
-        );
-        if (hasSettledTool && typeof window !== "undefined") {
-          const now = Date.now();
-          if (now - lastMidStreamRefresh > 1500) {
-            lastMidStreamRefresh = now;
-            window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
-          }
-        }
-        // A run that outlived its conversation must not repaint the thread the
-        // user opened next; the transcript is still archived below.
-        if (!runIsCurrent()) return;
-        setMessages((prev) => [
-          ...prev.filter((message) => !streamedIds.has(message.id)),
-          ...deliveredMessages,
-        ]);
-      };
-      // The wire emits as fast as the model produces, far faster than the
-      // ~16ms a display can show. Folding every event straight into React
-      // state re-renders the transcript for changes nobody can see; the
-      // batcher applies every event's fold unchanged, but lets React commit
-      // once per animation frame.
-      const streamBatch = createFrameBatcher<() => void>((items) => {
-        for (const apply of items) apply();
-      });
-      streamBatchRef.current = streamBatch;
-      const result = await consumeChatStream(res, {
-        threadId: tid,
-        signal: controller.signal,
-        onUpdate: (partial, runId) =>
-          streamBatch.push(() => updateStream(partial, runId)),
-        onTasks: (tasks) => {
-          // A run that outlived its conversation must not repaint the thread
-          // the user opened next.
-          streamBatch.push(() => {
-            if (!runIsCurrent()) return;
-            setSubagentTasks(tasks);
-          });
-        },
-        onTodos: (plan) => {
-          // Same guard, same reason: a stale run's plan must not overwrite the
-          // plan the current run is publishing.
-          streamBatch.push(() => {
-            if (!runIsCurrent()) return;
-            setLivePlan(plan);
-          });
-        },
-        onActivity: () => {
-          // Same guard: a stale run's bytes must not keep a newer run's
-          // silence clock looking fresh.
-          if (!runIsCurrent()) return;
-          lastByteAtRef.current = Date.now();
-          setStreamReconnect(null);
-        },
-        onReconnect: (status) => {
-          if (!runIsCurrent()) return;
-          setStreamReconnect(status);
-        },
-        onEvent: (event) => {
-          if (event.type === "replay-gap")
-            flash(
-              "Some streamed events could not be replayed. This response is incomplete.",
-            );
-        },
-      }).finally(() => {
-        // End, error and abort all leave one frame's worth of folded state in
-        // the queue. Apply it before the final snapshot below so nothing the
-        // stream delivered is lost or repainted out of order.
-        streamBatch.flushNow();
-        streamBatchRef.current = null;
-      });
-      updateStream(result.messages);
-      if (controller.signal.aborted) {
-        await showRequestFailure({ kind: "stopped" });
-        return false;
-      }
-      if (!assistantText.trim()) {
-        await showRequestFailure({ kind: "empty" });
-        return false;
-      }
-      if (speechSegmenter) {
-        for (const segment of speechSegmenter.flush())
-          enqueueVoiceSegment(segment);
-      }
-      // The answer is committed before optional speech playback. Stopping
-      // playback must not erase a response that already streamed successfully.
-      completed = true;
-      if (runIsCurrent())
-        updateLion("success", "Task complete. Nice work, team.", 4200);
-      // A run that finished only after its thread was re-opened is still the
-      // answer for that thread: paint it now instead of leaving an empty run.
-      if (!runIsCurrent() && activeThreadIdRef.current === tid) {
-        setMessages((prev) => [
-          ...prev.filter((message) => !streamedIds.has(message.id)),
-          ...deliveredMessages,
-        ]);
-        updateLion("success", "Task complete. Nice work, team.", 4200);
-      }
-      try {
-        const usage = await fetchTokenUsage(threadId);
-        if (runIsCurrent() || activeThreadIdRef.current === tid) setUsage(usage);
-      } catch {}
-
-      await persistLocalHistory(
-        () => appendLocalMessages(tid, deliveredMessages),
-        "The response completed, but its local archive write failed.",
-      );
-
-      if (speechSegmenter) {
-        // Keep capture paused until every already-queued local TTS segment has
-        // finished (or was cancelled by Stop). This prevents self-hearing.
-        await waitForSpeechIdle();
-      }
-      // Full-response autoplay remains the manual-text behavior. Voice turns
-      // already streamed their sentence segments above and must not overlap a
-      // second full-response request.
-      if (!voiceTurn && readAutoplayEnabled()) {
-        void autoplaySpeak(assistantText, {
-          onFailure: (message) => flash(`Autoplay failed: ${message}`),
-        });
-      }
-
-      // Follow-up suggestions.
-      if (suggestionsOn) {
-        try {
-          const convo = [
-            ...messages,
-            userMsg,
-            {
-              ...userMsg,
-              id: assistantMsgId,
-              role: "assistant" as const,
-              content: assistantText,
-            },
-          ]
-            .slice(-6)
-            .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) }));
-          const s = await suggestFollowUps(threadId, convo);
-          if (runIsCurrent()) setSuggestions(s);
-        } catch {
-          /* suggestions are optional */
-        }
-      }
-    } catch (error) {
-      if (!controller.signal.aborted && error instanceof StreamRunFailure && streamedRunId) {
-        try {
-          const approval = await confirmApprovalPause(tid, streamedRunId);
-          if (approval && !controller.signal.aborted) {
-            const partialArchived = await persistLocalHistory(
-              () => appendLocalMessages(tid, deliveredMessages),
-              "The pending tool call could not be added to the local archive.",
-            );
-            if (runIsCurrent()) {
-              // The request was admitted and is waiting for a decision, not a
-              // failed submission to replay. Keep its measured calls visible.
-              setMessages((prev) => [
-                ...prev.filter((message) => !streamedIds.has(message.id)),
-                ...deliveredMessages,
-              ]);
-              setRequestError({ threadId: tid, approvalId: approval.id,
-                message: approval.state === "pending"
-                  ? "This run is waiting for an operator decision. Review this exact call in Utilities → Approvals."
-                  : "The tool decision is recorded. This run is waiting for explicit continuation in Utilities → Approvals.",
-                draft: text, partial: "", partialArchived });
-              updateLion("idle", "This call is waiting for review or continuation. It has not been executed.");
-            }
-            return false;
-          }
-        } catch {
-          // An unavailable or mismatched review is not evidence of a pause.
-          // Preserve the ordinary incomplete-response failure below.
-        }
-      }
-      // The run's own failure identity (stable code + correlation id) is the
-      // only evidence an operator can act on, and the Gateway has always sent
-      // it. `StreamRunFailure` is the one place it survives the stream layer;
-      // a bare ApiClientError carries no run context, so `supportId` stays
-      // undefined and the sentence renders exactly as it did before.
-      const supportId =
-        error instanceof StreamRunFailure
-          ? chatSupportId(error.sseError)
-          : null;
-      // The SSE error frame carries the Gateway's reason when it sent one;
-      // otherwise the durable run record is the only account of why it
-      // failed. Both are untrusted text and are sanitized when rendered.
-      const sseReason =
-        error instanceof StreamRunFailure ? error.sseError?.message ?? null : null;
-      const serverReason =
-        sseReason ??
-        (!controller.signal.aborted && streamedRunId
-          ? await readRunFailure(tid, streamedRunId)
-          : null);
-      await showRequestFailure(
-        controller.signal.aborted
-          ? { kind: "stopped", supportId }
-          : !responseStarted &&
-              error instanceof ApiClientError &&
-              error.kind === "http"
-            ? { kind: "http", status: error.status, detail: error.detail, supportId }
-            : {
-                kind: responseStarted ? "stream" : "network",
-                supportId,
-                detail: serverReason,
-              },
-      );
-    } finally {
-      // isLoading is a workspace-wide "a run is in flight" indicator, not a
-      // per-thread view. It must always clear or the composer stays wedged
-      // after a run that outlived its conversation.
-      setIsLoading(false);
-      setStreamReconnect(null);
-      abortRef.current = null;
-      runLock.current = false;
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
-      }
-    }
-    return completed;
-  };
   // The queued-send effect below is keyed on run lifecycle, not on this
   // function's identity (which changes every render), so it reads the latest
   // send path through a ref instead of capturing a stale closure. The ref is

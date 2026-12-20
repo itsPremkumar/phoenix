@@ -50,10 +50,13 @@ const helperSource = readFileSync(
 const { chatRequestErrorMessage } = await import(
   `data:text/javascript;base64,${Buffer.from(compile(helperSource)).toString("base64")}`
 );
-const source = readFileSync(
-  new URL("../../src/components/ChatView.tsx", import.meta.url),
-  "utf8",
-);
+const source = [
+  readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
+  readFileSync(
+    new URL("../../src/components/chat/use-send-message.ts", import.meta.url),
+    "utf8",
+  ),
+].join("\n");
 const ast = ts.createSourceFile(
   "ChatView.tsx",
   source,

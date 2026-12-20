@@ -137,7 +137,7 @@ test("ChatView no longer defines the moved code", () => {
 
 test("ChatView imports the modules and renders their components", () => {
   const expectedImports = [
-    ["@/components/chat/WorkspaceSections", ["WorkspaceSections", "RegistrySection", "SectionFallback", "isCompanyPanel"]],
+    ["@/components/chat/WorkspaceSections", ["WorkspaceSections", "RegistrySection", "SectionFallback"]],
     ["@/components/chat/ComposerFooter", ["ComposerFooter"]],
     ["@/components/chat/ChatInspectorColumn", ["ChatInspectorColumn"]],
     ["@/components/chat/WorkspaceNavHeader", ["WorkspaceNavHeader"]],
@@ -154,6 +154,18 @@ test("ChatView imports the modules and renders their components", () => {
       );
     }
   }
+  // `isCompanyPanel` is read by the URL resolver, which lives in its own
+  // module now; the same import is pinned at its new path.
+  const panelImport = importStatement(
+    moduleSource("use-navigation-wiring.ts"),
+    "@/components/chat/WorkspaceSections",
+  );
+  assert.ok(panelImport, "the navigation wiring must import from WorkspaceSections");
+  assert.match(
+    panelImport,
+    /\bisCompanyPanel\b/,
+    "the navigation wiring must import isCompanyPanel from WorkspaceSections",
+  );
   for (const element of [
     "WorkspaceSections",
     "ComposerFooter",

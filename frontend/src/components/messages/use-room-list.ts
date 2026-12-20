@@ -355,7 +355,7 @@ interface InboxRow extends InboxItem {
     } finally {
       if (!quiet) setLoading(false);
     }
-  }, [props.threadId]);
+  }, [props.threadId, setError]);
 
   // External sync: a thread change invalidates the previous thread's room
   // state, and the fresh read comes from the Gateway (no render-time
@@ -369,7 +369,8 @@ interface InboxRow extends InboxItem {
     setRoomRead(null);
     setRoomReadError(null);
   }
-  // External sync: the initial and thread-change read comes from the Gateway.
+  // External sync: the initial and thread-change read comes from the Gateway;
+  // the loading/error writes are that read's lifecycle, not derived state.
   useEffect(() => {
     void load();
   }, [load]);
@@ -437,7 +438,7 @@ interface InboxRow extends InboxItem {
       setRoomReadError(errMsg(e));
       setError(errMsg(e));
     }
-  }, [loadMembers]);
+  }, [loadMembers, setError, setSel]);
 
   /**
    * Open the room another surface asked for, then acknowledge it.
@@ -449,7 +450,9 @@ interface InboxRow extends InboxItem {
    * out of whatever room they had since opened.
    */
   // External sync: the parent's request triggers a Gateway room read
-  // (openRoom). It is an event carrying a nonce, not renderable state.
+  // (openRoom). It is an event carrying a nonce, not renderable state, so it
+  // stays an effect (the parent owns the request setter); the selection writes
+  // are the request's effect, not derived render state.
   const openRoomRequest = props.openRoomRequest;
   const onOpenRoomRequestHandled = props.onOpenRoomRequestHandled;
   useEffect(() => {

@@ -367,6 +367,7 @@ test("an unresolvable model id is reported as fixed, never as a load failure", (
 
 const chatView = [
   "../../src/components/ChatView.tsx",
+  "../../src/components/chat/use-send-message.ts",
   "../../src/components/chat/ComposerFooter.tsx",
   "../../src/components/chat/WorkspaceSections.tsx",
 ]

@@ -32,6 +32,8 @@ function read(rel) {
 
 const chat = [
   read("ChatView.tsx"),
+  read("chat/use-surface-requests.ts"),
+  read("chat/use-navigation-wiring.ts"),
   read("chat/WorkspaceSections.tsx"),
   read("chat/ComposerFooter.tsx"),
   read("chat/ChatInspectorColumn.tsx"),

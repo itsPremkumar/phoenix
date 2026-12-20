@@ -240,10 +240,16 @@ test("structured fields reach stream consumers without becoming answer text", as
 });
 
 test("ChatView wires structured fields and a truthful replay-gap notice separately from errors", () => {
-  const source = readFileSync(
-    new URL("../../src/components/ChatView.tsx", import.meta.url),
-    "utf8",
-  );
+  const source = [
+    readFileSync(
+      new URL("../../src/components/ChatView.tsx", import.meta.url),
+      "utf8",
+    ),
+    readFileSync(
+      new URL("../../src/components/chat/use-send-message.ts", import.meta.url),
+      "utf8",
+    ),
+  ].join("\n");
   assert.match(source, /thinking: message.thinking/);
   assert.match(source, /toolCalls: message.toolCalls/);
   assert.match(
@@ -467,10 +473,16 @@ test("reconnect status is rendered with honest online and waiting labels", () =>
 test("ChatView surfaces the support identity instead of discarding it", () => {
   // The wiring pin. Without it the parsed detail is parsed, tested and dropped
   // again — which is exactly the state this change set exists to end.
-  const source = readFileSync(
-    new URL("../../src/components/ChatView.tsx", import.meta.url),
-    "utf8",
-  );
+  const source = [
+    readFileSync(
+      new URL("../../src/components/ChatView.tsx", import.meta.url),
+      "utf8",
+    ),
+    readFileSync(
+      new URL("../../src/components/chat/use-send-message.ts", import.meta.url),
+      "utf8",
+    ),
+  ].join("\n");
   assert.match(
     source,
     /error instanceof StreamRunFailure\s+\?\s+chatSupportId\(error\.sseError\)/,

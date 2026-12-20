@@ -32,6 +32,7 @@ pub mod peers;
 pub mod proactive;
 pub mod project_instructions;
 pub mod projects;
+pub mod provider_key;
 pub mod queue;
 pub mod recipes;
 pub mod repair;

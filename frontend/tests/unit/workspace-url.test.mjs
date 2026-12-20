@@ -117,7 +117,10 @@ test("a bot link with no handle goes to the roster, never a blank route", () => 
 
 // ------------------------------------------------ the wiring, pinned in source
 
-const CHAT = read("../../src/components/ChatView.tsx");
+const CHAT = [
+  read("../../src/components/ChatView.tsx"),
+  read("../../src/components/chat/use-navigation-wiring.ts"),
+].join("\n");
 const NAV = read("../../src/components/NavTabs.tsx");
 
 test("the shell writes the section into the URL on navigation", () => {

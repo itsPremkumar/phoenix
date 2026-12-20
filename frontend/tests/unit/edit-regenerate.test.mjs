@@ -92,7 +92,10 @@ test("only a route-level 404 reports the endpoint as unsupported", async () => {
 // 2. ChatView: the handlers prepare, and sendMessage replays.
 // ---------------------------------------------------------------------------
 
-const view = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+const view = [
+  readFileSync(new URL("../../src/components/chat/use-send-message.ts", import.meta.url), "utf8"),
+  readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
+].join("\n");
 
 /** The slice of ChatView between two markers (both required to exist). */
 function between(start, end) {

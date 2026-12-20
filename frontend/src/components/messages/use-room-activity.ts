@@ -69,6 +69,8 @@ export function useRoomActivity({ sel, live }: RoomActivityInput) {
   const activityRoom = sel?.kind === "group" ? sel.name : null;
   useEffect(() => {
     if (!activityRoom || !live) return;
+    // External sync (Gateway): the read settles asynchronously, so its state
+    // writes are the fetch's result, not render-derivable state.
     void loadActivity(activityRoom);
     return followVisibility(
       () => window.setInterval(() => void loadActivity(activityRoom), 10000),

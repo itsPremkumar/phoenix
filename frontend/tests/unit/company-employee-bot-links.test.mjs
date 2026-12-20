@@ -7,6 +7,7 @@ const read = (path) =>
 
 const chat = [
   read("ChatView.tsx"),
+  read("chat/use-surface-requests.ts"),
   read("chat/WorkspaceSections.tsx"),
 ].join("\n");
 const company = read("sections/CompanySection.tsx");

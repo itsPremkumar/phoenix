@@ -421,6 +421,34 @@ fn parse_route_choice(content: &str) -> Option<(String, String)> {
     Some((choice.to_string(), reason))
 }
 
+/// The tool surface one bot may run with.
+///
+/// MCP servers come from the bot's own `mcp_servers` declaration, intersected
+/// with the parent's grants when a `ceiling` is supplied: a delegated child
+/// never inherits a tool its parent bot was not granted. The sandbox binds
+/// exactly this bot's policy registry, so an unregistered bot is refused with
+/// `NoPolicy` instead of receiving another bot's policy.
+fn bot_bound_tools(
+    base: &ToolRegistry,
+    bot_id: &str,
+    declared_servers: Vec<String>,
+    ceiling: Option<&phoenix_mcp::grants::McpGrants>,
+) -> ToolRegistry {
+    let declared = phoenix_mcp::grants::McpGrants::from_servers(declared_servers);
+    let granted = match ceiling {
+        Some(ceiling) => phoenix_mcp::grants::McpGrants::from_servers(
+            declared.server_ids().filter(|server| ceiling.allows(server)),
+        ),
+        None => declared,
+    };
+    let policies = base
+        .runtime_service::<phoenix_tools::BotSandboxPolicies>()
+        .unwrap_or_else(|| Arc::new(phoenix_tools::BotSandboxPolicies::new()));
+    base.clone()
+        .with_mcp_grants(granted)
+        .with_bot_sandbox(phoenix_tools::BotSandbox::new(bot_id.to_string(), policies))
+}
+
 #[derive(Clone)]
 pub struct AgentRunner {
     store: Store,
@@ -1389,6 +1417,10 @@ impl AgentRunner {
             plan.model.clone(),
             Some(plan.budget.clone()),
         );
+        // The bot's own MCP grants and sandbox policy reach its tools here: an
+        // ungranted server is hidden and refused, and an unregistered bot is
+        // sandboxed with `NoPolicy` instead of another bot's policy.
+        runner.tools = bot_bound_tools(&runner.tools, &profile.id, profile.mcp_servers(), None);
         if let Some(effort) = plan.reasoning_effort.clone() {
             std::sync::Arc::make_mut(&mut runner.config).agent.reasoning_effort = Some(effort);
         }
@@ -2384,6 +2416,15 @@ impl AgentRunner {
             Some(budget),
         );
         let mut child = child;
+        // A child's MCP surface is its own declaration contained by the
+        // parent bot's grants: it never inherits a tool the parent was not
+        // granted, and its sandbox is its own policy (or `NoPolicy`).
+        child.tools = bot_bound_tools(
+            &child.tools,
+            &bot.id,
+            phoenix_bot::profile_from_row(bot).mcp_servers(),
+            self.tools.mcp_grants(),
+        );
         if let Some(effort) = plan.reasoning_effort.clone() {
             std::sync::Arc::make_mut(&mut child.config).agent.reasoning_effort = Some(effort);
         }
@@ -5664,6 +5705,14 @@ impl AgentRunner {
                 if let Some(preset) = self.bot_subagent_preset(&bot)? {
                     apply_subagent_preset_limits(std::sync::Arc::make_mut(&mut runner.config), &preset)?;
                 }
+                // A resumed child is contained by whatever grants its resumer
+                // was bound to, and is sandboxed by its own bot policy.
+                runner.tools = bot_bound_tools(
+                    &runner.tools,
+                    &bot.id,
+                    phoenix_bot::profile_from_row(&bot).mcp_servers(),
+                    self.tools.mcp_grants(),
+                );
                 runner.delegated_child = true;
                 child_model = bot.model;
 
@@ -10512,7 +10561,7 @@ mod tests {
     use phoenix_storage_surrealdb::{GoalRow, TaskRow};
     use phoenix_tools::ToolPolicyConfig;
     use std::{
-        collections::VecDeque,
+        collections::{BTreeSet, VecDeque},
         sync::{Arc, Mutex},
     };
     use tempfile::tempdir;
@@ -11100,6 +11149,169 @@ mod tests {
             .unwrap();
         let without_preset = AgentRunner::new(store, config, models, tools);
         assert!(without_preset.bot_profile_soul(&bot).is_err());
+    }
+
+    struct McpProbe(&'static str);
+
+    #[async_trait]
+    impl PhoenixTool for McpProbe {
+        fn plugin_id(&self) -> &str {
+            "test.mcp_probe"
+        }
+        fn spec(&self) -> phoenix_core::ToolSpec {
+            phoenix_core::ToolSpec::new(
+                self.0,
+                "A test-only MCP-shaped probe",
+                json!({"type": "object", "properties": {}}),
+                phoenix_core::RiskLevel::ReadOnly,
+            )
+        }
+        async fn execute(&self, _: &serde_json::Value) -> ToolOutput {
+            ToolOutput::ok(self.0)
+        }
+    }
+
+    fn bot_with_mcp(id: &str, mcp_servers: &[&str]) -> BotRow {
+        BotRow {
+            id: id.into(),
+            name: format!("bot-{id}"),
+            display_name: None,
+            role: "general".into(),
+            state: "active".into(),
+            model: None,
+            soul: None,
+            department: "ops".into(),
+            capabilities: "[]".into(),
+            toolsets: "[]".into(),
+            skills: "[]".into(),
+            budget: None,
+            max_concurrency: 1,
+            paused_reason: None,
+            paused_at: None,
+            last_heartbeat_at: None,
+            heartbeat_task_id: None,
+            heartbeat_details: None,
+            version: 1,
+            metadata: Some(json!({"mcp_servers": mcp_servers}).to_string()),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: None,
+            archived_at: None,
+        }
+    }
+
+    fn mcp_probe_tools() -> ToolRegistry {
+        let mut tools = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        tools
+            .register_plugin_tool(Arc::new(McpProbe("mcp.alpha.probe")))
+            .unwrap();
+        tools
+            .register_plugin_tool(Arc::new(McpProbe("mcp.beta.probe")))
+            .unwrap();
+        tools
+    }
+
+    #[test]
+    fn a_delegated_childs_mcp_surface_is_contained_by_the_parents_grants() {
+        let tools = mcp_probe_tools();
+        let parent_grants = phoenix_mcp::grants::McpGrants::from_servers(["alpha"]);
+        // The child declares more than its parent bot was granted.
+        let child = bot_with_mcp("child", &["alpha", "beta"]);
+        let declared = phoenix_bot::profile_from_row(&child).mcp_servers();
+        let contained = bot_bound_tools(&tools, &child.id, declared, Some(&parent_grants));
+        let names: BTreeSet<String> = contained
+            .specs()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect();
+        assert!(names.contains("mcp.alpha.probe"), "{names:?}");
+        assert!(
+            !names.contains("mcp.beta.probe"),
+            "a child never inherits a tool its parent was not granted: {names:?}"
+        );
+        // Without a parent ceiling the child keeps its own declaration.
+        let free = bot_bound_tools(
+            &tools,
+            &child.id,
+            phoenix_bot::profile_from_row(&child).mcp_servers(),
+            None,
+        );
+        assert!(free
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "mcp.beta.probe"));
+    }
+
+    #[tokio::test]
+    async fn a_bot_run_is_bound_to_its_own_grants_and_sandbox_never_another_bots() {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let config = budget_config(phoenix_core::Budget::default());
+        let models = build_router(&config, None, None).unwrap();
+
+        let bot_a_id = uuid::Uuid::new_v4().to_string();
+        let bot_b_id = uuid::Uuid::new_v4().to_string();
+        let mut policies = phoenix_tools::BotSandboxPolicies::new();
+        policies.register(
+            bot_a_id.as_str(),
+            phoenix_tools::SandboxPolicy::read_only().with_shell_allowlist(vec!["cargo".into()]),
+        );
+        let tools = mcp_probe_tools()
+            .with_runtime_service(Arc::new(policies))
+            .unwrap();
+        let runner = AgentRunner::new(store, config, models, tools);
+
+        let run_a = runner
+            .specialize_for_bot(&bot_with_mcp(&bot_a_id, &["alpha"]))
+            .unwrap();
+        let run_b = runner
+            .specialize_for_bot(&bot_with_mcp(&bot_b_id, &["beta"]))
+            .unwrap();
+
+        let names = |run: &AgentRunner| -> BTreeSet<String> {
+            run.tool_registry()
+                .specs()
+                .into_iter()
+                .map(|spec| spec.name)
+                .collect()
+        };
+        let names_a = names(&run_a);
+        assert!(names_a.contains("mcp.alpha.probe"), "{names_a:?}");
+        assert!(!names_a.contains("mcp.beta.probe"), "{names_a:?}");
+        let names_b = names(&run_b);
+        assert!(names_b.contains("mcp.beta.probe"), "{names_b:?}");
+        assert!(
+            !names_b.contains("mcp.alpha.probe"),
+            "bot B must not inherit bot A's MCP grant: {names_b:?}"
+        );
+
+        // The sandbox is bound to exactly the specialized bot.
+        let sandbox_a = run_a.tool_registry().bot_sandbox().unwrap();
+        assert_eq!(sandbox_a.bot_id(), bot_a_id.as_str());
+        assert!(sandbox_a
+            .authorize(&phoenix_tools::SandboxAction::Shell {
+                program: "cargo".into(),
+            })
+            .is_ok());
+        assert!(sandbox_a
+            .authorize(&phoenix_tools::SandboxAction::Shell {
+                program: "git".into(),
+            })
+            .is_err());
+
+        // An unregistered bot is refused with NoPolicy, never handed A's policy.
+        let sandbox_b = run_b.tool_registry().bot_sandbox().unwrap();
+        assert_eq!(sandbox_b.bot_id(), bot_b_id.as_str());
+        let read = phoenix_tools::SandboxAction::Read {
+            path: "notes.txt".into(),
+        };
+        assert_eq!(
+            sandbox_b.authorize(&read).unwrap_err().reason,
+            phoenix_tools::SandboxRefusalReason::NoPolicy
+        );
     }
 
     #[tokio::test]

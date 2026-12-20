@@ -37,7 +37,13 @@ export interface RoomSseInput {
   openRoom: (name: string) => Promise<void>;
   /** Re-read the open room's polls after a poll frame. */
   loadPolls: (name: string) => Promise<void>;
-  /** Which room the poll list belongs to; guards responses across switches. */
+  /**
+   * Which room the poll list belongs to; guards responses across switches.
+   *
+   * A ref shared with the poll hook, not a render input: its `.current` is
+   * read and written by the subscription below, so the ref is deliberately
+   * not an effect dependency (its identity never changes).
+   */
   pollsRoom: RefObject<string | null>;
   /** The open room's durable polls and their read state. */
   setPolls: Dispatch<SetStateAction<RoomPoll[]>>;
@@ -50,7 +56,10 @@ export function useRoomSse({
   sel,
   openRoom,
   loadPolls,
-  pollsRoom,
+  // The boundary keeps the prop name; locally it is a ref, and the `Ref`
+  // suffix is what tells the compiler it is a ref - mutable across renders,
+  // never a dependency.
+  pollsRoom: pollsRoomRef,
   setPolls,
   setPollsError,
   setPollsLoading,
@@ -73,7 +82,7 @@ export function useRoomSse({
   useEffect(() => {
     const current = sel;
     if (current?.kind !== "group") {
-      pollsRoom.current = null;
+      pollsRoomRef.current = null;
       // External sync (SSE): leaving the room drops its Gateway poll
       // snapshot; the subscription below owns the poll list while open.
       setPolls([]);
@@ -82,8 +91,8 @@ export function useRoomSse({
       return;
     }
     const name = current.name;
-    if (pollsRoom.current !== name) {
-      pollsRoom.current = name;
+    if (pollsRoomRef.current !== name) {
+      pollsRoomRef.current = name;
       setPolls([]);
       setPollsError(null);
     }
@@ -146,7 +155,7 @@ export function useRoomSse({
       }
       setRoomStreamStatus("offline");
     };
-  }, [sel, loadPolls, openRoom]);
+  }, [sel, loadPolls, openRoom, setPolls, setPollsError, setPollsLoading]);
 
   return {
     roomStreamStatus,

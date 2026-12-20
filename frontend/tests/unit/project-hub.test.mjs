@@ -610,7 +610,10 @@ const projectStaffing = readFileSync(
   new URL("../../src/components/projects/project-staffing-panel.tsx", import.meta.url),
   "utf8",
 );
-const chatView = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+const chatView = [
+  readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
+  readFileSync(new URL("../../src/components/chat/use-surface-requests.ts", import.meta.url), "utf8"),
+].join("\n");
 const kanbanSection = readFileSync(
   new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url),
   "utf8",
