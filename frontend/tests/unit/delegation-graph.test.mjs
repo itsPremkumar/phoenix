@@ -181,7 +181,12 @@ test("the tree component imports the projection and never writes a parent itself
 
 test("ChatView mounts the tree and keeps the flat list only as the fallback", () => {
   const chatView = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
-  assert.match(chatView, /from "@\/components\/agent-ui\/DelegationGraph"/);
-  assert.match(chatView, /hasDelegationNesting\(subagentTasks\)/);
+  // The tree is an event-driven surface now declared lazily by name; the
+  // declaration must still resolve the named export, not just any module.
+  assert.match(
+    chatView,
+    /const DelegationGraph = dynamic\(\s*\(\) => import\("@\/components\/agent-ui\/DelegationGraph"\)\.then\(\(m\) => \(\{ default: m\.DelegationGraph \}\)\)/,
+  );
+  assert.match(chatView, /subagentTasks\.length > 0 && hasDelegationNesting\(subagentTasks\) \? \(/);
   assert.match(chatView, /<DelegationGraph tasks=\{subagentTasks\} \/>/);
 });

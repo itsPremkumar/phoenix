@@ -47,14 +47,28 @@ import { errMsg, send } from "@/lib/http";
 import { removeLocalThread, upsertLocalThread } from "@/lib/history-store";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 import { settleRead, type AsyncRead } from "@/lib/use-async-read";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
-import { NewProjectDialog } from "./NewProjectDialog";
+import dynamic from "@/lib/dynamic";
 import { deleteThread, threadTitle } from "@/lib/threads-ext";
 import type { Thread } from "@/types/chat";
 import type { WorkspaceView } from "@/lib/workspace-view";
+
+// The create-project dialog stays closed until the operator asks for it; its
+// form (and the folder picker behind it) must not ride in the entry graph.
+const NewProjectDialog = dynamic(
+  () => import("./NewProjectDialog").then((m) => ({ default: m.NewProjectDialog })),
+  { loading: () => null },
+);
+// Deletion confirms through this dialog, opened only from the row menu.
+const ConfirmDialog = dynamic(
+  () =>
+    import("@/components/primitives/overlays/ConfirmDialog").then((m) => ({
+      default: m.ConfirmDialog,
+    })),
+  { loading: () => null },
+);
 
 /**
  * How many rows a rail list shows before its `Show more` control.

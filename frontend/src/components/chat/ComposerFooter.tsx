@@ -11,10 +11,8 @@
 
 import type { Dispatch, SetStateAction } from "react";
 import { ChevronRight, FolderOpen } from "lucide-react";
+import dynamic from "@/lib/dynamic";
 import { Composer } from "@/components/Composer";
-import { SwarmRunCard } from "@/components/chat/swarm/SwarmRunCard";
-import { SwarmRunBoard } from "@/components/SwarmRunBoard";
-import { SwarmPreflight } from "@/components/chat/swarm/SwarmPreflight";
 import { DEFAULT_EFFORT, reconcileEffortForModel, type EffortChoice } from "@/lib/reasoning-effort";
 import { errMsg } from "@/lib/http";
 import { fetchAvailableModels } from "@/lib/api";
@@ -28,6 +26,22 @@ import type { MentionAgent } from "@/lib/agent-mentions";
 import type { QueuedSend } from "@/components/chat/composer/queued-send";
 import type { SlashCommand } from "@/lib/commands";
 import type { InspectorTab } from "@/lib/project-hub";
+
+// Swarm feedback only mounts while a swarm is selected or a dispatched swarm
+// is being followed; the plain chat composer never renders either.
+const SwarmRunCard = dynamic(
+  () => import("@/components/chat/swarm/SwarmRunCard").then((m) => ({ default: m.SwarmRunCard })),
+  { loading: () => null },
+);
+const SwarmPreflight = dynamic(
+  () => import("@/components/chat/swarm/SwarmPreflight").then((m) => ({ default: m.SwarmPreflight })),
+  { loading: () => null },
+);
+// The full swarm monitor is disclosed from the run card, never on first paint.
+const SwarmRunBoard = dynamic(
+  () => import("@/components/SwarmRunBoard").then((m) => ({ default: m.SwarmRunBoard })),
+  { loading: () => null },
+);
 
 export interface ComposerFooterProps {
   pinnedSwarmId: string | null;

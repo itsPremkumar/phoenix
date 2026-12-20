@@ -19,14 +19,8 @@ import { ThreadSidebar } from "@/components/ThreadSidebar";
 import { MessageItem } from "@/components/MessageItem";
 import { ConversationGoalPanel } from "@/components/ConversationGoalPanel";
 import { ActivityStatus } from "@/components/ActivityStatus";
-import { NetworkWaitBubbles } from "@/components/NetworkWaitBubbles";
-import { SubagentList } from "@/components/SubagentList";
-import { SwarmBoard } from "@/components/agent-ui/SwarmBoard";
-import { DelegationGraph } from "@/components/agent-ui/DelegationGraph";
 import { AgentToolBlocks } from "@/components/agent-ui/AgentToolBlocks";
 import { hasDelegationNesting } from "@/lib/delegation-graph";
-import { ThreadBatchRunBoard } from "@/components/ThreadBatchRunBoard";
-import { TranscriptSearch } from "@/components/TranscriptSearch";
 import { DEFAULT_DELEGATION_MODE } from "@/lib/delegation-preference";
 import {
   cancelQueuedSend,
@@ -41,14 +35,13 @@ import {
   earlierLabel,
   revealEarlier,
 } from "@/lib/transcript-window";
-import { TaskList } from "@/components/TaskList";
 import type { SubagentTask } from "@/lib/sse-reducer";
 import { emptyTodoPlan, type TodoPlan } from "@/lib/sse-reducer";
 import { currentTurn, deriveActivity, silenceNotice } from "@/lib/activity";
 
 import { useSwarmPreferenceSync } from "@/components/SwarmModeControl";
 import { AppRail, CommandPaletteHost } from "@/components/shell";
-import { WorkspaceVitals } from "@/components/WorkspaceVitals";
+import { WorkspaceVitals } from "@/components/chat/lazy-vitals";
 import {
   workspaceViewUrlFor,
   type WorkspaceView,
@@ -78,7 +71,8 @@ import { branding } from "@/lib/branding";
 import { initialSelectedModel } from "@/lib/model-menu";
 import { freeCatalogHeadline } from "@/lib/freeCatalogView";
 import { currentOperatorIdentity, subscribeOperatorName } from "@/lib/operator";
-import { LION_PET_ENABLED, LionPet, useLionPetActivity } from "@/components/lion-pet";
+import { LION_PET_ENABLED } from "@/components/lion-pet/lion-pet-config";
+import { useLionPetActivity } from "@/components/lion-pet/useLionPetActivity";
 import { fetchBotsResult } from "@/lib/bots";
 import { fetchFeatures, fetchOpsStatus, type FeatureFlags } from "@/lib/workspace";
 import {
@@ -161,7 +155,6 @@ import { useTranscriptTools } from "@/components/chat/use-transcript-tools";
 import {
   CHAT_INSPECTOR_TABS,
 } from "@/components/chat/ChatInspector";
-import { ShortcutLegend } from "@/components/chat/ShortcutLegend";
 import { hasOpenOverlay, isEditableTarget } from "@/lib/a11y";
 import {
   inspectorShortcutTab,
@@ -188,6 +181,49 @@ const BotDetailPanel = dynamic(
 );
 const OmnisearchModal = dynamic(
   () => import("@/components/chat-shell/OmnisearchModal").then((m) => ({ default: m.OmnisearchModal })),
+  { loading: () => null },
+);
+
+// Event-driven transcript surfaces. Each one mounts only after a state change
+// (search opened, a run in flight, subagent tasks reported, a shortcut pressed),
+// so importing it with the entry would ship code the first paint never runs.
+// The JSX below is unchanged: these consts keep the component names.
+const ShortcutLegend = dynamic(
+  () => import("@/components/chat/ShortcutLegend").then((m) => ({ default: m.ShortcutLegend })),
+  { loading: () => null },
+);
+const TranscriptSearch = dynamic(
+  () => import("@/components/TranscriptSearch").then((m) => ({ default: m.TranscriptSearch })),
+  { loading: () => null },
+);
+const NetworkWaitBubbles = dynamic(
+  () => import("@/components/NetworkWaitBubbles").then((m) => ({ default: m.NetworkWaitBubbles })),
+  { loading: () => null },
+);
+const TaskList = dynamic(
+  () => import("@/components/TaskList").then((m) => ({ default: m.TaskList })),
+  { loading: () => null },
+);
+const SwarmBoard = dynamic(
+  () => import("@/components/agent-ui/SwarmBoard").then((m) => ({ default: m.SwarmBoard })),
+  { loading: () => null },
+);
+const DelegationGraph = dynamic(
+  () => import("@/components/agent-ui/DelegationGraph").then((m) => ({ default: m.DelegationGraph })),
+  { loading: () => null },
+);
+const SubagentList = dynamic(
+  () => import("@/components/SubagentList").then((m) => ({ default: m.SubagentList })),
+  { loading: () => null },
+);
+const ThreadBatchRunBoard = dynamic(
+  () => import("@/components/ThreadBatchRunBoard").then((m) => ({ default: m.ThreadBatchRunBoard })),
+  { loading: () => null },
+);
+// The lion companion is behind LION_PET_ENABLED (off today); its animation
+// tree must not ride in the entry while the feature is switched off.
+const LionPet = dynamic(
+  () => import("@/components/lion-pet/LionPet").then((m) => ({ default: m.LionPet })),
   { loading: () => null },
 );
 

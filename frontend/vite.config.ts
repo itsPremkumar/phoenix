@@ -236,6 +236,11 @@ export default defineConfig(({ command, mode }) => {
     emptyOutDir: !dist,
     sourcemap: false,
     target: "es2022",
+    // The polyfill module exists for browsers without native modulepreload
+    // support; this app only ever runs in Tauri's WebView2/WebKit or a current
+    // desktop browser, so the extra module and its runtime are pure startup
+    // cost.
+    modulePreload: { polyfill: false },
     // Name the CSS optimizer explicitly: Tailwind v4 already emits through
     // Lightning CSS, so letting Vite minify CSS with anything else means two
     // different optimizers on the same stylesheet. lightningcss is declared in

@@ -8,7 +8,11 @@ function read(path) {
 
 test("ChatView mounts the batch board only for the selected persisted thread", () => {
   const chat = read("../../src/components/ChatView.tsx");
-  assert.ok(chat.includes('from "@/components/ThreadBatchRunBoard"'));
+  // Lazy surface: the declaration must still resolve the named export.
+  assert.match(
+    chat,
+    /const ThreadBatchRunBoard = dynamic\(\s*\(\) => import\("@\/components\/ThreadBatchRunBoard"\)\.then\(\(m\) => \(\{ default: m\.ThreadBatchRunBoard \}\)\)/,
+  );
   assert.match(chat, /<ThreadBatchRunBoard\s+threadId=\{networkWaitThreadId\}/);
   const component = read("../../src/components/ThreadBatchRunBoard.tsx");
   assert.ok(component.includes("listBatches(threadId)"));

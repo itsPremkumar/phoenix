@@ -17,7 +17,7 @@
 
 import { Settings } from "lucide-react";
 import { NavTabs } from "@/components/NavTabs";
-import { WorkspaceVitals } from "@/components/WorkspaceVitals";
+import { WorkspaceVitals } from "@/components/chat/lazy-vitals";
 import { FreeCatalogMenu } from "@/components/FreeCatalogMenu";
 import type { FreeProviderHealth } from "@/lib/freeModels";
 import type { FreeCatalogTone } from "@/lib/freeCatalogTone";

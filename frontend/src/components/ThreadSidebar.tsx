@@ -58,7 +58,7 @@ import {
   renameConversationTitle,
 } from "@/components/chat-shell/BotWorkspaceRail";
 import { ChatRoster } from "@/components/chat/ChatRoster";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import dynamic from "@/lib/dynamic";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 // One source for the build's version: `frontend/package.json` is one of the
 // three files `scripts/verify_versions.sh` pins, so the chip cannot drift from
@@ -66,6 +66,16 @@ import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 // 2.1.0 while the footer claimed 3.0, and support tickets quote whatever this
 // says).
 import packageJson from "../../package.json";
+
+// Both destructive actions confirm through this dialog, and both open only
+// from a click; keeping it out of the entry costs nothing on first paint.
+const ConfirmDialog = dynamic(
+  () =>
+    import("@/components/primitives/overlays/ConfirmDialog").then((m) => ({
+      default: m.ConfirmDialog,
+    })),
+  { loading: () => null },
+);
 
 interface ThreadSidebarProps {
   threads: Thread[];

@@ -441,7 +441,11 @@ const readComponent = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8
 
 test("the bubbles are mounted in the chat transcript", () => {
   const view = readComponent("../../src/components/ChatView.tsx");
-  assert.match(view, /import \{ NetworkWaitBubbles \} from "@\/components\/NetworkWaitBubbles"/);
+  // Lazy surface: the declaration must still resolve the named export.
+  assert.match(
+    view,
+    /const NetworkWaitBubbles = dynamic\(\s*\(\) => import\("@\/components\/NetworkWaitBubbles"\)\.then\(\(m\) => \(\{ default: m\.NetworkWaitBubbles \}\)\)/,
+  );
   assert.match(view, /<NetworkWaitBubbles threadId=\{networkWaitThreadId\} \/>/);
 });
 

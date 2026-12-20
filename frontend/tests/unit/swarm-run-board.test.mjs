@@ -129,7 +129,11 @@ test("ChatView mounts the board pinned to the swarm it dispatched, never reconst
     read("../../src/components/ChatView.tsx"),
     read("../../src/components/chat/ComposerFooter.tsx"),
   ].join("\n");
-  assert.ok(chatView.includes("from \"@/components/SwarmRunBoard\""), "ChatView imports the board");
+  assert.match(
+    chatView,
+    /const SwarmRunBoard = dynamic\(\s*\(\) => import\("@\/components\/SwarmRunBoard"\)\.then\(\(m\) => \(\{ default: m\.SwarmRunBoard \}\)\)/,
+    "the footer declares the board lazily, resolving the named export",
+  );
   assert.match(
     chatView,
     /<SwarmRunBoard\s+swarmId=\{pinnedSwarmId \?\? undefined\} onOpenTeamOps=\{/,
