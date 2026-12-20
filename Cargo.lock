@@ -9072,6 +9072,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-decisions",
  "phoenix-desktop-control",
+ "phoenix-desktop-hud",
  "phoenix-desktop-native",
  "phoenix-desktop-types",
  "phoenix-evolution",

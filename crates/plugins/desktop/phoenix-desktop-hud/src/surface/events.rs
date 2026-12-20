@@ -109,26 +109,28 @@ impl EventPublisher {
         }
     }
 
+    /// Queue one review decision, at most once per review id.
+    fn queue_review(&self, event: HudEvent, review_id: u64) -> Delivery {
+        let mut decided = lock(&self.review_decided);
+        if *decided == Some(review_id) {
+            return Delivery::Duplicate;
+        }
+        if self.sender.capacity() <= CONTROL_RESERVE {
+            return Delivery::Dropped;
+        }
+        match self.sender.try_send(event) {
+            Ok(()) => {
+                *decided = Some(review_id);
+                Delivery::Queued
+            }
+            Err(mpsc::error::TrySendError::Full(_)) => Delivery::Dropped,
+            Err(mpsc::error::TrySendError::Closed(_)) => Delivery::Closed,
+        }
+    }
+
     /// Deliver one review decision, at most once per review id.
     fn deliver_review(&self, event: HudEvent, review_id: u64) {
-        let delivery = {
-            let mut decided = lock(&self.review_decided);
-            if *decided == Some(review_id) {
-                Delivery::Duplicate
-            } else if self.sender.capacity() <= CONTROL_RESERVE {
-                Delivery::Dropped
-            } else {
-                match self.sender.try_send(event) {
-                    Ok(()) => {
-                        *decided = Some(review_id);
-                        Delivery::Queued
-                    }
-                    Err(mpsc::error::TrySendError::Full(_)) => Delivery::Dropped,
-                    Err(mpsc::error::TrySendError::Closed(_)) => Delivery::Closed,
-                }
-            }
-        };
-        match delivery {
+        match self.queue_review(event, review_id) {
             Delivery::Queued => {}
             Delivery::Duplicate => {
                 tracing::debug!(
