@@ -22,7 +22,7 @@
 //!
 //! Nothing here opens a database or touches the store; the persisted admin
 //! layer is loaded by `serve.rs` after the repositories open (architecture
-//! §2.2 step 4).
+//! Â§2.2 step 4).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -55,6 +55,9 @@ pub(crate) const PLUGIN_ENABLEMENT_FILE: &str = "plugins.toml";
 pub(crate) enum RuntimeConfigBootError {
     /// Fatal: the boot snapshot does not pass whole-candidate validation.
     CoordinatorInvalidBoot { failures: Vec<SectionError> },
+    /// Fatal: startup could not resolve runtime configuration files on the
+    /// blocking pool.
+    TargetDiscoveryFailed { reason: String },
     /// Non-fatal when raised through [`RuntimeConfigBoot::start`]: the
     /// watcher could not be started, so the boot snapshot keeps serving with
     /// no live reloads.
@@ -64,7 +67,10 @@ pub(crate) enum RuntimeConfigBootError {
 impl RuntimeConfigBootError {
     /// Whether this failure aborts serve startup.
     pub(crate) fn is_fatal(&self) -> bool {
-        matches!(self, Self::CoordinatorInvalidBoot { .. })
+        matches!(
+            self,
+            Self::CoordinatorInvalidBoot { .. } | Self::TargetDiscoveryFailed { .. }
+        )
     }
 }
 
@@ -80,6 +86,9 @@ impl std::fmt::Display for RuntimeConfigBootError {
                     write!(f, "{failure}")?;
                 }
                 Ok(())
+            }
+            Self::TargetDiscoveryFailed { reason } => {
+                write!(f, "runtime config target discovery failed: {reason}")
             }
             Self::WatcherUnavailable { reason } => {
                 write!(f, "runtime config watcher unavailable: {reason}")
@@ -126,7 +135,13 @@ impl RuntimeConfigBoot {
         base: &Path,
     ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
         let config = config.into();
-        let targets = watch_targets(&config, base);
+        let target_config = Arc::clone(&config);
+        let base = base.to_path_buf();
+        let targets = tokio::task::spawn_blocking(move || watch_targets(&target_config, &base))
+            .await
+            .map_err(|error| RuntimeConfigBootError::TargetDiscoveryFailed {
+                reason: error.to_string(),
+            })?;
         Self::start_with_targets(config, targets).await
     }
 

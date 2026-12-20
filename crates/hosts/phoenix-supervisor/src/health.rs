@@ -101,9 +101,25 @@ impl HealthProbe {
         match request.send().await {
             Ok(response) => {
                 let status = response.status();
-                let body = response.text().await.unwrap_or_default();
-                let latency_ms = started.elapsed().as_millis() as u64;
                 let code = status.as_u16();
+                let body = match response.text().await {
+                    Ok(body) => body,
+                    Err(error) => {
+                        return HealthReport {
+                            state: if status.is_success() {
+                                HealthState::Healthy
+                            } else {
+                                HealthState::Degraded
+                            },
+                            checked_at: chrono::Utc::now(),
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            status_code: Some(code),
+                            route: route.to_string(),
+                            detail: format!("the server response body could not be read: {error}"),
+                        };
+                    }
+                };
+                let latency_ms = started.elapsed().as_millis() as u64;
                 let state = response_state(status, &body);
                 HealthReport {
                     state,

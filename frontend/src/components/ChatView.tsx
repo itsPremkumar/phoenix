@@ -39,11 +39,7 @@ import {
 import { readServerPreference, writeServerPreference } from "@/lib/preferences";
 import {
   earlierLabel,
-  ensureIndexVisible,
-  initialStart,
-  nextWindowState,
   revealEarlier,
-  type TranscriptWindowState,
 } from "@/lib/transcript-window";
 import { TaskList } from "@/components/TaskList";
 import type { SubagentTask } from "@/lib/sse-reducer";
@@ -70,8 +66,6 @@ import {
 } from "@/lib/api";
 import {
   DEFAULT_EFFORT,
-  FALLBACK_LABELS,
-  FALLBACK_LADDER,
   reconcileEffortForModel,
   type EffortChoice,
 } from "@/lib/reasoning-effort";
@@ -161,9 +155,9 @@ import { useSurfaceRequests } from "@/components/chat/use-surface-requests";
 import { useDraftScope } from "@/components/chat/use-draft-scope";
 import { useThreadOwner } from "@/components/chat/use-thread-owner";
 import { useSendMessage } from "@/components/chat/use-send-message";
+import { useTranscriptWiring } from "@/components/chat/use-transcript-wiring";
 import { useTranscriptSearch } from "@/components/chat/use-transcript-search";
 import { useTranscriptTools } from "@/components/chat/use-transcript-tools";
-import { useTranscriptFollow } from "@/components/chat/use-transcript-follow";
 import {
   CHAT_INSPECTOR_TABS,
 } from "@/components/chat/ChatInspector";
@@ -297,14 +291,6 @@ export default function ChatView({
     activeThreadIdRef.current = activeThreadId;
   }, [activeThreadId]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  // The rendered transcript window (see lib/transcript-window). Kept as state
-  // so a reveal pins it and a thread switch resets it; the render derives the
-  // effective start, so a stale entry never slices the wrong thread.
-  const [windowState, setWindowState] = useState<TranscriptWindowState>({
-    threadId: null,
-    start: 0,
-    pinned: false,
-  });
   // The committed transcript, for async callbacks (the run watcher below)
   // that outlive the render that started them.
   const messagesRef = useRef(messages);
@@ -328,15 +314,6 @@ export default function ChatView({
    */
   const [reasoningEffort, setReasoningEffort] =
     useState<EffortChoice>(DEFAULT_EFFORT);
-  /**
-   * The canonical effort ladder and its labels, as declared by the server. The
-   * fallbacks are the same seven rungs; a degraded read must still render a
-   * working picker, so this is never left empty.
-   */
-  const [effortLadder, setEffortLadder] =
-    useState<readonly string[]>(FALLBACK_LADDER);
-  const [effortLabels, setEffortLabels] =
-    useState<Readonly<Record<string, string>>>(FALLBACK_LABELS);
   // The composer draft for this conversation, persisted per thread.
   const { input, setInput, draftValueRef } = useThreadDraft(
     initialThreadId ?? null,
@@ -399,8 +376,6 @@ export default function ChatView({
     approvalId?: string;
   } | null>(null);
   const [offlineDismissed, setOfflineDismissed] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const transcriptRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   // The frame batcher of the stream in flight, so an unmount can drop work
   // queued for a tree that no longer exists.
@@ -1996,49 +1971,22 @@ export default function ChatView({
   });
 
 
-  // Auto-follow and the "Latest" pill are wired in their own module: following
-  // is armed on mount, disarmed only by a real scroll away from the bottom, and
-  // re-armed by the pill.
-  const { scrolledUp, handleTranscriptScroll, jumpToLatest } =
-    useTranscriptFollow({ transcriptRef, messagesEndRef });
-
-  // The current hit's index in the message list, for the transcript window.
-  const hitIndex = search.current
-    ? messages.findIndex((m) => m.id === search.current?.messageId)
-    : -1;
-  // The window rendered this pass. An entry recorded for another thread is
-  // ignored until the effect below catches up, so a switch never slices with
-  // the previous thread's position.
-  const effectiveWindow =
-    windowState.threadId === activeThreadId
-      ? windowState
-      : {
-          threadId: activeThreadId,
-          start: initialStart(messages.length),
-          pinned: false,
-        };
-  const windowStart = ensureIndexVisible(
-    effectiveWindow.start,
-    hitIndex >= 0 ? hitIndex : null,
-    messages.length,
-  );
-  // Advance the remembered window during render (the documented way to adjust
-  // state from props/state): bounded at the live tail, frozen while the
-  // operator reads history, always covering a search hit. `nextWindowState` is
-  // idempotent for one input, so the immediate re-render settles.
-  const nextWindow = nextWindowState(windowState, {
-    threadId: activeThreadId,
-    total: messages.length,
-    hitIndex: hitIndex >= 0 ? hitIndex : null,
+  // The transcript window, its refs and auto-follow, and the composer's effort
+  // catalog live in their own module; this shell keeps the render tree.
+  const {
+    messagesEndRef,
+    transcriptRef,
     scrolledUp,
-  });
-  if (
-    nextWindow.threadId !== windowState.threadId ||
-    nextWindow.start !== windowState.start ||
-    nextWindow.pinned !== windowState.pinned
-  ) {
-    setWindowState(nextWindow);
-  }
+    handleTranscriptScroll,
+    jumpToLatest,
+    windowStart,
+    setWindowState,
+    effortLadder,
+    effortLabels,
+    setEffortLadder,
+    setEffortLabels,
+  } = useTranscriptWiring({ messages, activeThreadId, search });
+
 
   // Copy/export actions and their transient "done" flag.
   const { exported, downloadTranscript, copyTranscript } =

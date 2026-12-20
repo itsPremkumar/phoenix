@@ -29,7 +29,7 @@ impl AgentRunner {
             )));
         }
         let mut runner = self.clone();
-std::sync::Arc::make_mut(&mut runner.config).default_model = Some(model_id);
+        std::sync::Arc::make_mut(&mut runner.config).default_model = Some(model_id);
         Ok(runner)
     }
 
@@ -96,7 +96,7 @@ std::sync::Arc::make_mut(&mut runner.config).default_model = Some(model_id);
             .create_run_with_parent(run_id, thread_id, content, None)
             .await?;
         let mut runner = scoped;
-std::sync::Arc::make_mut(&mut runner.config).default_model = Some(model_id);
+        std::sync::Arc::make_mut(&mut runner.config).default_model = Some(model_id);
         Ok(Some((runner, run_permit)))
     }
 
@@ -243,7 +243,7 @@ std::sync::Arc::make_mut(&mut runner.config).default_model = Some(model_id);
             return Ok(false);
         }
         let mut runner = scoped;
-std::sync::Arc::make_mut(&mut runner.config).default_model = Some(model_id);
+        std::sync::Arc::make_mut(&mut runner.config).default_model = Some(model_id);
         let (tx, rx) = mpsc::channel(32);
         let journal = runner.clone();
         tokio::spawn(async move {

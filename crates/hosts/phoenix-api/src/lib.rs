@@ -58,7 +58,7 @@ use tracing::Instrument as _;
 use crate::auth::AuthService;
 use crate::runtime_config_state::RuntimeConfigState;
 
-/// Peer-discovery runtime lives in `routes::parity::peer_discovery` — re-exported
+/// Peer-discovery runtime lives in `routes::parity::peer_discovery` â€” re-exported
 /// here so AppState, bootstrap and every route family share one type.
 pub use phoenix_api_kernel::PeerDiscoveryRuntime;
 pub use phoenix_api_shared_helpers::{approval_json, parse_goal_task_ids, resolve_owner};
@@ -593,7 +593,7 @@ pub fn router_with_extras(
             "execution",
             routes::execution::router(),
         ))
-        // The parity surface composes HERE — inside the layer stack — because
+        // The parity surface composes HERE â€” inside the layer stack â€” because
         // the auth middleware below only wraps routes added BEFORE it. Merging
         // it after `router_with_extras` returned left every parity route
         // unauthenticated.
@@ -914,8 +914,8 @@ pub fn router_with_extras(
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
             handle_panic,
         ))
-        // Outermost layer: every response — auth rejections, fallback 404s,
-        // plugin surfaces and panic conversions alike — carries the same
+        // Outermost layer: every response â€” auth rejections, fallback 404s,
+        // plugin surfaces and panic conversions alike â€” carries the same
         // correlation id in its header, span and (for errors) envelope.
         .layer(middleware::from_fn(correlation_middleware))
 }
@@ -4307,7 +4307,7 @@ async fn create_goal(
     {
         return api_error(
             StatusCode::BAD_REQUEST,
-            "title must be 1–512 bytes; description and plan are bounded to 16 KiB and 64 KiB",
+            "title must be 1â€“512 bytes; description and plan are bounded to 16 KiB and 64 KiB",
         );
     }
     let goal = GoalRow {
@@ -5169,7 +5169,7 @@ async fn create_goal_task(
     {
         return api_error(
             StatusCode::BAD_REQUEST,
-            "invalid task fields: title is 1–512 bytes, priority is -100..100, attempts are 1..10, and text fields are bounded to 16 KiB",
+            "invalid task fields: title is 1â€“512 bytes, priority is -100..100, attempts are 1..10, and text fields are bounded to 16 KiB",
         );
     }
     let parent_id = match input.parent_id {
@@ -6373,11 +6373,18 @@ async fn prepare_thread_run(
     // These reads do not depend on each other. Await both, then retain the
     // established error precedence: an unknown thread stays a 404 even when
     // assistant selection also fails.
-    let ((thread_result, thread_lookup_ms), (agent_result, agent_selection_ms)) =
-        tokio::join!(thread_lookup, agent_selection);
+    tokio::pin!(thread_lookup, agent_selection);
+    let mut agent_result = None;
+    let (thread_result, thread_lookup_ms) = tokio::select! {
+        thread = &mut thread_lookup => thread,
+        agent = &mut agent_selection => {
+            agent_result = Some(agent);
+            thread_lookup.await
+        }
+    };
     tracing::debug!(
         thread_lookup_ms,
-        agent_selection_ms,
+        agent_selection_ms = agent_result.as_ref().map(|(_, elapsed_ms)| *elapsed_ms),
         "thread run preparation reads completed"
     );
     match thread_result {
@@ -6391,7 +6398,10 @@ async fn prepare_thread_run(
             return Err(phoenix_error(error));
         }
     }
-    let agent = agent_result?;
+    let agent = match agent_result {
+        Some((result, _)) => result?,
+        None => agent_selection.await.0?,
+    };
     Ok(PreparedThreadRun {
         thread_id,
         content,
@@ -6840,8 +6850,7 @@ async fn append_chat_stream_event(
                     %error, %run_id, attempt,
                     "the run stream event append conflicted; retrying"
                 );
-                tokio::time::sleep(std::time::Duration::from_millis(20 * u64::from(attempt)))
-                    .await;
+                tokio::time::sleep(std::time::Duration::from_millis(20 * u64::from(attempt))).await;
             }
             Err(error) => {
                 tracing::warn!(

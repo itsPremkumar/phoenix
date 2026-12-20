@@ -11,7 +11,10 @@ const pet = await import(`data:text/javascript;base64,${Buffer.from(outputText).
 
 const componentSource = readFileSync(new URL("../../src/components/lion-pet/LionPet.tsx", import.meta.url), "utf8");
 const styleSource = readFileSync(new URL("../../src/components/lion-pet/lion-pet.css", import.meta.url), "utf8");
-const chatSource = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+const chatSource = [
+  readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
+  readFileSync(new URL("../../src/components/chat/use-send-message.ts", import.meta.url), "utf8"),
+].join("\n");
 const navHeaderSource = readFileSync(new URL("../../src/components/chat/WorkspaceNavHeader.tsx", import.meta.url), "utf8");
 const inspectorColumnSource = readFileSync(new URL("../../src/components/chat/ChatInspectorColumn.tsx", import.meta.url), "utf8");
 

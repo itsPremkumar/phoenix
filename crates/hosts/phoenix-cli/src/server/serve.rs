@@ -554,52 +554,45 @@ async fn run_startup(
         .filter(|path| !path.trim().is_empty())
         .map(std::path::PathBuf::from);
     surreal_sidecar = super::surreal_sidecar::start(&mut config, &cancellation).await?;
-    startup_phase!("SurrealDB sidecar startup", "model config watcher setup");
+    startup_phase!(
+        "SurrealDB sidecar startup",
+        "model config service preparation"
+    );
     let config = Arc::new(config);
-    // Wave 2: build and watch the single runtime model-config handle before
-    // the plugin host is composed. `load_handle()` uses the one loader in
+    // Build the shared model-config handle before the plugin host is composed.
+    // Its optional file watcher starts after the complete router is published.
+    // `load_handle()` uses the one loader in
     // `phoenix-config`; a missing/invalid config only sets `LoadStatus` and
     // logs a warning, so legacy configuration keeps serving and startup is
     // never aborted. The watcher applies fixes to the last-good snapshot.
-    let model_config_handle = setup::model_config_plugin::load_handle();
-    // S2/S3 seam (architecture doc §7/§9): register the handle as the runtime
+    let model_config_handle =
+        tokio::task::spawn_blocking(setup::model_config_plugin::load_handle).await?;
+    // S2/S3 seam (architecture doc Â§7/Â§9): register the handle as the runtime
     // provider-overlay source so provider construction reads the editable
     // `config/providers.toml` through the service instead of the include_dir!
     // embed. The embed stays the PHOENIX_MODEL_CONFIG_V2=off rollback path.
     // First registration wins (process-wide OnceLock); a `false` return means
-    // another source is already installed — never a half-built swap.
+    // another source is already installed â€” never a half-built swap.
     if !phoenix_model_providers::providers::declarative::set_runtime_overlay_source(
         model_config_handle.clone(),
     ) {
         tracing::debug!("runtime provider overlay source was already registered");
     }
     let model_config_cancel = tokio_util::sync::CancellationToken::new();
-    let _model_config_watcher = match phoenix_config::model_config::discover() {
-        Ok(sources) => Some(phoenix_config::model_config::spawn_watcher(
-            sources,
-            model_config_cancel.clone(),
-            model_config_handle.clone(),
-            phoenix_config::model_config::WatchParams::default(),
-        )),
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                "runtime model config sources are unavailable; continuing with legacy configuration"
-            );
-            None
-        }
-    };
     startup_phase!(
-        "model config watcher setup",
+        "model config service preparation",
         "SurrealDB repositories and runtime config boot"
     );
     let surreal =
         phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)?;
     let database = surreal.database.clone();
-    let config_base = phoenix_config::Config::discover_path()
-        .ok()
-        .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let config_base = tokio::task::spawn_blocking(|| {
+        phoenix_config::Config::discover_path()
+            .ok()
+            .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+    })
+    .await?;
     let startup_id = startup.startup_id.clone();
     let runtime_config = Arc::clone(&config);
     let runtime_config_task = tokio::spawn(async move {
@@ -700,14 +693,26 @@ async fn run_startup(
         let result = task_repository.recover_expired_task_leases().await;
         (result, started.elapsed().as_millis() as u64)
     };
-    let ((expired_memories, memory_expiry_ms), (recovered_task_leases, task_lease_recovery_ms)) =
-        tokio::join!(memory_recovery, task_recovery);
+    let tool_recovery = async {
+        let started = std::time::Instant::now();
+        let result = tool_ledger_repository
+            .mark_pending_tool_invocations_indeterminate()
+            .await;
+        (result, started.elapsed().as_millis() as u64)
+    };
+    let (
+        (expired_memories, memory_expiry_ms),
+        (recovered_task_leases, task_lease_recovery_ms),
+        (interrupted_tools, tool_recovery_ms),
+    ) = tokio::join!(memory_recovery, task_recovery, tool_recovery);
     tracing::info!(
         startup_id = %startup.startup_id,
         memory_expiry_ms,
         memory_expiry_succeeded = expired_memories.is_ok(),
         task_lease_recovery_ms,
         task_lease_recovery_succeeded = recovered_task_leases.is_ok(),
+        tool_recovery_ms,
+        tool_recovery_succeeded = interrupted_tools.is_ok(),
         "independent startup recovery operations completed"
     );
     let expired_memories = expired_memories?;
@@ -715,16 +720,6 @@ async fn run_startup(
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
     }
-    let tool_recovery_started = std::time::Instant::now();
-    let interrupted_tools = tool_ledger_repository
-        .mark_pending_tool_invocations_indeterminate()
-        .await;
-    tracing::info!(
-        startup_id = %startup.startup_id,
-        tool_recovery_ms = tool_recovery_started.elapsed().as_millis() as u64,
-        tool_recovery_succeeded = interrupted_tools.is_ok(),
-        "pending tool invocation recovery completed"
-    );
     let interrupted_tools = interrupted_tools?;
     if interrupted_tools > 0 {
         tracing::warn!(
@@ -1752,15 +1747,13 @@ async fn run_startup(
         ));
     }
     tracing::info!("startup checkpoint 2: automation service built");
-    let automation_worker = if automation_plugin_enabled {
+    let automation_worker = automation_plugin_enabled.then(|| {
         spawn_automation_scheduler(
             automation_service.as_ref().clone(),
             config.automations.tick_seconds,
             cancellation.clone(),
         )
-    } else {
-        None
-    };
+    });
     tracing::info!(
         enabled = automation_plugin_enabled,
         "startup checkpoint 3: automation scheduler initialization completed"
@@ -2365,8 +2358,37 @@ async fn run_startup(
         serve_to_ready_router_ms = startup.started_at.elapsed().as_millis() as u64,
         "Phoenix core API router published"
     );
+    // Reload watching is optional once the boot snapshot and its service have
+    // been published. Resolve its files off the async workers after the API is
+    // serving so filesystem discovery cannot lengthen readiness.
+    let _model_config_watcher = match tokio::task::spawn_blocking(
+        phoenix_config::model_config::discover,
+    )
+    .await
+    {
+        Ok(Ok(sources)) => Some(phoenix_config::model_config::spawn_watcher(
+            sources,
+            model_config_cancel.clone(),
+            model_config_handle.clone(),
+            phoenix_config::model_config::WatchParams::default(),
+        )),
+        Ok(Err(error)) => {
+            tracing::warn!(
+                %error,
+                "runtime model config sources are unavailable; continuing with the boot snapshot"
+            );
+            None
+        }
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "runtime model config discovery could not start; continuing with the boot snapshot"
+            );
+            None
+        }
+    };
     // Phoenix Link: announce the agent's profile so peers can find it by
-    // handle without a manual command. One-shot and non-blocking — relay
+    // handle without a manual command. One-shot and non-blocking â€” relay
     // latency must never delay startup; a failure still leaves the agent
     // reachable by npub.
     if config.phoenix_link.enabled {
@@ -2482,6 +2504,9 @@ async fn run_startup(
     }
     let plugin_shutdown = plugin_host.shutdown().await;
     let storage_shutdown = repos.shutdown().await;
+    if let Some(sidecar) = surreal_sidecar.take() {
+        sidecar.shutdown().await;
+    }
     server_result??;
     plugin_shutdown?;
     storage_shutdown?;
@@ -2699,7 +2724,7 @@ fn spawn_automation_scheduler(
 
 /// The cron scheduler executes `/api/cron/jobs` prompts on their schedule.
 ///
-/// `CronScheduler::run` loops on its own tick and only exits on cancellation —
+/// `CronScheduler::run` loops on its own tick and only exits on cancellation â€”
 /// exactly the shape `spawn_supervised` expects: a panic or stall is restarted
 /// with backoff, a clean shutdown is not logged as a false restart.
 /// Timing and catch-up knobs for the cron scheduler worker.
@@ -3004,7 +3029,7 @@ fn bounded_text(text: &str, budget: usize) -> String {
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}…", &text[..end])
+    format!("{}â€¦", &text[..end])
 }
 
 fn deterministic_worker_thread_id(seed: &str) -> phoenix_core::ThreadId {

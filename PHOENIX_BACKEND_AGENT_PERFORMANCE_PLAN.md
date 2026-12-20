@@ -2,7 +2,7 @@
 
 **Scope:** Phoenix server startup, agent first-response latency, streamed output, sustained request throughput, and backend build iteration. This plan does not change the tray or frontend, disable a feature, or replace Phoenix's external SurrealDB service.
 
-**Evidence date:** 2026-12-19. The intake audit was made against HEAD `b4d73fcf4b6f9b18bb6d1da5b6f6fdd83412a1ce`. The current checkout is at `9e27f8c1ab2e5af1df851ee457cb73e7f4032f9a` with extensive uncommitted work. The intake findings below are historical; the implementation-status section records the current source changes and what still needs verification.
+**Evidence date:** 2026-12-19. The intake audit was made against HEAD `b4d73fcf4b6f9b18bb6d1da5b6f6fdd83412a1ce`. The implementation branch `codex/backend-startup-speed` is based on `75b1efc4c66e97e3cec5cf9ac7d90a8297a4acfb` in an isolated worktree; the shared checkout's unrelated edits are preserved. The intake findings below describe the pre-implementation source; the implementation-status section records the current source changes and what still needs verification.
 
 ## Goal
 
@@ -48,8 +48,8 @@ These source changes are present but still require the verification and runtime 
 |---|---|---|
 | Process and listener startup | The process timer starts before Tokio runtime creation and CLI/config work. The listener starts after bind/config validation; `/api/live` answers during initialization while readiness and business routes return 503 until the full router is published. Startup phase and process-to-router timings are logged. | Exercise a synthetic isolated serve, record cold/warm liveness and readiness, and verify shutdown/failure paths. |
 | Supervisor | A 503 response explicitly marked `starting` is represented as `HealthState::Starting`; the supervisor preserves its existing hard startup-progress cap before recovery. | Run health and supervisor regression tests on the integrated revision. |
-| Managed SurrealDB sidecar | Process launch/status, file operations, cancellation, and readiness polling use async APIs; finite executable/process-table discovery uses `spawn_blocking`. Successful version checks are cached against canonical executable identity, file metadata, and required version. A live PID marker still fails closed instead of adopting an unverified process. | Run sidecar tests and a managed-sidecar startup/shutdown case with an isolated data directory. |
-| Startup dependency order | Runtime-config boot overlaps repository open. Bundled skills still wait for repositories. Model-router construction remains synchronous and separately phased; graph construction remains after its model and repository inputs. Memory expiry and task-lease recovery run concurrently; pending-tool recovery still precedes in-flight-run recovery. | Compile and test the integrated CLI; capture phase timings on an isolated external store. |
+| Managed SurrealDB sidecar | Process launch/status, file operations, cancellation, and readiness polling use async APIs; finite executable/process-table discovery uses `spawn_blocking`. Successful version checks are cached against canonical executable identity, file metadata, and required version. A live PID marker still fails closed: the marker contains only a PID, so safe adoption needs a validated endpoint and process identity contract. | Run sidecar tests and a managed-sidecar startup/shutdown case with an isolated data directory. Design and verify sidecar adoption metadata before changing the fail-closed behavior. |
+| Startup dependency order | Runtime-config boot overlaps repository open. Bundled skills still wait for repositories. Model-router construction remains synchronous and separately phased; graph construction remains after its model and repository inputs. Memory expiry, task-lease recovery, and pending-tool recovery now run concurrently; in-flight-run recovery still follows tool reconciliation. Model-config file discovery runs after the complete router is published, and synchronous file discovery runs on Tokio's blocking pool. | Compile and test the integrated CLI; capture phase timings on an isolated external store. |
 | Optional plugin setup | Expensive optional service construction and workers for cognition, Letta, evolution, proactive work, and automations are activation-gated. Lightweight plugin declarations remain available to the canonical host lifecycle and diagnostics. | Verify enabled and disabled profiles, plugin status, routes, workers, and persisted behavior. |
 | Agent request path | Immutable boot configuration is shared by `Arc`; per-run overrides use clone-on-write. Independent thread lookup/agent selection, history/lineage reads, and memory/cognition context work run concurrently. Timings cover preparation, retrieval, skills, provider chunks/text, stream observation, tools, and terminal persistence. | Run agent tests, then matched streamed turns through the normal client with an isolated provider and store. |
 | Durable stream observation | In-process notifications wake observers after journal commits. The durable journal remains the replay source and the 100 ms poll remains as a recovery path. | Run stream/reconnect/cancellation/database-failure tests and measure first visible text and journal reads. |
@@ -60,7 +60,7 @@ No production database, live provider, or operator config has been used for thes
 
 ## Ordered implementation plan
 
-### Phase 0 — Establish comparable baselines
+### Phase 0 â€” Establish comparable baselines
 
 1. Use an isolated Phoenix config, an isolated namespace/database on the real external SurrealDB service, and a non-production model/provider. Do not run probes against the operator's live database or infer permission from a recorded endpoint.
 2. Capture one complete serve with `RUST_LOG=phoenix=info`. Record every existing `startup_id`, `phase`, `phase_ms`, `total_ms`, and outcome row in `PHOENIX_PERFORMANCE_BASELINE.md`.
@@ -69,7 +69,7 @@ No production database, live provider, or operator config has been used for thes
 5. Measure matched agent cases: simple streamed chat, chat with retrieval enabled, a read-only tool, and a multi-step tool turn. Record admission wait/rejection, history/context preparation, DB operations, provider connect and time to first token, first client-visible text, each tool, completion, tokens, and cost.
 6. Record sample count, p50/p95/p99 where useful, concurrency, dataset size, provider/model, and failures. Set acceptance targets before editing. The baseline file currently contains tray polling and build/check records, but no full server cold/warm or chat first-token latency.
 
-### Phase 1 — Make liveness and readiness truthful and early
+### Phase 1 â€” Make liveness and readiness truthful and early
 
 1. Keep one configured loopback listener. Start a minimal health service as soon as configuration and bind validation succeed.
 2. Return liveness while initialization is in progress. Return HTTP 503 from readiness until the database has opened and validated, required recovery has completed, and the core router and required plugin services are ready.
@@ -79,7 +79,7 @@ No production database, live provider, or operator config has been used for thes
 
 This phase improves health-probe behavior and lets the process stay alive while it initializes. It does not by itself reduce the total time until the agent can accept work; report both results separately.
 
-### Phase 2 — Remove blocking work from managed-sidecar startup
+### Phase 2 â€” Remove blocking work from managed-sidecar startup
 
 1. Replace synchronous process spawn/wait and thread sleep in the async serve path with Tokio process management and cancellation-aware async readiness polling. Apply an explicit deadline and preserve child ownership/reaping and PID-marker rules.
 2. Cache the installed sidecar version check by canonical executable identity and file metadata; invalidate on executable replacement. Prefer installer/version metadata where trustworthy. Do not hash a large executable on every startup just to avoid spawning a process.
@@ -89,14 +89,14 @@ This phase improves health-probe behavior and lets the process stay alive while 
 
 Tokio's documented process API provides async spawn/status/output operations. Use it for child-process waiting; reserve bounded `spawn_blocking` for finite synchronous operations that cannot be made async. Tokio notes that started `spawn_blocking` tasks cannot be aborted, so a long sidecar wait should not be hidden inside an unbounded blocking task. [Tokio process API](https://docs.rs/tokio/1.54.1/tokio/process/), [spawn_blocking limits](https://docs.rs/tokio/1.54.1/tokio/task/fn.spawn_blocking.html), [Tokio async sleep](https://docs.rs/tokio/1.54.1/tokio/time/fn.sleep.html).
 
-### Phase 3 — Move migrations out of normal production boot
+### Phase 3 â€” Move migrations out of normal production boot
 
 1. Use the existing migration runner as the single schema authority. For release deployment, run `phoenix db migrate` as an explicit release step and set `PHOENIX_SCHEMA_MIGRATE_ON_START=validate` for the production serving process.
 2. Keep the current first-run behavior: an empty database still bootstraps. A populated database with pending migrations must fail readiness/startup with actionable status rather than serving incompatible schema.
 3. Measure fresh empty DB, current populated DB, and populated DB with a pending migration separately. Do not run destructive or upgrade experiments against the live store.
 4. Verify checksum drift, migration interruption, restart, and rollback on isolated external SurrealDB. Do not add an embedded database or a second migration tool.
 
-### Phase 4 — Shorten the true startup critical path
+### Phase 4 â€” Shorten the true startup critical path
 
 1. Start runtime-config boot concurrently with repository open: its module documents that it does not open the DB, while current serve code waits for repository open first.
 2. Treat database open/migration, skill documents, recovery operations, model-router construction, graph creation, superagent composition, plugin activation, API state/router composition, and required worker setup as separate measured phases.
@@ -105,7 +105,7 @@ Tokio's documented process API provides async spawn/status/output operations. Us
 5. Measure synchronous `ModelRouter::build` separately. It constructs provider adapters and verifies capabilities synchronously. If it is materially expensive, choose a bounded CPU/blocking approach only after measurement; `try_join!` does not make synchronous work parallel.
 6. Use the existing startup tracker and API construction timers first. Add per-plugin timings only for slow constructors or lifecycle stages found in the baseline.
 
-### Phase 5 — Avoid paying for inactive optional plugins and competing startup workers
+### Phase 5 â€” Avoid paying for inactive optional plugins and competing startup workers
 
 1. Compare every `serve.rs` plugin declaration with the canonical plugin activation/default policy in host composition.
 2. Construct expensive optional services only when the canonical activation policy enables them. Preserve required plugins, defaults, grants, settings, route contributions, health state, service registrations, and error messages.
@@ -113,7 +113,7 @@ Tokio's documented process API provides async spawn/status/output operations. Us
 4. Split required worker construction from optional/background worker activation. Start the core server first, then start supervised workers in a bounded order. Where an immediate first tick creates contention, delay or stagger that first run using existing typed policy/configuration and retain cancellation, supervision, retries, and self-recovery.
 5. Compare readiness, first request, CPU, memory, and DB load with each enabled/disabled plugin profile; verify that disabled plugins remain unavailable and enabled plugins still work.
 
-### Phase 6 — Reduce time from API request to first useful agent output
+### Phase 6 â€” Reduce time from API request to first useful agent output
 
 1. Add bounded, redacted spans around the existing boundaries: request preparation/thread lookup, run admission, history and lineage, compaction, retrieval, cognition, context-file loading, skill scan, model-event persistence, provider connection/first token, stream journal, live observer, each tool, and terminal persistence.
 2. Start with `prepare_thread_run`: time its thread read and agent selection. If independent, run them concurrently while retaining authorization, not-found, and failure behavior.
@@ -124,7 +124,7 @@ Tokio's documented process API provides async spawn/status/output operations. Us
 7. Keep the reusable provider HTTP client and connection pool. If network/TLS setup dominates first-use latency, test a provider-supported, bounded, non-billable readiness/preconnect path; never issue hidden paid model prompts or block core readiness on optional warmup.
 8. Do not parallelize model steps that depend on prior model output. Parallelize tool calls only where tool policy, side-effect classification, approval, idempotency, ordering, and cancellation all permit it.
 
-### Phase 7 — Reduce live streaming delay without weakening the durable journal
+### Phase 7 â€” Reduce live streaming delay without weakening the durable journal
 
 1. Measure provider first token against first Phoenix event, durable event commit, observer read, and client-visible delta.
 2. Prototype a notification path that wakes active stream observers after journal commit, while retaining the durable run-event journal as the replay source after reconnect/restart.
@@ -132,7 +132,7 @@ Tokio's documented process API provides async spawn/status/output operations. Us
 4. Use the existing 100 ms poll as a recovery/fallback path initially; compare DB reads per streamed run, p50/p95 first visible text, and recovery behavior before reducing or removing polling.
 5. Verify first token, many small chunks, slow/disconnected client, reconnect from cursor, DB delay/failure, event conflict, cancellation, and terminal completion.
 
-### Phase 8 — Tune capacity and database work from real load
+### Phase 8 â€” Tune capacity and database work from real load
 
 1. Record active/available run permits, admission refusals, request rate, active streams, worker queue age, DB round-trip time, provider rate limits, CPU, RSS, and per-run fan-out.
 2. Exercise one request, normal concurrency, configured capacity, and overload. Report latency and task-success/error rate at each point.
@@ -140,7 +140,7 @@ Tokio's documented process API provides async spawn/status/output operations. Us
 4. Use SurrealDB query counts and EXPLAIN plans for context/history/recovery hot paths. Batch repeated reads/writes where they have the same authorization scope and transaction semantics. Keep owner scoping and data shape identical.
 5. Update `PHOENIX_PERFORMANCE_BASELINE.md` with query count, latency distribution, dataset, DB version, and workload for every accepted DB optimization.
 
-### Phase 9 — Separate Cargo build speed from runtime speed
+### Phase 9 â€” Separate Cargo build speed from runtime speed
 
 The current baseline records a 12m06s workspace check and a 4m47s no-default-features CLI check, but no completed fast-profile build timing. Once the shared Cargo slot is idle, capture `cargo check -p phoenix-cli --timings` and `cargo build --profile fast --timings` separately with the required shared target and `-j 1`. Inspect Cargo's timing report and cache hit/miss before changing features, dependencies, or profile settings. A faster build is not evidence of a faster agent.
 
