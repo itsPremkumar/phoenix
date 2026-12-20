@@ -545,6 +545,11 @@ impl PluginReloader {
     /// cycle, so the caller can fall back to a plain sorted reload.
     pub fn reload_order(&self) -> Result<Vec<String>, OrderError> {
         let ids = self.all_plugin_ids();
+        self.order_plugin_ids(&ids)
+    }
+
+    /// Orders an already discovered id list by the live dependency graph.
+    fn order_plugin_ids(&self, ids: &[String]) -> Result<Vec<String>, OrderError> {
         let known: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
         // Hold the lock only while reading the manifests, never across a
         // reload: a reload takes the same lock to publish.
@@ -566,7 +571,7 @@ impl PluginReloader {
                 })
                 .collect::<BTreeMap<String, Vec<String>>>()
         };
-        dependency_order(&ids, &dependencies)
+        dependency_order(ids, &dependencies)
     }
 
     /// Reloads every discovered plugin and every currently live plugin,
@@ -576,14 +581,16 @@ impl PluginReloader {
     /// A dependency cycle cannot be ordered, so it falls back to the plain
     /// sorted id order and still gives every id exactly one outcome.
     pub fn reload_all(&self) -> BTreeMap<String, Result<ReloadOutcome, ReloadError>> {
-        let ids = match self.reload_order() {
-            Ok(ids) => ids,
+        let ids = self.all_plugin_ids();
+        let ordered = match self.order_plugin_ids(&ids) {
+            Ok(ordered) => ordered,
             Err(error) => {
                 tracing::warn!(event = "plugin.reload.order_fallback", reason = %error);
-                self.all_plugin_ids()
+                ids
             }
         };
-        ids.into_iter()
+        ordered
+            .into_iter()
             .map(|id| {
                 let outcome = self.reload(&id);
                 (id, outcome)
@@ -981,6 +988,49 @@ mod tests {
                 "`{id}` must still be reloaded despite the cycle"
             );
         }
+    }
+
+    #[test]
+    fn a_failing_dependency_does_not_stop_its_dependents() {
+        let root = tempdir().unwrap();
+        write_plugin(root.path(), "acme.consumer", "v1");
+        write_plugin(root.path(), "acme.provider", "v1");
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let dependencies = BTreeMap::from([(
+            "acme.consumer".to_string(),
+            vec!["acme.provider".to_string()],
+        )]);
+        let reloader = PluginReloader::new(
+            root.path(),
+            recording_loader(recorded.clone(), dependencies),
+        );
+
+        // Both plugins must have a live layer so the reloader can read the
+        // dependency from the consumer's manifest.
+        reloader.reload("acme.consumer").unwrap();
+        reloader.reload("acme.provider").unwrap();
+
+        // The provider breaks while the consumer changes: both are due, and
+        // the provider is visited first because the consumer depends on it.
+        write_plugin(root.path(), "acme.provider", "broken");
+        write_plugin(root.path(), "acme.consumer", "v2");
+        let outcomes = reloader.reload_all();
+
+        assert_eq!(outcomes.len(), 2);
+        assert!(
+            matches!(
+                outcomes["acme.provider"],
+                Err(ReloadError::Registration { .. })
+            ),
+            "the broken provider must report its own failure"
+        );
+        assert!(
+            matches!(
+                outcomes["acme.consumer"],
+                Ok(ReloadOutcome::Replaced { .. })
+            ),
+            "a dependent must still get its own outcome after a dependency fails"
+        );
     }
 
     #[test]

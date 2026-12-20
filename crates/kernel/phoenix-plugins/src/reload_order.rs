@@ -13,7 +13,8 @@ use thiserror::Error;
 /// Why a dependency order could not be produced.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum OrderError {
-    /// The dependency graph has a cycle; the payload is one plugin in it.
+    /// The dependency graph has a cycle; the payload is the lexicographically
+    /// smallest blocked plugin id.
     #[error("the plugin dependency graph has a cycle through `{0}`")]
     Cycle(String),
 }

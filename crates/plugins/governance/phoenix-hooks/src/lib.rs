@@ -224,8 +224,8 @@ pub fn run_hook(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let mut stdout_pipe = child.stdout.take();
-    let mut stderr_pipe = child.stderr.take();
+    let stdout_reader = spawn_reader(child.stdout.take());
+    let stderr_reader = spawn_reader(child.stderr.take());
     let payload_result = match child.stdin.as_mut() {
         Some(stdin) => write_payload(stdin, payload),
         None => Ok(()),
@@ -241,22 +241,10 @@ pub fn run_hook(
         return Err(error);
     }
     let status = wait_with_timeout(&mut child, hook.timeout_ms)?;
-    let mut stdout_bytes = Vec::new();
-    if let Some(mut pipe) = stdout_pipe.take() {
-        if let Err(error) = pipe.read_to_end(&mut stdout_bytes) {
-            tracing::warn!(%error, "hook stdout could not be read");
-        }
-    }
-    let mut stderr_bytes = Vec::new();
-    if let Some(mut pipe) = stderr_pipe.take() {
-        if let Err(error) = pipe.read_to_end(&mut stderr_bytes) {
-            tracing::warn!(%error, "hook stderr could not be read");
-        }
-    }
     let output = std::process::Output {
         status,
-        stdout: stdout_bytes,
-        stderr: stderr_bytes,
+        stdout: join_reader(stdout_reader, "stdout"),
+        stderr: join_reader(stderr_reader, "stderr"),
     };
     if !output.status.success() {
         let code = output.status.code().unwrap_or(-1);
@@ -280,6 +268,44 @@ pub fn run_hook(
     match serde_json::from_str::<serde_json::Value>(trimmed) {
         Ok(value) => Ok(interpret(value)),
         Err(_) => Ok(HookDecision::Allow),
+    }
+}
+
+/// A thread draining one child pipe: it returns the bytes read and the read
+/// result.
+type PipeReader = std::thread::JoinHandle<(Vec<u8>, std::io::Result<usize>)>;
+
+/// Starts draining a child pipe on its own thread, so a child that fills the
+/// pipe never blocks on it while the parent waits for the child to exit.
+fn spawn_reader<R>(pipe: Option<R>) -> Option<PipeReader>
+where
+    R: Read + Send + 'static,
+{
+    pipe.map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let result = pipe.read_to_end(&mut bytes);
+            (bytes, result)
+        })
+    })
+}
+
+/// Collects one drained pipe. A read error keeps the bytes read so far and is
+/// logged, matching the previous lossy handling.
+fn join_reader(reader: Option<PipeReader>, stream: &str) -> Vec<u8> {
+    let Some(reader) = reader else {
+        return Vec::new();
+    };
+    match reader.join() {
+        Ok((bytes, Ok(_))) => bytes,
+        Ok((bytes, Err(error))) => {
+            tracing::warn!(%error, stream, "hook pipe could not be read");
+            bytes
+        }
+        Err(_) => {
+            tracing::warn!(stream, "the hook pipe reader panicked");
+            Vec::new()
+        }
     }
 }
 
@@ -431,6 +457,57 @@ mod tests {
         let decision = run_hook(&hook, &["sh".to_string()], &json!({}));
         assert!(
             matches!(decision, Ok(HookDecision::Failed(ref message)) if message.contains("boom"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_full_stderr_pipe_is_drained_while_the_hook_runs() {
+        let hook = HookConfig {
+            event: HookEvent::PreToolUse,
+            command: "cmd".into(),
+            args: vec![
+                "/C".into(),
+                concat!(
+                    "for /L %i in (1,1,2000) do @echo ",
+                    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 1>&2 & exit 1"
+                )
+                .into(),
+            ],
+            tools: Vec::new(),
+            blocking: false,
+            timeout_ms: 5_000,
+        };
+        let decision = run_hook(&hook, &["cmd".to_string()], &json!({}));
+        assert!(
+            matches!(decision, Ok(HookDecision::Failed(ref message)) if message.contains("xxxx")),
+            "a hook that fills stderr must be drained, not time out"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_full_stderr_pipe_is_drained_while_the_hook_runs() {
+        let hook = HookConfig {
+            event: HookEvent::PreToolUse,
+            command: "sh".into(),
+            args: vec![
+                "-c".into(),
+                concat!(
+                    "i=0; while [ $i -lt 2000 ]; do ",
+                    "echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx >&2; ",
+                    "i=$((i + 1)); done; exit 1"
+                )
+                .into(),
+            ],
+            tools: Vec::new(),
+            blocking: false,
+            timeout_ms: 5_000,
+        };
+        let decision = run_hook(&hook, &["sh".to_string()], &json!({}));
+        assert!(
+            matches!(decision, Ok(HookDecision::Failed(ref message)) if message.contains("xxxx")),
+            "a hook that fills stderr must be drained, not time out"
         );
     }
 

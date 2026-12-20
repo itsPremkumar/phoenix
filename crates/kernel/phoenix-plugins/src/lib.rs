@@ -58,7 +58,7 @@ pub mod registry;
 pub mod reload_order;
 
 pub use declarative::DeclarativePlugin;
-pub use plugin_registry_handle::{PluginRegistryHandle, RegistryEvent};
+pub use plugin_registry_handle::{PluginRegistryHandle, RegistryEvent, RegistryStatus};
 pub use plugin_reload::{
     fingerprint_plugin_tree, FnPluginLoader, PackagePluginLoader, PluginLayer, PluginLoader,
     PluginRegistration, PluginReloader, ReloadError, ReloadOutcome,
