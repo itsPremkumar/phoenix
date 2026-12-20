@@ -193,6 +193,19 @@ impl ActivationCriteria {
         Ok(())
     }
 
+    /// The context budget this skill declares, or `None` when it never
+    /// configured one.
+    ///
+    /// `0` means "unset". When a budget is configured it is returned already
+    /// clamped, exactly as [`Self::effective_max_context_tokens`] enforces it.
+    pub fn configured_max_context_tokens(&self) -> Option<u32> {
+        if self.max_context_tokens == 0 {
+            None
+        } else {
+            Some(self.effective_max_context_tokens())
+        }
+    }
+
     pub fn effective_max_context_tokens(&self) -> u32 {
         if self.max_context_tokens == 0 {
             DEFAULT_MAX_CONTEXT_TOKENS

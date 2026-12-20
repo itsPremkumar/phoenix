@@ -3420,7 +3420,7 @@ impl ToolRegistry {
                 }
                 let body = bounded_skill_body(
                     skill.exposed_body(),
-                    Some(skill.activation.effective_max_context_tokens() as usize),
+                    skill_context_budget(&skill.activation),
                 );
                 ToolOutput::ok(format!(
                     "Skill: {}\nSource: {}\nTrust: {}\nPath: {}\n\n{}",
@@ -6532,6 +6532,16 @@ impl ToolRegistry {
     }
 }
 
+/// The token budget a skill declares, or `None` when it never configured one.
+///
+/// An unset budget leaves the body untouched; the default budget only applies
+/// to callers that explicitly need a value.
+fn skill_context_budget(criteria: &phoenix_skills::ActivationCriteria) -> Option<usize> {
+    criteria
+        .configured_max_context_tokens()
+        .map(|tokens| tokens as usize)
+}
+
 /// Cuts a skill body at its configured context budget.
 ///
 /// The budget is counted in tokens and approximated as four bytes per token.
@@ -8644,9 +8654,27 @@ mod tests {
 
     #[test]
     fn the_cut_respects_multibyte_characters() {
-        let body = "├⌐".repeat(100);
+        let body = "é".repeat(100);
         let bounded = bounded_skill_body(&body, Some(3));
         assert!(std::str::from_utf8(bounded.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn an_unconfigured_skill_budget_leaves_the_body_whole() {
+        let body = "x".repeat(10_000);
+        let unset = phoenix_skills::ActivationCriteria::default();
+        assert_eq!(
+            bounded_skill_body(&body, skill_context_budget(&unset)),
+            body.as_str()
+        );
+
+        let configured = phoenix_skills::ActivationCriteria {
+            max_context_tokens: 1_200,
+            ..Default::default()
+        };
+        let bounded = bounded_skill_body(&body, skill_context_budget(&configured));
+        assert!(bounded.len() <= 1_200 * 4 + 4);
+        assert!(bounded.ends_with("..."));
     }
 
     #[tokio::test]
