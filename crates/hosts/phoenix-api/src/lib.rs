@@ -194,7 +194,7 @@ pub use phoenix_api_kernel::{Extras, PluginApiRoutes, RuntimeConfigReload};
 /// without a restart. Without one (tests and hosts that have no coordinator)
 /// the boot configuration is rebuilt into a local snapshot.
 fn runtime_config_state(extras: &Extras, config: &Config) -> RuntimeConfigState {
-    match extras.runtime_config {
+    match &extras.runtime_config {
         Some(coordinator) => {
             RuntimeConfigState::from_coordinator(std::sync::Arc::clone(coordinator), config)
         }
