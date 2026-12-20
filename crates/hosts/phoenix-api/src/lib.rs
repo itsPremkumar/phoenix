@@ -730,7 +730,7 @@ pub fn router_with_extras(
         capability_ledger: extras.capability_ledger.clone(),
         config: config.clone(),
         runtime_config: match extras.runtime_config {
-            Some(coordinator) => RuntimeConfigState::from_coordinator(coordinator),
+            Some(coordinator) => RuntimeConfigState::from_coordinator(coordinator, &config),
             None => RuntimeConfigState::from_boot(&config),
         },
         autopilot: extras.autopilot,

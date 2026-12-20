@@ -49,8 +49,11 @@
 //!
 //! Declared from `phoenix-api/src/lib.rs`. `AppStateFields` carries the
 //! adapter, and the single `AppStateFields` literal in
-//! `router_with_extras` builds it from the boot configuration through
-//! `RuntimeConfigState::from_boot`. Verification:
+//! `router_with_extras` builds it from the host's coordinator when
+//! `Extras::runtime_config` provides one
+//! (`RuntimeConfigState::from_coordinator`, with the boot configuration as
+//! the compatibility fallback) and from the boot configuration otherwise
+//! (`RuntimeConfigState::from_boot`). Verification:
 //! `cargo test -p phoenix-api -j 1 runtime_config_state`.
 
 use phoenix_config::runtime_config::view::ConfigView;

@@ -102,17 +102,18 @@ impl RuntimeConfigState {
         Self::new(RuntimeConfigHandle::new(coordinator).with_legacy_config(boot.clone()))
     }
 
-    /// Build the adapter around the host's live coordinator.
+    /// Build the adapter around the host's live coordinator and boot config.
     ///
-    /// The state keeps only the `Arc` and every accessor reads
+    /// The coordinator is the authority: every accessor reads
     /// [`ConfigCoordinator::snapshot`] through the handle, so a reload
     /// published by the file watcher or the admin API after construction is
-    /// visible without rebuilding the state. No boot `Config` is attached: the
-    /// coordinator's snapshot already carries the boot values, and
-    /// [`Self::legacy_config`] reports the absent fallback as a typed error.
+    /// visible without rebuilding the state. The boot `Config` is attached
+    /// only as the compatibility fallback for sections that have not migrated
+    /// yet, exactly like [`Self::from_boot`], so [`Self::legacy_config`]
+    /// succeeds on the serve path.
     #[must_use]
-    pub fn from_coordinator(coordinator: Arc<ConfigCoordinator>) -> Self {
-        Self::new(RuntimeConfigHandle::new(coordinator))
+    pub fn from_coordinator(coordinator: Arc<ConfigCoordinator>, boot: &Config) -> Self {
+        Self::new(RuntimeConfigHandle::new(coordinator).with_legacy_config(boot.clone()))
     }
 
     /// The wrapped handle, for callers that need the coordinator or version.
@@ -231,8 +232,15 @@ mod tests {
             .apply(candidate("alpha"), ReloadSource::AdminApi)
             .expect("valid candidate");
 
-        let state = RuntimeConfigState::from_coordinator(Arc::clone(&coordinator));
+        let mut boot = Config::default();
+        boot.server.port = 19444;
+        let state = RuntimeConfigState::from_coordinator(Arc::clone(&coordinator), &boot);
 
+        assert_eq!(
+            state.legacy_config().expect("boot view").server.port,
+            19444,
+            "the boot configuration stays attached as the fallback"
+        );
         assert_eq!(state.handle().version(), coordinator.version());
         let view = state.view();
         assert_eq!(
