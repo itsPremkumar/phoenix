@@ -1,7 +1,25 @@
 /* Alpha's local lion companion. The artwork is inline SVG so the pet has no
-   remote asset, telemetry, or prompt-bearing dependency. */
+   remote asset, telemetry, or prompt-bearing dependency.
+
+   Colours are named here so a shade is decided once: the chrome tokens style
+   the menu, bubble and controls, and the two tail tokens are the fixed
+   illustration accents. */
 .lion-pet-shell {
   --lion-pet-travel-x: 0px;
+
+  /* UI chrome. */
+  --lion-control-ink: #fef3c7;
+  --lion-accent-icon: #fcd34d;
+  --lion-accent: #f59e0b;
+  --lion-accent-strong: #d97706;
+  --lion-accent-strong-hover: #b45309;
+  --lion-warm-ink: #92400e;
+  --lion-heart: #fb7185;
+
+  /* Illustration accents: part of the fixed lion palette, not a theme colour. */
+  --lion-tail-stroke: #d97706;
+  --lion-tail-tuft: #92400e;
+
   width: 190px;
   max-width: 42vw;
   pointer-events: none;
@@ -53,7 +71,7 @@
 
 .lion-tail {
   fill: none;
-  stroke: #d97706;
+  stroke: var(--lion-tail-stroke);
   stroke-linecap: round;
   stroke-width: 10;
 }
@@ -254,7 +272,7 @@
 .lion-pet-skin-button.is-selected {
   border-color: rgb(251 191 36 / 0.7);
   background: rgb(251 191 36 / 0.12);
-  color: #fef3c7;
+  color: var(--lion-control-ink);
   transform: translateY(-1px);
 }
 
@@ -292,19 +310,19 @@
 .lion-pet-action-button.is-selected {
   border-color: rgb(251 191 36 / 0.7);
   background: rgb(251 191 36 / 0.14);
-  color: #fef3c7;
+  color: var(--lion-control-ink);
   transform: translateY(-1px);
 }
 
 .lion-pet-action-icon {
-  color: #fcd34d;
+  color: var(--lion-accent-icon);
   font-size: 0.8rem;
   font-weight: 800;
   line-height: 1;
 }
 
 .lion-tail-tuft {
-  fill: #92400e;
+  fill: var(--lion-tail-tuft);
 }
 
 .lion-torso {
@@ -403,7 +421,7 @@
   height: 1rem;
   border-radius: 999px;
   background: rgb(251 191 36 / 0.18);
-  color: #fcd34d;
+  color: var(--lion-accent-icon);
   font-size: 0.65rem;
   font-weight: 800;
 }
@@ -437,7 +455,7 @@
   border: 1px solid rgb(120 53 15 / 0.15);
   border-radius: 999px;
   background: rgb(255 251 235 / 0.72);
-  color: #92400e;
+  color: var(--lion-warm-ink);
   opacity: 0;
   transform: translateY(-3px);
   transition: opacity 160ms ease, transform 160ms ease;
@@ -466,7 +484,7 @@
   border: 1px solid rgb(120 53 15 / 0.15);
   border-radius: 999px;
   background: rgb(255 251 235 / 0.72);
-  color: #92400e;
+  color: var(--lion-warm-ink);
   opacity: 0;
   transform: translateY(-3px);
   /* `opacity: 0` alone leaves the button clickable, so an invisible control
@@ -492,7 +510,7 @@
   position: absolute;
   top: 1.2rem;
   right: 1.2rem;
-  color: #fb7185;
+  color: var(--lion-heart);
   filter: drop-shadow(0 4px 6px rgb(190 18 60 / 0.35));
   animation: lion-heart-pop 900ms ease-out forwards;
   pointer-events: none;
@@ -540,7 +558,7 @@
 }
 
 .lion-pet-menu input[type="checkbox"] {
-  accent-color: #f59e0b;
+  accent-color: var(--lion-accent);
 }
 
 .lion-pet-primary-action {
@@ -549,7 +567,7 @@
   justify-content: center;
   gap: 0.35rem;
   border-radius: 0.55rem;
-  background: #d97706;
+  background: var(--lion-accent-strong);
   padding: 0.45rem 0.6rem;
   color: white;
   font-size: 0.68rem;
@@ -557,7 +575,7 @@
 }
 
 .lion-pet-primary-action:hover {
-  background: #b45309;
+  background: var(--lion-accent-strong-hover);
 }
 
 .lion-pet-show-button {

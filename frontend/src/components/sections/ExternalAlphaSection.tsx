@@ -36,6 +36,7 @@ import {
 import { Badge, Btn, EmptyState, ErrorBox, Notice, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
 import { followVisibility } from "@/lib/visibility";
+import { OBJECT_URL_REVOKE_MS } from "@/lib/timings";
 import {
   exportTranscript,
   getTranscript,
@@ -568,7 +569,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
       anchor.href = url;
       anchor.download = `alpha-peer-transcript-${selectedId}.json`;
       anchor.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      window.setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_REVOKE_MS);
     } catch (cause) {
       setExportError(errMsg(cause));
     } finally {

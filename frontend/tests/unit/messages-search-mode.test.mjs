@@ -39,6 +39,7 @@ const HOOK = ["useMessagesWorkspace.ts", "use-room-list.ts"]
   .join("\n");
 const LIST = moduleSource("ConversationList.tsx");
 const TRANSCRIPT = moduleSource("RoomTranscript.tsx");
+const TIMINGS = read("../../src/lib/timings.ts");
 
 /* -- the pure search rules, driven from the shipped source ----------------- */
 
@@ -318,8 +319,15 @@ test("the transcript reveals the target row, highlights it, and discloses a miss
   assert.match(TRANSCRIPT, /clearJumpTarget\(\);/);
   assert.match(
     TRANSCRIPT,
-    /window\.setTimeout\(\(\) => setFlash\(null\), 2600\)/,
+    /window\.setTimeout\(\(\) => setFlash\(null\), FLASH_HIGHLIGHT_MS\)/,
     "the highlight is transient",
+  );
+  // The value lives in the one timings module, so pin it there rather than
+  // inline: the transcript test above proves the site reads the token.
+  assert.match(
+    TIMINGS,
+    /export const FLASH_HIGHLIGHT_MS = 2600;/,
+    "the highlight token keeps its duration",
   );
   // A stale highlight cannot survive a room change.
   assert.match(TRANSCRIPT, /\}, \[openKey\]\);/);

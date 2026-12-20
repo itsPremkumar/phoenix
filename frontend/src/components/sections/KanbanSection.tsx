@@ -44,6 +44,7 @@ import {
   type RecurringCardDef,
 } from "@/lib/kanban";
 import { kanbanCardsToCsv } from "@/lib/kanban-export";
+import { OBJECT_URL_REVOKE_MS } from "@/lib/timings";
 import { EntityLink } from "@/components/common/EntityLink";
 import { listCompanies, type CompanySummary } from "@/lib/company";
 import { listProjects } from "@/lib/projects";
@@ -867,7 +868,7 @@ export function KanbanSection(props: {
     link.download = `kanban-${boardScope.replace(/[^a-z0-9_-]/gi, "_")}-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     // Revoke after the browser has had a chance to open the download.
-    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    window.setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_REVOKE_MS);
   };
 
   const saveEditing = async (card: Card) => {

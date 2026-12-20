@@ -24,6 +24,7 @@ import {
   StateBoundary,
 } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
+import { COPIED_SHORT_MS } from "@/lib/timings";
 import {
   type LearningGraph,
   type PendingApproval,
@@ -533,7 +534,7 @@ function SearchPanel() {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(value);
-      window.setTimeout(() => setCopied(null), 1500);
+      window.setTimeout(() => setCopied(null), COPIED_SHORT_MS);
     } catch {
       setError("The browser refused clipboard access; select the id and copy it manually.");
     }

@@ -60,6 +60,7 @@ import {
 } from "@/lib/workspace-view";
 import { PluginsPanel } from "./settings/PluginsPanel";
 import { BotEvolutionPanel } from "./BotEvolutionPanel";
+import { BotLearningTab } from "./BotLearningTab";
 import { BotScreenPanel } from "./BotScreenPanel";
 import { BotAccessTab } from "./BotAccessTab";
 import { BotMemoryTab } from "./BotMemoryTab";
@@ -1604,9 +1605,12 @@ function BotDetailContent({ name }: { name: string }) {
 
       {/* ---- Learning ---- */}
       <TabPanel tab="learning" active={activeTab}>
-        <AgentHubCard title={SECTION_TITLES.evolution}>
-          <BotEvolutionPanel name={name} onChanged={reloadSafely} />
-        </AgentHubCard>
+        <div className="space-y-6">
+          <AgentHubCard title={SECTION_TITLES.evolution}>
+            <BotEvolutionPanel name={name} onChanged={reloadSafely} />
+          </AgentHubCard>
+          <BotLearningTab botId={bundle?.bot_limits?.id ?? null} />
+        </div>
       </TabPanel>
 
       {/* ---- Settings ---- */}

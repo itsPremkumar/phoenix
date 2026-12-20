@@ -18,6 +18,7 @@ import {
 import { objectOr, text } from "@/lib/api-envelope";
 import { OPERATOR, subscribeRoomEvents, type RoomPoll } from "@/lib/comm";
 import { skipFirstOpen } from "@/lib/sse-channel";
+import { TYPING_CLEAR_MS } from "@/lib/timings";
 import type { Selection } from "./types";
 
 /**
@@ -131,7 +132,7 @@ export function useRoomSse({
           } else {
             setTypingWho(actor);
             if (typingTimer.current) window.clearTimeout(typingTimer.current);
-            typingTimer.current = window.setTimeout(() => setTypingWho(null), 3000);
+            typingTimer.current = window.setTimeout(() => setTypingWho(null), TYPING_CLEAR_MS);
           }
         }
         return;

@@ -27,6 +27,7 @@ import { LazyMarkdownMessage } from "./agent-ui/LazyMarkdownMessage";
 import { markdownComponents } from "./agent-ui/CodeBlock";
 import { Volume2, Loader2, AlertCircle } from "lucide-react";
 import { enqueueSpeech, isSpeechCancellation } from "@/lib/speech";
+import { COPIED_FEEDBACK_MS, OBJECT_URL_REVOKE_MS } from "@/lib/timings";
 import { primeSpeakerPlayback, speak, speakErrorMessage } from "@/lib/voice";
 
 interface MessageItemProps {
@@ -200,7 +201,7 @@ export const MessageItem = React.memo(function MessageItem({
       .writeText(displayContent)
       .then(() => {
         setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+        setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
       })
       .catch(() => {
         /* clipboard unavailable — the button simply stays un-checked */
@@ -218,7 +219,7 @@ export const MessageItem = React.memo(function MessageItem({
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_REVOKE_MS);
   };
 
   return (

@@ -3,6 +3,19 @@ import { useEffect, useState } from "react";
 import { debugLog, type DebugEntry } from "@/lib/debug-log";
 
 /**
+ * Ink per log level.
+ *
+ * A level's colour is semantic, not decorative: the same level must read the
+ * same wherever an entry is rendered, so it is a named map rather than a
+ * nested ternary of hex literals in the row markup.
+ */
+const LOG_LEVEL_COLORS: Record<DebugEntry["level"], string> = {
+  error: "#ff7b72",
+  warn: "#e3b341",
+  info: "#79c0ff",
+};
+
+/**
  * Read-only view of the bounded in-memory debug log (newest first).
  * Only mounted by `main.tsx` when the page is opened with `?debug`, so it
  * never appears in the normal UI. Entries are already redacted and
@@ -67,7 +80,7 @@ export function DebugPanel() {
             <span style={{ color: "#888" }}>{new Date(entry.timestamp).toLocaleTimeString()}</span>{" "}
             <span
               style={{
-                color: entry.level === "error" ? "#ff7b72" : entry.level === "warn" ? "#e3b341" : "#79c0ff",
+                color: LOG_LEVEL_COLORS[entry.level],
                 fontWeight: 600,
               }}
             >

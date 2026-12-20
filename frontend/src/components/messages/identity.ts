@@ -9,7 +9,14 @@
 import { senderColor } from "@/lib/comm";
 import { initials } from "./shared";
 
-/** The one room tint. A room has no sender name to hash. */
+/**
+ * The group accent token source: the one room tint.
+ *
+ * A room has no sender name to hash, so every room mark reads its colour from
+ * this single value through `resolveIdentity`. Surfaces render
+ * `identity.accent` rather than importing the raw colour, which keeps this the
+ * only place the room palette is decided.
+ */
 export const GROUP_ACCENT = "#5566ff";
 
 /** What a surface knows about an agent (or a room) when it asks. */

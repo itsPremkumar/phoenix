@@ -42,6 +42,7 @@ import {
   sanitizeLionPetMessage,
   writeLionPetSettings,
 } from "./lion-pet-model";
+import { HEART_VISIBLE_MS } from "@/lib/timings";
 import "./lion-pet.css";
 
 type LionPetProps = {
@@ -784,7 +785,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     }
     setShowHeart(true);
     if (heartTimerRef.current) clearTimeout(heartTimerRef.current);
-    heartTimerRef.current = setTimeout(() => setShowHeart(false), 900);
+    heartTimerRef.current = setTimeout(() => setShowHeart(false), HEART_VISIBLE_MS);
   }, [dragging, lastClickAt, petCount, triggerAction]);
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {

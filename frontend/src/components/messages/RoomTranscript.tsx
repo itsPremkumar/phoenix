@@ -21,6 +21,7 @@ import { errMsg } from "@/lib/http";
 import { createPluginCard, updatePluginCard } from "@/lib/kanban";
 import { groupMessageRuns, roomBoardId, type MessageRun } from "@/lib/messages-view";
 import { absoluteStamp } from "@/lib/time";
+import { FLASH_HIGHLIGHT_MS, NOTICE_DISMISS_MS } from "@/lib/timings";
 import { Btn, EmptyState, ErrorBox, Notice } from "@/components/ui";
 import { Avatar } from "./Avatar";
 import { BubbleAction } from "./shared";
@@ -221,7 +222,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   // it is not a second status line for the room.
   React.useEffect(() => {
     if (!cardNotice) return;
-    const timer = window.setTimeout(() => setCardNotice(null), 4000);
+    const timer = window.setTimeout(() => setCardNotice(null), NOTICE_DISMISS_MS);
     return () => window.clearTimeout(timer);
   }, [cardNotice]);
 
@@ -229,7 +230,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   // second selection.
   React.useEffect(() => {
     if (!flash) return;
-    const timer = window.setTimeout(() => setFlash(null), 2600);
+    const timer = window.setTimeout(() => setFlash(null), FLASH_HIGHLIGHT_MS);
     return () => window.clearTimeout(timer);
   }, [flash]);
 

@@ -34,6 +34,15 @@ import { resolveIdentity } from "./identity";
 import { railReadState } from "./context-rail";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
+/**
+ * The room-colour presets offered beside the room icon.
+ *
+ * These are avatar tints an operator assigns to a group and that are stored on
+ * the room profile, so they are a fixed identity palette rather than theme
+ * colours: a room keeps its colour in light and dark mode alike.
+ */
+const MEMBER_ACCENTS = ["#35cd71", "#00a0f4", "#e542a3", "#ff8c00"] as const;
+
 export function MembersPanel(props: {
   model: MessagesModel;
   /** Profile pictures, keyed by agent name; absent one renders initials. */
@@ -250,7 +259,7 @@ export function MembersPanel(props: {
               {emoji}
             </button>
           ))}
-          {["#35cd71", "#00a0f4", "#e542a3", "#ff8c00"].map((color) => (
+          {MEMBER_ACCENTS.map((color) => (
             <button
               key={color}
               type="button"

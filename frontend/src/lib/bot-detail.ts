@@ -314,6 +314,38 @@ function reasonOf(error: unknown): string {
   return String(error);
 }
 
+/** A transport failure as the operator needs to read it: status plus the server's own words. */
+export interface TypedFailure {
+  /** The HTTP status when the failure was an HTTP answer; `null` for a network or local error. */
+  status: number | null;
+  message: string;
+}
+
+/**
+ * Read a caught error without assuming its class.
+ *
+ * `apiFetch` rejects with `ApiClientError` (an `Error` carrying `status` and the
+ * server's `detail`). Reading those two fields here keeps the typed 422/409 the
+ * Gateway sent available to the panel, while a plain `Error` or a thrown string
+ * still yields a sentence. Never invents a status.
+ */
+export function typedFailure(error: unknown): TypedFailure {
+  if (error instanceof Error) {
+    // `in` narrowing keeps this assertion-free: ApiClientError carries these
+    // fields, a plain Error does not, and anything else reads as absent.
+    const statusValue = "status" in error ? error.status : null;
+    const status =
+      typeof statusValue === "number" && Number.isInteger(statusValue) && statusValue >= 100
+        ? statusValue
+        : null;
+    const detailValue = "detail" in error ? error.detail : null;
+    const detail = typeof detailValue === "string" && detailValue !== "" ? detailValue : null;
+    return { status, message: detail ?? error.message };
+  }
+  if (typeof error === "string" && error !== "") return { status: null, message: error };
+  return { status: null, message: "The action could not be completed." };
+}
+
 /**
  * Load one bot's full detail, per-section.
  *
@@ -868,6 +900,365 @@ export function normalizeBotSkills(raw: Record<string, unknown>): BotSkillsWorks
       };
     }),
   };
+}
+
+/* ---------------------------------------------------------------------- */
+/* Learning (`/api/bots/{bot_id}/learning/*`)                              */
+/* ---------------------------------------------------------------------- */
+
+/**
+ * How many rows one learning read asks for.
+ *
+ * Mirrors the Rust route's own `DEFAULT_LIMIT` (200). The route keeps the
+ * NEWEST rows when a partition is larger, so a page of exactly this many rows
+ * is a cap, not the whole ledger - the panel says so instead of implying the
+ * count is complete.
+ */
+export const LEARNING_READ_LIMIT = 200;
+
+/** The stored verdict of one evaluation (`EvaluationView`). */
+export interface BotLearningEvaluation {
+  score: number | null;
+  passed: boolean | null;
+  reasons: string | null;
+}
+
+/** One proposal as `ProposalView` answers it. */
+export interface BotLearningProposal {
+  id: string | null;
+  bot_id: string | null;
+  name: string | null;
+  body: string | null;
+  /** `pending` / `evaluated` / `rejected` / `promoted`, verbatim. */
+  state: string | null;
+  evaluation: BotLearningEvaluation | null;
+  evidence: string | null;
+  confidence: number | null;
+  salience: number | null;
+}
+
+/** One revision as `RevisionView` answers it. */
+export interface BotLearningRevision {
+  id: string | null;
+  bot_id: string | null;
+  name: string | null;
+  version: number | null;
+  body: string | null;
+  proposal_id: string | null;
+  /** The revision a rollback restored; `null` for a promotion. */
+  rolled_back_from: number | null;
+}
+
+/** One entry of the bot's timeline, as the Learning tab renders it. */
+export interface BotLearningTimelineEvent {
+  bot_id: string | null;
+  actor: string | null;
+  at: string | null;
+  /** `proposed` / `evaluated` / `rejected` / `promoted` / `rolled_back`, verbatim. */
+  state: string | null;
+  outcome: string | null;
+  proposal_id: string | null;
+  skill: string | null;
+  revision: number | null;
+}
+
+/** `GET /api/bots/{bot_id}/learning/proposals` - rows plus the server's count. */
+export interface BotLearningProposals {
+  bot_id: string | null;
+  /** `null` when the Gateway sent no list at all. */
+  proposals: BotLearningProposal[] | null;
+  count: number | null;
+}
+
+/** `GET /api/bots/{bot_id}/learning/timeline` - events plus the server's count. */
+export interface BotLearningTimeline {
+  bot_id: string | null;
+  /** `null` when the Gateway sent no list at all. */
+  events: BotLearningTimelineEvent[] | null;
+  count: number | null;
+}
+
+/** One skill's currently active revision. */
+export interface BotLearningActiveVersion {
+  skill: string;
+  version: number | null;
+  body: string | null;
+}
+
+/** `GET /api/bots/{bot_id}/learning/ledger` - the whole partition. */
+export interface BotLearningLedger {
+  bot_id: string | null;
+  proposals: BotLearningProposal[] | null;
+  revisions: BotLearningRevision[] | null;
+  /** The `active` + `active_body` maps joined into rows; `null` when neither was sent. */
+  active: BotLearningActiveVersion[] | null;
+  timeline: BotLearningTimelineEvent[] | null;
+}
+
+function evaluationFrom(value: unknown): BotLearningEvaluation | null {
+  const row = asRecord(value);
+  if (row === null) return null;
+  return {
+    score: optNum(row["score"]),
+    passed: optBool(row["passed"]),
+    reasons: optStr(row["reasons"]),
+  };
+}
+
+function learningProposalFrom(value: unknown): BotLearningProposal {
+  const row = asRecord(value) ?? {};
+  return {
+    id: optStr(row["id"]),
+    bot_id: optStr(row["bot_id"]),
+    name: optStr(row["name"]),
+    body: optStr(row["body"]),
+    state: optStr(row["state"]),
+    evaluation: evaluationFrom(row["evaluation"]),
+    evidence: optStr(row["evidence"]),
+    confidence: optNum(row["confidence"]),
+    salience: optNum(row["salience"]),
+  };
+}
+
+function learningRevisionFrom(value: unknown): BotLearningRevision {
+  const row = asRecord(value) ?? {};
+  return {
+    id: optStr(row["id"]),
+    bot_id: optStr(row["bot_id"]),
+    name: optStr(row["name"]),
+    version: optNum(row["version"]),
+    body: optStr(row["body"]),
+    proposal_id: optStr(row["proposal_id"]),
+    rolled_back_from: optNum(row["rolled_back_from"]),
+  };
+}
+
+function learningEventFrom(value: unknown): BotLearningTimelineEvent {
+  const row = asRecord(value) ?? {};
+  return {
+    bot_id: optStr(row["bot_id"]),
+    actor: optStr(row["actor"]),
+    at: optStr(row["at"]),
+    state: optStr(row["state"]),
+    outcome: optStr(row["outcome"]),
+    proposal_id: optStr(row["proposal_id"]),
+    skill: optStr(row["skill"]),
+    revision: optNum(row["revision"]),
+  };
+}
+
+/**
+ * Join the ledger's `active` (skill -> version) and `active_body`
+ * (skill -> body) maps into one row per skill.
+ *
+ * `null` only when NEITHER map was sent: a skill present in one map alone is a
+ * real row with the other half unreported, never a dropped row.
+ */
+function learningActive(activeRaw: unknown, bodyRaw: unknown): BotLearningActiveVersion[] | null {
+  const active = asRecord(activeRaw);
+  const bodies = asRecord(bodyRaw);
+  if (active === null && bodies === null) return null;
+  const skills = [...new Set([...Object.keys(active ?? {}), ...Object.keys(bodies ?? {})])].sort();
+  return skills.map((skill) => ({
+    skill,
+    version: active === null ? null : optNum(active[skill]),
+    body: bodies === null ? null : optStr(bodies[skill]),
+  }));
+}
+
+/** Map `GET /api/bots/{bot_id}/learning/proposals` (exported for tests). */
+export function normalizeLearningProposals(raw: Record<string, unknown>): BotLearningProposals {
+  return {
+    bot_id: optStr(raw["bot_id"]),
+    proposals: mapList(raw["proposals"], learningProposalFrom),
+    count: optNum(raw["count"]),
+  };
+}
+
+/** Map `GET /api/bots/{bot_id}/learning/timeline` (exported for tests). */
+export function normalizeLearningTimeline(raw: Record<string, unknown>): BotLearningTimeline {
+  return {
+    bot_id: optStr(raw["bot_id"]),
+    events: mapList(raw["timeline"], learningEventFrom),
+    count: optNum(raw["count"]),
+  };
+}
+
+/** Map `GET /api/bots/{bot_id}/learning/ledger` (exported for tests). */
+export function normalizeLearningLedger(raw: Record<string, unknown>): BotLearningLedger {
+  return {
+    bot_id: optStr(raw["bot_id"]),
+    proposals: mapList(raw["proposals"], learningProposalFrom),
+    revisions: mapList(raw["revisions"], learningRevisionFrom),
+    active: learningActive(raw["active"], raw["active_body"]),
+    timeline: mapList(raw["timeline"], learningEventFrom),
+  };
+}
+
+/** The bot learning route family's base path. */
+const learningPath = (botId: string): string => `/bots/${encodeURIComponent(botId)}/learning`;
+
+/** Read this bot's proposals (`GET .../learning/proposals`). */
+export async function fetchBotLearningProposals(botId: string, limit = LEARNING_READ_LIMIT): Promise<BotLearningProposals> {
+  const res = await apiFetch(`${learningPath(botId)}/proposals?limit=${limit}`);
+  return normalizeLearningProposals((await res.json()) as Record<string, unknown>);
+}
+
+/** Read this bot's timeline (`GET .../learning/timeline`). */
+export async function fetchBotLearningTimeline(botId: string, limit = LEARNING_READ_LIMIT): Promise<BotLearningTimeline> {
+  const res = await apiFetch(`${learningPath(botId)}/timeline?limit=${limit}`);
+  return normalizeLearningTimeline((await res.json()) as Record<string, unknown>);
+}
+
+/** Read this bot's whole partition (`GET .../learning/ledger`). */
+export async function fetchBotLearningLedger(botId: string): Promise<BotLearningLedger> {
+  const res = await apiFetch(`${learningPath(botId)}/ledger`);
+  return normalizeLearningLedger((await res.json()) as Record<string, unknown>);
+}
+
+/** One evaluation verdict the operator submits. */
+export interface BotLearningVerdict {
+  score: number;
+  passed: boolean;
+  reasons: string;
+}
+
+async function learningPost<T>(
+  path: string,
+  body: Record<string, unknown>,
+  map: (raw: Record<string, unknown>) => T,
+): Promise<T> {
+  const res = await apiFetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return map((await res.json()) as Record<string, unknown>);
+}
+
+/**
+ * Store a verdict on one proposal (`POST .../proposals/{id}/evaluate`).
+ *
+ * A refusal (404 for another bot's proposal, 409 for an already-promoted one)
+ * rejects with the server's typed text; the caller must render it, never a
+ * locally-invented success.
+ */
+export async function evaluateBotLearningProposal(
+  botId: string,
+  proposalId: string,
+  verdict: BotLearningVerdict,
+): Promise<BotLearningProposal> {
+  return learningPost(
+    `${learningPath(botId)}/proposals/${encodeURIComponent(proposalId)}/evaluate`,
+    { score: verdict.score, passed: verdict.passed, reasons: verdict.reasons },
+    learningProposalFrom,
+  );
+}
+
+/**
+ * Promote an evaluated proposal (`POST .../proposals/{id}/promote`).
+ *
+ * An un-evaluated proposal is refused by the server with a 409 whose typed text
+ * says it has not passed evaluation; that rejection is the answer to render.
+ */
+export async function promoteBotLearningProposal(
+  botId: string,
+  proposalId: string,
+): Promise<BotLearningRevision> {
+  return learningPost(
+    `${learningPath(botId)}/proposals/${encodeURIComponent(proposalId)}/promote`,
+    {},
+    learningRevisionFrom,
+  );
+}
+
+/** Restore an older revision as a new active one (`POST .../learning/rollback`). */
+export async function rollbackBotLearningRevision(
+  botId: string,
+  skill: string,
+  revision: number,
+): Promise<BotLearningRevision> {
+  return learningPost(`${learningPath(botId)}/rollback`, { skill, revision }, learningRevisionFrom);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Provider-key reference (`/api/admin/bots/{bot_id}/provider-key`)        */
+/* ---------------------------------------------------------------------- */
+
+/**
+ * The provider-key REFERENCE stored on a bot: a provider id plus the NAME of a
+ * configured secret. The route never returns key material, and nothing here
+ * accepts any - the write body is `{provider, key_ref}` only.
+ */
+export interface BotProviderKeyReference {
+  provider: string | null;
+  key_ref: string | null;
+}
+
+/** One `GET/PUT/DELETE /api/admin/bots/{bot_id}/provider-key` answer. */
+export interface BotProviderKey {
+  bot_id: string | null;
+  /** `configured` / `not_configured`, verbatim. */
+  state: string | null;
+  configured: boolean | null;
+  reference: BotProviderKeyReference | null;
+  /** Whether the referenced key currently exists in the provider-key store. */
+  resolvable: boolean | null;
+  secret_store_available: boolean | null;
+  secret_store_repository: string | null;
+  /** The server's sentence for `not_configured`; `null` otherwise. */
+  reason: string | null;
+  /** Only on a DELETE answer: whether a stored reference was actually removed. */
+  cleared: boolean | null;
+}
+
+/** Map one provider-key answer (exported for tests). */
+export function normalizeBotProviderKey(raw: Record<string, unknown>): BotProviderKey {
+  const reference = asRecord(raw["reference"]);
+  const store = asRecord(raw["secret_store"]);
+  return {
+    bot_id: optStr(raw["bot_id"]),
+    state: optStr(raw["state"]),
+    configured: optBool(raw["configured"]),
+    reference:
+      reference === null
+        ? null
+        : { provider: optStr(reference["provider"]), key_ref: optStr(reference["key_ref"]) },
+    resolvable: optBool(raw["resolvable"]),
+    secret_store_available: store === null ? null : optBool(store["available"]),
+    secret_store_repository: store === null ? null : optStr(store["repository"]),
+    reason: optStr(raw["reason"]),
+    cleared: optBool(raw["cleared"]),
+  };
+}
+
+const providerKeyPath = (botId: string): string => `/admin/bots/${encodeURIComponent(botId)}/provider-key`;
+
+/** Read the bot's stored provider-key reference. */
+export async function fetchBotProviderKey(botId: string): Promise<BotProviderKey> {
+  const res = await apiFetch(providerKeyPath(botId));
+  return normalizeBotProviderKey((await res.json()) as Record<string, unknown>);
+}
+
+/**
+ * Point the bot at a configured provider key by NAME.
+ *
+ * An unknown provider is a 422 whose body names the configured providers; the
+ * caller renders that refusal (with its status) instead of claiming a save.
+ */
+export async function setBotProviderKey(botId: string, provider: string, keyRef: string): Promise<BotProviderKey> {
+  const res = await apiFetch(providerKeyPath(botId), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider, key_ref: keyRef }),
+  });
+  return normalizeBotProviderKey((await res.json()) as Record<string, unknown>);
+}
+
+/** Remove the bot's provider-key reference (the secret itself is untouched). */
+export async function clearBotProviderKey(botId: string): Promise<BotProviderKey> {
+  const res = await apiFetch(providerKeyPath(botId), { method: "DELETE" });
+  return normalizeBotProviderKey((await res.json()) as Record<string, unknown>);
 }
 
 /* ---------------------------------------------------------------------- */

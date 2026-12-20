@@ -14,6 +14,7 @@
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { TONE_TEXT, TONE_BG, TONE_BORDER } from "@/lib/ui-catalog";
+import { COPIED_FEEDBACK_MS } from "@/lib/timings";
 
 /** Stable aliases for existing importers; the tables live in `lib/ui-catalog`. */
 export const KIND_TEXT = TONE_TEXT;
@@ -43,11 +44,11 @@ export function CopyButton({ text, label, className = "" }: CopyButtonProps) {
       await navigator.clipboard.writeText(text);
       setFailed(false);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
     } catch {
       setCopied(false);
       setFailed(true);
-      setTimeout(() => setFailed(false), 2000);
+      setTimeout(() => setFailed(false), COPIED_FEEDBACK_MS);
     }
   };
 

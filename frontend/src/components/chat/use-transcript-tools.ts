@@ -8,6 +8,7 @@
  */
 import { useState } from "react";
 import { exportFilename, exportTranscript } from "@/lib/transcript-export";
+import { COPIED_FEEDBACK_MS, OBJECT_URL_REVOKE_MS } from "@/lib/timings";
 import type { ChatMessage } from "@/types/chat";
 
 export interface TranscriptTools {
@@ -33,9 +34,9 @@ export function useTranscriptTools(messages: ChatMessage[]): TranscriptTools {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_REVOKE_MS);
     setExported(true);
-    setTimeout(() => setExported(false), 2000);
+    setTimeout(() => setExported(false), COPIED_FEEDBACK_MS);
   };
 
   /** Copy the visible conversation as Markdown. */
@@ -43,7 +44,7 @@ export function useTranscriptTools(messages: ChatMessage[]): TranscriptTools {
     try {
       await navigator.clipboard.writeText(exportTranscript(messages));
       setExported(true);
-      setTimeout(() => setExported(false), 2000);
+      setTimeout(() => setExported(false), COPIED_FEEDBACK_MS);
     } catch {
       /* clipboard unavailable — the button simply stays un-checked */
     }

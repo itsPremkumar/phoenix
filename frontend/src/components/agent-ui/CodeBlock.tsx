@@ -26,6 +26,7 @@
 import React, { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import type { Components, ExtraProps } from "react-markdown";
+import { COPIED_FEEDBACK_MS } from "@/lib/timings";
 
 /** The props react-markdown hands a `code` renderer. */
 type CodeProps = React.JSX.IntrinsicElements["code"] & ExtraProps;
@@ -63,7 +64,7 @@ function CodeBlock({ children }: PreProps) {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
     } catch {
       /* clipboard unavailable — the button simply stays un-checked */
     }
