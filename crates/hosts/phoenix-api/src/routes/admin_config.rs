@@ -21,6 +21,7 @@ use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use phoenix_api_kernel::RuntimeConfigReload;
 use phoenix_config::runtime_config::Section;
 use phoenix_core::PhoenixError;
 use phoenix_security::identity::{Principal, Role};
@@ -267,64 +268,44 @@ async fn put_section_with(
 // /api/admin/config/reload
 // ---------------------------------------------------------------------------
 
-/// A host-installed hook that forces a runtime-config reload.
+/// Reason reported when the host installed no reload hook.
 ///
-/// The serve wiring layers `Extension` with an `Arc<dyn RuntimeConfigReload>`
-/// once the runtime-config coordinator exists. Without that hook the reload
-/// route reports that nothing was applied instead of pretending it reloaded.
-pub trait RuntimeConfigReload: Send + Sync {
-    /// Re-read every configured target and publish the result.
-    fn reload(&self) -> ReloadReport;
-}
-
-/// Outcome of a forced reload, serialized verbatim to the admin caller.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct ReloadReport {
-    pub applied: bool,
-    pub reason: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub version: Option<u64>,
-}
-
-impl ReloadReport {
-    pub fn not_applied(reason: impl Into<String>) -> Self {
-        Self {
-            applied: false,
-            reason: reason.into(),
-            version: None,
-        }
-    }
-
-    pub fn reloaded(version: u64) -> Self {
-        Self {
-            applied: true,
-            reason: "runtime configuration reloaded".to_string(),
-            version: Some(version),
-        }
-    }
-}
+/// Pinned by a test: the no-hook response is part of the admin contract and
+/// must keep its exact shape when a hook is installed.
+const NO_RELOAD_HOOK: &str =
+    "no runtime-config reload hook is installed in this server composition";
 
 async fn force_reload(
     principal: Principal,
     hook: Option<Extension<std::sync::Arc<dyn RuntimeConfigReload>>>,
 ) -> Response {
-    force_reload_with(&principal, hook.map(|Extension(hook)| hook))
+    force_reload_with(&principal, hook.map(|Extension(hook)| hook)).await
 }
 
-fn force_reload_with(
+async fn force_reload_with(
     principal: &Principal,
     hook: Option<std::sync::Arc<dyn RuntimeConfigReload>>,
 ) -> Response {
     if let Err(response) = require_config_admin(principal) {
         return response;
     }
-    let report = match hook {
-        Some(hook) => hook.reload(),
-        None => ReloadReport::not_applied(
-            "no runtime-config reload hook is installed in this server composition",
-        ),
+    let Some(hook) = hook else {
+        return Json(json!({"applied": false, "reason": NO_RELOAD_HOOK})).into_response();
     };
-    Json(report).into_response()
+    match hook.reload().await {
+        Ok(version) => Json(json!({"applied": true, "version": version})).into_response(),
+        Err(errors) => Json(json!({
+            "applied": false,
+            "rejected": errors
+                .iter()
+                .map(|error| json!({
+                    "section": error.section.as_str(),
+                    "reason": error.reason.as_str(),
+                }))
+                .collect::<Vec<_>>(),
+        }))
+        .into_response(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -931,6 +912,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
+    use phoenix_config::runtime_config::snapshot::SectionError;
     use phoenix_security::identity::UserId;
     use phoenix_storage_surrealdb::{
         provider_key_fingerprint, provider_key_last4, RuntimeConfigAuditRow,
@@ -1384,31 +1366,63 @@ mod tests {
         assert_eq!(repository.write_count(), 0);
     }
 
+    struct StubReload {
+        outcome: Result<u64, Vec<SectionError>>,
+    }
+
+    #[async_trait]
+    impl RuntimeConfigReload for StubReload {
+        async fn reload(&self) -> Result<u64, Vec<SectionError>> {
+            self.outcome.clone()
+        }
+    }
+
+    /// Raw response text, so the no-hook contract can be pinned byte-for-byte.
+    async fn body_text(response: Response) -> (StatusCode, String) {
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .expect("response body");
+        (
+            status,
+            String::from_utf8(bytes.to_vec()).expect("utf-8 response body"),
+        )
+    }
+
     #[tokio::test]
-    async fn reload_is_honest_without_a_hook_and_forwards_when_installed() {
-        struct RecordingHook {
-            version: u64,
-        }
-        impl RuntimeConfigReload for RecordingHook {
-            fn reload(&self) -> ReloadReport {
-                ReloadReport::reloaded(self.version)
-            }
-        }
-
-        let principal = owner();
-        let (status, body) = body_json(force_reload_with(&principal, None)).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["applied"], false);
-        assert!(body["reason"]
-            .as_str()
-            .unwrap()
-            .contains("no runtime-config reload hook"));
-
-        let hook: Arc<dyn RuntimeConfigReload> = Arc::new(RecordingHook { version: 7 });
-        let (status, body) = body_json(force_reload_with(&principal, Some(hook))).await;
+    async fn reload_with_a_hook_reports_the_published_version() {
+        let hook: Arc<dyn RuntimeConfigReload> = Arc::new(StubReload { outcome: Ok(7) });
+        let (status, body) = body_json(force_reload_with(&owner(), Some(hook)).await).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["applied"], true);
         assert_eq!(body["version"], 7);
+    }
+
+    #[tokio::test]
+    async fn reload_with_a_rejecting_hook_names_each_section_and_reason() {
+        let hook: Arc<dyn RuntimeConfigReload> = Arc::new(StubReload {
+            outcome: Err(vec![SectionError {
+                section: Section::ModelCatalog,
+                reason: "bad model".to_string(),
+            }]),
+        });
+        let (status, body) = body_json(force_reload_with(&owner(), Some(hook)).await).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["applied"], false);
+        let rejected = body["rejected"].as_array().expect("rejected list");
+        assert_eq!(rejected.len(), 1, "{body}");
+        assert_eq!(rejected[0]["section"], "model_catalog");
+        assert_eq!(rejected[0]["reason"], "bad model");
+    }
+
+    #[tokio::test]
+    async fn reload_without_a_hook_keeps_the_not_applied_response_verbatim() {
+        let (status, body) = body_text(force_reload_with(&owner(), None).await).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body,
+            r#"{"applied":false,"reason":"no runtime-config reload hook is installed in this server composition"}"#
+        );
     }
 
     /// Contract-compatible in-memory key store for route tests. It keeps the
