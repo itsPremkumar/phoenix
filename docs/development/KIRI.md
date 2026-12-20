@@ -124,3 +124,8 @@ Anyone with the address can open a share. Use `--auth`, keep Phoenix's
 threat-reviewed gate described in `docs/implementation/PRODUCTION_PACKAGING.md`.
 For a one-off link with no account at all, Cloudflare's Quick Tunnel is the
 free alternative: `cloudflared tunnel --url http://127.0.0.1:8181`.
+
+`powershell/runtime/public-access.ps1` diagnoses whether a public link is
+possible (public IPv4, CGNAT evidence, IPv6, firewall, router, UPnP) and can run
+a temporary inbound port test with `-LiveTest -AllowFirewallChange` (elevated;
+the listener and firewall rule are always removed afterwards).

@@ -19,6 +19,7 @@ struct Batch {
     task_count: i64,
     completed: i64,
     failed: i64,
+    cancelled: i64,
     budget_json: Option<String>,
     created_at: String,
     started_at: Option<String>,
@@ -35,6 +36,7 @@ impl Batch {
             task_count: self.task_count,
             completed: self.completed,
             failed: self.failed,
+            cancelled: self.cancelled,
             budget_json: self.budget_json,
             created_at: self.created_at,
             started_at: self.started_at,
@@ -156,10 +158,16 @@ impl SurrealBatchRepository {
         let task = RecordId::new("subagent_batch_task", id);
         let batch = RecordId::new("subagent_batch", batch_id);
         let result = result.to_owned();
-        let (state, error, completed, failed) = match outcome {
-            TaskOutcome::Completed => ("completed", None, 1_i64, 0_i64),
-            TaskOutcome::Failed { error } => ("failed", error.map(str::to_owned), 0, 1),
-            TaskOutcome::Cancelled => ("cancelled", Some("Cancelled by request".to_owned()), 0, 0),
+        let (state, error, completed, failed, cancelled) = match outcome {
+            TaskOutcome::Completed => ("completed", None, 1_i64, 0_i64, 0_i64),
+            TaskOutcome::Failed { error } => ("failed", error.map(str::to_owned), 0, 1, 0),
+            TaskOutcome::Cancelled => (
+                "cancelled",
+                Some("Cancelled by request".to_owned()),
+                0,
+                0,
+                1,
+            ),
         };
         // A cancelled task is neither a completion nor a failure, but it still
         // closes the batch. When it is the last open task the batch ends as
@@ -184,9 +192,10 @@ impl SurrealBatchRepository {
                 .bind(("owner", value(owner.clone()))).bind(("batch_key", value(batch_key))).await
                 .map_err(query_error)?.check().map_err(query_error)?;
             let remaining = response.take::<Vec<Count>>(0).map_err(query_error)?.first().map_or(0, |row| row.total);
-            let mut response = tx.query("UPDATE $batch SET completed += $completed, failed += $failed, state = IF $remaining = 0 { $terminal } ELSE { state }, ended_at = IF $remaining = 0 { $now } ELSE { ended_at } WHERE owner_id = $owner AND state IN ['planning','running'] RETURN AFTER;")
+            let mut response = tx.query("UPDATE $batch SET completed += $completed, failed += $failed, cancelled += $cancelled, state = IF $remaining = 0 { $terminal } ELSE { state }, ended_at = IF $remaining = 0 { $now } ELSE { ended_at } WHERE owner_id = $owner AND state IN ['planning','running'] RETURN AFTER;")
                 .bind(("batch", value(batch))).bind(("owner", value(owner)))
                 .bind(("completed", value(completed))).bind(("failed", value(failed)))
+                .bind(("cancelled", value(cancelled)))
                 .bind(("remaining", value(remaining))).bind(("now", value(chrono::Utc::now().to_rfc3339())))
                 .bind(("terminal", value(terminal.to_owned()))).await
                 .map_err(query_error)?.check().map_err(query_error)?;
@@ -285,6 +294,7 @@ impl BatchRepository for SurrealBatchRepository {
             task_count: prompts.len() as i64,
             completed: 0,
             failed: 0,
+            cancelled: 0,
             budget_json: budget_json.map(str::to_owned),
             created_at: now.clone(),
             started_at: None,
@@ -390,19 +400,26 @@ impl BatchRepository for SurrealBatchRepository {
             if !transition_allowed(&current.state, &state) {
                 return Ok(SetStateOutcome::Missing);
             }
-            if state == "completed" {
+            // One open-task count serves both terminal writes: `completed`
+            // refuses while tasks are open, and `cancelled`/`failed` close them
+            // below, so their rows must land in the cancelled counter.
+            let open = if matches!(state.as_str(), "completed" | "cancelled" | "failed") {
                 let mut response = tx.query("SELECT count() AS total FROM subagent_batch_task WHERE owner_id = $owner AND batch_id = $batch_key AND state IN ['pending','running'] GROUP ALL;")
                     .bind(("owner", value(owner.clone()))).bind(("batch_key", value(id.clone()))).await
                     .map_err(query_error)?.check().map_err(query_error)?;
-                let open = response.take::<Vec<Count>>(0).map_err(query_error)?.first().map_or(0, |row| row.total);
-                if open > 0 {
-                    return Ok(SetStateOutcome::RefusedOpenTasks(open));
-                }
+                response.take::<Vec<Count>>(0).map_err(query_error)?.first().map_or(0, |row| row.total)
+            } else {
+                0
+            };
+            if state == "completed" && open > 0 {
+                return Ok(SetStateOutcome::RefusedOpenTasks(open));
             }
-            let mut response = tx.query("UPDATE $batch SET state = $state, worker_id = $worker ?? worker_id, started_at = IF $state = 'running' { started_at ?? $now } ELSE { started_at }, ended_at = IF $state IN ['completed','failed','cancelled'] { ended_at ?? $now } ELSE IF $state IN ['planning','running'] { NONE } ELSE { ended_at } WHERE owner_id = $owner AND state = $current RETURN AFTER;")
+            let newly_cancelled = if matches!(state.as_str(), "cancelled" | "failed") { open } else { 0 };
+            let mut response = tx.query("UPDATE $batch SET state = $state, worker_id = $worker ?? worker_id, cancelled += $newly_cancelled, started_at = IF $state = 'running' { started_at ?? $now } ELSE { started_at }, ended_at = IF $state IN ['completed','failed','cancelled'] { ended_at ?? $now } ELSE IF $state IN ['planning','running'] { NONE } ELSE { ended_at } WHERE owner_id = $owner AND state = $current RETURN AFTER;")
                 .bind(("batch", value(RecordId::new("subagent_batch", id.as_str())))).bind(("current", value(current.state)))
                 .bind(("state", value(state.clone())))
-                .bind(("worker", optional(worker_id))).bind(("now", value(chrono::Utc::now().to_rfc3339())))
+                .bind(("worker", optional(worker_id))).bind(("newly_cancelled", value(newly_cancelled)))
+                .bind(("now", value(chrono::Utc::now().to_rfc3339())))
                 .bind(("owner", value(owner.clone()))).await.map_err(query_error)?.check().map_err(query_error)?;
             if response.take::<Vec<Batch>>(0).map_err(query_error)?.is_empty() { return Ok(SetStateOutcome::Missing); }
             if matches!(state.as_str(), "cancelled" | "failed") {
@@ -637,6 +654,99 @@ mod tests {
         );
         assert_eq!(after_cancel.completed, 0, "a cancellation is not a completion");
         assert_eq!(after_cancel.failed, 0, "a cancellation is not a failure");
+        assert_eq!(after_cancel.cancelled, 1, "the cancelled row is counted");
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_task_is_counted_and_the_counters_sum_to_task_count() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("an isolated external SurrealDB test store");
+        let repository = SurrealBatchRepository::new(engine, "batch-cancelled-counter-owner");
+        let batch = repository
+            .create(None, &["first".into(), "second".into()], None)
+            .await
+            .expect("the batch is created");
+        let tasks = repository
+            .tasks(&batch.id, 10)
+            .await
+            .expect("tasks are listed");
+        assert_eq!(tasks.len(), 2);
+
+        assert!(repository
+            .start_task(&tasks[0].id, &batch.id)
+            .await
+            .expect("the first task starts"));
+        assert!(repository
+            .cancel_task(&tasks[0].id, &batch.id)
+            .await
+            .expect("the first task is cancelled"));
+
+        let midway = repository
+            .get(&batch.id)
+            .await
+            .expect("the batch is read")
+            .expect("the batch exists");
+        assert_eq!(midway.cancelled, 1, "the cancelled row is counted");
+        assert_eq!(midway.completed, 0);
+        assert_eq!(midway.failed, 0);
+        assert_eq!(
+            midway.completed + midway.failed + midway.cancelled,
+            1,
+            "one task row is settled"
+        );
+        assert_eq!(midway.state, "running", "one task is still open");
+
+        assert!(repository
+            .finish_task(&tasks[1].id, &batch.id, "done", false, None)
+            .await
+            .expect("the second task finishes"));
+        let finished = repository
+            .get(&batch.id)
+            .await
+            .expect("the batch is read")
+            .expect("the batch exists");
+        assert_eq!(finished.state, "completed");
+        assert_eq!(finished.cancelled, 1);
+        assert_eq!(finished.completed, 1);
+        assert_eq!(finished.failed, 0);
+        assert_eq!(
+            finished.completed + finished.failed + finished.cancelled,
+            finished.task_count,
+            "every task row is accounted for by one counter"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_batch_counts_the_tasks_it_closes() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("an isolated external SurrealDB test store");
+        let repository = SurrealBatchRepository::new(engine, "batch-cancel-all-owner");
+        let batch = repository
+            .create(None, &["first".into(), "second".into()], None)
+            .await
+            .expect("the batch is created");
+
+        assert!(repository
+            .set_state(&batch.id, "cancelled", None)
+            .await
+            .expect("the batch is cancelled"));
+
+        let cancelled = repository
+            .get(&batch.id)
+            .await
+            .expect("the batch is read")
+            .expect("the batch exists");
+        assert_eq!(cancelled.state, "cancelled");
+        assert_eq!(
+            cancelled.cancelled, cancelled.task_count,
+            "every task closed by the cancellation is counted"
+        );
+        assert_eq!(
+            cancelled.completed + cancelled.failed + cancelled.cancelled,
+            cancelled.task_count
+        );
     }
 
     #[tokio::test]

@@ -1,8 +1,12 @@
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
+use crate::router::{create_router_with, VoiceApiState};
+use crate::LocalSpeech;
+
 pub struct VoicePlugin {
     manifest: PluginManifest,
+    speech: Option<LocalSpeech>,
 }
 
 impl Default for VoicePlugin {
@@ -14,7 +18,13 @@ impl Default for VoicePlugin {
 impl VoicePlugin {
     pub const ID: &'static str = "phoenix.voice.core";
 
+    /// Plugin with no local engine; its speech routes answer 501 honestly.
     pub fn new() -> Self {
+        Self::with_speech(None)
+    }
+
+    /// Plugin bound to locally hosted speech engines.
+    pub fn with_speech(speech: Option<LocalSpeech>) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("voice", "multimodal"));
         manifest.capabilities.extend([
@@ -25,7 +35,7 @@ impl VoicePlugin {
         manifest
             .requested_permissions
             .insert("routes.register".into());
-        Self { manifest }
+        Self { manifest, speech }
     }
 }
 
@@ -39,7 +49,9 @@ impl PhoenixPlugin for VoicePlugin {
         context
             .register_route(
                 "/api/plugins/phoenix.voice.core/v1",
-                crate::router::create_router(),
+                create_router_with(VoiceApiState {
+                    speech: self.speech.clone(),
+                }),
             )
             .map_err(|error| error.to_string())
     }

@@ -1256,7 +1256,44 @@ async fn run_startup(
     host_plugins.push(Arc::new(phoenix_channels::ChannelsPlugin::new()));
     host_plugins.push(Arc::new(phoenix_a2a::CollaborationPlugin::new()));
     host_plugins.push(Arc::new(phoenix_browser::BrowserPlugin::new()));
-    host_plugins.push(Arc::new(phoenix_voice::VoicePlugin::new()));
+    // Local-first, free speech: only when enabled AND every model file resolves.
+    // A failure is reported and the plugin keeps the configured HTTP endpoints,
+    // so a fresh install still boots and the capability report stays honest.
+    let local_speech = if config.tools.speech_local {
+        match config.tools.speech_models_dir.as_deref() {
+            Some(dir) => {
+                let models = phoenix_voice::sherpa_models::resolve_speech_models(
+                    std::path::Path::new(dir),
+                    true,
+                    true,
+                );
+                let built = models.and_then(|models| {
+                    phoenix_voice::LocalSpeech::sherpa(
+                        &models,
+                        config.tools.speech_threads.unwrap_or(1),
+                        None,
+                        None,
+                    )
+                });
+                match built {
+                    Ok(speech) => Some(speech),
+                    Err(error) => {
+                        tracing::warn!(%error, "local speech is enabled but unavailable; voice keeps the configured endpoints");
+                        None
+                    }
+                }
+            }
+            None => {
+                tracing::warn!("tools.speech_local is true but tools.speech_models_dir is not set");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    host_plugins.push(Arc::new(phoenix_voice::VoicePlugin::with_speech(
+        local_speech,
+    )));
     // Keep the lightweight plugin declaration for host status and lifecycle,
     // but avoid resolving models and constructing its DB service when disabled.
     if configured_plugin_enabled(&config, phoenix_evolution::EvolutionPlugin::ID) {

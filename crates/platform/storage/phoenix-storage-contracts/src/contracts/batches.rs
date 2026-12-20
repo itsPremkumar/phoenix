@@ -7,6 +7,10 @@ pub struct SubagentBatch {
     pub task_count: i64,
     pub completed: i64,
     pub failed: i64,
+    /// Tasks settled as cancelled. Together with `completed` and `failed` it
+    /// accounts for every settled task, so the three counters sum to
+    /// `task_count` once no task is pending or running.
+    pub cancelled: i64,
     pub budget_json: Option<String>,
     pub created_at: String,
     pub started_at: Option<String>,
@@ -90,9 +94,10 @@ pub trait BatchRepository: Send + Sync {
         error: Option<&str>,
     ) -> phoenix_core::Result<bool>;
     /// Cancel one open task. A cancelled task is neither a completion nor a
-    /// failure, so the batch's aggregate counters do not move; the batch ends
-    /// when no open task remains, and ends as `cancelled` (not `completed`)
-    /// when the last open task was the cancelled one.
+    /// failure: it increments the batch's `cancelled` counter, so the
+    /// aggregate still equals the settled rows. The batch ends when no open
+    /// task remains, and ends as `cancelled` (not `completed`) when the last
+    /// open task was the cancelled one.
     async fn cancel_task(&self, id: &str, batch_id: &str) -> phoenix_core::Result<bool>;
     async fn list(
         &self,

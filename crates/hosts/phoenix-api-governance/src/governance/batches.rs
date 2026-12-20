@@ -432,6 +432,7 @@ fn batch_json(batch: &phoenix_storage_surrealdb::batches::SubagentBatch) -> Valu
         "task_count": batch.task_count,
         "completed": batch.completed,
         "failed": batch.failed,
+        "cancelled": batch.cancelled,
         "budget": batch.budget_json,
         "created_at": batch.created_at,
         "started_at": batch.started_at,

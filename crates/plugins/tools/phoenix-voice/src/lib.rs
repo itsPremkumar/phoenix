@@ -840,6 +840,69 @@ pub fn encode_file(path: &PathBuf) -> Result<String, VoiceError> {
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
+/// Locally hosted, completely free speech engines plus the request
+/// configuration they use. Shared by the plugin router and the host audio chain.
+#[derive(Clone)]
+pub struct LocalSpeech {
+    pub transcriber: std::sync::Arc<dyn Transcriber>,
+    pub stt_config: SttConfig,
+    pub synthesizer: std::sync::Arc<dyn Synthesizer>,
+    pub tts_config: TtsConfig,
+}
+
+impl std::fmt::Debug for LocalSpeech {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The engines hold native model handles with no inspectable state.
+        f.debug_struct("LocalSpeech").finish_non_exhaustive()
+    }
+}
+
+impl LocalSpeech {
+    /// Build the sherpa STT and TTS engines from resolved model files.
+    ///
+    /// `stt_model` and `tts_voice` are operator overrides; `None` reads the
+    /// engine default from the voice catalog, the single source for defaults.
+    pub fn sherpa(
+        models: &sherpa_models::SpeechModelFiles,
+        threads: i32,
+        stt_model: Option<&str>,
+        tts_voice: Option<&str>,
+    ) -> Result<Self, VoiceError> {
+        let stt_files = models.stt.as_ref().ok_or_else(|| VoiceError::ModelMissing {
+            path: sherpa_models::STT_DIR.into(),
+        })?;
+        let tts_files = models.tts.as_ref().ok_or_else(|| VoiceError::ModelMissing {
+            path: sherpa_models::TTS_DIR.into(),
+        })?;
+        let catalog = voice_catalog().map_err(|error| VoiceError::EngineInit {
+            engine: "sherpa".into(),
+            reason: error.to_string(),
+        })?;
+        let stt_model = stt_model
+            .map(str::to_string)
+            .filter(|model| !model.trim().is_empty())
+            .unwrap_or_else(|| catalog_default(&catalog.stt_models, SttEngine::Sherpa.as_str()).to_string());
+        let tts_voice = tts_voice
+            .map(str::to_string)
+            .filter(|voice| !voice.trim().is_empty())
+            .unwrap_or_else(|| catalog_default(&catalog.tts_voices, TtsEngine::Sherpa.as_str()).to_string());
+        Ok(Self {
+            transcriber: std::sync::Arc::new(sherpa_stt::SherpaTranscriber::new(stt_files, threads)?),
+            stt_config: SttConfig {
+                engine: SttEngine::Sherpa,
+                model: stt_model,
+                ..SttConfig::default()
+            },
+            synthesizer: std::sync::Arc::new(sherpa_tts::SherpaSynthesizer::new(tts_files, threads)?),
+            tts_config: TtsConfig {
+                engine: TtsEngine::Sherpa,
+                voice: tts_voice,
+                ..TtsConfig::default()
+            },
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

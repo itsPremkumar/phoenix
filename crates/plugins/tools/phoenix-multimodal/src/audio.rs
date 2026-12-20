@@ -1,9 +1,8 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use phoenix_core::{RiskLevel, ToolSpec};
-use phoenix_voice::{SttConfig, Synthesizer, Transcriber, TtsConfig};
+use phoenix_voice::LocalSpeech;
 use serde_json::{json, Value};
 
 pub const TTS_TOOL: &str = "text_to_speech";
@@ -16,20 +15,7 @@ const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 /// Locally hosted, completely free speech engines. Tried before any HTTP
 /// endpoint; a local failure falls through to the remote provider only when
 /// one is configured, and the local reason is kept in the error otherwise.
-#[derive(Clone)]
-pub struct LocalSpeech {
-    pub transcriber: Arc<dyn Transcriber>,
-    pub stt_config: SttConfig,
-    pub synthesizer: Arc<dyn Synthesizer>,
-    pub tts_config: TtsConfig,
-}
-
-impl std::fmt::Debug for LocalSpeech {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // The engines hold native model handles with no inspectable state.
-        f.debug_struct("LocalSpeech").finish_non_exhaustive()
-    }
-}
+/// (Defined in `phoenix-voice`, the owning plugin.)
 
 #[derive(Debug, Clone)]
 pub struct AudioConfig {
@@ -346,6 +332,7 @@ pub fn default_speech_path() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phoenix_voice::{SttConfig, Synthesizer, Transcriber, TtsConfig};
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
