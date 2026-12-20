@@ -23,6 +23,7 @@ use thiserror::Error;
 use crate::declarative::DeclarativePlugin;
 use crate::manifest::hash_directory;
 use crate::registry::PackageManifest;
+use crate::reload_order::{dependency_order, OrderError};
 use crate::{is_valid_plugin_id, ApiRouteContribution, PhoenixPlugin, PhoenixTool, PluginManifest};
 
 /// The manifest file of a registry package (`phoenix-plugin.json`).
@@ -515,14 +516,66 @@ impl PluginReloader {
         Ok(outcome)
     }
 
-    /// Reloads every discovered plugin and every currently live plugin, in
-    /// stable id order. One failing plugin does not stop the others; each id
-    /// maps to its own outcome.
-    pub fn reload_all(&self) -> BTreeMap<String, Result<ReloadOutcome, ReloadError>> {
+    /// Every discovered and currently live plugin id, sorted and deduplicated.
+    fn all_plugin_ids(&self) -> Vec<String> {
         let mut ids = self.loader.discover(&self.root);
         ids.extend(self.live_plugin_ids());
         ids.sort();
         ids.dedup();
+        ids
+    }
+
+    /// The order a full reload visits plugins in: every plugin after the
+    /// plugins it depends on, and ties in lexicographic order.
+    ///
+    /// Dependencies come from the manifests of the live layers, filtered to
+    /// ids that are part of this reload; a dependency on a plugin that is not
+    /// installed is ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OrderError::Cycle`] when the live dependency graph has a
+    /// cycle, so the caller can fall back to a plain sorted reload.
+    pub fn reload_order(&self) -> Result<Vec<String>, OrderError> {
+        let ids = self.all_plugin_ids();
+        let known: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+        // Hold the lock only while reading the manifests, never across a
+        // reload: a reload takes the same lock to publish.
+        let dependencies = {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state
+                .live
+                .iter()
+                .filter_map(|(id, layer_name)| {
+                    let layer = state.layers.get(layer_name)?;
+                    let dependencies = layer
+                        .manifest()
+                        .dependencies
+                        .iter()
+                        .filter(|dependency| known.contains(dependency.as_str()))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    Some((id.clone(), dependencies))
+                })
+                .collect::<BTreeMap<String, Vec<String>>>()
+        };
+        dependency_order(&ids, &dependencies)
+    }
+
+    /// Reloads every discovered plugin and every currently live plugin,
+    /// dependencies before dependents. One failing plugin does not stop the
+    /// others; each id maps to its own outcome.
+    ///
+    /// A dependency cycle cannot be ordered, so it falls back to the plain
+    /// sorted id order and still gives every id exactly one outcome.
+    pub fn reload_all(&self) -> BTreeMap<String, Result<ReloadOutcome, ReloadError>> {
+        let ids = match self.reload_order() {
+            Ok(ids) => ids,
+            Err(error) => {
+                tracing::warn!(event = "plugin.reload.order_fallback", reason = %error);
+                self.all_plugin_ids()
+            }
+        };
         ids.into_iter()
             .map(|id| {
                 let outcome = self.reload(&id);
@@ -600,14 +653,22 @@ mod tests {
     }
 
     fn load_plugin(plugin_id: &str, directory: &Path) -> Result<PluginRegistration, String> {
+        load_plugin_with_dependencies(plugin_id, directory, &[])
+    }
+
+    fn load_plugin_with_dependencies(
+        plugin_id: &str,
+        directory: &Path,
+        dependencies: &[&str],
+    ) -> Result<PluginRegistration, String> {
         let source = std::fs::read_to_string(directory.join(EXTERNAL_MANIFEST_FILE))
             .map_err(|error| error.to_string())?;
         if source.contains("broken") {
             return Err("the plugin source does not compile".into());
         }
-        let plugin: Arc<dyn PhoenixPlugin> = Arc::new(TestPlugin {
-            manifest: PluginManifest::new(plugin_id, source.trim()),
-        });
+        let mut manifest = PluginManifest::new(plugin_id, source.trim());
+        manifest.dependencies = dependencies.iter().map(|id| (*id).to_string()).collect();
+        let plugin: Arc<dyn PhoenixPlugin> = Arc::new(TestPlugin { manifest });
         let tool: Arc<dyn PhoenixTool> = Arc::new(TestTool {
             owner: plugin_id.to_string(),
             name: format!("{plugin_id}.tool"),
@@ -631,6 +692,25 @@ mod tests {
             move |plugin_id: &str, directory: &Path| {
                 loads.fetch_add(1, Ordering::SeqCst);
                 load_plugin(plugin_id, directory)
+            },
+        ))
+    }
+
+    /// A loader that records the id of every tree it is asked to load, and
+    /// stages each plugin with the dependencies the test declares for it.
+    fn recording_loader(
+        recorded: Arc<Mutex<Vec<String>>>,
+        dependencies: BTreeMap<String, Vec<String>>,
+    ) -> Arc<dyn PluginLoader> {
+        Arc::new(FnPluginLoader::new(
+            move |plugin_id: &str, directory: &Path| {
+                recorded
+                    .lock()
+                    .map_err(|_| "the recorded load order lock is poisoned")?
+                    .push(plugin_id.to_string());
+                let declared = dependencies.get(plugin_id).cloned().unwrap_or_default();
+                let declared = declared.iter().map(String::as_str).collect::<Vec<_>>();
+                load_plugin_with_dependencies(plugin_id, directory, &declared)
             },
         ))
     }
@@ -825,6 +905,71 @@ mod tests {
             second["broken.plugin"].as_ref().unwrap_err(),
             ReloadError::Registration { .. }
         ));
+    }
+
+    #[test]
+    fn dependencies_reload_before_dependents() {
+        let root = tempdir().unwrap();
+        write_plugin(root.path(), "acme.consumer", "v1");
+        write_plugin(root.path(), "acme.provider", "v1");
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let dependencies = BTreeMap::from([(
+            "acme.consumer".to_string(),
+            vec!["acme.provider".to_string()],
+        )]);
+        let reloader = PluginReloader::new(
+            root.path(),
+            recording_loader(recorded.clone(), dependencies),
+        );
+
+        // Both plugins must have a live layer so the reloader can read the
+        // dependency from their manifests.
+        reloader.reload("acme.consumer").unwrap();
+        reloader.reload("acme.provider").unwrap();
+        recorded.lock().unwrap().clear();
+
+        write_plugin(root.path(), "acme.consumer", "v2");
+        write_plugin(root.path(), "acme.provider", "v2");
+        let outcomes = reloader.reload_all();
+
+        assert_eq!(outcomes.len(), 2);
+        assert!(outcomes.values().all(Result::is_ok));
+        assert_eq!(
+            recorded.lock().unwrap().clone(),
+            vec!["acme.provider".to_string(), "acme.consumer".to_string()],
+            "a dependency must be reloaded before its dependent"
+        );
+    }
+
+    #[test]
+    fn a_cycle_still_reloads_every_plugin() {
+        let root = tempdir().unwrap();
+        write_plugin(root.path(), "acme.a", "v1");
+        write_plugin(root.path(), "acme.b", "v1");
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let dependencies = BTreeMap::from([
+            ("acme.a".to_string(), vec!["acme.b".to_string()]),
+            ("acme.b".to_string(), vec!["acme.a".to_string()]),
+        ]);
+        let reloader = PluginReloader::new(root.path(), recording_loader(recorded, dependencies));
+        reloader.reload("acme.a").unwrap();
+        reloader.reload("acme.b").unwrap();
+
+        write_plugin(root.path(), "acme.a", "v2");
+        write_plugin(root.path(), "acme.b", "v2");
+
+        assert_eq!(
+            reloader.reload_order().unwrap_err(),
+            OrderError::Cycle("acme.a".to_string())
+        );
+        let outcomes = reloader.reload_all();
+        assert_eq!(outcomes.len(), 2);
+        for id in ["acme.a", "acme.b"] {
+            assert!(
+                matches!(outcomes[id], Ok(ReloadOutcome::Replaced { .. })),
+                "`{id}` must still be reloaded despite the cycle"
+            );
+        }
     }
 
     #[test]
