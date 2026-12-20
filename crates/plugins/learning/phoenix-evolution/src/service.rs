@@ -14,7 +14,7 @@ use crate::dataset::{DatasetSource, EvalDataset};
 use crate::engine::{build_dataset, EvolutionEngine, EvolutionOutcome, EvolutionStage};
 use crate::error::{EvolutionError, Result};
 use crate::promotion::PromotionGate;
-use crate::registry::{CandidateRegistry, StoredVersion};
+use crate::registry::{CandidateRegistry, DecisionRecord, ExperimentRecord, StoredVersion};
 use crate::scheduler::{EvolutionScheduler, JobHandle, JobState};
 use crate::skill;
 
@@ -71,6 +71,54 @@ fn require_expected_digest(expected: Option<&str>, actual: &str) -> Result<()> {
         )),
         _ => Ok(()),
     }
+}
+
+/// The stored baseline score, or a typed refusal instead of a silent zero.
+///
+/// A candidate score is only meaningful relative to the run that produced it.
+/// An experiment with no recorded baseline cannot prove an improvement, so
+/// approval and promotion fail closed instead of comparing against `0.0`.
+fn require_baseline_score(experiment: &ExperimentRecord) -> Result<f64> {
+    experiment.baseline_score.ok_or_else(|| {
+        EvolutionError::PolicyViolation(format!(
+            "the experiment {} has no baseline score; re-run it or restore its baseline before \
+             approving or promoting a candidate",
+            experiment.id
+        ))
+    })
+}
+
+/// Refuse a promotion whose stored candidate no longer matches the content the
+/// approval decision recorded.
+///
+/// The approval is the reviewer's evidence that one specific candidate content
+/// was inspected. Recomputing the digest from the stored row and comparing it
+/// with the latest approval of that candidate closes the window between the
+/// review and the promotion.
+fn require_approved_digest(
+    decisions: &[DecisionRecord],
+    candidate_id: &str,
+    actual: &str,
+) -> Result<()> {
+    let approval = decisions
+        .iter()
+        .rev()
+        .find(|decision| {
+            decision.decision == "approved"
+                && decision.candidate_id.as_deref() == Some(candidate_id)
+        })
+        .ok_or_else(|| {
+            EvolutionError::DecisionConflict(format!(
+                "the candidate {candidate_id} has no recorded approval; approve it before \
+                 promoting"
+            ))
+        })?;
+    let expected = approval.candidate_digest.as_deref().ok_or_else(|| {
+        EvolutionError::DecisionConflict(format!(
+            "the approval of the candidate {candidate_id} recorded no digest; approve it again"
+        ))
+    })?;
+    require_expected_digest(Some(expected), actual)
 }
 
 /// SHA-256 of a version body, recorded when a revert restores it.
@@ -499,6 +547,7 @@ impl EvolutionService {
                 chosen.state.as_str()
             )));
         }
+        self.require_promotable(&experiment, chosen)?;
         let versions = self.registry.versions(&experiment.target).await?;
         let baseline = live_version(&versions);
         require_expected_baseline(expected_version, baseline)?;
@@ -662,12 +711,7 @@ impl EvolutionService {
             });
         }
 
-        let gate = PromotionGate::new(self.config.clone());
-        let baseline_score = experiment.baseline_score.unwrap_or(0.0);
-        let decision = gate.evaluate(&chosen, baseline_score, chosen.score());
-        if !decision.approved {
-            return Err(EvolutionError::InvalidCandidate(decision.reason));
-        }
+        self.require_promotable(&experiment, &chosen)?;
 
         let body = match chosen.target_kind {
             TargetKind::Skill => {
@@ -681,6 +725,10 @@ impl EvolutionService {
         require_expected_baseline(expected_version, baseline)?;
         let digest = candidate_digest(&chosen);
         require_expected_digest(expected_digest, &digest)?;
+        // Even when the caller supplies no digest, the stored content must
+        // match what the approval decision actually reviewed.
+        let decisions = self.registry.decisions(experiment_id).await?;
+        require_approved_digest(&decisions, &chosen.id, &digest)?;
         let outcome = self
             .registry
             .commit_decision(EvolutionCommitSpec {
@@ -827,6 +875,28 @@ impl EvolutionService {
                     "the experiment {experiment_id} does not exist"
                 ))
             })
+    }
+
+    /// Run the promotion gate over a candidate and its experiment, refusing
+    /// with the gate's own reason when it does not pass. Approval and
+    /// promotion share this one path so a reviewer cannot approve what the
+    /// promotion would later refuse.
+    fn require_promotable(
+        &self,
+        experiment: &ExperimentRecord,
+        candidate: &Candidate,
+    ) -> Result<()> {
+        let baseline_score = require_baseline_score(experiment)?;
+        let decision = PromotionGate::new(self.config.clone()).evaluate(
+            candidate,
+            baseline_score,
+            candidate.score(),
+        );
+        if decision.approved {
+            Ok(())
+        } else {
+            Err(EvolutionError::InvalidCandidate(decision.reason))
+        }
     }
 
     /// Count real candidates and promotions from the registry, bounded by an

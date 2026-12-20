@@ -31,6 +31,18 @@ impl PromotionGate {
         baseline_score: f64,
         candidate_score: f64,
     ) -> PromotionDecision {
+        // A NaN/infinite score makes every f64 comparison false, which would
+        // otherwise fall through to an approval. Refuse it explicitly.
+        if !baseline_score.is_finite() || !candidate_score.is_finite() {
+            return PromotionDecision {
+                approved: false,
+                reason: format!(
+                    "the baseline score ({baseline_score}) and the candidate score \
+                     ({candidate_score}) must both be finite numbers"
+                ),
+                requires_approval: false,
+            };
+        }
         if !candidate.is_valid() {
             let failed = candidate
                 .constraints
