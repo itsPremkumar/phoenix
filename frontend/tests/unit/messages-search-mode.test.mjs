@@ -32,7 +32,11 @@ const moduleSource = (name) =>
 const _WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");
 const SEARCH = moduleSource("search.ts");
 const PANEL = moduleSource("SearchResults.tsx");
-const HOOK = moduleSource("useMessagesWorkspace.ts");
+// The workspace hook and the list model it composes: the search mode moved to
+// use-room-list.ts, the jump request stayed in the workspace.
+const HOOK = ["useMessagesWorkspace.ts", "use-room-list.ts"]
+  .map(moduleSource)
+  .join("\n");
 const LIST = moduleSource("ConversationList.tsx");
 const TRANSCRIPT = moduleSource("RoomTranscript.tsx");
 

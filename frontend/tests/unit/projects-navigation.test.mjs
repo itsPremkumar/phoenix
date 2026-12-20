@@ -13,6 +13,10 @@ const section = readFileSync(
   new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
   "utf8",
 );
+const detailPanel = readFileSync(
+  new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url),
+  "utf8",
+);
 
 test("the page keeps PageHeader and the detail pane is navigated by PageTabs", () => {
   assert.match(section, /import \{\s*PageHeader,\s*PageTabs,\s*MasterDetail,/);
@@ -34,16 +38,16 @@ test("every detail domain is a tab and a panel named by the same label table", (
   ];
   for (const [id, label] of domains) {
     assert.match(
-      section,
+      detailPanel,
       new RegExp(`\\{ id: "${id}", label: "${label}" \\}`),
       `${id} is a tab`,
     );
-    assert.match(section, new RegExp(`<DetailPanel tab="${id}"`), `${id} has a panel`);
+    assert.match(detailPanel, new RegExp(`<DetailPanel tab="${id}"`), `${id} has a panel`);
   }
   // The panel is named by the tab's own label, never a second literal.
-  assert.match(section, /aria-label=\{detailTabLabel\(props\.tab\)\}/);
+  assert.match(detailPanel, /aria-label=\{detailTabLabel\(props\.tab\)\}/);
   // One panel at a time: the selection decides which one renders.
-  assert.match(section, /if \(props\.tab !== props\.active\) return null;/);
+  assert.match(detailPanel, /if \(props\.tab !== props\.active\) return null;/);
 });
 
 test("tab counts are only claimed when the read behind them answered", () => {
@@ -57,13 +61,13 @@ test("tab counts are only claimed when the read behind them answered", () => {
 });
 
 test("each independent detail read keeps its own boundary and reason", () => {
-  assert.match(section, /<StateBoundary[\s\S]{0,260}loading=\{threadLoading\}/);
-  assert.match(section, /<StateBoundary[\s\S]{0,260}loading=\{roomLoading\}/);
-  assert.match(section, /error=\{threadError \? /);
-  assert.match(section, /error=\{roomError \? /);
+  assert.match(detailPanel, /<StateBoundary[\s\S]{0,260}loading=\{threadLoading\}/);
+  assert.match(detailPanel, /<StateBoundary[\s\S]{0,260}loading=\{roomLoading\}/);
+  assert.match(detailPanel, /error=\{threadError \? /);
+  assert.match(detailPanel, /error=\{roomError \? /);
   // The server's own reason travels with the sentence, not a generic "failed".
-  assert.match(section, /could not be read: \$\{threadError\}/);
-  assert.match(section, /could not be read: \$\{roomError\}/);
+  assert.match(detailPanel, /could not be read: \$\{threadError\}/);
+  assert.match(detailPanel, /could not be read: \$\{roomError\}/);
 });
 
 test("the list pane stays one list - no tabs forced onto it", () => {

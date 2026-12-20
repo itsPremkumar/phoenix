@@ -27,6 +27,9 @@ const resolve = (specifier) => pathToFileURL(require.resolve(specifier)).href;
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const SECTION = "../../src/components/sections/TeamOpsSection.tsx";
 const source = read(SECTION);
+// The operations console (summary strip, six cards, stop/pause/handoff/match)
+// now lives in its own module; the pins below follow the code, not the path.
+const consoleSource = read("../../src/components/teamops/ops-console.tsx");
 
 const transpile = (src, extra = {}) =>
   ts.transpileModule(src, {
@@ -34,6 +37,32 @@ const transpile = (src, extra = {}) =>
   }).outputText;
 const toUrl = (code) => `data:text/javascript;base64,${Buffer.from(code, "utf8").toString("base64")}`;
 const load = (code) => import(toUrl(code));
+
+/**
+ * Resolve a relative import from the section to a data URL.
+ *
+ * The section is loaded as a data: module, which has no hierarchical base to
+ * resolve `./teamops/<panel>` against. Each local module is transpiled and
+ * rewritten with the same import map as the section itself, recursively.
+ */
+const LOCAL_DIR = "../../src/components/teamops/";
+const localUrls = new Map();
+function localUrl(specifier) {
+  const name = specifier.replace(/^\.\//, "");
+  if (localUrls.has(name)) return localUrls.get(name);
+  for (const extension of [".tsx", ".ts"]) {
+    let text;
+    try {
+      text = read(`${LOCAL_DIR}${name}${extension}`);
+    } catch {
+      continue;
+    }
+    const url = toUrl(rewrite(transpile(text, { jsx: ts.JsxEmit.ReactJSX })));
+    localUrls.set(name, url);
+    return url;
+  }
+  throw new Error(`cannot resolve local module ${specifier}`);
+}
 
 /** Blank out comments while keeping the real code (used for construct sweeps). */
 const stripComments = (text) =>
@@ -101,31 +130,33 @@ export function useNoticeTimer(setNotice) {
 }
 `);
 
-let sectionCode = transpile(source, { jsx: ts.JsxEmit.ReactJSX });
-for (const [from, to] of [
-  ['from "react/jsx-runtime"', `from "${resolve("react/jsx-runtime")}"`],
-  ['from "react"', `from "${resolve("react")}"`],
-  ['from "lucide-react"', `from "${lucideUrl}"`],
-  ['from "@/lib/teamops-progress"', `from "${progressUrl}"`],
-  ['from "@/lib/swarm-structure-view"', `from "${structureUrl}"`],
-  ['from "@/lib/teamops"', `from "${teamopsUrl}"`],
-  ['from "@/lib/kanban"', `from "${kanbanUrl}"`],
-  ['from "@/lib/inbox"', `from "${inboxUrl}"`],
-  ['from "@/lib/tasks"', `from "${tasksUrl}"`],
-  ['from "@/lib/http"', `from "${httpUrl}"`],
-  ['from "@/lib/server-reasons"', `from "${serverReasonsUrl}"`],
-  ['from "@/lib/time"', `from "${timeUrl}"`],
-  ['from "@/lib/use-notice"', `from "${useNoticeUrl}"`],
-  ['from "@/lib/visibility"', `from "${visibilityUrl}"`],
-  ['from "@/components/ui"', `from "${uiUrl}"`],
-  ['from "@/components/patterns"', `from "${patternsUrl}"`],
-  ['from "@/components/primitives/overlays/ConfirmDialog"', `from "${confirmUrl}"`],
-  ['from "@/components/groups/MentionComposer"', `from "${mentionUrl}"`],
-  ['from "@/components/sections/ArenaPanel"', `from "${arenaUrl}"`],
-]) {
-  sectionCode = sectionCode.replaceAll(from, to);
+function rewrite(code) {
+  for (const [from, to] of [
+    ['from "react/jsx-runtime"', `from "${resolve("react/jsx-runtime")}"`],
+    ['from "react"', `from "${resolve("react")}"`],
+    ['from "lucide-react"', `from "${lucideUrl}"`],
+    ['from "@/lib/teamops-progress"', `from "${progressUrl}"`],
+    ['from "@/lib/swarm-structure-view"', `from "${structureUrl}"`],
+    ['from "@/lib/teamops"', `from "${teamopsUrl}"`],
+    ['from "@/lib/kanban"', `from "${kanbanUrl}"`],
+    ['from "@/lib/inbox"', `from "${inboxUrl}"`],
+    ['from "@/lib/tasks"', `from "${tasksUrl}"`],
+    ['from "@/lib/http"', `from "${httpUrl}"`],
+    ['from "@/lib/server-reasons"', `from "${serverReasonsUrl}"`],
+    ['from "@/lib/time"', `from "${timeUrl}"`],
+    ['from "@/lib/use-notice"', `from "${useNoticeUrl}"`],
+    ['from "@/lib/visibility"', `from "${visibilityUrl}"`],
+    ['from "@/components/ui"', `from "${uiUrl}"`],
+    ['from "@/components/patterns"', `from "${patternsUrl}"`],
+    ['from "@/components/primitives/overlays/ConfirmDialog"', `from "${confirmUrl}"`],
+    ['from "@/components/groups/MentionComposer"', `from "${mentionUrl}"`],
+    ['from "@/components/sections/ArenaPanel"', `from "${arenaUrl}"`],
+  ]) {
+    code = code.replaceAll(from, to);
+  }
+  return code.replace(/from "(@\/components\/teamops\/|\.\/)([^"]+)"/g, (_, _prefix, name) => `from "${localUrl(name)}"`);
 }
-const section = await load(sectionCode);
+const section = await load(rewrite(transpile(source, { jsx: ts.JsxEmit.ReactJSX })));
 
 /* ── 1. Retention: every read and action survives ─────────────────────── */
 
@@ -144,11 +175,11 @@ const OPS_CALLS = [
 ];
 
 test("every Team Ops read and action is still imported and called", () => {
-  const importBlock = source.match(/import \{([\s\S]*?)\} from "@\/lib\/teamops";/);
+  const importBlock = consoleSource.match(/import \{([\s\S]*?)\} from "@\/lib\/teamops";/);
   assert.ok(importBlock, "the section still imports from @/lib/teamops");
   for (const name of OPS_CALLS) {
     assert.match(importBlock[1], new RegExp(`\\b${name}\\b`), `${name} must still be imported`);
-    assert.match(source, new RegExp(`\\b${name}\\(`), `${name} must still be called`);
+    assert.match(consoleSource, new RegExp(`\\b${name}\\(`), `${name} must still be called`);
   }
 });
 
@@ -233,7 +264,7 @@ test("each card's failure or empty state keeps a retry path", () => {
     /onRetry=\{\(\) => \{ void runMatch\(lastMatchQuery\); \}\}/,
     /onRetry=\{props\.onRetryBots\}/,
   ]) {
-    assert.match(source, pin, `missing retry wiring ${pin}`);
+    assert.match(consoleSource, pin, `missing retry wiring ${pin}`);
   }
   // The fleet read has no card of its own; the page-level Refresh retries it.
   assert.match(source, /const refreshAll = \(\) => \{/);
@@ -243,20 +274,20 @@ test("each card's failure or empty state keeps a retry path", () => {
 /* ── 6. Destructive controls go through ConfirmDialog ─────────────────── */
 
 test("pause and both stop transitions are confirmed, never sent directly", () => {
-  assert.match(source, /<ConfirmDialog/);
-  assert.doesNotMatch(source, /window\.confirm/);
-  assert.doesNotMatch(source, /onClick=\{[^}]*setKillSwitch/, "the stop must not be wired straight to a click");
-  assert.doesNotMatch(source, /onClick=\{[^}]*pauseBot/, "pause must not be wired straight to a click");
+  assert.match(consoleSource, /<ConfirmDialog/);
+  assert.doesNotMatch(consoleSource, /window\.confirm/);
+  assert.doesNotMatch(consoleSource, /onClick=\{[^}]*setKillSwitch/, "the stop must not be wired straight to a click");
+  assert.doesNotMatch(consoleSource, /onClick=\{[^}]*pauseBot/, "pause must not be wired straight to a click");
 
-  const askPause = source.slice(source.indexOf("const askPause"), source.indexOf("const resume ="));
+  const askPause = consoleSource.slice(consoleSource.indexOf("const askPause"), consoleSource.indexOf("const resume ="));
   assert.match(askPause, /setConfirm\(\{/);
   assert.match(askPause, /await pauseBot\(bot\.name, PAUSE_REASON\)/);
 
-  const askEngage = source.slice(source.indexOf("const askEngage"), source.indexOf("const askRelease"));
+  const askEngage = consoleSource.slice(consoleSource.indexOf("const askEngage"), consoleSource.indexOf("const askRelease"));
   assert.match(askEngage, /setConfirm\(\{/);
   assert.match(askEngage, /await setKillSwitch\(true, reason\)/);
 
-  const askRelease = source.slice(source.indexOf("const askRelease"), source.indexOf("const kill = killRead"));
+  const askRelease = consoleSource.slice(consoleSource.indexOf("const askRelease"), consoleSource.indexOf("const kill = killRead"));
   assert.match(askRelease, /setConfirm\(\{/);
   assert.match(askRelease, /await setKillSwitch\(false, RELEASE_REASON_DEFAULT\)/);
 });
@@ -283,18 +314,20 @@ const FORBIDDEN = [
 ];
 
 test("the ops console contains no forbidden construct", () => {
-  const start = source.indexOf("/* ═══ Team Ops console");
-  const end = source.indexOf("/* ═══ Team workbench");
+  const start = consoleSource.indexOf("/* ═══ Team Ops console");
+  // The console module ends at the console: the workbench frame stayed in the
+  // section, so the pinned region is the rest of this file.
+  const end = consoleSource.length;
   assert.ok(start > 0, "the ops console region marker is missing");
   assert.ok(end > start, "the workbench region marker is missing");
-  const ops = source.slice(start, end);
+  const ops = consoleSource.slice(start, end);
   for (const [pattern, label] of FORBIDDEN) {
     assert.doesNotMatch(ops, pattern, `the ops console must not use ${label}`);
   }
 });
 
 test("the section adds none of the file-wide banned constructs", () => {
-  const code = stripComments(source);
+  const code = stripComments(source + "\n" + consoleSource);
   // `eslint-disable` comments and a non-null assertion predate this change in
   // the workbench half; the ops region is checked strictly above.
   for (const [pattern, label] of FORBIDDEN) {

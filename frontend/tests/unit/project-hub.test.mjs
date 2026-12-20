@@ -602,6 +602,14 @@ const projects = readFileSync(
   new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
   "utf8",
 );
+const projectDetail = readFileSync(
+  new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url),
+  "utf8",
+);
+const projectStaffing = readFileSync(
+  new URL("../../src/components/projects/project-staffing-panel.tsx", import.meta.url),
+  "utf8",
+);
 const chatView = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
 const kanbanSection = readFileSync(
   new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url),
@@ -818,7 +826,7 @@ test("the Company chip opens a company only when one is actually linked", () => 
 
 test("every surface that lists a project's agents links to the agent", () => {
   for (const [name, src] of [
-    ["ProjectsSection", projects],
+    ["ProjectStaffingPanel", projectStaffing],
     ["ProjectCrewPanel", crewPanel],
     ["BotWorkspaceRail", botWorkspaceRail],
   ]) {

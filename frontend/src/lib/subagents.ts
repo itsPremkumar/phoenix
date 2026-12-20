@@ -15,6 +15,16 @@ interface SubagentContract {
   timeoutSeconds: number | null;
 }
 
+/**
+ * The liveness verdict a managed-subagent row carries beside its heartbeat.
+ *
+ * `subagent_json` (company_workforce.rs) derives it from the stored state and
+ * `last_heartbeat_at`: an `active`/`running` row is `live`, `stale` or
+ * `unknown` depending on its heartbeat, and any other row is `settled` (it is
+ * not claiming to run, so liveness is not its question).
+ */
+export type SubagentLiveness = "live" | "stale" | "unknown" | "settled";
+
 export interface SubagentDef {
   /**
    * The server record id (`msub_…` on the managed-subagent route), or `""`
@@ -114,8 +124,26 @@ export interface SubagentDef {
   /**
    * The status mirror the server derives (`active` is answered as
    * `running`), or `""` when the row carries no status.
+   *
+   * It can be `stalled`: the server answers that for an `active`/`running` row
+   * whose heartbeat is missing or older than its liveness window, because the
+   * stored state is history rather than evidence the worker is alive. It is
+   * carried verbatim and `subagentStatusTone` already paints it as a warning.
    */
   status: string;
+  /**
+   * The server's liveness verdict, or `null` when the row sent none.
+   *
+   * `null` is "not reported", never `live`: a row from an older Gateway that
+   * carries no verdict must not be counted as running.
+   */
+  liveness: SubagentLiveness | null;
+  /**
+   * Seconds since the row's last heartbeat, or `null` when the server sent no
+   * readable age. Kept under the server's own key because it is the same
+   * vocabulary the control route's rows and `SubagentsSection` already read.
+   */
+  heartbeat_age_seconds: number | null;
   /** The bot this helper belongs to, or `null`. */
   botName: string | null;
   /** The parent agent/run id, or `null`. */
@@ -174,6 +202,35 @@ function asRecordOrNull(
   return v && typeof v === "object" && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : null;
+}
+
+/**
+ * The server's liveness word, or `null` when it sent none this build reads.
+ *
+ * An unrecognised word (a newer Gateway's vocabulary) is not coerced into one
+ * of the four known ones and certainly not into `live`.
+ */
+function asLivenessOrNull(
+  s: Record<string, unknown>,
+  key: string,
+): SubagentLiveness | null {
+  const v = pick<unknown>(s, [key], null);
+  return v === "live" || v === "stale" || v === "unknown" || v === "settled"
+    ? v
+    : null;
+}
+
+/**
+ * The server's heartbeat age in seconds, or `null`.
+ *
+ * A negative age means the heartbeat stamp is in the future (clock skew), which
+ * is not an age that can be rendered honestly; `SubagentsSection` already
+ * treats it as unmeasured, and the mapper refuses it for the same reason
+ * instead of handing on a number the badge would have to hide.
+ */
+function asHeartbeatAgeOrNull(s: Record<string, unknown>): number | null {
+  const v = pick<unknown>(s, ["heartbeat_age_seconds"], null);
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
 }
 
 /**
@@ -274,6 +331,10 @@ export async function listSubagentCatalog(): Promise<SubagentDef[]> {
         asStringOrNull(s, "parent"),
       createdAt: asStringOrNull(s, "created_at"),
       lastHeartbeatAt: asStringOrNull(s, "last_heartbeat_at"),
+      // Freshness published beside the raw stamp: an absent or unreadable
+      // value stays `null` (unknown), never `live`.
+      liveness: asLivenessOrNull(s, "liveness"),
+      heartbeat_age_seconds: asHeartbeatAgeOrNull(s),
       contract,
     };
   });
@@ -287,6 +348,22 @@ export interface LiveSubagent {
   objective: string;
   status: string;
   parent: string;
+  /**
+   * The server's liveness verdict, when the row carried one.
+   *
+   * Optional on purpose: an older Gateway sends neither this nor the age, and
+   * an absent field must stay absent (unknown) rather than be defaulted to
+   * `live`. `SubagentsSection` only counts an explicit `live` as running.
+   */
+  liveness?: SubagentLiveness;
+  /**
+   * Seconds since the last heartbeat, when the server sent a readable age.
+   *
+   * Kept under the server's key: `SubagentsSection` reads
+   * `heartbeat_age_seconds` from the row, and renaming it here would silently
+   * turn every real age into "heartbeat age not reported".
+   */
+  heartbeat_age_seconds?: number;
 }
 
 function toLiveSubagent(s: Record<string, unknown>, i: number): LiveSubagent {
@@ -309,6 +386,8 @@ function toLiveSubagent(s: Record<string, unknown>, i: number): LiveSubagent {
     s["contract"] && typeof s["contract"] === "object" && !Array.isArray(s["contract"])
       ? (s["contract"] as Record<string, unknown>)
       : null;
+  const liveness = asLivenessOrNull(s, "liveness");
+  const heartbeatAge = asHeartbeatAgeOrNull(s);
   return {
     id: String(pick(s, ["id", "subagent_id"], `subagent-${i}`)),
     name: String(pick(s, ["name"], "")),
@@ -316,6 +395,10 @@ function toLiveSubagent(s: Record<string, unknown>, i: number): LiveSubagent {
     objective: String(pick(contract ?? s, ["objective", "task"], "")),
     status: String(pick(s, ["status", "state"], "unknown")),
     parent: String(pick(s, ["parent_agent_id", "parent"], "")),
+    // Only measured fields are added: a row that sent neither keeps the same
+    // shape it had before, and a row that sent them carries the server's word.
+    ...(liveness !== null ? { liveness } : {}),
+    ...(heartbeatAge !== null ? { heartbeat_age_seconds: heartbeatAge } : {}),
   };
 }
 

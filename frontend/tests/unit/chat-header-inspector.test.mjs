@@ -25,6 +25,7 @@ import ts from "@typescript/typescript6";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const CHAT = "../../src/components/ChatView.tsx";
+const INSPECTOR_WIRING = "../../src/components/chat/use-inspector-wiring.ts";
 const HEADER = "../../src/components/chat/ChatHeader.tsx";
 const INSPECTOR = "../../src/components/chat/ChatInspector.tsx";
 const INSPECTOR_COLUMN = "../../src/components/chat/ChatInspectorColumn.tsx";
@@ -145,8 +146,8 @@ test("below xl the inspector is a sheet and its toggle is reachable", () => {
   assert.match(source, /export function useWideInspectorLayout/, "the breakpoint is a shared signal");
   assert.match(source, /hidden xl:flex/, "the wide layout is the column");
   assert.match(source, /if \(!wide\)\s*\{[\s\S]*?<Sheet\b/, "the narrow layout is the shared sheet");
-  const chat = stripComments(read(CHAT));
-  assert.match(chat, /useWideInspectorLayout\(\)/, "the shell reads the same signal as the inspector");
+  const wiring = stripComments(read(INSPECTOR_WIRING));
+  assert.match(wiring, /useWideInspectorLayout\(\)/, "the shell reads the same signal as the inspector");
 
   const header = stripComments(read(HEADER));
   const marker = header.indexOf("data-inspector-toggle");
@@ -218,9 +219,9 @@ test("workspace auto-open reveals the inspector only in the wide layout", async 
   // The pure decision is what the shell calls, and the content effect is what
   // marks a selection as automatic - without this wiring the helper could be
   // right while the app still opened the sheet.
-  const chat = stripComments(read(CHAT));
-  assert.match(chat, /inspectorSurfaceVisible\(\{/, "the shell decides through the tested helper");
-  assert.match(chat, /setWorkspaceAutoOpened\(true\)/, "the content effect marks its selection as automatic");
+  const wiring = stripComments(read(INSPECTOR_WIRING));
+  assert.match(wiring, /inspectorSurfaceVisible\(\{/, "the shell decides through the tested helper");
+  assert.match(wiring, /setWorkspaceAutoOpened\(true\)/, "the content effect marks its selection as automatic");
 });
 
 // ---------------------------------------------------------------------------

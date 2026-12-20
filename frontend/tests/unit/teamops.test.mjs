@@ -75,7 +75,7 @@ test("createSwarm sends the selected topology and worker concurrency", async () 
 });
 
 test("Team Ops presents every Gateway swarm topology and a safe selectable capacity", () => {
-  const component = readFileSync(new URL("../../src/components/sections/TeamOpsSection.tsx", import.meta.url), "utf8");
+  const component = readFileSync(new URL("../../src/components/teamops/swarms-panel.tsx", import.meta.url), "utf8");
   for (const mode of ["auto", "parallel", "map_reduce", "scatter_gather", "hierarchical", "debate", "ensemble", "coding_worktree", "read_fanout", "critical_path_split"]) {
     assert.match(component, new RegExp(`\\["${mode}",`));
   }
@@ -134,7 +134,7 @@ test("the blackboard window copy states the server's real default and ceiling", 
   assert.equal(teamops.SWARM_MESSAGE_WINDOW, Number(serverDefault[1]), "the client copy must state the server's default window");
   assert.ok(teamops.SWARM_MESSAGE_WINDOW <= Number(serverMax[1]), "the default window can never exceed the server's clamp");
   assert.match(workforce, /resolved_limit\(query\.limit, SWARM_MESSAGES_DEFAULT_LIMIT\)/, "the route must read the named default, not a second literal");
-  const component = readFileSync(new URL("../../src/components/sections/TeamOpsSection.tsx", import.meta.url), "utf8");
+  const component = readFileSync(new URL("../../src/components/teamops/swarms-panel.tsx", import.meta.url), "utf8");
   assert.match(component, /newest \{SWARM_MESSAGE_WINDOW\} messages/);
   assert.doesNotMatch(component, /newest 50/);
 });
@@ -147,7 +147,14 @@ test("the blackboard window copy states the server's real default and ceiling", 
 // wrapped in useCallback, so no `const X = async (` identifier may appear in
 // any dependency array, and the dependency must never be silenced.
 test("effect dependencies are stable inputs, never an unmemoized loader", () => {
-  const component = readFileSync(new URL("../../src/components/sections/TeamOpsSection.tsx", import.meta.url), "utf8");
+  const component = [
+    "../../src/components/sections/TeamOpsSection.tsx",
+    "../../src/components/teamops/worker-fleet-panel.tsx",
+    "../../src/components/teamops/company-panel.tsx",
+    "../../src/components/teamops/inbox-panel.tsx",
+    "../../src/components/teamops/swarms-panel.tsx",
+    "../../src/components/teamops/groups-panel.tsx",
+  ].map((path) => readFileSync(new URL(path, import.meta.url), "utf8")).join("\n");
   const unmemoized = new Set([...component.matchAll(/const (\w+) = async \(/g)].map((m) => m[1]));
   for (const [, deps] of component.matchAll(/\}, \[([^\]]+)\]\);/g)) {
     for (const dep of deps.split(",").map((d) => d.trim())) {
@@ -378,16 +385,36 @@ const component = readFileSync(
   new URL("../../src/components/sections/TeamOpsSection.tsx", import.meta.url),
   "utf8",
 );
+// The company surface (work board, briefing, status) now lives in its own panel.
+const companyPanel = readFileSync(
+  new URL("../../src/components/teamops/company-panel.tsx", import.meta.url),
+  "utf8",
+);
+// The agent inbox now lives in its own panel.
+const inboxPanel = readFileSync(
+  new URL("../../src/components/teamops/inbox-panel.tsx", import.meta.url),
+  "utf8",
+);
+// The swarm list, its lifecycle verbs and its sub-panels now live here.
+const swarmPanel = readFileSync(
+  new URL("../../src/components/teamops/swarms-panel.tsx", import.meta.url),
+  "utf8",
+);
+// The group-room surface now lives in its own panel.
+const groupsPanel = readFileSync(
+  new URL("../../src/components/teamops/groups-panel.tsx", import.meta.url),
+  "utf8",
+);
 
 test("every swarm verb is locked while one swarm request is in flight", () => {
   // The guard refuses a second request (`if (busySwarm) return;`), so the
   // buttons of every other swarm must be disabled too - they used to look
   // enabled and do nothing.
-  assert.match(component, /if \(busySwarm\) return;/);
-  assert.match(component, /const locked = busySwarm !== null;/);
-  const verbs = component.slice(
-    component.indexOf("swarmActions(s.status).map"),
-    component.indexOf("{openSwarmBoard", component.indexOf("swarmActions(s.status).map")),
+  assert.match(swarmPanel, /if \(busySwarm\) return;/);
+  assert.match(swarmPanel, /const locked = busySwarm !== null;/);
+  const verbs = swarmPanel.slice(
+    swarmPanel.indexOf("swarmActions(s.status).map"),
+    swarmPanel.indexOf("{openSwarmBoard", swarmPanel.indexOf("swarmActions(s.status).map")),
   );
   assert.ok(verbs.length > 0, "the swarm verb block is present");
   assert.match(verbs, /disabled=\{locked\}/);
@@ -398,9 +425,9 @@ test("every swarm verb is locked while one swarm request is in flight", () => {
   // like an enabled control that does nothing.
   assert.match(verbs, /Another swarm's request is still in flight/);
   // The Abandon control goes through the same guard, so it is locked too.
-  const abandon = component.slice(
-    component.indexOf("Abandon"),
-    component.indexOf("swarmActions(s.status).map"),
+  const abandon = swarmPanel.slice(
+    swarmPanel.indexOf("Abandon"),
+    swarmPanel.indexOf("swarmActions(s.status).map"),
   );
   assert.ok(abandon.length > 0, "the Abandon control is present");
   assert.match(abandon, /disabled=\{locked\}/);
@@ -410,26 +437,26 @@ test("the work board discloses its 12-card cap and can show the rest", () => {
   // The column header counted every card while only 12 were rendered and
   // nothing said so.
   assert.match(
-    component,
+    companyPanel,
     /const \[expandedColumns, setExpandedColumns\] = useState<Record<string, boolean>>\(\{\}\);/,
   );
   assert.match(
-    component,
+    companyPanel,
     /col\.items\.slice\(0, expandedColumns\[col\.id\] \? col\.items\.length : 12\)/,
   );
-  assert.match(component, /Show all \$\{col\.items\.length\} cards \(12 shown\)/);
-  assert.match(component, /"Show the first 12"/);
+  assert.match(companyPanel, /Show all \$\{col\.items\.length\} cards \(12 shown\)/);
+  assert.match(companyPanel, /"Show the first 12"/);
   // The disclosure only appears past the cap: a column of exactly 12 has
   // nothing hidden, so it must not offer to show more.
-  assert.match(component, /col\.items\.length > 12 && \(/);
+  assert.match(companyPanel, /col\.items\.length > 12 && \(/);
 });
 
 // ── UX6-5: the agent inbox must not turn a failed read into a zero ─────────
 
 test("the agent inbox never renders a failed or loading read as a zero or an empty state", () => {
-  const start = component.indexOf("function InboxPanel");
+  const start = inboxPanel.indexOf("function InboxPanel");
   assert.ok(start > 0, "InboxPanel is present");
-  const inbox = component.slice(start);
+  const inbox = inboxPanel.slice(start);
 
   // A count is a measurement: "(…)" while reading, "(?)" after a failure -
   // never "(0)", which claims the server reported an empty list.
@@ -454,10 +481,9 @@ test("the agent inbox never renders a failed or loading read as a zero or an emp
 // ── UX6-7: a failed group-room read must not stick without a retry ─────────
 
 test("a failed group-room read stays a failure, offers Retry, and a later success clears it", () => {
-  const start = component.indexOf("const loadGroupMessages = async");
-  const end = component.indexOf("const tabCount");
-  assert.ok(start > 0 && end > start, "the group room read block is present");
-  const block = component.slice(start, end);
+  const start = groupsPanel.indexOf("const loadGroupMessages = async");
+  assert.ok(start > 0, "the group room read block is present");
+  const block = groupsPanel.slice(start);
 
   // One read path serves the first open and every retry.
   assert.match(block, /const loadGroupMessages = async \(name: string\)/);
@@ -467,16 +493,15 @@ test("a failed group-room read stays a failure, offers Retry, and a later succes
   // A success writes the list AND clears the failure that preceded it.
   assert.match(block, /setGroupMsgError\(\(prev\) => \(\{ \.\.\.prev, \[name\]: null \}\)\)/);
   // The error branch is actionable, not just red text.
-  assert.match(component, /onClick=\{\(\) => void loadGroupMessages\(g\.name\)\}/);
+  assert.match(groupsPanel, /onClick=\{\(\) => void loadGroupMessages\(g\.name\)\}/);
 });
 
 // ── UX6-15: one card move locks every arrow, and says why ──────────────────
 
 test("the work board locks every card's arrows while one move is saving, and says why", () => {
-  const start = component.indexOf("function KanbanBoard");
-  const end = component.indexOf("function InboxPanel");
-  assert.ok(start > 0 && end > start, "KanbanBoard is present");
-  const board = component.slice(start, end);
+  const start = companyPanel.indexOf("function KanbanBoard");
+  assert.ok(start > 0, "KanbanBoard is present");
+  const board = companyPanel.slice(start);
 
   // `move` refuses every second press (`if (busyCard) return;`), so an arrow
   // left enabled on another card would silently drop the click.

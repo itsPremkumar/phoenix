@@ -7,12 +7,18 @@ const source = readFileSync(
   new URL("../../src/components/ChatView.tsx", import.meta.url),
   "utf8",
 );
+// The inspector/workspace wiring moved to its own module; the declarations
+// this suite reads live there now, the rendered call sites stay in the shell.
+const wiringSource = readFileSync(
+  new URL("../../src/components/chat/use-inspector-wiring.ts", import.meta.url),
+  "utf8",
+);
 const ast = ts.createSourceFile(
-  "ChatView.tsx",
-  source,
+  "use-inspector-wiring.ts",
+  wiringSource,
   ts.ScriptTarget.Latest,
   true,
-  ts.ScriptKind.TSX,
+  ts.ScriptKind.TS,
 );
 const declarations = new Map();
 function visit(node) {
@@ -34,7 +40,7 @@ test("opening the agent workspace gives it the side-panel space exclusively", ()
     /setWorkspaceDismissed\(false\)[\s\S]*setInspectorOpen\(false\)[\s\S]*setWorkspaceOpen\(true\)/,
   );
   assert.match(
-    source,
+    wiringSource,
     /if \(workspaceContent\.total > 0 && !workspaceDismissed && !workspaceOpen\)\s*\{\s*setInspectorOpen\(false\);\s*setWorkspaceOpen\(true\);/,
   );
 });

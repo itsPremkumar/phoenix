@@ -225,7 +225,7 @@ test("groupMessages has no catch-to-empty anywhere in its body", () => {
 });
 
 test("TeamOpsSection renders a failed room read as a failure, not an empty room", () => {
-  const src = read("../../src/components/sections/TeamOpsSection.tsx");
+  const src = read("../../src/components/teamops/groups-panel.tsx");
   assert.match(src, /groupMsgError/, "a per-room failure flag is required");
   assert.match(src, /Could not read this room/, "the failure must be visible");
   // "No messages yet" may only be reachable for a loaded, empty list.
@@ -239,7 +239,7 @@ test("the auto-run button is disabled while its run is in flight", () => {
   // POST /groups/{name}/runs mints a fresh run id per request and each run
   // fans out to a subagent per member plus a moderator pass, so a second click
   // duplicates real autonomous work.
-  const src = read("../../src/components/sections/TeamOpsSection.tsx");
+  const src = read("../../src/components/teamops/groups-panel.tsx");
   assert.match(src, /disabled=\{!groupObjective\.trim\(\) \|\| runningGroup === g\.name\}/);
   assert.match(src, /if \(runningGroup\) return;/, "the handler must refuse a second click before awaiting");
   assert.match(src, /finally \{[\s\S]*setRunningGroup\(null\)/);
@@ -248,8 +248,8 @@ test("the auto-run button is disabled while its run is in flight", () => {
 test("the objective is cleared only after the server accepted the run", () => {
   // Clearing it in the .then kept it non-empty for the whole request window,
   // which is exactly what left the button enabled.
-  const src = read("../../src/components/sections/TeamOpsSection.tsx");
-  const fn = src.slice(src.indexOf("const autoRun = async"), src.indexOf("const tabs:"));
+  const src = read("../../src/components/teamops/groups-panel.tsx");
+  const fn = src.slice(src.indexOf("const autoRun = async"));
   assert.ok(fn.indexOf("await startGroupRun(") < fn.indexOf('setGroupObjective("")'), "clear only after the confirmed mutation");
   assert.doesNotMatch(fn, /\.then\(\(\) => setGroupObjective\(""\)\)/, "the draft must not be cleared in a .then");
 });

@@ -469,7 +469,7 @@ test("a measured zero stays a measured zero, and a real ratio still computes", (
 test("the section actually renders the shared helper rather than its own maths", () => {
   // A guard on wiring, not on prose: if the section ever re-derives
   // `completed ?? 0` locally the test above would still pass on a dead module.
-  const src = read("../../src/components/sections/TeamOpsSection.tsx");
+  const src = read("../../src/components/teamops/swarms-panel.tsx");
   assert.match(src, /from "@\/lib\/teamops-progress"/);
   assert.match(src, /swarmProgressView\(s\.progress\)/);
   assert.doesNotMatch(src, /completed \?\? 0/, "the section still invents a zero counter");

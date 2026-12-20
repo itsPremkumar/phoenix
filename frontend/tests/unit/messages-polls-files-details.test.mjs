@@ -38,7 +38,11 @@ const POLLS = moduleSource("PollsPanel.tsx");
 const FILES = moduleSource("FilesPanel.tsx");
 const DETAILS = moduleSource("DetailsPane.tsx");
 const TRANSCRIPT = moduleSource("RoomTranscript.tsx");
-const HOOK = moduleSource("useMessagesWorkspace.ts");
+// The workspace hook and the poll hook it composes: the poll state and its
+// actions moved to use-room-polls.ts, so the pins read the pair.
+const HOOK = ["useMessagesWorkspace.ts", "use-room-polls.ts"]
+  .map(moduleSource)
+  .join("\n");
 
 /* -- load the shipped pure modules ---------------------------------------- */
 

@@ -20,7 +20,9 @@ import test from "node:test";
 
 const read = (relative) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");
-const HOOK = read("../../src/components/messages/useMessagesWorkspace.ts");
+// The read receipt and its visibility/position gate moved to the room-list
+// model, which owns the open room's read state.
+const HOOK = read("../../src/components/messages/use-room-list.ts");
 const COMPOSER = read("../../src/components/messages/MessageComposer.tsx");
 
 test("RTM-12: a read receipt needs a visible tab and a transcript at the bottom", () => {

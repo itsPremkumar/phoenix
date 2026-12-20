@@ -111,6 +111,7 @@ test("an ensure answer without a folder stays honestly null", async () => {
 // ---------------------------------------------------------- project detail
 
 const section = read("../../src/components/sections/ProjectsSection.tsx");
+const detailPanel = read("../../src/components/projects/project-detail-panel.tsx");
 
 test("the project detail starts a conversation already bound to the project", () => {
   assert.match(section, /Start conversation/);
@@ -124,8 +125,8 @@ test("the project detail starts a conversation already bound to the project", ()
 });
 
 test("a project without a folder is repaired inline, with a one-click default", () => {
-  assert.match(section, /aria-label=\{`Project folder for \$\{p\.name\}`\}/);
-  assert.match(section, /onClick=\{\(\) => void setDefaultProjectFolder\(p\)\}/);
+  assert.match(detailPanel, /aria-label=\{`Project folder for \$\{p\.name\}`\}/);
+  assert.match(detailPanel, /onClick=\{\(\) => void setDefaultProjectFolder\(p\)\}/);
   const repair = between(section, "const setDefaultProjectFolder", "const selectedProject");
   assert.match(repair, /ensureProjectFolder\(project\.id\)/);
   const save = between(section, "const saveProjectFolder", "const setDefaultProjectFolder");

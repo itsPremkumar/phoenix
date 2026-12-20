@@ -30,7 +30,8 @@ const moduleSource = (name) =>
 const INBOX = moduleSource("inbox.ts");
 const LIST = moduleSource("ConversationList.tsx");
 const HEADER = moduleSource("RoomHeader.tsx");
-const HOOK = moduleSource("useMessagesWorkspace.ts");
+// The list/inbox model moved to use-room-list.ts; these pins follow it.
+const HOOK = moduleSource("use-room-list.ts");
 const TYPES = moduleSource("types.ts");
 const WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");
 

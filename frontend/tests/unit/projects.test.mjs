@@ -339,10 +339,18 @@ test("the roster sits behind the create form's settings disclosure", () => {
 
 test("an opened project leads with its staff list and can be renamed", () => {
   const section = readFileSync(new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url), "utf8");
+  const detail = readFileSync(new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url), "utf8");
+  const staffing = readFileSync(new URL("../../src/components/projects/project-staffing-panel.tsx", import.meta.url), "utf8");
+  // The expanded card now spans the section (the tab frame) and the detail panel
+  // modules (the tab bodies), so the pins below read the sources in render order.
+  const combined = `${section}\n${staffing}\n${detail}`;
 
   // Staff first: opening a project is how you find out who is on it, and the
   // roster used to sit below the instructions block.
-  const expanded = section.slice(section.indexOf("{open === p.id && ("), section.indexOf("<ProjectOverviewPanel"));
+  const expanded = combined.slice(
+    combined.indexOf("{open === p.id && ("),
+    combined.indexOf("<ProjectOverviewPanel"),
+  );
   assert.ok(expanded.indexOf("Staff &amp; agents") >= 0, "the expanded card names its staff block");
   assert.ok(
     expanded.indexOf("Staff &amp; agents") < expanded.indexOf("Project details"),
@@ -363,7 +371,7 @@ test("an opened project leads with its staff list and can be renamed", () => {
     section.includes("useState<{ id: string; name: string; instructions: string } | null>"),
     "the edit draft carries the project name",
   );
-  const save = section.slice(section.indexOf("updateProject(p.id, {"), section.indexOf("Cancel"));
+  const save = detail.slice(detail.indexOf("updateProject(p.id, {"), detail.indexOf("Cancel"));
   assert.match(save, /updateProject\(p\.id, \{\s*name: editing\.name\.trim\(\) \|\| p\.name,/);
   assert.match(save, /instructions: editing\.instructions/,);
   // A blank name would silently rename the project to nothing, so it is refused
@@ -371,7 +379,7 @@ test("an opened project leads with its staff list and can be renamed", () => {
   assert.match(save, /disabled=\{!editing\.name\.trim\(\)/);
   // The editor is reachable straight from the card, not only once expanded.
   assert.match(
-    section,
+    detail,
     /setEditing\(\{ id: p\.id, name: p\.name, instructions: p\.instructions \}\)/,
   );
 });
@@ -381,9 +389,18 @@ test("the add-agent roster shows only where adding an agent is the task", () => 
     new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
     "utf8",
   );
-  const expanded = section.slice(
-    section.indexOf("{open === p.id && ("),
-    section.indexOf("<ProjectOverviewPanel"),
+  const detail = readFileSync(
+    new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url),
+    "utf8",
+  );
+  const staffing = readFileSync(
+    new URL("../../src/components/projects/project-staffing-panel.tsx", import.meta.url),
+    "utf8",
+  );
+  const combined = `${section}\n${staffing}\n${detail}`;
+  const expanded = combined.slice(
+    combined.indexOf("{open === p.id && ("),
+    combined.indexOf("<ProjectOverviewPanel"),
   );
 
   // The chips answer "who is on this project" and stay on screen. The roster

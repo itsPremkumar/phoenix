@@ -61,6 +61,92 @@ import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { Play, Ban, RefreshCw, Eye, Pause, RotateCcw } from "lucide-react";
 import { DelegatedWorkPanel } from "@/components/sections/DelegatedWorkPanel";
 
+/* ══ Fleet liveness ═══════════════════════════════════════════════════════ */
+
+/**
+ * The liveness word the subagent control route sends beside each row:
+ * `"live" | "stale" | "unknown" | "settled"`.
+ *
+ * `LiveSubagent` is the mapped row this build shares and does not carry these
+ * fields yet, so they are read structurally: an unmapped field is "not
+ * reported" - never a guessed "running". Only an explicit "live" counts.
+ */
+type SubagentLiveness = "live" | "stale" | "unknown" | "settled";
+
+function livenessOf(s: LiveSubagent): SubagentLiveness | null {
+  const row: { id: string; liveness?: unknown } = s;
+  const value = row.liveness;
+  return value === "live" ||
+    value === "stale" ||
+    value === "unknown" ||
+    value === "settled"
+    ? value
+    : null;
+}
+
+function heartbeatAgeOf(s: LiveSubagent): number | null {
+  const row: { id: string; heartbeat_age_seconds?: unknown } = s;
+  const value = row.heartbeat_age_seconds;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+}
+
+/** `"last heartbeat 12s ago"` / `15m` / `2h` / `3d`, or the missing measurement. */
+function heartbeatAgeLabel(seconds: number | null): string {
+  if (seconds === null) return "heartbeat age not reported";
+  if (seconds < 60) return `last heartbeat ${Math.round(seconds)}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `last heartbeat ${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `last heartbeat ${hours}h ago`;
+  return `last heartbeat ${Math.floor(hours / 24)}d ago`;
+}
+
+/**
+ * The liveness badge for one row: the server's own word plus the heartbeat age
+ * that supports it. A state this build has not measured never gets the green
+ * tone.
+ */
+function livenessView(s: LiveSubagent): {
+  tone: "green" | "amber" | "gray";
+  label: string;
+  title: string;
+} {
+  const liveness = livenessOf(s);
+  const age = heartbeatAgeLabel(heartbeatAgeOf(s));
+  if (liveness === "live") {
+    return {
+      tone: "green",
+      label: `live · ${age}`,
+      title: "A heartbeat inside the server's liveness window.",
+    };
+  }
+  if (liveness === "stale") {
+    return {
+      tone: "amber",
+      label: `stale · ${age}`,
+      title:
+        "The newest heartbeat is older than the server's liveness window.",
+    };
+  }
+  if (liveness === "settled") {
+    return {
+      tone: "gray",
+      label: "settled",
+      title: "The row is not claiming to run, so liveness is not its question.",
+    };
+  }
+  return {
+    tone: "gray",
+    label: `unknown · ${age}`,
+    title:
+      liveness === "unknown"
+        ? "The row claims to run but carries no readable heartbeat."
+        : "No liveness was readable for this row.",
+  };
+}
+
 /* ══ Page shell ═════════════════════════════════════════════════════════ */
 
 /** The page's real domains; every tab is one `role="tabpanel"` below. */
@@ -255,13 +341,16 @@ export function SubagentsSection(props: { threadId: string | null }) {
     if (next) setTab(next);
   };
 
-  // The count is a measurement. While the read is in flight, or after it
-  // failed, it is not zero — nothing was measured.
+  // The count is a measurement of *live* helpers, not of listed rows: the
+  // fleet also contains settled records, and a row that claims to run without
+  // a fresh heartbeat is not running. While the read is in flight, or after it
+  // failed, it is not zero either - nothing was measured.
+  const liveCount = live.filter((s) => livenessOf(s) === "live").length;
   const runningCount = loading
     ? "…"
     : liveError
       ? "count unavailable"
-      : String(live.length);
+      : String(liveCount);
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 w-full">
@@ -310,6 +399,16 @@ export function SubagentsSection(props: { threadId: string | null }) {
                 <div className="space-y-2">
                   {live.map((s) => {
                     const busy = busyId === s.id;
+                    const liveness = livenessOf(s);
+                    const livenessBadge = livenessView(s);
+                    // A stored "running" the heartbeat has already contradicted
+                    // is not a running claim: the server answers "stalled" for
+                    // exactly that pair, and an older Gateway's verbatim
+                    // "running" must not sit beside a stale/unknown badge.
+                    const contradicted =
+                      s.status === "running" &&
+                      (liveness === "stale" || liveness === "unknown");
+                    const shownStatus = contradicted ? "stalled" : s.status;
                     return (
                       <div
                         key={s.id}
@@ -322,12 +421,30 @@ export function SubagentsSection(props: { threadId: string | null }) {
                           >
                             {s.id || "id not reported by the server"}
                           </p>
-                          {/* The server's status, verbatim, with a tone that never
-                              asserts success for a state this build does not know. */}
-                          <Badge tone={subagentStatusTone(s.status)}>
-                            {s.status || "status not reported"}
+                          {/* The server's status, verbatim - except that a
+                              "running" contradicted by the heartbeat is shown
+                              with the server's own word for it, "stalled". The
+                              tone never asserts success for a state this build
+                              does not know. */}
+                          <Badge
+                            tone={
+                              contradicted
+                                ? subagentStatusTone("stalled")
+                                : subagentStatusTone(s.status)
+                            }
+                          >
+                            {shownStatus || "status not reported"}
                           </Badge>
-                          {s.status && !isKnownSubagentStatus(s.status) && (
+                          {/* Liveness is a separate measurement from the stored
+                              status: a row the header does not count as running
+                              says here why (stale or unknown heartbeat). */}
+                          <Badge
+                            tone={livenessBadge.tone}
+                            title={livenessBadge.title}
+                          >
+                            {livenessBadge.label}
+                          </Badge>
+                          {shownStatus && !isKnownSubagentStatus(shownStatus) && (
                             <span className="text-xs text-muted-foreground">
                               not a status this build knows — shown exactly as the
                               server reported it

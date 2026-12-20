@@ -1,7 +1,6 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { FolderPicker } from "@/components/common/FolderPicker";
@@ -12,12 +11,8 @@ import {
   createProject,
   updateProject,
   ensureProjectFolder,
-  archiveProject,
-  restoreProject,
   deleteProject,
   projectThreads,
-  conversationAgentLabel,
-  conversationMessageCountLabel,
   listProjectAgents,
   confirmProjectAgents,
   attachProjectAgents,
@@ -33,7 +28,6 @@ import {
 } from "@/lib/projects";
 import { createThread } from "@/lib/api";
 import { postToRoom } from "@/lib/comm";
-import { moveThread } from "@/lib/threads-ext";
 import { listCompanies, type CompanySummary } from "@/lib/company";
 import type { Thread } from "@/types/chat";
 import {
@@ -52,47 +46,34 @@ import {
   PageTabs,
   MasterDetail,
   SettingsCard,
-  SettingsRow,
-  StateBoundary,
 } from "@/components/patterns";
 import { followVisibility } from "@/lib/visibility";
 import { errMsg } from "@/lib/http";
-import { absoluteStamp, relTime } from "@/lib/time";
+import { absoluteStamp } from "@/lib/time";
 import {
   Plus,
-  Archive,
-  ArchiveRestore,
   Trash2,
   RefreshCw,
-  Pencil,
   Users,
-  UserPlus,
   X,
   Sparkles,
   MessagesSquare,
   MessageSquareText,
   Hash,
-  ChevronRight,
   Settings2,
   CheckCheck,
   Building2,
   LayoutGrid,
   Brain,
   Folder,
-  FileText,
   ArrowLeft,
-  Share2,
   MessageSquarePlus,
 } from "lucide-react";
-import { ProjectCrewPanel } from "@/components/projects/ProjectCrewPanel";
-import { ProjectOverviewPanel } from "@/components/sections/ProjectOverviewPanel";
 import { ProjectInspectorSection } from "@/components/sections/ProjectInspectorSection";
-import Link from "@/components/Link";
 import {
   ensureProjectRoom,
   projectCompanyIndex,
   projectRooms,
-  PROJECT_CONVERSATION_SCOPE_NOTE,
   PROJECT_PANELS_COLLAPSED,
   projectPanelsFromUrl,
   projectPanelUrl,
@@ -105,34 +86,18 @@ import {
 } from "@/lib/project-hub";
 import { projectStatusText} from "@/lib/chat-shell";
 import { botDetailUrl, boardViewUrl, companyViewUrl, projectViewUrl, roomViewUrl } from "@/lib/workspace-view";
-import { ProjectCard } from "@/components/projects/ProjectCard";
 import { ProjectDetailHeader } from "@/components/projects/ProjectDetailHeader";
 import { ProjectRelationRow, type ProjectRelation } from "@/components/projects/ProjectRelationRow";
 import { ProjectSummaryStrip, type ProjectSummary } from "@/components/projects/ProjectSummaryStrip";
-import { initials, partialCount, presentationRows, projectStatusDotClass } from "@/components/projects/project-presentation";
+import { partialCount, projectStatusDotClass } from "@/components/projects/project-presentation";
+import {
+  DETAIL_TABS,
+  ProjectDetailPanel,
+  type DetailTab,
+} from "@/components/projects/project-detail-panel";
+import type { ProjectBot, ProjectConversationListRow } from "@/components/projects/project-types";
 
-export interface ProjectBot {
-  name: string;
-  display_name: string;
-}
-
-/**
- * One conversation row of a project's list.
- *
- * Built from both reads: the project's own record is the project-wide
- * authority, and the workspace thread list fills in rows (and bot metadata) it
- * has not loaded yet. `messageCount` is null when no read reported a count -
- * never zero, which is a measured empty conversation.
- */
-interface ProjectConversationListRow {
-  threadId: string;
-  title: string;
-  botName: string | null;
-  messageCount: number | null;
-  updatedAt: string;
-  /** Whether the project's own record carries this conversation. */
-  recorded: boolean;
-}
+export type { ProjectBot } from "@/components/projects/project-types";
 
 /**
  * Which kind of project this is, from what the server reported.
@@ -159,41 +124,6 @@ const SHAPE_META: Record<ProjectShape, { label: string; tone: "purple" | "cyan" 
   empty: { label: "no agents", tone: "gray", title: "No agents are attached to this project." },
   unknown: { label: "crew unknown", tone: "amber", title: "The project roster could not be read, so this is unknown — not empty." },
 };
-
-/**
- * The domains inside one project's detail pane.
- *
- * The pane used to be one uninterrupted column of seven cards; each domain is
- * now one tab over the same cards, in the order they were already read.
- */
-type DetailTab = "overview" | "crew" | "details" | "work" | "messages" | "operations";
-
-const DETAIL_TABS: ReadonlyArray<{ id: DetailTab; label: string }> = [
-  { id: "overview", label: "Overview" },
-  { id: "crew", label: "Crew" },
-  { id: "details", label: "Details" },
-  { id: "work", label: "Work" },
-  { id: "messages", label: "Messages" },
-  { id: "operations", label: "Operations" },
-];
-
-const detailTabLabel = (id: DetailTab): string =>
-  DETAIL_TABS.find((entry) => entry.id === id)?.label ?? id;
-
-/**
- * One rendered detail tab panel.
- *
- * `PageTabs` owns the tablist and emits no DOM ids, so each panel is named by
- * the same label table the tabs read from instead of a duplicated string.
- */
-function DetailPanel(props: { tab: DetailTab; active: DetailTab; children: React.ReactNode }) {
-  if (props.tab !== props.active) return null;
-  return (
-    <div role="tabpanel" aria-label={detailTabLabel(props.tab)} className="space-y-3">
-      {props.children}
-    </div>
-  );
-}
 
 /**
  * Whether one roster row matches the staffing search box.
@@ -2025,711 +1955,70 @@ export function ProjectsSection(props: {
                                 if (next) setDetailTab(next.id);
                               }}
                             />
-                            <DetailPanel tab="overview" active={detailTab}>
-                            <ProjectCard title="Overview" icon={<Folder className="size-4 text-agent-ink-secondary" />}>
-                              <dl className="space-y-0">
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Name</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{p.name}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Project id</dt>
-                                  <dd className="min-w-0 break-all text-right font-mono text-xs font-medium text-agent-ink-primary">{p.id}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Status</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{projectStatusText(p.status)}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Company</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{companyLabel ?? companyNote}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Folder</dt>
-                                  <dd className="min-w-0 break-all text-right font-mono text-xs font-medium text-agent-ink-primary">{p.folder ?? "not reported"}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Created</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{absoluteStamp(p.created_at) ?? "not reported"}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Updated</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{absoluteStamp(p.updated_at) ?? "not reported"}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Conversations</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{total} chat{total === 1 ? "" : "s"}</dd>
-                                </div>
-                              </dl>
-                              {!p.folder && (
-                                <div className="space-y-2 rounded-xl border border-agent-status-attention/40 bg-agent-status-attention/5 p-2.5">
-                                  <p className="text-xs font-semibold text-agent-status-attention">No project folder</p>
-                                  <p className="text-xs text-agent-ink-secondary">
-                                    A conversation is bound to a project through its folder: the folder is the
-                                    project workspace and the agent&apos;s filesystem jail. Without one, chats cannot
-                                    be scoped to this project.
-                                  </p>
-                                  <div className="flex flex-wrap gap-2">
-                                    <input
-                                      value={folderDraft[p.id] ?? ""}
-                                      onChange={(event) =>
-                                        setFolderDraft((previous) => ({ ...previous, [p.id]: event.target.value }))
-                                      }
-                                      placeholder="Path inside your workspace roots…"
-                                      className={`${inputCls} min-w-52 flex-1`}
-                                      aria-label={`Project folder for ${p.name}`}
-                                    />
-                                    <Btn variant="ghost" onClick={() => setFolderPickerFor("inline")}>
-                                      Browse…
-                                    </Btn>
-                                    <Btn
-                                      onClick={() => void saveProjectFolder(p)}
-                                      disabled={!(folderDraft[p.id] ?? "").trim() || folderSaving === p.id}
-                                    >
-                                      {folderSaving === p.id ? "Saving…" : "Set folder"}
-                                    </Btn>
-                                    <Btn
-                                      variant="ghost"
-                                      onClick={() => void setDefaultProjectFolder(p)}
-                                      disabled={folderSaving === p.id}
-                                      title="Create the default folder under your workspace root"
-                                    >
-                                      Use default
-                                    </Btn>
-                                  </div>
-                                  {folderPickerFor === "inline" && (
-                                    <FolderPicker
-                                      open
-                                      startPath={(folderDraft[p.id] ?? "").trim() || null}
-                                      onClose={() => setFolderPickerFor(null)}
-                                      onPick={(path) => {
-                                        setFolderDraft((previous) => ({ ...previous, [p.id]: path }));
-                                        setFolderPickerFor(null);
-                                      }}
-                                    />
-                                  )}
-                                </div>
-                              )}
-                              <div className="space-y-1">
-                                <p className="text-xs font-semibold text-agent-ink-secondary">Instructions</p>
-                                <p className="whitespace-pre-wrap text-xs text-agent-ink-primary">{p.instructions || "No instructions yet."}</p>
-                              </div>
-                              {presentationCount > 0 ? (
-                                <details className="rounded-xl border border-agent-line-subtle p-2.5">
-                                  <summary className="cursor-pointer text-xs font-semibold text-agent-ink-secondary">
-                                    Presentation ({presentationCount} field{presentationCount === 1 ? "" : "s"})
-                                  </summary>
-                                  <dl className="mt-2 space-y-1">
-                                    {presentationRows(p.presentation).map((row) => (
-                                      <div key={row.label} className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1 last:border-0">
-                                        <dt className="shrink-0 font-mono text-xs text-agent-ink-tertiary">{row.label}</dt>
-                                        <dd className="min-w-0 break-words text-right text-xs font-medium text-agent-ink-primary">{row.value}</dd>
-                                      </div>
-                                    ))}
-                                  </dl>
-                                </details>
-                              ) : null}
-                            </ProjectCard>
-                            </DetailPanel>
-
-                            <DetailPanel tab="crew" active={detailTab}>
-                            <ProjectCard title="Crew" icon={<Users className="size-4 text-agent-ink-secondary" />}>
-                              <p className="text-xs text-agent-ink-secondary">
-                                Attach the agents this project works with. Two or more open a shared room.
-                              </p>
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-agent-ink-primary">
-                                  <Users className="size-3.5 text-agent-ink-secondary" /> Staff &amp; agents{" "}
-                                  {teamLoading[p.id] ? "(loading…)" : membersKnown ? `(${members.length})` : "(not reported)"}
-                                </p>
-                                <Btn variant="ghost" onClick={() => void refreshTeam(p.id)} disabled={teamLoading[p.id]}>
-                                  <RefreshCw className="size-3.5" /> {teamLoading[p.id] ? "Loading…" : "Refresh team"}
-                                </Btn>
-                              </div>
-
-                              {teamError ? (
-                                <UnavailableNotice
-                                  what="the project team"
-                                  reason={teamError}
-                                  onRetry={() => void refreshTeam(p.id)}
-                                  retrying={Boolean(teamLoading[p.id])}
-                                />
-                              ) : null}
-
-                              {teamLoading[p.id] ? (
-                                <LoadingRows what="the project team" rows={2} />
-                              ) : !membersKnown ? (
-                                <p className="text-xs text-agent-ink-secondary">
-                                  The project team is not reported
-                                  {teamError ? " — the reason is above." : "."}
-                                </p>
-                              ) : members.length === 0 ? (
-                                <p className="text-xs text-agent-ink-secondary">
-                                  No agents are attached yet — open <strong>Add agent</strong> to pick some.
-                                </p>
-                              ) : (
-                                <ul className="flex flex-wrap gap-1.5">
-                                  {members.map((member) => (
-                                    <li
-                                      key={member.bot_name}
-                                      className="inline-flex items-center gap-1.5 rounded-lg border border-agent-line-subtle bg-agent-surface-canvas px-2 py-1 text-xs"
-                                    >
-                                      {/*
-                                        A staff chip is a project UI, so picking an agent
-                                        here has to reach that agent's full record. The name
-                                        is the link; the remove control stays a separate
-                                        target so the two can never be confused.
-                                      */}
-                                      <span
-                                        aria-hidden="true"
-                                        className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-agent-surface-raised text-xs font-semibold text-agent-ink-secondary"
-                                      >
-                                        {initials(botLabel(member.bot_name))}
-                                      </span>
-                                      <Link
-                                        href={`/bots/${encodeURIComponent(member.bot_name)}`}
-                                        className="font-semibold hover:text-agent-ink-primary hover:underline"
-                                        title={`Open ${botLabel(member.bot_name)}'s full profile: soul, capabilities, skills, model and performance`}
-                                      >
-                                        {botLabel(member.bot_name)}
-                                      </Link>
-                                      <span className="text-agent-ink-tertiary">{member.role_in_project}</span>
-                                      <Badge tone={member.status === "active" ? "green" : "gray"}>{member.status}</Badge>
-                                      <button
-                                        type="button"
-                                        onClick={() => void removeBot(p.id, member.bot_name)}
-                                        disabled={Boolean(memberBusy)}
-                                        className="text-agent-ink-tertiary hover:text-agent-status-error disabled:opacity-40"
-                                        title={`Remove ${botLabel(member.bot_name)} from this project`}
-                                        aria-label={`Remove ${botLabel(member.bot_name)} from this project`}
-                                      >
-                                        <X className="size-3" />
-                                      </button>
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-
-                              {props.bots.length > 0 && (
-                                <div className="space-y-2 border-t border-agent-line-subtle pt-3">
-                                  {/*
-                                    The roster shows only where it is needed: adding an
-                                    agent, or choosing the role one is added under. The
-                                    chips above already answer "who is on this project";
-                                    this is every agent who is NOT on it, and it sat open
-                                    under them by default. The line beside the button keeps
-                                    a staged selection from vanishing with the list it was
-                                    staged from.
-                                  */}
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <Btn
-                                      variant="ghost"
-                                      onClick={() => setAddAgentOpen((previous) => !previous)}
-                                      title={
-                                        addAgentOpen
-                                          ? "Hide the agent roster"
-                                          : "Show the agent roster to add someone to this project"
-                                      }
-                                    >
-                                      {addAgentOpen ? <X className="size-3.5" /> : <UserPlus className="size-3.5" />}
-                                      {addAgentOpen ? "Hide roster" : "Add agent"}
-                                    </Btn>
-                                    {selectedCount > 0 && (
-                                      <span className="text-xs text-agent-ink-tertiary">
-                                        {selectedCount} staged, not added yet
-                                      </span>
-                                    )}
-                                    {!addAgentOpen && selectedCount > 0 && (
-                                      <Btn onClick={() => void attachSelectedBots(p.id)} disabled={memberBusy === p.id}>
-                                        <UserPlus className="size-3.5" /> Add {selectedCount} selected bot{selectedCount === 1 ? "" : "s"}
-                                      </Btn>
-                                    )}
-                                  </div>
-
-                                  {addAgentOpen && (
-                                    <div className="space-y-2">
-                                      <div className="flex flex-wrap items-center gap-2">
-                                        <label className="text-xs font-semibold text-agent-ink-secondary" htmlFor={`role-${p.id}`}>
-                                          New bot role
-                                        </label>
-                                        <input
-                                          id={`role-${p.id}`}
-                                          value={memberRole}
-                                          onChange={(event) => setMemberRole(event.target.value)}
-                                          maxLength={64}
-                                          className="min-w-32 rounded-lg border border-agent-line-subtle bg-agent-surface-card px-2 py-1 text-xs text-agent-ink-primary"
-                                          placeholder="worker"
-                                        />
-                                      </div>
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <input
-                                          value={staffQuery}
-                                          onChange={(event) => setStaffQuery(event.target.value)}
-                                          placeholder="Search agents not on this project…"
-                                          className={`${inputCls} !w-auto min-w-40 flex-1`}
-                                          aria-label={`Search agents to add to ${p.name}`}
-                                        />
-                                        <Btn
-                                          variant="ghost"
-                                          onClick={() =>
-                                            setSelectedBots((previous) => ({
-                                              ...previous,
-                                              [p.id]: Array.from(new Set([...(previous[p.id] || []), ...addable.map((bot) => bot.name)])),
-                                            }))
-                                          }
-                                          disabled={addable.length === 0}
-                                          title="Stage every agent this search currently shows"
-                                        >
-                                          <CheckCheck className="size-3.5" /> Select shown
-                                        </Btn>
-                                        <Btn
-                                          variant="ghost"
-                                          onClick={() => setSelectedBots((previous) => ({ ...previous, [p.id]: [] }))}
-                                          disabled={selectedCount === 0}
-                                        >
-                                          <X className="size-3.5" /> Clear
-                                        </Btn>
-                                      </div>
-                                      <div className="grid gap-1.5 sm:grid-cols-2">
-                                        {addable.map((bot) => {
-                                          const checked = (selectedBots[p.id] || []).includes(bot.name);
-                                          return (
-                                            <label key={bot.name} aria-label={`${bot.display_name || bot.name} @${bot.name}`} className="flex cursor-pointer items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-card px-2.5 py-2 hover:border-agent-line-strong">
-                                              <input
-                                                type="checkbox"
-                                                checked={checked}
-                                                onChange={(event) =>
-                                                  setSelectedBots((previous) => {
-                                                    const current = previous[p.id] || [];
-                                                    return {
-                                                      ...previous,
-                                                      [p.id]: event.target.checked
-                                                        ? [...current, bot.name]
-                                                        : current.filter((name) => name !== bot.name),
-                                                    };
-                                                  })
-                                                }
-                                                className="accent-primary"
-                                              />
-                                              <span className="min-w-0">
-                                                <span className="block truncate text-xs font-medium">{bot.display_name || bot.name}</span>
-                                                <span className="block truncate font-mono text-xs text-agent-ink-tertiary">@{bot.name}</span>
-                                              </span>
-                                            </label>
-                                          );
-                                        })}
-                                      </div>
-                                      {addable.length === 0 && (
-                                        <p className="text-xs text-agent-ink-tertiary">
-                                          {staffQuery.trim()
-                                            ? `No agent outside this project matches “${staffQuery.trim()}”.`
-                                            : "Every agent on the roster is already on this project."}
-                                        </p>
-                                      )}
-                                      <Btn
-                                        onClick={() => void attachSelectedBots(p.id)}
-                                        disabled={memberBusy === p.id || selectedCount === 0}
-                                      >
-                                        <UserPlus className="size-3.5" /> {selectedCount > 0 ? `Add ${selectedCount} selected bot${selectedCount === 1 ? "" : "s"}` : "Select bots to add"}
-                                      </Btn>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </ProjectCard>
-                            </DetailPanel>
-
-                            <DetailPanel tab="details" active={detailTab}>
-                            <ProjectCard title="Project details" icon={<Pencil className="size-4 text-agent-ink-secondary" />}>
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <p className="text-xs text-agent-ink-secondary">
-                                  Rename, retarget or rewrite what every conversation in this project follows.
-                                </p>
-                                {editing?.id !== p.id && (
-                                  <Btn
-                                    variant="ghost"
-                                    onClick={() => {
-                                      setEditing({ id: p.id, name: p.name, instructions: p.instructions });
-                                      setEditMeta({ company_id: p.company_id ?? "", folder: p.folder ?? "" });
-                                    }}
-                                  >
-                                    <Pencil className="size-3.5" /> Edit
-                                  </Btn>
-                                )}
-                              </div>
-                              {editing?.id === p.id ? (
-                                <div className="space-y-2">
-                                  <Field label="Project name" hint="Shown everywhere this project is listed.">
-                                    <input
-                                      value={editing.name}
-                                      onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                                      className={inputCls}
-                                      aria-label="Project name"
-                                    />
-                                  </Field>
-                                  <Field label="Project instructions" hint="The agent follows these in every conversation inside this project.">
-                                    <textarea
-                                      value={editing.instructions}
-                                      onChange={(e) => setEditing({ ...editing, instructions: e.target.value })}
-                                      rows={3}
-                                      className={inputCls}
-                                      aria-label="Project instructions to save"
-                                    />
-                                  </Field>
-                                  <div className="grid gap-2 sm:grid-cols-2">
-                                    <Field label="Project folder" hint="Optional local directory. Browse picks one inside your allowed workspace roots.">
-                                      <div className="flex gap-2">
-                                        <input
-                                          value={editMeta.folder}
-                                          onChange={(e) => setEditMeta({ ...editMeta, folder: e.target.value })}
-                                          className={inputCls}
-                                          placeholder="C:\work\my-project"
-                                          aria-label="Project folder"
-                                        />
-                                        <Btn variant="ghost" onClick={() => setFolderPickerFor("edit")}>
-                                          Browse…
-                                        </Btn>
-                                      </div>
-                                      {folderPickerFor === "edit" && (
-                                        <FolderPicker
-                                          open
-                                          startPath={editMeta.folder || null}
-                                          onClose={() => setFolderPickerFor(null)}
-                                          onPick={(path) => {
-                                            setEditMeta({ ...editMeta, folder: path });
-                                            setFolderPickerFor(null);
-                                          }}
-                                        />
-                                      )}
-                                    </Field>
-                                    <Field label="Company ID" hint="Optional company scope.">
-                                      <input
-                                        value={editMeta.company_id}
-                                        onChange={(e) => setEditMeta({ ...editMeta, company_id: e.target.value })}
-                                        className={inputCls}
-                                        placeholder="northwind-robotics"
-                                        aria-label="Company ID"
-                                      />
-                                    </Field>
-                                  </div>
-                                  <div className="flex gap-2">
-                                    <Btn
-                                      onClick={() =>
-                                        void act(
-                                          () =>
-                                            updateProject(p.id, {
-                                              name: editing.name.trim() || p.name,
-                                              instructions: editing.instructions,
-                                              folder: editMeta.folder.trim() || null,
-                                              company_id: editMeta.company_id.trim() || null,
-                                            }).then(() => setEditing(null)),
-                                          "Project updated.",
-                                        )
-                                      }
-                                      disabled={!editing.name.trim() || (editing.name === p.name && editing.instructions === p.instructions && editMeta.folder === (p.folder ?? "") && editMeta.company_id === (p.company_id ?? ""))}
-                                    >
-                                      Save changes
-                                    </Btn>
-                                    <Btn variant="ghost" onClick={() => setEditing(null)}>Cancel</Btn>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  <p className="text-xs font-semibold text-agent-ink-primary">{p.name}</p>
-                                  <p className="whitespace-pre-wrap text-xs text-agent-ink-secondary">{p.instructions || "No instructions yet."}</p>
-                                </div>
-                              )}
-                            </ProjectCard>
-                            </DetailPanel>
-
-                            <DetailPanel tab="work" active={detailTab}>
-                            <ProjectCard
-                              title="Work"
-                              icon={<LayoutGrid className="size-4 text-agent-ink-secondary" />}
-                              actions={
-                                <Link
-                                  href={boardViewUrl(p.id)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-agent-line-subtle px-2 py-1 text-xs font-semibold text-agent-ink-primary hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
-                                >
-                                  Open board <ChevronRight aria-hidden="true" className="size-3" />
-                                </Link>
-                              }
-                            >
-                              <p className="text-xs text-agent-ink-tertiary">{PROJECT_CONVERSATION_SCOPE_NOTE}</p>
-                              <StateBoundary
-                                loading={threadLoading}
-                                error={threadError ? `This project's conversations could not be read: ${threadError}` : null}
-                                onRetry={() => void refreshThreads(p.id)}
-                                skeleton={<LoadingRows what="this project's conversations" rows={2} />}
-                              >
-                                {conversationRows.length === 0 ? (
-                                  <p className="text-xs text-agent-ink-secondary">
-                                    Empty — Start conversation above, or move a chat here from the sidebar menu.
-                                  </p>
-                                ) : (
-                                  <ul className="space-y-1">
-                                    {conversationRows.map((row) => (
-                                      <li
-                                        key={row.threadId}
-                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-card px-2.5 py-1.5"
-                                      >
-                                        <button
-                                          type="button"
-                                          onClick={() => props.onOpenThread(row.threadId)}
-                                          className="min-w-0 flex-1 truncate text-left text-xs font-medium text-agent-ink-primary hover:underline"
-                                          title={row.threadId}
-                                        >
-                                          {row.title}
-                                        </button>
-                                        <Badge
-                                          tone={row.botName ? "purple" : "gray"}
-                                          title={row.botName ? `Bound bot: ${row.botName}` : "No specialist bot is bound; the default agent handles it"}
-                                        >
-                                          {conversationAgentLabel(row.botName)}
-                                        </Badge>
-                                        {!row.recorded && (
-                                          <Badge
-                                            tone="amber"
-                                            title="The workspace chat list has it, but the project's own record has not loaded it"
-                                          >
-                                            workspace only
-                                          </Badge>
-                                        )}
-                                        <span
-                                          className="shrink-0 text-xs tabular-nums text-agent-ink-tertiary"
-                                          title="Messages stored on this conversation"
-                                        >
-                                          {conversationMessageCountLabel(row.messageCount)}
-                                        </span>
-                                        <span
-                                          className="shrink-0 text-xs text-agent-ink-tertiary"
-                                          title={absoluteStamp(row.updatedAt) ?? "no last-activity time reported"}
-                                        >
-                                          {relTime(row.updatedAt) ?? "no date"}
-                                        </span>
-                                        <button
-                                          type="button"
-                                          onClick={() => props.onOpenThread(row.threadId)}
-                                          className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-agent-ink-primary hover:underline"
-                                        >
-                                          Open <ChevronRight aria-hidden="true" className="size-3" />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            void shareExistingThread(p, { thread_id: row.threadId, title: row.title })
-                                          }
-                                          className="inline-flex items-center gap-0.5 text-xs text-agent-ink-tertiary hover:text-agent-ink-primary"
-                                          title="Announce this conversation in the project room (no @mention, so no bot turn is queued)"
-                                        >
-                                          <Share2 className="size-3" /> Share
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            void act(() => moveThread(row.threadId, null), "Moved out of project.").then((confirmed) => {
-                                              if (!confirmed) return;
-                                              setThreads((previous) => ({
-                                                ...previous,
-                                                [p.id]: (previous[p.id] || []).filter((thread) => thread.thread_id !== row.threadId),
-                                              }));
-                                              // The parent view groups by project and owns the
-                                              // header picker, so it must re-read real state.
-                                              props.onThreadsChanged?.();
-                                            });
-                                          }}
-                                          className="text-xs text-agent-ink-tertiary hover:text-agent-status-error"
-                                          title="Remove from project"
-                                        >
-                                          Remove
-                                        </button>
-                                      </li>
-                                    ))}
-                                  </ul>
-                                )}
-                              </StateBoundary>
-                            </ProjectCard>
-                            </DetailPanel>
-
-                            <DetailPanel tab="messages" active={detailTab}>
-                            <ProjectCard
-                              title="Messages"
-                              icon={<MessagesSquare className="size-4 text-agent-ink-secondary" />}
-                              actions={
-                                room ? (
-                                  <Link
-                                    href={roomViewUrl(room.name)}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-agent-line-subtle px-2 py-1 text-xs font-semibold text-agent-ink-primary hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
-                                  >
-                                    Open room <ChevronRight aria-hidden="true" className="size-3" />
-                                  </Link>
-                                ) : (
-                                  <Btn variant="ghost" onClick={() => void openProjectRoom(p)} disabled={!props.onOpenRoom}>
-                                    <MessagesSquare className="size-3.5" /> Find room
-                                  </Btn>
-                                )
-                              }
-                            >
-                              <StateBoundary
-                                loading={roomLoading}
-                                error={roomError ? `This project's rooms could not be read: ${roomError}` : null}
-                                onRetry={() => void refreshRooms(p.id)}
-                                skeleton={<LoadingRows what="this project's rooms" rows={1} />}
-                                empty={!roomsView || roomsView.rooms.length === 0}
-                                emptyState={
-                                  <p className="text-xs text-agent-ink-secondary">
-                                    {membersKnown && members.length >= 2
-                                      ? "No room is bound to this project yet. Find room creates one for the crew."
-                                      : membersKnown
-                                        ? `No room yet — a shared room opens once this project has 2 agents. It has ${members.length}.`
-                                        : "No room is bound to this project. The crew roster has not been read, so whether one is due is unknown."}
-                                  </p>
-                                }
-                              >
-                                <ul className="space-y-1">
-                                  {(roomsView?.rooms ?? []).map((row) => (
-                                    <li
-                                      key={row.name}
-                                      className="flex flex-wrap items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-canvas px-2.5 py-1.5 text-xs"
-                                    >
-                                      <span className="font-medium text-agent-ink-primary">{row.name}</span>
-                                      <Badge tone={row.status === "active" ? "green" : "gray"}>{row.status}</Badge>
-                                      <span className="text-agent-ink-tertiary">
-                                        {row.memberCount} member{row.memberCount === 1 ? "" : "s"}
-                                      </span>
-                                      <Link
-                                        href={roomViewUrl(row.name)}
-                                        className="ml-auto font-semibold text-agent-ink-primary hover:underline"
-                                      >
-                                        Open
-                                      </Link>
-                                    </li>
-                                  ))}
-                                </ul>
-                              </StateBoundary>
-                              <div className="space-y-1 border-t border-agent-line-subtle pt-2">
-                                <p className="text-xs font-semibold text-agent-ink-secondary">Recent activity</p>
-                                <StateBoundary
-                                  loading={threadLoading}
-                                  error={threadError ? `Recent activity could not be read: ${threadError}` : null}
-                                  empty={recentThreads.length === 0}
-                                  emptyState={
-                                    <p className="text-xs text-agent-ink-tertiary">No recent activity reported.</p>
-                                  }
-                                  skeleton={<LoadingRows what="recent activity" rows={1} />}
-                                >
-                                  <ul className="space-y-0.5">
-                                    {recentThreads.map((t) => (
-                                      <li key={t.thread_id} className="flex items-center justify-between gap-2 text-xs">
-                                        <button
-                                          type="button"
-                                          onClick={() => props.onOpenThread(t.thread_id)}
-                                          className="truncate text-left text-agent-ink-secondary hover:text-agent-ink-primary"
-                                        >
-                                          {t.display_name || t.thread_id}
-                                        </button>
-                                        <span className="shrink-0 text-agent-ink-tertiary">
-                                          {relTime(t.updated_at) ?? "no date"}
-                                        </span>
-                                      </li>
-                                    ))}
-                                  </ul>
-                                </StateBoundary>
-                              </div>
-                            </ProjectCard>
-                            </DetailPanel>
-
-                            <DetailPanel tab="operations" active={detailTab}>
-                            <SettingsCard title="Project controls">
-                              <SettingsRow
-                                label="Project lifecycle"
-                                description={
-                                  p.status === "archived"
-                                    ? "This project is archived; restoring returns it to the active list."
-                                    : "Archiving keeps its conversations and takes it out of the active list."
-                                }
-                              >
-                                {p.status === "archived" ? (
-                                  <Btn variant="ghost" onClick={() => void act(() => restoreProject(p.id), "Restored.")}>
-                                    <ArchiveRestore className="size-3.5" /> Restore
-                                  </Btn>
-                                ) : (
-                                  <Btn variant="ghost" onClick={() => void act(() => archiveProject(p.id), "Archived.")}>
-                                    <Archive className="size-3.5" /> Archive
-                                  </Btn>
-                                )}
-                              </SettingsRow>
-                              {p.folder && (
-                                <SettingsRow label="Project files" description={p.folder}>
-                                  <Btn
-                                    variant="ghost"
-                                    onClick={() => {
-                                      const folder = p.folder;
-                                      if (!folder) return;
-                                      if (filesFor === p.id) {
-                                        setFilesFor(null);
-                                        return;
-                                      }
-                                      setFilesFor(p.id);
-                                      readProjectFiles(p.id, folder);
-                                    }}
-                                  >
-                                    <Folder className="size-3.5" /> Files{filesFor === p.id ? " (open)" : ""}
-                                  </Btn>
-                                </SettingsRow>
-                              )}
-                              {filesFor === p.id && (
-                                <div className="space-y-1 rounded-xl border border-agent-line-subtle bg-agent-surface-canvas p-2.5 my-3">
-                                  <p className="break-all text-xs text-agent-ink-tertiary">{p.folder}</p>
-                                  {fileLoading ? (
-                                    <LoadingRows what="the project folder" rows={1} />
-                                  ) : fileError ? (
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <p className="text-xs text-agent-status-error" role="alert">{fileError}</p>
-                                      <Btn
-                                        variant="ghost"
-                                        onClick={() => {
-                                          const folder = p.folder;
-                                          if (folder) readProjectFiles(p.id, folder);
-                                        }}
-                                      >
-                                        <RefreshCw className="size-3.5" /> Retry
-                                      </Btn>
-                                    </div>
-                                  ) : fileEntries.length === 0 ? (
-                                    <p className="text-xs text-agent-ink-tertiary">
-                                      The folder is empty — the agent&apos;s work products will appear here.
-                                    </p>
-                                  ) : (
-                                    <ul className="space-y-0.5">
-                                      {fileEntries.map((entry) => (
-                                        <li key={entry.name} className="flex items-center gap-2 text-xs">
-                                          {entry.kind === "dir" ? (
-                                            <Folder aria-hidden="true" className="size-3 text-agent-ink-tertiary" />
-                                          ) : (
-                                            <FileText aria-hidden="true" className="size-3 text-agent-ink-tertiary" />
-                                          )}
-                                          <span className="truncate">{entry.name}</span>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
-                                </div>
-                              )}
-                            </SettingsCard>
-
-                            <ProjectCard title="Live project state" icon={<Brain className="size-4 text-agent-ink-secondary" />}>
-                              <ProjectOverviewPanel projectId={p.id} onOpenLive={props.onOpenLiveProject} />
-                              <ProjectCrewPanel
-                                projectId={p.id}
-                                projectName={p.name}
-                                onAddAgent={() => {
-                                  setDetailTab("crew");
-                                  setAddAgentOpen(true);
-                                }}
-                              />
-                            </ProjectCard>
-                            </DetailPanel>
+                            <ProjectDetailPanel
+                              project={p}
+                              detailTab={detailTab}
+                              total={total}
+                              companyLabel={companyLabel}
+                              companyNote={companyNote}
+                              members={members}
+                              membersKnown={membersKnown}
+                              teamLoading={teamLoading}
+                              teamError={teamError}
+                              refreshTeam={refreshTeam}
+                              botLabel={botLabel}
+                              removeBot={removeBot}
+                              memberBusy={memberBusy}
+                              bots={props.bots}
+                              addAgentOpen={addAgentOpen}
+                              setAddAgentOpen={setAddAgentOpen}
+                              selectedCount={selectedCount}
+                              attachSelectedBots={attachSelectedBots}
+                              memberRole={memberRole}
+                              setMemberRole={setMemberRole}
+                              staffQuery={staffQuery}
+                              setStaffQuery={setStaffQuery}
+                              selectedBots={selectedBots}
+                              setSelectedBots={setSelectedBots}
+                              addable={addable}
+                              editing={editing}
+                              setEditing={setEditing}
+                              editMeta={editMeta}
+                              setEditMeta={setEditMeta}
+                              folderDraft={folderDraft}
+                              setFolderDraft={setFolderDraft}
+                              folderPickerFor={folderPickerFor}
+                              setFolderPickerFor={setFolderPickerFor}
+                              saveProjectFolder={saveProjectFolder}
+                              folderSaving={folderSaving}
+                              setDefaultProjectFolder={setDefaultProjectFolder}
+                              presentationCount={presentationCount}
+                              act={act}
+                              threadLoading={threadLoading}
+                              threadError={threadError}
+                              refreshThreads={refreshThreads}
+                              recentThreads={recentThreads}
+                              conversationRows={conversationRows}
+                              shareExistingThread={shareExistingThread}
+                              setThreads={setThreads}
+                              onThreadsChanged={props.onThreadsChanged}
+                              onOpenThread={props.onOpenThread}
+                              room={room}
+                              roomLoading={roomLoading}
+                              roomError={roomError}
+                              refreshRooms={refreshRooms}
+                              roomsView={roomsView}
+                              openProjectRoom={openProjectRoom}
+                              onOpenRoom={props.onOpenRoom}
+                              filesFor={filesFor}
+                              setFilesFor={setFilesFor}
+                              readProjectFiles={readProjectFiles}
+                              fileLoading={fileLoading}
+                              fileError={fileError}
+                              fileEntries={fileEntries}
+                              setDetailTab={setDetailTab}
+                              onOpenLiveProject={props.onOpenLiveProject}
+                            />
 
                             {inspectedProjectId === p.id && (
                               <ProjectInspectorSection

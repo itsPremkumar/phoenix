@@ -16,10 +16,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const HOOK = readFileSync(
-  new URL("../../src/components/messages/useMessagesWorkspace.ts", import.meta.url),
-  "utf8",
-);
+// The workspace hook and the room-subscription hook it composes: the
+// subscription effect moved to use-room-sse.ts, while openRoom's selection
+// reuse stayed in useMessagesWorkspace.ts.
+const HOOK = [
+  "../../src/components/messages/useMessagesWorkspace.ts",
+  "../../src/components/messages/use-room-list.ts",
+  "../../src/components/messages/use-room-sse.ts",
+]
+  .map((path) => readFileSync(new URL(path, import.meta.url), "utf8"))
+  .join("\n");
 
 test("re-opening the same room keeps the selection object, so the stream is not torn down", () => {
   // A functional update that returns the previous object for the same room:

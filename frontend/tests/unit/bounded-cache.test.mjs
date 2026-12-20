@@ -106,7 +106,7 @@ test("the input record is not mutated", () => {
 
 test("useMessagesWorkspace bounds its room cache and re-touches the open room", () => {
   const hook = fs.readFileSync(
-    path.join(here, "..", "..", "src", "components", "messages", "useMessagesWorkspace.ts"),
+    path.join(here, "..", "..", "src", "components", "messages", "use-room-list.ts"),
     "utf8",
   );
   assert.match(hook, /from "@\/lib\/bounded-cache"/, "the hook imports the bounded cache");

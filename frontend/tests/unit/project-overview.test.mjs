@@ -18,6 +18,8 @@ import test from "node:test";
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const projectsSection = read("../../src/components/sections/ProjectsSection.tsx");
+const projectDetailPanel = read("../../src/components/projects/project-detail-panel.tsx");
+const projectConversationRows = read("../../src/components/projects/project-conversations.tsx");
 const overviewPanel = read("../../src/components/sections/ProjectOverviewPanel.tsx");
 const workforce = read("../../src/components/sections/WorkforceSection.tsx");
 const chatView = [
@@ -28,8 +30,8 @@ const chatView = [
 test("the detail panel is actually rendered inside an expanded project card", () => {
   // A client module nothing imports is dead code. The panel has to be mounted by
   // the section the operator reaches from the project list.
-  assert.match(projectsSection, /import\s*\{[^}]*ProjectOverviewPanel[^}]*\}\s*from\s*"@\/components\/sections\/ProjectOverviewPanel"/);
-  assert.match(projectsSection, /<ProjectOverviewPanel[\s\S]{0,200}projectId=\{p\.id\}/);
+  assert.match(projectDetailPanel, /import\s*\{[^}]*ProjectOverviewPanel[^}]*\}\s*from\s*"@\/components\/sections\/ProjectOverviewPanel"/);
+  assert.match(projectDetailPanel, /<ProjectOverviewPanel[\s\S]{0,200}projectId=\{p\.id\}/);
 });
 
 test("a collapsed project card states what the server already told it", () => {
@@ -56,24 +58,24 @@ test("the project view never renders a server-tracked conversation as absent", (
     "the project's own record is the spine of the list",
   );
   assert.match(
-    projectsSection,
+    projectConversationRows,
     /workspace only/,
     "a workspace chat the project record has not loaded is still shown, marked",
   );
   assert.match(
-    projectsSection,
+    projectDetailPanel,
     /PROJECT_CONVERSATION_SCOPE_NOTE/,
     "the bot rail's narrower scope is explained where the list is read",
   );
   // Each row states which agent it belongs to, how many messages it holds and
   // offers an explicit open action - the three facts the tab used to omit.
-  assert.match(projectsSection, /conversationAgentLabel\(row\.botName\)/);
-  assert.match(projectsSection, /conversationMessageCountLabel\(row\.messageCount\)/);
-  assert.match(projectsSection, /Open <ChevronRight/);
+  assert.match(projectConversationRows, /conversationAgentLabel\(row\.botName\)/);
+  assert.match(projectConversationRows, /conversationMessageCountLabel\(row\.messageCount\)/);
+  assert.match(projectConversationRows, /Open <ChevronRight/);
   // The old split ("server only" block under a workspace-scoped list) is gone:
   // it made the project-wide read look like an exception instead of the list.
-  assert.doesNotMatch(projectsSection, /On the server but not in this list/);
-  assert.doesNotMatch(projectsSection, /Tracked on the server/);
+  assert.doesNotMatch(projectConversationRows, /On the server but not in this list/);
+  assert.doesNotMatch(projectConversationRows, /Tracked on the server/);
 });
 
 test("the deep per-project surface is handed the project that was opened", () => {

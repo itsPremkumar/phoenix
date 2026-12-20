@@ -480,9 +480,10 @@ test("runtime templates override the generated defaults but still fall back to b
 test("the crew panel is reachable from the Projects view and never claims a save it did not make", () => {
   const panel = readFileSync(new URL("../../src/components/projects/ProjectCrewPanel.tsx", import.meta.url), "utf8");
   const section = readFileSync(new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url), "utf8");
+  const detailPanel = readFileSync(new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url), "utf8");
 
   // A panel nothing renders is dead code.
-  assert.match(section, /ProjectCrewPanel/);
+  assert.match(detailPanel, /ProjectCrewPanel/);
   // The saved state must come from the server's reconciled response.
   assert.match(panel, /await updateCollaboration\(/);
   // An in-flight save must disable the control so a double-click cannot double-apply.

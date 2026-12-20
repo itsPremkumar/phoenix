@@ -15,6 +15,7 @@ import test from "node:test";
 const read = (relative) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");
 const section = read("../../src/components/sections/ProjectsSection.tsx");
+const detailPanel = read("../../src/components/projects/project-detail-panel.tsx");
 const crewPanel = read("../../src/components/projects/ProjectCrewPanel.tsx");
 
 test("background refresh is its own state, apart from the first read", () => {
@@ -91,7 +92,7 @@ test("the empty crew text points at a control that actually exists", () => {
   );
   assert.match(crewPanel, /props\.onAddAgent &&/, "the action renders only where the host can perform it");
   assert.match(
-    section,
+    detailPanel,
     /onAddAgent=\{\(\) => \{\s*setDetailTab\("crew"\);\s*setAddAgentOpen\(true\);/,
     "the hub wires the real Crew tab / Add agent control",
   );

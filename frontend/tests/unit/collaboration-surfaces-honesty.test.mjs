@@ -861,10 +861,16 @@ const useNoticeStubUrl = toUrl(`
   }
 `);
 
-const loadSection = async (file) => {
-  const code = transpile(read(`../../src/components/sections/${file}`), {
-    jsx: ts.JsxEmit.ReactJSX,
-  })
+/**
+ * Rewrite a section module's imports to data URLs.
+ *
+ * The Team Ops section is now composed of modules under
+ * `src/components/teamops/`; a data: URL has no hierarchical base, so each
+ * local module is transpiled and rewritten with this same map, recursively.
+ */
+const localSectionUrls = new Map();
+const rewriteSectionImports = (code) => {
+  const rewritten = code
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(
       /from\s+"react\/jsx-runtime"/,
@@ -904,6 +910,35 @@ const loadSection = async (file) => {
       `from "${confirmDialogUrl}"`,
     )
     .replace(/from\s+"@\/lib\/tasks"/, `from "${runTasksUrl}"`);
+  return rewritten.replace(
+    /from\s+"@\/components\/teamops\/([^"]+)"/g,
+    (_, name) => `from "${localSectionUrl(name)}"`,
+  );
+};
+const localSectionUrl = (name) => {
+  if (localSectionUrls.has(name)) return localSectionUrls.get(name);
+  for (const extension of [".tsx", ".ts"]) {
+    let text;
+    try {
+      text = read(`../../src/components/teamops/${name}${extension}`);
+    } catch {
+      continue;
+    }
+    const url = toUrl(
+      rewriteSectionImports(transpile(text, { jsx: ts.JsxEmit.ReactJSX })),
+    );
+    localSectionUrls.set(name, url);
+    return url;
+  }
+  throw new Error(`cannot resolve local teamops module ${name}`);
+};
+
+const loadSection = async (file) => {
+  const code = rewriteSectionImports(
+    transpile(read(`../../src/components/sections/${file}`), {
+      jsx: ts.JsxEmit.ReactJSX,
+    }),
+  );
   return load(code);
 };
 
@@ -995,7 +1030,7 @@ test("the source no longer contains the bare '?' move-button glyph or the '??' a
   // characters '?' and '??' as the entire visible content of the two move
   // buttons and as the assignee prefix. A reviewer should be able to confirm
   // the glyphs are now lucide icons with names.
-  const src = read("../../src/components/sections/TeamOpsSection.tsx");
+  const src = read("../../src/components/teamops/company-panel.tsx");
   const code = src
     .split("\n")
     .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
@@ -1051,7 +1086,7 @@ test("icon-only destructive controls in Team Ops carry an accessible name", () =
   // as an sr-only child, which is what a screen reader actually reads. The
   // room Send button moved into the mention composer (2.6); both homes must
   // still name their glyph.
-  const sectionCode = codeOnlyOf(read("../../src/components/sections/TeamOpsSection.tsx"));
+  const sectionCode = codeOnlyOf(jobsSrc);
   const composerCode = codeOnlyOf(read("../../src/components/groups/MentionComposer.tsx"));
   const homes = [
     [sectionCode, '<Ban className="size-3.5" aria-hidden="true" />'],
@@ -1072,6 +1107,12 @@ test("icon-only destructive controls in Team Ops carry an accessible name", () =
 /* ══ 12. Wiring pins: the section must keep calling what was fixed ═══════ */
 
 const teamopsSrc = read("../../src/components/sections/TeamOpsSection.tsx");
+// The Team Ops surface is split across modules; pins follow the code.
+const opsConsoleSrc = read("../../src/components/teamops/ops-console.tsx");
+const groupsSrc = read("../../src/components/teamops/groups-panel.tsx");
+const swarmsSrc = read("../../src/components/teamops/swarms-panel.tsx");
+const companySrc = read("../../src/components/teamops/company-panel.tsx");
+const jobsSrc = read("../../src/components/teamops/jobs-panel.tsx");
 const codeOnly = (src) =>
   src
     .split("\n")
@@ -1079,7 +1120,7 @@ const codeOnly = (src) =>
     .join("\n");
 
 test("the swarm lifecycle verbs are locked while a request is in flight", () => {
-  const code = codeOnly(teamopsSrc);
+  const code = codeOnly(swarmsSrc + "\n" + opsConsoleSrc);
   // `run-async` starts a background runner and `step` advances a scheduler
   // tick; a double-click on either previously did it twice.
   assert.match(code, /busySwarm/, "the swarm row needs an in-flight flag");
@@ -1161,7 +1202,7 @@ test("every Team Ops read is inside an allSettled or its own try, so no list is 
 });
 
 test("the section reports each read's own failure rather than one shared error", () => {
-  const code = codeOnly(teamopsSrc);
+  const code = codeOnly(teamopsSrc + "\n" + opsConsoleSrc + "\n" + companySrc);
   for (const key of ["groups", "swarms", "jobs", "mcp", "digest", "kpis"]) {
     assert.ok(
       code.includes(`readErrors.${key}`),
@@ -1615,7 +1656,7 @@ test("three-state group message reading in Team Ops is intact", () => {
   // Recorded correct during the audit: `openMessages` distinguishes undefined
   // (not read), null (read produced nothing) and [] (quiet room), and the
   // reason from `groupMessages` is rendered.
-  const code = codeOnly(teamopsSrc);
+  const code = codeOnly(groupsSrc);
   assert.match(code, /groupMsgError\[g\.name\]/);
   // The apostrophe is JSX-escaped in the rendered source.
   assert.match(code, /Could not read this room&apos;s messages/);
@@ -1626,7 +1667,7 @@ test("three-state group message reading in Team Ops is intact", () => {
 test("the group auto-run control was already guarded, and stays guarded", () => {
   // This is the twin of the MessagesSection defect fixed above: TeamOps had
   // the `runningGroup` lock from the start, and it must not be lost.
-  const code = codeOnly(teamopsSrc);
+  const code = codeOnly(groupsSrc);
   assert.match(code, /runningGroup/);
   assert.match(
     code,
@@ -1635,7 +1676,7 @@ test("the group auto-run control was already guarded, and stays guarded", () => 
 });
 
 test("the swarm blackboard keeps its post lock, sender gate and honest empty state", () => {
-  const code = codeOnly(teamopsSrc);
+  const code = codeOnly(swarmsSrc);
   // The route attributes every message to a bot, so a post also needs a
   // chosen sender - the lock alone was not the whole guard.
   assert.match(code, /disabled=\{posting \|\| !draft\.trim\(\) \|\| !sender\}/);

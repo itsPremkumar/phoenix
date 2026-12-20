@@ -53,7 +53,11 @@ const COMPOSER = moduleSource("MessageComposer.tsx");
 const TRANSCRIPT = moduleSource("RoomTranscript.tsx");
 const SHARED = moduleSource("shared.tsx");
 const SEARCH = moduleSource("SearchResults.tsx");
-const HOOK = moduleSource("useMessagesWorkspace.ts");
+// The workspace hook and the list model it composes: the openConversation
+// opener moved to use-room-list.ts, the shortcut map stayed in the workspace.
+const HOOK = ["useMessagesWorkspace.ts", "use-room-list.ts"]
+  .map(moduleSource)
+  .join("\n");
 
 /** Evaluate one dependency-free module exactly as shipped. */
 function loadModule(source, name) {

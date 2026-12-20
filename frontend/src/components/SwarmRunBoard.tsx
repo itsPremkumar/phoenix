@@ -36,7 +36,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Layers3, ListChecks, Network, Users } from "lucide-react";
 import { listSwarms, swarmDetails, swarmMetrics, hasRefreshableSwarms, isTerminalSwarmStatus, swarmProgress, swarmProgressLabel } from "@/lib/teamops";
-import { subscribeSwarmEvents } from "@/lib/swarm-events";
+import { subscribeSwarmEvents, type SwarmEventGap } from "@/lib/swarm-events";
 import { swarmRunRows, swarmRecoveryBanner, type SwarmRunRow, type SwarmRecoveryBanner } from "@/lib/swarm-run-board";
 import { pick } from "@/lib/http";
 import { followVisibility } from "@/lib/visibility";
@@ -68,6 +68,25 @@ interface ExpandedState {
   mode: ReturnType<typeof swarmModeBadge> | null;
 }
 
+/**
+ * The sentence for one labelled hole in the event stream.
+ *
+ * The count is the server's own; an unreadable frame says so instead of
+ * reading as "zero events skipped". A gap is a notice, not a failure: the
+ * stream continues, and the existing refresh keeps the rows current.
+ */
+function gapNote(gap: SwarmEventGap): string {
+  const count =
+    gap.skipped === null
+      ? "an unreadable number of events"
+      : `${gap.skipped} ${gap.skipped === 1 ? "event" : "events"}`;
+  const replay =
+    gap.oldestReplayed === null
+      ? ""
+      : ` (the oldest event the journal could replay was #${gap.oldestReplayed})`;
+  return `The live event stream for this swarm skipped ${count}${replay} — the rows below may be missing updates until the next refresh.`;
+}
+
 export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: SwarmRunBoardProps) {
   const [rows, setRows] = useState<SwarmRunRow[]>([]);
   const [readError, setReadError] = useState<string | null>(null);
@@ -75,6 +94,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<ExpandedState | null>(null);
   const [streamFallback, setStreamFallback] = useState<{ swarmId: string | null; reason: string } | null>(null);
+  const [streamGap, setStreamGap] = useState<{ swarmId: string | null; gap: SwarmEventGap } | null>(null);
   const [_streamEndedTick, setStreamEndedTick] = useState(0);
   const [recovery, setRecovery] = useState<SwarmRecoveryBanner | null>(null);
   const loadingRef = useRef(false);
@@ -183,6 +203,12 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
     if (!swarmId || !streaming) return;
     const handle = subscribeSwarmEvents(swarmId, {
       onEvent: scheduleRefresh,
+      onGap: (gap) => {
+        // A labelled hole in the journal: the server could not replay every
+        // event after the resume cursor. Keep the notice visible where the
+        // rows are; the frame still refreshed them above.
+        setStreamGap({ swarmId: swarmId ?? null, gap });
+      },
       onEnd: () => {
         // The server closed its observation window. Re-read first and only
         // then allow a re-subscribe — the effect's `streaming` gate decides
@@ -203,6 +229,12 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
   const streamFallbackReason =
     streamFallback !== null && streamFallback.swarmId === (swarmId ?? null)
       ? streamFallback.reason
+      : null;
+  // The same rule for a labelled gap: it belongs to the swarm whose stream
+  // reported it, so pinning another swarm cannot inherit the notice.
+  const streamGapNotice =
+    streamGap !== null && streamGap.swarmId === (swarmId ?? null)
+      ? streamGap.gap
       : null;
 
   useEffect(() => {
@@ -322,6 +354,11 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
       {streamNote && (
         <p className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400" data-swarm-stream-fallback>
           {streamNote}
+        </p>
+      )}
+      {streamGapNotice && (
+        <p className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400" data-swarm-stream-gap>
+          {gapNote(streamGapNotice)}
         </p>
       )}
       {recovery && (

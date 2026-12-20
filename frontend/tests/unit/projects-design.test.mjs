@@ -18,6 +18,8 @@ import ts from "@typescript/typescript6";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const section = read("../../src/components/sections/ProjectsSection.tsx");
+const detailPanel = read("../../src/components/projects/project-detail-panel.tsx");
+const staffingPanel = read("../../src/components/projects/project-staffing-panel.tsx");
 const projectDir = new URL("../../src/components/projects/", import.meta.url);
 const projectFiles = readdirSync(projectDir)
   .filter((name) => /\.(ts|tsx)$/.test(name))
@@ -90,8 +92,8 @@ test("every read, mutation and destination from the old surface is still referen
 
 test("no raw JSON <pre> remains; unprojected fields are labelled rows in a details", () => {
   assert.doesNotMatch(combined, /<pre[\s>]/, "a <pre> is raw JSON by another name");
-  assert.match(section, /<details/, "unprojected presentation fields need a disclosure");
-  assert.match(section, /presentationRows\(p\.presentation\)/, "and readable rows inside it");
+  assert.match(detailPanel, /<details/, "unprojected presentation fields need a disclosure");
+  assert.match(detailPanel, /presentationRows\(p\.presentation\)/, "and readable rows inside it");
 });
 
 test("the page is a command center: header, summary strip, master-detail", () => {
@@ -244,12 +246,12 @@ test("a failed or unread roster is never painted as an empty crew", () => {
     "the roster's known state is the same rule the list row uses",
   );
   assert.match(
-    section,
+    staffingPanel,
     /membersKnown \? `\(\$\{members\.length\}\)` : "\(not reported\)"/,
     "the heading reports a count only when it was read",
   );
   assert.match(
-    section,
+    staffingPanel,
     /!membersKnown \? \(\s*<p className="text-xs text-agent-ink-secondary">\s*The project team is not reported/,
     "the empty-crew sentence is gated on a successful read",
   );
@@ -276,10 +278,10 @@ test("files are held per project and never shown across a switch", () => {
   assert.match(section, /const fileEntries = filesByProject\[p\.id\] \?\? \[\]/);
   assert.match(section, /const fileError = filesErrors\[p\.id\]/);
   assert.match(section, /const fileLoading = Boolean\(filesLoading\[p\.id\]\)/);
-  assert.match(section, /readProjectFiles\(p\.id, folder\)/);
-  const controls = section.slice(
-    section.indexOf('title="Project controls"'),
-    section.indexOf('<ProjectCard title="Live project state"'),
+  assert.match(detailPanel, /readProjectFiles\(p\.id, folder\)/);
+  const controls = detailPanel.slice(
+    detailPanel.indexOf('title="Project controls"'),
+    detailPanel.indexOf('<ProjectCard title="Live project state"'),
   );
   const loadingAt = controls.indexOf("fileLoading ? (");
   const errorAt = controls.indexOf("fileError ? (");

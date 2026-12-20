@@ -29,6 +29,8 @@ const moduleSource = (name) =>
 
 const MESSAGES_VIEW = read("../../src/lib/messages-view.ts");
 const HOOK = moduleSource("useMessagesWorkspace.ts");
+const SSE = moduleSource("use-room-sse.ts");
+const ROOM_LIST = moduleSource("use-room-list.ts");
 const LIST = moduleSource("ConversationList.tsx");
 const TRANSCRIPT = moduleSource("RoomTranscript.tsx");
 const MEMBERS = moduleSource("MembersPanel.tsx");
@@ -100,7 +102,7 @@ test("reReadRoomState keeps an already-readable transcript readable", () => {
 
 test("opening a room re-reads through the shared state rule", () => {
   assert.match(
-    HOOK,
+    ROOM_LIST,
     /setRoomRead\(\(prev\) => reReadRoomState\(prev, name\)\)/,
     "openRoom must not reset an ok read to loading on a live re-read",
   );
@@ -109,10 +111,10 @@ test("opening a room re-reads through the shared state rule", () => {
 /* -- UX-4: "Open direct chat" opens the DM, it does not just register ----- */
 
 test("starting a direct chat opens the thread it names", () => {
-  const start = HOOK.indexOf("const startDm = () => {");
+  const start = ROOM_LIST.indexOf("const startDm = () => {");
   assert.ok(start > -1, "startDm is defined");
-  const end = HOOK.indexOf("const send = async", start);
-  const body = HOOK.slice(start, end > start ? end : undefined);
+  const end = ROOM_LIST.indexOf("const send = async", start);
+  const body = ROOM_LIST.slice(start, end > start ? end : undefined);
   assert.match(body, /ensureRosterAgent\(/, "the agent is registered first");
   assert.match(body, /openDm\(/, "then the DM is opened");
   assert.ok(
@@ -268,10 +270,10 @@ test("the @ button uses the caret-aware insert", () => {
 /* -- RT-11: a typing retraction clears the indicator ---------------------- */
 
 test("a typing retraction clears the actor instead of showing them typing for 3s", () => {
-  const start = HOOK.indexOf('if (kind === "typing")');
+  const start = SSE.indexOf('if (kind === "typing")');
   assert.ok(start > -1, "the typing branch lives in the room-event handler");
-  const end = HOOK.indexOf('if (kind === "poll"', start);
-  const branch = HOOK.slice(start, end > start ? end : undefined);
+  const end = SSE.indexOf('if (kind === "poll"', start);
+  const branch = SSE.slice(start, end > start ? end : undefined);
   // The frame is {type:"typing", actor, data:{is_typing}}; only an explicit
   // false retracts - a legacy frame without the field still means "typing".
   assert.match(branch, /\.is_typing/, "the frame's is_typing value is read");

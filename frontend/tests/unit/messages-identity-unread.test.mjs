@@ -27,6 +27,18 @@ const MODULES = readdirSync(MESSAGES_DIR)
   .map((file) => [file, readFileSync(new URL(file, MESSAGES_DIR), "utf8")]);
 const moduleSource = (name) =>
   MODULES.find(([file]) => file === name)?.[1] ?? "";
+// The workspace hook and the hooks it composes: a source pin follows the code
+// it pins when a block moves into one of the extracted hooks.
+const WORKSPACE = [
+  "useMessagesWorkspace.ts",
+  "use-room-list.ts",
+  "use-room-presence.ts",
+  "use-room-activity.ts",
+  "use-room-polls.ts",
+  "use-room-sse.ts",
+]
+  .map(moduleSource)
+  .join("\n");
 
 /* -- load the shipped pure modules ---------------------------------------- */
 
@@ -228,12 +240,12 @@ test("presence is rendered from the one vocabulary", () => {
   assert.match(moduleSource("ConversationList.tsx"), /presenceDotClass\(/);
   assert.match(moduleSource("MembersPanel.tsx"), /const dot = presenceDotClass;/);
   assert.match(moduleSource("RoomHeader.tsx"), /busySummary\(/);
-  assert.match(moduleSource("useMessagesWorkspace.ts"), /resolvePresence\(/);
+  assert.match(WORKSPACE, /resolvePresence\(/);
 });
 
 test("unread is rendered from the one fact", () => {
   assert.match(moduleSource("ConversationList.tsx"), /resolveUnread\(/);
-  assert.match(moduleSource("useMessagesWorkspace.ts"), /resolveUnread\(/);
+  assert.match(WORKSPACE, /resolveUnread\(/);
   assert.match(moduleSource("inbox.ts"), /export function resolveUnread\(/);
 });
 
@@ -251,7 +263,7 @@ test("the duplicates the resolvers replace are gone", () => {
     /e\.state === "busy" \|\| e\.state === "online"/,
   );
   assert.doesNotMatch(
-    stripComments(moduleSource("useMessagesWorkspace.ts")),
+    stripComments(WORKSPACE),
     /m\.state === "busy" \|\| m\.state === "online"/,
   );
   // The unread claim is the resolver's, not an inline `> 0`.
@@ -262,7 +274,7 @@ test("the duplicates the resolvers replace are gone", () => {
 });
 
 test("the existing fallbacks are retained", () => {
-  const hook = moduleSource("useMessagesWorkspace.ts");
+  const hook = WORKSPACE;
   // The thread roster still fills gaps the bot profile read left.
   assert.match(hook, /roster\.forEach\(\(r\) => \{/);
   assert.match(hook, /if \(a && !map\[r\.name\]\) map\[r\.name\] = a;/);

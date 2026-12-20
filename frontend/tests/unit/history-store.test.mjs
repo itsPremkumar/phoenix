@@ -85,10 +85,11 @@ test("bot profiles expose project creation and Projects manages multi-bot member
   assert.match(card, /onSelect\(bot\)/);
 
   const projects = read("../../src/components/sections/ProjectsSection.tsx");
+  const projectStaffing = read("../../src/components/projects/project-staffing-panel.tsx");
   assert.match(projects, /attachProjectAgents/);
   assert.match(projects, /detachProjectAgent/);
   assert.match(projects, /type="checkbox"/);
-  assert.match(projects, /Add .*selected bot/);
+  assert.match(projectStaffing, /Add .*selected bot/);
 });
 
 test("the local archive is never destructively swept for 'empty' threads on startup", () => {

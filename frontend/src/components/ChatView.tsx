@@ -46,7 +46,6 @@ import {
   revealEarlier,
   type TranscriptWindowState,
 } from "@/lib/transcript-window";
-import { collectWorkspaceContent } from "@/lib/workspace-sheet";
 import { TaskList } from "@/components/TaskList";
 import type { SubagentTask } from "@/lib/sse-reducer";
 import { emptyTodoPlan, type TodoPlan } from "@/lib/sse-reducer";
@@ -175,17 +174,15 @@ import { WorkspaceNavHeader } from "@/components/chat/WorkspaceNavHeader";
 import { hideConfirmedEmptyDrafts, startHistoryArchive } from "@/components/chat/history-archive";
 import { useVoiceConversation, type VoiceSendMessage } from "@/components/chat/voice-conversation";
 import { useThreadDraft } from "@/components/chat/composer/use-thread-draft";
-import { useAgentMentions } from "@/components/chat/use-agent-mentions";
+import { useInspectorWiring } from "@/components/chat/use-inspector-wiring";
+import { useBotsWiring } from "@/components/chat/use-bots-wiring";
+import { useProjectsWiring } from "@/components/chat/use-projects-wiring";
 import { useTranscriptSearch } from "@/components/chat/use-transcript-search";
 import { useTranscriptTools } from "@/components/chat/use-transcript-tools";
 import { useTranscriptFollow } from "@/components/chat/use-transcript-follow";
-import { inspectorTabFromSearch, writeInspectorTabToUrl } from "@/components/chat/inspector-url";
+import { inspectorTabFromSearch } from "@/components/chat/inspector-url";
 import {
-  inspectorSurfaceVisible,
-  matchesWideInspectorLayout,
-  useWideInspectorLayout,
   CHAT_INSPECTOR_TABS,
-  type ChatInspectorTab,
 } from "@/components/chat/ChatInspector";
 import { ShortcutLegend } from "@/components/chat/ShortcutLegend";
 import { hasOpenOverlay, isEditableTarget } from "@/lib/a11y";
@@ -910,121 +907,20 @@ export default function ChatView({
   // Transcript search state, matches and the Ctrl+F shortcut live in their own
   // module; the transcript window below still consumes the current hit.
   const search = useTranscriptSearch(messages);
-  // Agent workspace sheet: open state plus whether the operator
-  // deliberately closed it (which disables auto-open for this thread).
-  const [workspaceOpen, setWorkspaceOpen] = useState(false);
-  const [workspaceDismissed, setWorkspaceDismissed] = useState(false);
-  // True when the content effect, not the reader, selected the workspace tab.
-  // Below xl the inspector is the modal Sheet, so that selection must not open
-  // it by itself - the toggle carries the count until the reader asks.
-  const [workspaceAutoOpened, setWorkspaceAutoOpened] = useState(false);
-  const wideInspectorLayout = useWideInspectorLayout();
-  // The inspector starts open where it is a column (xl and up) and closed where
-  // it is the sheet: a modal covering the chat on first paint is not an
-  // "open by default" any reader asked for.
-  const [inspectorOpen, setInspectorOpen] = useState(matchesWideInspectorLayout);
-  // Declared before its first readers (`openWorkspace` and the URL effects):
-  // the tab is part of the address (`?inspector=files`), so a reload or a
-  // shared link lands on the same panel, and an unknown value resolves to the
-  // default instead of selecting a retired panel.
-  const [activeContextTab, setActiveContextTab] =
-    useState<ChatInspectorTab>(() => {
-      if (typeof window === "undefined") return "conversation";
-      return (
-        inspectorTabFromSearch(window.location.search, CHAT_INSPECTOR_TABS) ??
-        "conversation"
-      );
-    });
-  const inspectorVisible = inspectorSurfaceVisible({
+  const {
     inspectorOpen,
-    workspaceRequested: workspaceOpen,
-    workspaceAutoOpened,
-    isWideLayout: wideInspectorLayout,
-  });
-  const openWorkspace = () => {
-    setWorkspaceDismissed(false);
-    setInspectorOpen(false);
-    setWorkspaceOpen(true);
-    setActiveContextTab("agent");
-    setWorkspaceAutoOpened(false);
-    writeInspectorTabToUrl("agent");
-  };
-  const openInspector = (tab: ChatInspectorTab = "conversation") => {
-    setWorkspaceDismissed(true);
-    setWorkspaceOpen(false);
-    setInspectorOpen(true);
-    setActiveContextTab(tab);
-    setWorkspaceAutoOpened(false);
-    writeInspectorTabToUrl(tab);
-  };
-  const toggleInspector = () => {
-    if (inspectorOpen) {
-      setInspectorOpen(false);
-      setWorkspaceOpen(false);
-      setWorkspaceAutoOpened(false);
-      return;
-    }
-    if (workspaceOpen && workspaceAutoOpened) {
-      // The content effect selected the workspace but could not reveal it at
-      // this width; the reader's toggle is the reveal.
-      setWorkspaceAutoOpened(false);
-      setInspectorOpen(true);
-      return;
-    }
-    openInspector();
-  };
-  // One tab row, one selection: choosing a non-agent tab leaves the workspace
-  // (and disarms its auto-reveal); choosing Agent reopens it.
-  const selectInspectorTab = (tab: ChatInspectorTab) => {
-    if (tab === "agent") {
-      openWorkspace();
-      return;
-    }
-    openInspector(tab);
-  };
-  const closeInspector = () => {
-    setInspectorOpen(false);
-    setWorkspaceOpen(false);
-    setWorkspaceDismissed(true);
-    setWorkspaceAutoOpened(false);
-  };
-  const workspaceContent = useMemo(
-    () => collectWorkspaceContent(messages),
-    [messages],
-  );
-  // The count the content effect left waiting behind the toggle when it could
-  // not open the sheet. Null means nothing is waiting.
-  const inspectorBadge =
-    workspaceOpen && !inspectorVisible ? workspaceContent.total : null;
-  // A first turn that produces files/commands/pages/artifacts opens
-  // the sheet on its own — the product of the session deserves to be
-  // seen. An explicit close wins permanently for the thread, and a
-  // thread switch re-arms the behaviour for the next conversation.
-  //
-  // Kept as an effect, not a derivation: the auto-open is a one-shot
-  // transition, not a value. It must respect the sticky dismissal, record that
-  // the sheet was auto-revealed (`workspaceAutoOpened` is what `toggleInspector`
-  // consults), switch the inspector off and select the Agent tab in the same
-  // commit, and stay quiet while the operator already has either surface open.
-  // A rendered expression can compute what to show but cannot write those four
-  // interdependent states as one transition; `chat-panel-layout.test.mjs`
-  // pins it.
-  useEffect(() => {
-    if (workspaceContent.total > 0 && !workspaceDismissed && !workspaceOpen) {
-      setInspectorOpen(false);
-      setWorkspaceOpen(true);
-      setActiveContextTab("agent");
-      setWorkspaceAutoOpened(true);
-    }
-  }, [workspaceContent.total, workspaceDismissed, workspaceOpen]);
-  const closeWorkspace = () => {
-    setWorkspaceOpen(false);
-    setWorkspaceDismissed(true);
-    setWorkspaceAutoOpened(false);
-    // The workspace sheet's own close used to close its aside outright; the
-    // one inspector surface must go with it.
-    setInspectorOpen(false);
-  };
+    activeContextTab,
+    setActiveContextTab,
+    inspectorVisible,
+    openWorkspace,
+    openInspector,
+    toggleInspector,
+    selectInspectorTab,
+    closeInspector,
+    workspaceContent,
+    inspectorBadge,
+    closeWorkspace,
+  } = useInspectorWiring({ messages });
   /**
    * Whether a message may delegate work to background subagents.
    *
@@ -1187,21 +1083,6 @@ export default function ChatView({
       noticeTimerRef.current = null;
     }, 4500);
   }, []);
-  /**
-   * Swap the Bots view between the Agents workspace and the classic gallery,
-   * persisting the choice in `agents.workspace_v2`. The view changes first so
-   * the toggle feels immediate; a failed write is reported rather than
-   * silently leaving the next load in the other mode.
-   */
-  const setAgentsWorkspaceMode = (enabled: boolean) => {
-    setAgentsWorkspaceV2(enabled);
-    // The mode belongs to the profiles surface; show it instead of flipping a
-    // toggle whose result would stay hidden behind the Team ops tab.
-    setBotsTab("profiles");
-    void writeServerPreference("agents.workspace_v2", { enabled }).catch((error: unknown) => {
-      flash(`The Agents workspace preference could not be saved: ${errMsg(error)}`);
-    });
-  };
   // Clear a pending notice timer on unmount so it cannot setState afterwards.
   useEffect(() => () => {
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
@@ -1422,27 +1303,17 @@ export default function ChatView({
     }
   };
 
-  /** Project owning the active thread (server field first, pending pick fallback). */
-  const activeProjectId: string | null =
-    threads.find((t) => t.thread_id === activeThreadId)?.projectId ||
-    pendingProjectId;
-
-  const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeProjectId) ?? null,
-    [projects, activeProjectId],
-  );
-
-  /**
-   * The workspace a project scopes its conversations to.
-   *
-   * Project ownership is durable only through the project folder: the thread's
-   * `workspace` carries it on the server, and it doubles as the agent's
-   * filesystem jail.
-   */
-  const projectWorkspace = (projectId: string | null): string | null =>
-    projectId
-      ? projectWorkspaceFolder(projects.find((project) => project.id === projectId))
-      : null;
+  const {
+    activeProjectId,
+    activeProject,
+    draftProjectScope,
+    draftScopeGenerationRef,
+  } = useProjectsWiring({
+    projects,
+    threads,
+    activeThreadId,
+    pendingProjectId,
+  });
 
   /**
    * Give a folder-less project a usable workspace instead of refusing.
@@ -1473,22 +1344,6 @@ export default function ChatView({
     }
   };
 
-  /**
-   * The project scope a new conversation is admitted with.
-   *
-   * Both fields travel to the server: `workspace` is the durable association
-   * (and the agent's jail), `projectId` is the advisory metadata. A project
-   * without a folder yields no scope at all, so a draft never claims it.
-   */
-  const draftProjectScope = (
-    projectId: string | null,
-  ): { projectId: string | null; workspace: string | null } => {
-    const workspace = projectWorkspace(projectId);
-    return { projectId: workspace ? projectId : null, workspace };
-  };
-
-  /** Generation of the current blank draft: a late folder repair must not scope a later one. */
-  const draftScopeGenerationRef = useRef(0);
 
   // The thread the network-bubble timeline is read for. `local-*` ids are
   // browser-only archive rows, and the outage timeline is a server-side durable
@@ -1891,36 +1746,6 @@ export default function ChatView({
     return () => cancelIdleCallback(id);
   }, []);
 
-  const refreshBots = async () => {
-    setBotsLoading(true);
-    // Keep the activity projection on refresh: a manual refresh that silently
-    // dropped unread badges would make a read look like a write.
-    //
-    // This had no `try`/`catch`, so a failed roster read rejected out of an
-    // async handler, skipped `setBotsLoading(false)`, and left the sidebar
-    // stuck on its skeleton for the life of the page - plus an unhandled
-    // rejection in the console. The failure is now surfaced with the server's
-    // reason and the loading state always clears in `finally`.
-    try {
-      const result = await fetchBotsResult({ activity: true });
-      if (!result.ok) {
-        // The existing roster stays on screen: an empty grid would be
-        // indistinguishable from "the workspace has no agents", which is a claim
-        // the failed read cannot make. The reason is kept for the tag palette.
-        setBotsError(result.error);
-        flash(`Agent roster unavailable. ${result.error}`);
-        return;
-      }
-      setBots(result.value);
-      setBotsError(null);
-      if (activeBot) {
-        const fresh = result.value.find((b) => b.name === activeBot.name);
-        if (fresh) setActiveBot(fresh);
-      }
-    } finally {
-      setBotsLoading(false);
-    }
-  };
 
   const reloadThreads = async (selectId?: string) => {
     setThreadsLoading(true);
@@ -2585,57 +2410,43 @@ export default function ChatView({
     return localThreadMetaRef.current[thread.thread_id]?.botName || null;
   };
 
-  /** Pick a specialist and scope history + projects to its space. */
-  const rememberBot = (bot: BotProfile | null) => {
-    stopVoiceForNavigation();
-    setActiveBot(bot);
-    if (!bot) return;
-    const mine = threads
-      .filter((t) => threadOwner(t) === bot.name)
-      .sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
-    const pick = mine[0] || null;
-    setActiveThreadId(pick ? pick.thread_id : null);
-    if (!pick) setMessages([]);
-    if (pick) {
-      localThreadMetaRef.current[pick.thread_id] = {
-        ...(localThreadMetaRef.current[pick.thread_id] || {
-          botName: null,
-          goal: null,
-        }),
-        botName: bot.name,
-      };
-      void persistLocalHistory(
-        () => setThreadMeta(pick.thread_id, { botName: bot.name }),
-        "The bot link loaded, but its local copy could not be updated.",
-      );
-    }
-  };
-
-  const handleChatWithBot = (bot: BotProfile) => {
-    stopVoiceForNavigation();
-    setActiveBot(bot);
-    setInspectedBot(null);
-    setPendingProjectId(null);
-    setActiveThreadId(null);
-    setMessages([]);
-    setGoalText(null);
-    setGoalDetails(null);
-    setGoalReadError(null);
-    setUsage(null);
-    setSuggestions([]);
-    setRequestError(null);
-    setView("chat");
-  };
-
-  // Composer tag palette: roster reduction, readability and tag selection.
-  const { mentionAgents, mentionAgentsState, switchAgentFromTag } =
-    useAgentMentions({
-      bots,
-      botsLoading,
-      botsError,
-      selectAgent: rememberBot,
-      flash,
-    });
+  const {
+    rememberBot,
+    handleChatWithBot,
+    mentionAgents,
+    mentionAgentsState,
+    switchAgentFromTag,
+    refreshBots,
+    setAgentsWorkspaceMode,
+  } = useBotsWiring({
+    bots,
+    botsLoading,
+    botsError,
+    activeBot,
+    setBots,
+    setBotsLoading,
+    setBotsError,
+    setActiveBot,
+    setInspectedBot,
+    setBotsTab,
+    setAgentsWorkspaceV2,
+    threads,
+    threadOwner,
+    localThreadMetaRef,
+    persistLocalHistory,
+    stopVoiceForNavigation,
+    setActiveThreadId,
+    setMessages,
+    setGoalText,
+    setGoalDetails,
+    setGoalReadError,
+    setUsage,
+    setSuggestions,
+    setRequestError,
+    setPendingProjectId,
+    setView,
+    flash,
+  });
 
   /** Core send: streams one answer, attaches its run id, stores everything locally. */
   /**

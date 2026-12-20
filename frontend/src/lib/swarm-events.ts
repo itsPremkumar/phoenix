@@ -27,13 +27,33 @@
  * can disclose why it stopped streaming instead of going quiet.
  *
  * A resubscription resumes from the last frame id this module saw for the
- * swarm (`Last-Event-ID`), so a reconnect does not replay the journal. The
- * server's `error` frame is a real failure, not a change: it is surfaced
- * through `onError` with the server's message.
+ * swarm (`Last-Event-ID`), so a reconnect does not replay the journal. When the
+ * bounded replay cannot reach that cursor the server labels the hole with a
+ * `gap` frame carrying its own skipped count: the notice is surfaced to the
+ * caller (and kept on the handle) instead of being consumed as one more
+ * anonymous refresh. The server's `error` frame is a real failure, not a
+ * change: it is surfaced through `onError` with the server's message.
  */
 
 import { apiFetch } from "./api-client";
 import { errMsg } from "./http";
+
+/**
+ * One labelled hole in a swarm's event stream (`event: gap`).
+ *
+ * The server sends this when a reconnect's bounded replay cannot reach the
+ * requested cursor: the events between the cursor and the oldest replayed one
+ * were not delivered. Every count is the server's own, or `null` when the
+ * frame did not carry a readable number - never a locally guessed zero.
+ */
+export interface SwarmEventGap {
+  /** How many journal events the client did not see. */
+  skipped: number | null;
+  /** The sequence the client resumed after, when the server sent it. */
+  resumedAfter: number | null;
+  /** The oldest sequence the server could replay, when it sent it. */
+  oldestReplayed: number | null;
+}
 
 export interface SwarmEventStreamHandlers {
   /** One frame arrived. Callers re-read authoritative state; never parse this as state. */
@@ -42,11 +62,27 @@ export interface SwarmEventStreamHandlers {
   onEnd: () => void;
   /** The stream failed. `reason` is the real one, for a visible fallback note. */
   onError: (reason: string) => void;
+  /**
+   * The server labelled a hole in the journal (`event: gap`).
+   *
+   * A gap is neither an event nor a failure: the stream continues, and
+   * `onEvent` still fires because the swarm may have changed. This carries
+   * the server's skipped count so the caller can disclose what it missed
+   * instead of refreshing silently.
+   */
+  onGap?: (gap: SwarmEventGap) => void;
 }
 
 export interface SwarmEventStreamHandle {
   /** Stop consuming. Idempotent; no `onEnd`/`onError` fires after this. */
   close: () => void;
+  /**
+   * The last gap the server labelled on this subscription, or `null`.
+   *
+   * The notice also reaches `onGap` as it arrives; this is for callers that
+   * hold the handle and cannot pass a handler of their own.
+   */
+  lastGap: () => SwarmEventGap | null;
 }
 
 /**
@@ -90,9 +126,41 @@ function errorReason(data: string): string {
   return data.trim() || "the swarm event stream reported an error";
 }
 
+/**
+ * The server's `gap` frame carries `{resumed_after, oldest_replayed, skipped}`.
+ *
+ * Unreadable fields stay `null`: a frame this client cannot parse must not be
+ * reported as "zero events skipped".
+ */
+function gapNotice(data: string): SwarmEventGap {
+  const absent: SwarmEventGap = {
+    skipped: null,
+    resumedAfter: null,
+    oldestReplayed: null,
+  };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    return absent;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return absent;
+  }
+  const row = parsed as Record<string, unknown>;
+  const count = (value: unknown): number | null =>
+    typeof value === "number" && Number.isFinite(value) ? value : null;
+  return {
+    skipped: count(row["skipped"]),
+    resumedAfter: count(row["resumed_after"]),
+    oldestReplayed: count(row["oldest_replayed"]),
+  };
+}
+
 export function subscribeSwarmEvents(swarmId: string, handlers: SwarmEventStreamHandlers): SwarmEventStreamHandle {
   const controller = new AbortController();
   let closed = false;
+  let lastGap: SwarmEventGap | null = null;
 
   const close = () => {
     closed = true;
@@ -146,6 +214,13 @@ export function subscribeSwarmEvents(swarmId: string, handlers: SwarmEventStream
             fail(errorReason(frame.data));
             return;
           }
+          if (frame.event === "gap") {
+            // The server labelled a hole it could not replay. The stream is
+            // still healthy, so this is a notice, not a failure - and not one
+            // more anonymous event either.
+            lastGap = gapNotice(frame.data);
+            handlers.onGap?.(lastGap);
+          }
           handlers.onEvent();
           boundary = buffer.indexOf("\n\n");
         }
@@ -163,5 +238,5 @@ export function subscribeSwarmEvents(swarmId: string, handlers: SwarmEventStream
     }
   })();
 
-  return { close };
+  return { close, lastGap: () => lastGap };
 }

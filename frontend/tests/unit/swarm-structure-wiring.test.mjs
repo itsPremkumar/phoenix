@@ -26,6 +26,7 @@ import test from "node:test";
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const section = read("../../src/components/sections/TeamOpsSection.tsx");
+const swarmPanel = read("../../src/components/teamops/swarms-panel.tsx");
 const teamops = read("../../src/lib/teamops.ts");
 const view = read("../../src/lib/swarm-structure-view.ts");
 
@@ -77,7 +78,7 @@ test("the section calls the detail, event, and metrics reads it renders", () => 
   // meaningful claim is that both are CALLED with the swarm id.
   for (const name of ["swarmDetails", "swarmEvents", "swarmMetrics"]) {
     assert.match(
-      section,
+      swarmPanel,
       new RegExp(`${name}\\(props\\.swarmId\\)`),
       `${name}(props.swarmId) must be called — an imported-but-uncalled read renders nothing`,
     );
@@ -97,22 +98,22 @@ test("active swarm lists refresh from the Gateway without reloading other Team O
 test("the section imports the pure view module rather than re-deriving sentences", () => {
   // Every sentence lives in the view module so a list row and its own panel
   // cannot contradict each other for the same field.
-  assert.match(section, /from "@\/lib\/swarm-structure-view"/);
-  assert.match(section, /swarmStructureView\(/);
-assert.match(section, /requested model \{t\.requestedModel \?\? t\.requestedModelNote\}/);
-assert.match(section, /model evidenced \{t\.usedModels\.length > 0 \? t\.usedModels\.join/);
+  assert.match(swarmPanel, /from "@\/lib\/swarm-structure-view"/);
+  assert.match(swarmPanel, /swarmStructureView\(/);
+assert.match(swarmPanel, /requested model \{t\.requestedModel \?\? t\.requestedModelNote\}/);
+assert.match(swarmPanel, /model evidenced \{t\.usedModels\.length > 0 \? t\.usedModels\.join/);
 });
 
 test("the structure panel renders Gateway acceptance separately from execution state", () => {
-  assert.match(section, /\{t\.acceptanceNote\}/);
+  assert.match(swarmPanel, /\{t\.acceptanceNote\}/);
   assert.match(view, /Completed means execution ended; the result was not verified/);
 });
 
 test("the structure panel renders the advisory specialist receipt citation audit", () => {
-  assert.match(section, /\{t\.citationNote\}/);
+  assert.match(swarmPanel, /\{t\.citationNote\}/);
   assert.match(view, /does not prove claim correctness/);
   assert.ok(
-    section.indexOf("{t.acceptanceNote}") < section.indexOf("{t.summary}</p>"),
+    swarmPanel.indexOf("{t.acceptanceNote}") < swarmPanel.indexOf("{t.summary}</p>"),
     "verification status must be visible before model-written result text",
   );
 });
@@ -122,19 +123,19 @@ test("the structure panel renders the advisory specialist receipt citation audit
 // ---------------------------------------------------------------------------
 
 test("the swarm row renders a control that opens the structure panel", () => {
-  assert.match(section, /\bStructure\b/, "the panel needs a control; an unreachable panel is dead code");
-  assert.match(section, /openSwarmStructure/, "the open/closed state must exist");
+  assert.match(swarmPanel, /\bStructure\b/, "the panel needs a control; an unreachable panel is dead code");
+  assert.match(swarmPanel, /openSwarmStructure/, "the open/closed state must exist");
 });
 
 test("the structure panel is actually mounted in the swarm row", () => {
   // The toggle is not enough: a state variable that nothing renders is the same
   // dead code one step further in.
-  const mount = section.match(/openSwarmStructure === s\.id && <SwarmStructurePanel swarmId=\{s\.id\} \/>/);
+  const mount = swarmPanel.match(/openSwarmStructure === s\.id && <SwarmStructurePanel swarmId=\{s\.id\} \/>/);
   assert.ok(mount, "SwarmStructurePanel must be mounted when its swarm is open");
 });
 
 test("the panel is defined in this file, not merely referenced", () => {
-  assert.match(section, /function SwarmStructurePanel\(props: \{ swarmId: string \}\)/);
+  assert.match(swarmPanel, /function SwarmStructurePanel\(props: \{ swarmId: string \}\)/);
 });
 
 // ---------------------------------------------------------------------------
@@ -146,9 +147,9 @@ test("the panel's three reads use allSettled, so one failure cannot blank the ot
   // (lines ~158 and ~179) legitimately use `Promise.allSettled`, so a file-wide
   // `doesNotMatch(/Promise.all\(/)` would be checking unrelated code — and a
   // file-wide `match(/allSettled/)` would pass even if THIS pair used `all`.
-  const start = section.indexOf("function SwarmStructurePanel");
+  const start = swarmPanel.indexOf("function SwarmStructurePanel");
   assert.ok(start > 0, "SwarmStructurePanel must exist");
-  const body = section.slice(start, section.indexOf("\nfunction SwarmMessagesPanel", start));
+  const body = swarmPanel.slice(start, swarmPanel.indexOf("\nfunction SwarmMessagesPanel", start));
   assert.match(body, /Promise\.allSettled/, "the reads must settle independently");
   assert.doesNotMatch(body, /Promise\.all\(/, "Promise.all would make one failure hide the other");
 });
@@ -156,17 +157,17 @@ test("the panel's three reads use allSettled, so one failure cannot blank the ot
 test("a failed event read passes undefined, not an empty array", () => {
   // `[]` means "the server reported no events". Passing it on failure would make
   // the view print that sentence for a log that was never read.
-  const body = section.slice(section.indexOf("function SwarmStructurePanel"));
+  const body = swarmPanel.slice(swarmPanel.indexOf("function SwarmStructurePanel"));
   assert.match(body, /events\.status === "fulfilled" \? events\.value : undefined/);
 });
 
 test("a failed detail read is disclosed rather than shown as an empty swarm", () => {
-  const body = section.slice(section.indexOf("function SwarmStructurePanel"));
+  const body = swarmPanel.slice(swarmPanel.indexOf("function SwarmStructurePanel"));
   assert.match(body, /not because the plan has no tasks/);
 });
 
 test("a failed telemetry read is disclosed separately from missing measurements", () => {
-  const body = section.slice(section.indexOf("function SwarmStructurePanel"));
+  const body = swarmPanel.slice(swarmPanel.indexOf("function SwarmStructurePanel"));
   assert.match(body, /This swarm's measured telemetry could not be read/);
   assert.match(body, /metricsError/);
   assert.match(body, /Advisory risks:/);
@@ -202,9 +203,9 @@ test("the view names each absence rather than defaulting to a zero", () => {
 });
 
 test("the section renders those absence notes and not a bare zero", () => {
-  // A view module can be correct while the section discards its notes and prints
+  // A view module can be correct while the swarmPanel discards its notes and prints
   // `0`, which is the defect this whole feature is about.
-  const body = section.slice(section.indexOf("function SwarmStructurePanel"));
+  const body = swarmPanel.slice(swarmPanel.indexOf("function SwarmStructurePanel"));
   assert.match(body, /t\.durationNote/, "an absent duration must render its own sentence");
   assert.match(body, /t\.tokenNote/, "absent tokens must render their own sentence");
   assert.match(body, /t\.workerNote/, "an unassigned task must render its own sentence");

@@ -1054,7 +1054,7 @@ test("the Team Ops company box no longer vanishes on a 404", () => {
   // `companyStatus().then(setStatus).catch(() => setStatus(null))` with
   // `if (!status) return null`. Now that the client propagates, a catch-to-null
   // would hide the server's reason again — so the box must render it.
-  const src = read("../../src/components/sections/TeamOpsSection.tsx");
+  const src = read("../../src/components/teamops/company-panel.tsx");
   // The doc comment on this very box quotes the old line it replaced, so the
   // check runs against the code with comments removed.
   const code = stripComments(src);
