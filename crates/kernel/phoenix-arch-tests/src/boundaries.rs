@@ -113,17 +113,7 @@ pub fn workspace_edges(
     let workspace_dependencies = workspace_path_dependencies(workspace_manifest)?;
 
     let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let entries = std::fs::read_dir(crates_dir)
-        .map_err(|error| BoundaryError::Io(crates_dir.display().to_string(), error.to_string()))?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let manifest_path = path.join("Cargo.toml");
-        if !manifest_path.is_file() {
-            continue;
-        }
+    for manifest_path in manifests_under(crates_dir)? {
         let contents = std::fs::read_to_string(&manifest_path).map_err(|error| {
             BoundaryError::Io(manifest_path.display().to_string(), error.to_string())
         })?;
@@ -146,6 +136,37 @@ pub fn workspace_edges(
         edges.insert(manifest.package.name, set);
     }
     Ok(edges)
+}
+
+/// Every crate `Cargo.toml` under `crates_dir`, recursively, in sorted order.
+///
+/// Crates live at varying depths (`crates/kernel/<crate>`,
+/// `crates/plugins/<zone>/<crate>`), so discovery cannot stop at the immediate
+/// children of `crates_dir`. Build output, version control metadata and hidden
+/// directories never hold workspace crates and are pruned before descending.
+fn manifests_under(crates_dir: &Path) -> Result<Vec<std::path::PathBuf>, BoundaryError> {
+    let mut manifests = Vec::new();
+    for entry in walkdir::WalkDir::new(crates_dir)
+        .into_iter()
+        .filter_entry(|entry| !is_skipped(entry.path()))
+    {
+        let entry = entry.map_err(|error| {
+            BoundaryError::Io(crates_dir.display().to_string(), error.to_string())
+        })?;
+        if entry.file_type().is_file() && entry.file_name() == "Cargo.toml" {
+            manifests.push(entry.into_path());
+        }
+    }
+    manifests.sort();
+    Ok(manifests)
+}
+
+/// Whether a path is build output, version control metadata or a hidden
+/// directory, judged by its file name alone.
+fn is_skipped(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name == "target" || name == ".git" || name.starts_with('.'))
 }
 
 fn workspace_path_dependencies(
@@ -274,5 +295,64 @@ mod tests {
             BTreeSet::from(["phoenix-core".to_string()]),
         );
         assert!(violations(&matrix, &edges).is_empty());
+    }
+
+    #[test]
+    fn nested_crate_manifests_are_read() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let alpha = root.path().join("crates/kernel/alpha");
+        let beta = root.path().join("crates/plugins/beta");
+        std::fs::create_dir_all(&alpha).expect("alpha directory");
+        std::fs::create_dir_all(&beta).expect("beta directory");
+        std::fs::write(
+            alpha.join("Cargo.toml"),
+            "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\n\n[dependencies]\nbeta = { path = \"../../plugins/beta\" }\n",
+        )
+        .expect("alpha manifest");
+        std::fs::write(
+            beta.join("Cargo.toml"),
+            "[package]\nname = \"beta\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("beta manifest");
+        let workspace = root.path().join("Cargo.toml");
+        std::fs::write(&workspace, "[workspace]\nmembers = []\n").expect("workspace manifest");
+
+        let edges = workspace_edges(&root.path().join("crates"), &workspace)
+            .expect("the nested manifests are readable");
+        assert_eq!(
+            edges.keys().cloned().collect::<Vec<_>>(),
+            vec!["alpha".to_string(), "beta".to_string()]
+        );
+        assert!(edges
+            .get("alpha")
+            .is_some_and(|dependencies| dependencies.contains("beta")));
+    }
+
+    #[test]
+    fn a_target_directory_is_not_a_crate() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let real = root.path().join("crates/kernel/real");
+        let generated = root.path().join("crates/target/debug/generated");
+        std::fs::create_dir_all(&real).expect("real directory");
+        std::fs::create_dir_all(&generated).expect("generated directory");
+        std::fs::write(
+            real.join("Cargo.toml"),
+            "[package]\nname = \"real\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("real manifest");
+        std::fs::write(
+            generated.join("Cargo.toml"),
+            "[package]\nname = \"generated\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("generated manifest");
+        let workspace = root.path().join("Cargo.toml");
+        std::fs::write(&workspace, "[workspace]\nmembers = []\n").expect("workspace manifest");
+
+        let edges = workspace_edges(&root.path().join("crates"), &workspace)
+            .expect("the nested manifests are readable");
+        assert_eq!(
+            edges.keys().cloned().collect::<Vec<_>>(),
+            vec!["real".to_string()]
+        );
     }
 }
