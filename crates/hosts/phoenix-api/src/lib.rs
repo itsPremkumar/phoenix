@@ -7366,6 +7366,30 @@ mod tests {
     use tempfile::tempdir;
     use tower::ServiceExt;
 
+    /// A boot configuration with one resolvable model, so the boot snapshot
+    /// and candidates derived from it pass whole-candidate validation: the
+    /// adapter itself does not validate, but `ConfigCoordinator::apply` does.
+    fn runtime_config_fixture() -> Config {
+        use phoenix_config::{ModelConfig, ProviderConfig};
+
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "local".into(),
+            kind: ProviderKind::Ollama,
+            base_url: "http://127.0.0.1:11434".into(),
+            ..ProviderConfig::default()
+        });
+        config.models.push(ModelConfig {
+            id: "local/llama".into(),
+            provider: "local".into(),
+            model: "llama".into(),
+            display_name: "Llama".into(),
+            ..ModelConfig::default()
+        });
+        config.default_model = Some("local/llama".into());
+        config
+    }
+
     /// The `Some(coordinator)` arm of [`runtime_config_state`]: the adapter
     /// follows the live coordinator, including reloads published after it was
     /// built.
@@ -7373,14 +7397,13 @@ mod tests {
     fn runtime_config_state_uses_the_coordinator_when_present() {
         use phoenix_config::runtime_config::{ConfigCoordinator, ReloadSource, RuntimeConfig};
 
-        let coordinator = std::sync::Arc::new(ConfigCoordinator::new(RuntimeConfig::from_boot(
-            &Config::default(),
-        )));
+        let config = runtime_config_fixture();
+        let coordinator =
+            std::sync::Arc::new(ConfigCoordinator::new(RuntimeConfig::from_boot(&config)));
         let extras = Extras {
             runtime_config: Some(std::sync::Arc::clone(&coordinator)),
             ..Extras::default()
         };
-        let config = Config::default();
         let state = runtime_config_state(&extras, &config);
 
         let mut candidate = RuntimeConfig::from_boot(&config);
@@ -7406,7 +7429,7 @@ mod tests {
     /// The `None` arm rebuilds the adapter from the boot configuration.
     #[test]
     fn runtime_config_state_rebuilds_from_boot_without_a_coordinator() {
-        let mut config = Config::default();
+        let mut config = runtime_config_fixture();
         config.server.port = 19445;
 
         let state = runtime_config_state(&Extras::default(), &config);
@@ -7415,6 +7438,11 @@ mod tests {
             state.legacy_config().expect("boot view").server.port,
             19445,
             "the boot configuration is attached as the fallback"
+        );
+        assert_eq!(
+            state.default_model().as_deref(),
+            Some("local/llama"),
+            "the boot snapshot is the only authority when no coordinator exists"
         );
         assert_eq!(
             state.handle().version(),

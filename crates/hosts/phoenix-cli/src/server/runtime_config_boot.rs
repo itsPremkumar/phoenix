@@ -478,6 +478,31 @@ default_model = "{default_model}"
         }
     }
 
+    /// A boot configuration matching [`seed_targets`]: one resolvable model
+    /// `p/m` on provider `p` with `p/m` as the default.
+    ///
+    /// [`RuntimeConfigBoot::start`] rejects a boot snapshot that fails
+    /// whole-candidate validation (the default `Config` has no provider and no
+    /// default model), and the reload candidate must resolve the boot
+    /// workspace default model, so the fixture and the seeded files agree.
+    fn valid_boot_config() -> Config {
+        let mut config = Config::default();
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "p".into(),
+            base_url: "https://example.invalid/v1".into(),
+            ..phoenix_config::ProviderConfig::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "p/m".into(),
+            provider: "p".into(),
+            model: "m".into(),
+            display_name: "M".into(),
+            ..phoenix_config::ModelConfig::default()
+        });
+        config.default_model = Some("p/m".into());
+        config
+    }
+
     fn wait_for_version(handle: &RuntimeConfigHandle, version: u64, timeout: Duration) -> bool {
         let start = Instant::now();
         while start.elapsed() < timeout {
@@ -572,7 +597,7 @@ default_model = "{default_model}"
     async fn start_applies_a_file_change_after_the_debounce() {
         let temp = tempfile::tempdir().expect("temp dir");
         let boot =
-            RuntimeConfigBoot::start_with_targets(Config::default(), seed_targets(temp.path()))
+            RuntimeConfigBoot::start_with_targets(valid_boot_config(), seed_targets(temp.path()))
                 .await
                 .expect("boot wiring");
         assert!(boot.watcher_running(), "seeded targets start the watcher");
@@ -594,7 +619,7 @@ default_model = "{default_model}"
     async fn shutdown_stops_the_watcher() {
         let temp = tempfile::tempdir().expect("temp dir");
         let boot =
-            RuntimeConfigBoot::start_with_targets(Config::default(), seed_targets(temp.path()))
+            RuntimeConfigBoot::start_with_targets(valid_boot_config(), seed_targets(temp.path()))
                 .await
                 .expect("boot wiring");
         let handle = boot.handle().clone();
@@ -620,7 +645,7 @@ default_model = "{default_model}"
             operator: temp.path().join(OPERATOR_FILE),
             plugin_enablement: None,
         };
-        let boot = RuntimeConfigBoot::start_with_targets(Config::default(), targets)
+        let boot = RuntimeConfigBoot::start_with_targets(valid_boot_config(), targets)
             .await
             .expect("watcher unavailability is non-fatal");
         assert!(!boot.watcher_running());
@@ -632,7 +657,7 @@ default_model = "{default_model}"
     async fn admin_reload_hook_applies_targets_through_the_coordinator() {
         let temp = tempfile::tempdir().expect("temp dir");
         let boot =
-            RuntimeConfigBoot::start_with_targets(Config::default(), seed_targets(temp.path()))
+            RuntimeConfigBoot::start_with_targets(valid_boot_config(), seed_targets(temp.path()))
                 .await
                 .expect("boot wiring");
         assert!(boot.watcher_running());
