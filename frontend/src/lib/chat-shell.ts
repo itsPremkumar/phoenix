@@ -146,13 +146,14 @@ export function botPresence(
 /**
  * The dot class for a presence reading.
  *
- * `unrecorded` is a hollow ring, not a grey fill: a grey filled dot next to
- * "recent" would be read as "offline", which is a claim the Gateway never made.
+ * `unrecorded` draws no dot at all: any dot - filled or a hollow ring - reads
+ * as a claim about the bot, and the Gateway made none. The label says the same
+ * thing in words.
  */
 export function presenceDotClass(state: PresenceState): string {
   if (state === "recent") return "bg-emerald-500";
   if (state === "idle") return "bg-muted-foreground/50";
-  return "bg-transparent ring-1 ring-border";
+  return "";
 }
 
 /**
@@ -160,12 +161,13 @@ export function presenceDotClass(state: PresenceState): string {
  *
  * One spelling for the header card, the rail card and anywhere else a dot is
  * labelled: three separate ternaries drifted into "Online"/"Idle"/"Ready" with
- * subtly different case and wording.
+ * subtly different case and wording. "Ready" was the worst of them: an
+ * unrecorded presence has not been shown to be ready for anything.
  */
 export function presenceLabel(state: PresenceState): string {
   if (state === "recent") return "Online";
   if (state === "idle") return "Idle";
-  return "Ready";
+  return "presence not reported";
 }
 
 /** The tooltip behind a presence dot; always names what it is based on. */

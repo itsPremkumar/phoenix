@@ -188,7 +188,7 @@ mod tests {
                 "provider": "openrouter",
                 "upstream_name": "openai/gpt-4o-mini",
                 "display_name": "GPT-4o mini",
-                "context_window": 128000,
+                "context_window": 128_000,
                 "max_output_tokens": 16384,
                 "cost_per_million": { "input": 0.15, "output": 0.60 },
                 "enabled": true

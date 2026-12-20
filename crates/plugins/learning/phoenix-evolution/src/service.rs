@@ -984,6 +984,18 @@ mod tests {
             .create_experiment(experiment_id, target, "{}", None, None)
             .await
             .unwrap();
+        // A finished run always stores its baseline; the gate needs one.
+        registry
+            .finish_experiment(
+                experiment_id,
+                "completed",
+                "completed",
+                Some(0.5),
+                Some(0.9),
+                None,
+            )
+            .await
+            .unwrap();
         let mut candidate = Candidate::proposed(
             candidate_id,
             experiment_id,
@@ -995,6 +1007,35 @@ mod tests {
         candidate.composite = Some(0.9);
         candidate.state = CandidateState::Approved;
         registry.store_candidate(&candidate).await.unwrap();
+    }
+
+    /// Record the approval a promote would have received from `approve`,
+    /// without going through the service (used only by fixtures that start
+    /// from an already-approved row).
+    async fn record_approval(
+        registry: &CandidateRegistry,
+        experiment_id: &str,
+        candidate: &Candidate,
+    ) {
+        registry
+            .commit_decision(EvolutionCommitSpec {
+                decision: EvolutionDecisionSpec {
+                    id: format!("dec_fixture_{}", candidate.id),
+                    experiment_id: experiment_id.to_owned(),
+                    candidate_id: Some(candidate.id.clone()),
+                    decision: "approved".into(),
+                    reason: Some("fixture approval".into()),
+                    decided_by: Some("usr_fixture".into()),
+                    actor_role: Some(Role::Operator.as_str().into()),
+                    baseline_version: Some(0),
+                    candidate_digest: Some(candidate_digest(candidate)),
+                },
+                version_change: None,
+                candidate: None,
+                expected_live_version: None,
+            })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -1044,6 +1085,9 @@ mod tests {
             .push_version("ver-1", &target, "one", None, None)
             .await
             .unwrap();
+        for candidate in registry.candidates("exp-race").await.unwrap() {
+            record_approval(&registry, "exp-race", &candidate).await;
+        }
         let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
 
         let actor = actor();
@@ -1086,6 +1130,154 @@ mod tests {
                 .filter(|state| **state == CandidateState::Promoted)
                 .count(),
             1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_baseline_is_an_error_not_zero() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "no-baseline");
+        registry
+            .create_experiment("exp-no-baseline", &target, "{}", None, None)
+            .await
+            .unwrap();
+        let mut candidate = Candidate::proposed(
+            "cand-no-baseline",
+            "exp-no-baseline",
+            0,
+            TargetKind::Prompt,
+            "no-baseline",
+            "the candidate body",
+        );
+        candidate.composite = Some(0.9);
+        candidate.state = CandidateState::Approved;
+        registry.store_candidate(&candidate).await.unwrap();
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+
+        let error = service
+            .promote(
+                "exp-no-baseline",
+                Some("cand-no-baseline"),
+                &actor(),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, EvolutionError::PolicyViolation(_)),
+            "{error}"
+        );
+        assert!(error.to_string().contains("exp-no-baseline"), "{error}");
+        assert!(registry.versions(&target).await.unwrap().is_empty());
+        assert!(registry
+            .decisions("exp-no-baseline")
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            registry.candidates("exp-no-baseline").await.unwrap()[0].state,
+            CandidateState::Approved
+        );
+    }
+
+    #[tokio::test]
+    async fn a_changed_candidate_cannot_be_promoted() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "changed");
+        approved_candidate(&registry, "exp-changed", &target, "cand-changed").await;
+        registry
+            .push_version("ver-1", &target, "one", None, None)
+            .await
+            .unwrap();
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+        service
+            .approve(
+                "exp-changed",
+                Some("cand-changed"),
+                &actor(),
+                Some("reviewed"),
+                Some(1),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // The stored content changes after the approval was recorded.
+        registry
+            .set_candidate_state("cand-changed", CandidateState::Approved, Some(0.85), None)
+            .await
+            .unwrap();
+
+        let error = service
+            .promote(
+                "exp-changed",
+                Some("cand-changed"),
+                &actor(),
+                None,
+                Some(1),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, EvolutionError::DecisionConflict(_)),
+            "{error}"
+        );
+        let live = registry.live_version(&target).await.unwrap().unwrap();
+        assert_eq!(live.body, "one");
+        assert_eq!(registry.versions(&target).await.unwrap().len(), 1);
+        assert_eq!(
+            registry.candidates("exp-changed").await.unwrap()[0].state,
+            CandidateState::Approved
+        );
+    }
+
+    #[tokio::test]
+    async fn approval_runs_the_promotion_gate() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "gate");
+        registry
+            .create_experiment("exp-gate", &target, "{}", None, None)
+            .await
+            .unwrap();
+        registry
+            .finish_experiment(
+                "exp-gate",
+                "completed",
+                "completed",
+                Some(0.8),
+                Some(0.9),
+                None,
+            )
+            .await
+            .unwrap();
+        let mut candidate = Candidate::proposed(
+            "cand-gate",
+            "exp-gate",
+            0,
+            TargetKind::Prompt,
+            "gate",
+            "the candidate body",
+        );
+        candidate.composite = Some(0.2);
+        registry.store_candidate(&candidate).await.unwrap();
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+
+        let error = service
+            .approve("exp-gate", Some("cand-gate"), &actor(), None, None, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, EvolutionError::InvalidCandidate(_)),
+            "{error}"
+        );
+        assert!(error.to_string().contains("regressed"), "{error}");
+        assert!(registry.decisions("exp-gate").await.unwrap().is_empty());
+        assert_eq!(
+            registry.candidates("exp-gate").await.unwrap()[0].state,
+            CandidateState::Proposed
         );
     }
 

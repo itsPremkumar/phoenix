@@ -186,8 +186,8 @@ stt_model = "whisper-1"
 speech_local = false
 # String (directory containing stt/, tts/ and vad/ model folders)
 # speech_models_dir = "C:/models/speech"
-# i32 (CPU threads for inference; unset uses the engine default)
-# speech_threads = 4
+# i32 (CPU threads for local speech inference)
+speech_threads = 2
 
 # String
 tui_theme = "default"

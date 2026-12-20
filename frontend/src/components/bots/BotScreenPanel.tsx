@@ -124,9 +124,18 @@ export function BotScreenPanel({ name }: { name: string }) {
             <div className="space-y-0.5">
               <div className="font-medium text-foreground">
                 Control:{" "}
-                <span className={status.takeover_active ? "text-agent-status-attention" : "text-agent-status-online"}>
-                  {status.takeover_active ? "Human Takeover Active (Bot Paused)" : "Autonomous Bot Control"}
+                <span className={status.takeover_active ? "text-agent-status-attention" : "text-muted-foreground"}>
+                  {status.takeover_active ? "Human Takeover Active (Bot Paused)" : "No Human Takeover"}
                 </span>
+              </div>
+              <div className="text-xs text-muted-foreground">
+                Bot-reported state:{" "}
+                <span className="font-mono">
+                  {status.bot_state?.trim() ? status.bot_state : "not reported"}
+                </span>
+                {status.takeover_active
+                  ? ""
+                  : " (autonomy is the bot's own state, not inferred from takeover being off)"}
               </div>
               <div className="text-xs text-muted-foreground">
                 {status.active_thread_id

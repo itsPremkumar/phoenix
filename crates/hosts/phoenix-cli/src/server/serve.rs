@@ -1270,7 +1270,7 @@ async fn run_startup(
                 let built = models.and_then(|models| {
                     phoenix_voice::LocalSpeech::sherpa(
                         &models,
-                        config.tools.speech_threads.unwrap_or(1),
+                        config.tools.speech_threads,
                         None,
                         None,
                     )

@@ -53,12 +53,14 @@ impl SherpaSynthesizer {
             ..OfflineTtsModelConfig::default()
         };
         let data_dir = files.data_dir.as_ref().map(|dir| dir.display().to_string());
+        let lexicon = files.lexicon.as_ref().map(|file| file.display().to_string());
         match &files.voices {
             Some(voices) => {
                 model.kokoro = OfflineTtsKokoroModelConfig {
                     model: Some(files.model.display().to_string()),
                     voices: Some(voices.display().to_string()),
                     tokens: Some(files.tokens.display().to_string()),
+                    lexicon,
                     data_dir,
                     ..OfflineTtsKokoroModelConfig::default()
                 };

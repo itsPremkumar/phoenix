@@ -630,10 +630,10 @@ function BotDetailContent({ name }: { name: string }) {
       onRunSmoke={() => void runSmoke()}
       onRefresh={() => void reload()}
       onRequestDelete={() => setConfirmingDelete(true)}
-      onConfirmDelete={() => void runDelete()}
+      onConfirmDelete={runDelete}
       onCancelDelete={() => setConfirmingDelete(false)}
       onRequestArchive={() => setConfirmingArchive(true)}
-      onConfirmArchive={() => void runArchive()}
+      onConfirmArchive={runArchive}
       onCancelArchive={() => setConfirmingArchive(false)}
     />
   );

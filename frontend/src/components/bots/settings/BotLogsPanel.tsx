@@ -73,6 +73,12 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
   const page = read.state === "ok" ? read.value : null;
   const unavailable = page !== null && !page.available;
   const notice = page === null ? null : logsUnavailableNotice(page);
+  // A level choice can only narrow on a level the Gateway actually reported.
+  // When every served line is "unknown", a non-ALL choice would hide the whole
+  // log for a level the server never claimed - so the selector is disabled
+  // with that reason, and a choice left from an earlier page is dropped.
+  const levelReported = page !== null && page.lines.some((line) => line.level !== "unknown");
+  if (page !== null && !levelReported && level !== "ALL") setLevel("ALL");
   const visible =
     page === null
       ? []
@@ -104,11 +110,23 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
           do nothing, so the honest notice below is the whole panel. */}
       {!unavailable && (
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Level">
+          <Field
+            label="Level"
+            hint={
+              page !== null && !levelReported
+                ? "No served line carries a level, so only ALL can match."
+                : undefined
+            }
+          >
             <select
               className={inputCls}
               value={level}
-              disabled={unavailable}
+              disabled={unavailable || !levelReported}
+              title={
+                page !== null && !levelReported
+                  ? "The Gateway reported no level on any line; a level choice would empty the log."
+                  : undefined
+              }
               onChange={(event) => setLevel(event.target.value as BotLogLevelFilter)}
             >
               {BOT_LOG_LEVEL_FILTERS.map((choice) => (

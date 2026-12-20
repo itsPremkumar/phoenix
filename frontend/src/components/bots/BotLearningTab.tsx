@@ -541,12 +541,12 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
                 <p className="text-xs text-muted-foreground">
                   {count === null
                     ? "The server sent no event count."
-                    : `${count} event${count === 1 ? "" : "s"} reported, oldest first.`}
+                    : `${count} event${count === 1 ? "" : "s"} reported, newest first.`}
                   {rows !== null && count !== null && count !== rows.length
                     ? ` The count and the ${rows.length} listed row${rows.length === 1 ? "" : "s"} disagree; both are shown as sent.`
                     : ""}
                   {rows !== null && rows.length === LEARNING_READ_LIMIT
-                    ? ` The timeline is capped at the read limit of ${LEARNING_READ_LIMIT}; older events may exist.`
+                    ? ` The timeline is capped at the read limit of ${LEARNING_READ_LIMIT}; more events may exist.`
                     : ""}
                 </p>
                 <ListState

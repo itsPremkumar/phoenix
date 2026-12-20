@@ -1000,7 +1000,12 @@ mod tests {
     #[test]
     fn a_missing_vad_model_is_a_typed_error() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let result = crate::sherpa_vad::SherpaVad::new(&dir.path().join("missing.onnx"), 0.5, 0.5);
+        let result = crate::sherpa_vad::SherpaVad::new(
+            &dir.path().join("missing.onnx"),
+            16_000,
+            0.5,
+            0.5,
+        );
         assert!(
             matches!(result, Err(VoiceError::ModelMissing { .. })),
             "an unconfigured VAD model must fail closed"

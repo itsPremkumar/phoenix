@@ -170,6 +170,7 @@ export function CapabilityScopePanel({
               <button
                 key={entry.name}
                 type="button"
+                aria-pressed={checked}
                 onClick={() => toggle(entry.name)}
                 disabled={saving || locked}
                 title={

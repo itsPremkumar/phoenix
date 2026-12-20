@@ -12,8 +12,6 @@ use crate::VoiceError;
 /// Engine name reported to the API.
 pub const ENGINE: &str = "sherpa_vad";
 
-/// 16 kHz mono, the rate the voice socket advertises.
-const SAMPLE_RATE: i32 = 16000;
 /// Seconds of audio kept by the detector's internal buffer.
 const BUFFER_SIZE_IN_SECONDS: f32 = 30.0;
 
@@ -23,8 +21,14 @@ pub struct SherpaVad {
 }
 
 impl SherpaVad {
-    /// Build the detector from the resolved Silero model path.
-    pub fn new(model: &Path, threshold: f32, min_silence_s: f32) -> Result<Self, VoiceError> {
+    /// Build the detector from the resolved Silero model path at the voice
+    /// socket's sample rate (Silero expects a supported rate, e.g. 16 kHz).
+    pub fn new(
+        model: &Path,
+        sample_rate: i32,
+        threshold: f32,
+        min_silence_s: f32,
+    ) -> Result<Self, VoiceError> {
         if !model.is_file() {
             return Err(VoiceError::ModelMissing {
                 path: model.display().to_string(),
@@ -37,7 +41,7 @@ impl SherpaVad {
                 min_silence_duration: min_silence_s,
                 ..SileroVadModelConfig::default()
             },
-            sample_rate: SAMPLE_RATE,
+            sample_rate,
             ..VadModelConfig::default()
         };
         let vad = VoiceActivityDetector::create(&config, BUFFER_SIZE_IN_SECONDS).ok_or_else(

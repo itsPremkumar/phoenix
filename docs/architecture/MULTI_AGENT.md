@@ -105,7 +105,9 @@ surface re-deriving it:
 - **Identity.** A managed subagent's canonical id is the row's `subagent_id`.
   Every `/api/subagents/control/{subagent_id}` route resolves the id first and
   the name only as an alias at the boundary; a result is recorded through the
-  same route and read back parsed, not fabricated as null.
+  same route and read back parsed, not fabricated as null. A `subagent_id`
+  cannot be moved to a second name: the upsert checks id ownership and answers
+  `Conflict` in one transaction instead of rewriting both rows.
 - **One member limit.** `MAX_SWARM_MEMBERS` lives once in
   `phoenix-storage-records` (32); the swarm projection advertises it and the
   membership transaction enforces it.
@@ -115,10 +117,14 @@ surface re-deriving it:
   (`request_task_cancellation`); a straggler releases its lease
   (`release_task_claim`, Running -> Retrying). Both report successes and
   refusals instead of writing an illegal state and dropping the error.
-- **Batch honesty.** Counts include `cancelling`, a succeeded batch is never
-  relabelled cancelled, completion with open items is refused (and stays
-  reopenable), and an admission rate limit is requeued as backpressure, never
-  recorded as a permanent failure.
+- **Batch honesty.** Counts include `cancelling` and a `cancelled` counter
+  (migration 0122), so completed + failed + cancelled equals the settled rows; a
+  succeeded batch is never relabelled cancelled, completion with open items is
+  refused (and stays reopenable), and an admission rate limit is requeued as
+  backpressure, never recorded as a permanent failure.
+- **Reads do not start work.** The batch read routes only read; workers start
+  from writes, recovery and the supervisor. A read that changed a row or
+  spawned a worker is a defect.
 - **Liveness over stored words.** A member bot is leader only if it exists and
   is dispatchable (not archived, not paused); a managed subagent is running
   only while its heartbeat is inside one named window, otherwise it reports

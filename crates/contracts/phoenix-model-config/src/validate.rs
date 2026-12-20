@@ -734,7 +734,7 @@ pub fn validate_operator(config: &OperatorConfig) -> Vec<ConfigIssue> {
                     "cap canonical_id must not be empty",
                 );
             }
-            if cap.max_output_tokens_cap == Some(0) || cap.context_window_cap == Some(0) {
+            if cap.max_output_tokens == Some(0) || cap.context_window == Some(0) {
                 issue(
                     &mut issues,
                     "E_CAP_INVALID",
@@ -934,7 +934,7 @@ fn check_operator_selections(
                 .unwrap_or(cap.canonical_id.as_str());
             match models_by_id.get(cap_target) {
                 Some(model) => {
-                    if let Some(limit) = cap.max_output_tokens_cap {
+                    if let Some(limit) = cap.max_output_tokens {
                         if limit > model.max_output_tokens {
                             issue(
                                 issues,
@@ -947,7 +947,7 @@ fn check_operator_selections(
                             );
                         }
                     }
-                    if let Some(limit) = cap.context_window_cap {
+                    if let Some(limit) = cap.context_window {
                         if limit > model.context_window {
                             issue(
                                 issues,
@@ -1007,7 +1007,7 @@ mod tests {
                 "provider": "openrouter",
                 "upstream_name": "openai/gpt-4o-mini",
                 "display_name": "GPT-4o mini",
-                "context_window": 128000,
+                "context_window": 128_000,
                 "max_output_tokens": 16384,
                 "cost_per_million": {
                     "input": 0.15,
@@ -1036,7 +1036,7 @@ mod tests {
                 "api_key_env": "OPENROUTER_API_KEY",
                 "auth_type": "api_key",
                 "aliases": ["or"],
-                "timeout_ms": 120000,
+                "timeout_ms": 120_000,
                 "enabled": true
             }]
         }))
@@ -1066,8 +1066,8 @@ mod tests {
     fn with_json<T: serde::Serialize + serde::de::DeserializeOwned>(base: &T, patch: Value) -> T {
         let value = serde_json::to_value(base).unwrap();
         let mut merged = value.as_object().unwrap().clone();
-        for (key, child) in patch.as_object().unwrap() {
-            merged.insert(key.clone(), child.clone());
+        if let Value::Object(patch) = patch {
+            merged.extend(patch);
         }
         serde_json::from_value(Value::Object(merged)).unwrap()
     }
@@ -1260,7 +1260,7 @@ mod tests {
             serde_json::from_value(json!({
                 "canonical_id": "openai/gpt-4o-mini",
                 "max_output_tokens_cap": 20000,
-                "context_window_cap": 200000
+                "context_window_cap": 200_000
             }))
             .unwrap(),
         );
@@ -1569,7 +1569,7 @@ mod tests {
             "over-cap".into(),
             serde_json::from_value(json!({
                 "canonical_id": "openai/gpt-4o-mini",
-                "max_output_tokens_cap": 999999
+                "max_output_tokens_cap": 999_999
             }))
             .unwrap(),
         );

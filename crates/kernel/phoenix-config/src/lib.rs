@@ -5282,9 +5282,9 @@ pub struct ToolsConfig {
     /// Directory holding the operator-supplied speech models.
     #[serde(default)]
     pub speech_models_dir: Option<String>,
-    /// CPU threads for local speech inference; unset uses the engine default.
-    #[serde(default)]
-    pub speech_threads: Option<i32>,
+    /// CPU threads for local speech inference.
+    #[serde(default = "default_speech_threads")]
+    pub speech_threads: i32,
     #[serde(default)]
     pub deep_research: bool,
     #[serde(default)]
@@ -5586,7 +5586,7 @@ impl Default for ToolsConfig {
             stt_api_key: None,
             speech_local: false,
             speech_models_dir: None,
-            speech_threads: None,
+            speech_threads: default_speech_threads(),
             deep_research: false,
             research_model: None,
             web: false,
@@ -7163,6 +7163,10 @@ fn default_stt_model() -> String {
     crate::defaults::configured("defaults.stt_model", "whisper-1".into())
 }
 
+fn default_speech_threads() -> i32 {
+    crate::defaults::configured("defaults.speech_threads", 2)
+}
+
 fn default_web_search_backend() -> String {
     crate::defaults::configured("defaults.web_search_backend", "duckduckgo".into())
 }
@@ -7212,7 +7216,7 @@ mod tests {
         let defaults = ToolsConfig::default();
         assert!(!defaults.speech_local);
         assert_eq!(defaults.speech_models_dir, None);
-        assert_eq!(defaults.speech_threads, None);
+        assert_eq!(defaults.speech_threads, 2);
 
         let parsed: ToolsConfig = toml::from_str(
             "speech_local = true\nspeech_models_dir = \"C:/models/speech\"\nspeech_threads = 2\n",
@@ -7220,7 +7224,7 @@ mod tests {
         .expect("parse");
         assert!(parsed.speech_local);
         assert_eq!(parsed.speech_models_dir.as_deref(), Some("C:/models/speech"));
-        assert_eq!(parsed.speech_threads, Some(2));
+        assert_eq!(parsed.speech_threads, 2);
     }
 
     #[test]

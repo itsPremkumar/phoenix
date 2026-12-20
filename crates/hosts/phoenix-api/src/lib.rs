@@ -6382,15 +6382,21 @@ async fn prepare_thread_run(
         let result = conversations.get_thread(thread_id).await;
         (result, started.elapsed().as_millis() as u64)
     };
+    // Own the settings fields the selection reads: the future is pinned until
+    // the end of the function, so borrowing `settings` here would keep it
+    // borrowed past the point where it is moved into the prepared run.
+    let model_choice = settings.model.clone();
+    let reasoning_effort = settings.reasoning_effort.clone();
+    let autonomous = settings.autonomous;
     let agent_selection = async {
         let started = std::time::Instant::now();
         let result = agent_for_run(
             state,
             principal,
             input.assistant_id.as_deref(),
-            settings.model.as_deref(),
-            settings.reasoning_effort.as_deref(),
-            settings.autonomous,
+            model_choice.as_deref(),
+            reasoning_effort.as_deref(),
+            autonomous,
         )
         .await;
         (result, started.elapsed().as_millis() as u64)

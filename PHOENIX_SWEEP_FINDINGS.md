@@ -1133,3 +1133,11 @@ Extensions (no new ids): V-23 - mention ACKs are admitted for every @handle befo
 | H4-10 | S3 | Project conversation badge is a forced local count; its "not reported" branch is unreachable | BotWorkspaceRail.tsx:396 |
 | H4-11 | S3 | Capability pick buttons expose no checked state to assistive tech (no aria-pressed) | CapabilityScopePanel.tsx:170 |
 | H4-12 | S3 | Delete/archive confirm discards its promise - a refusal leaves the dialog open with no reason and re-enabled | BotDetailView.tsx:633 |
+
+Update 2026-12-20 (subagents/swarms consolidation, later wave):
+- PERF-8 -> closed: `/api/swarms` reads goals/members once per page instead of per row; pin `a_swarm_page_reads_each_shared_goal_once` 1 passed / 0 failed.
+- Duplicate `subagent_id` -> closed: transactional id-ownership guard in the Surreal managed-subagent upsert answers `Conflict`; pin `a_subagent_id_cannot_be_upserted_under_a_second_name` 1 passed. No unique DB index by design (existing duplicates must not fail startup); `get_by_id` stays LIMIT 1.
+- Batch `cancelled` counter -> closed: additive migration 0122 plus aggregate/projection; pins `a_cancelled_task_is_counted_and_the_counters_sum_to_task_count`, `cancelling_a_batch_counts_the_tasks_it_closes`; `batch_repository` 8 passed / 0 failed. Legacy pre-0122 cancellations are not recomputed.
+- `task.assigned_bot` ON DELETE UNSET -> kept by design: REJECT/THROW would let a foreign owner's row block this owner's bot deletion, CASCADE would delete another owner's tasks, IGNORE would leave a stale dispatch; UNSET only clears an assignment that is already invalid.
+- Team Ops UI rows UX6-5, UX6-7, UX6-15, UX4-10, UX4-11 and TRU4-2/TRU4-4 now have render-level evidence (`teamops-render` 7 passed, `teamops-blackboard-render` 4 passed).
+- Subagent liveness (`stalled` + heartbeat age) and the swarm stream `gap`/`error` frames are now rendered in the UI: mapper pins 6 passed, render pins 2 passed.

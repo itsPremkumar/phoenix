@@ -196,16 +196,16 @@ pub struct ProvidersConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Budget {
-    #[serde(default)]
-    pub max_total_tokens: Option<u64>,
-    #[serde(default)]
-    pub max_cost_usd: Option<f64>,
-    #[serde(default)]
-    pub max_steps: Option<u32>,
-    #[serde(default)]
-    pub max_tool_calls: Option<u32>,
-    #[serde(default)]
-    pub max_wall_clock_secs: Option<u64>,
+    #[serde(default, rename = "max_total_tokens")]
+    pub token_limit: Option<u64>,
+    #[serde(default, rename = "max_cost_usd")]
+    pub cost_limit_usd: Option<f64>,
+    #[serde(default, rename = "max_steps")]
+    pub step_limit: Option<u32>,
+    #[serde(default, rename = "max_tool_calls")]
+    pub tool_call_limit: Option<u32>,
+    #[serde(default, rename = "max_wall_clock_secs")]
+    pub wall_clock_limit_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -232,10 +232,10 @@ pub struct Cap {
     pub canonical_id: String,
     #[serde(default)]
     pub provider: Option<String>,
-    #[serde(default)]
-    pub max_output_tokens_cap: Option<u64>,
-    #[serde(default)]
-    pub context_window_cap: Option<u64>,
+    #[serde(default, rename = "max_output_tokens_cap")]
+    pub max_output_tokens: Option<u64>,
+    #[serde(default, rename = "context_window_cap")]
+    pub context_window: Option<u64>,
     #[serde(default)]
     pub tags: Vec<String>,
 }
@@ -278,14 +278,14 @@ mod tests {
                 "provider": "openrouter",
                 "upstream_name": "openai/gpt-4o-mini",
                 "display_name": "GPT-4o mini",
-                "context_window": 128000,
+                "context_window": 128_000,
                 "max_output_tokens": 16384,
                 "cost_per_million": {
                     "input": 0.15,
                     "output": 0.60,
                     "cache_read": 0.075,
                     "cache_write": 0.0,
-                    "tiers": [{ "above_input_tokens": 200000, "input": 0.30, "output": 1.20 }]
+                    "tiers": [{ "above_input_tokens": 200_000, "input": 0.30, "output": 1.20 }]
                 },
                 "capabilities": {
                     "text_input": "supported",
@@ -403,9 +403,9 @@ mod tests {
             "profile": "default",
             "defaults": {
                 "default_provider": "openrouter",
-                "timeout_ms": 120000,
+                "timeout_ms": 120_000,
                 "max_retries": 2,
-                "budget": { "max_total_tokens": 200000, "max_cost_usd": 1.0, "max_steps": 40 }
+                "budget": { "max_total_tokens": 200_000, "max_cost_usd": 1.0, "max_steps": 40 }
             },
             "profiles": {
                 "default": {
@@ -424,9 +424,9 @@ mod tests {
         }))
         .expect("documented operator shape must parse");
 
-        assert_eq!(cfg.profiles["default"].models["fast"].max_output_tokens_cap, Some(512));
+        assert_eq!(cfg.profiles["default"].models["fast"].max_output_tokens, Some(512));
         assert_eq!(cfg.profiles["default"].judge_model, None);
-        assert_eq!(cfg.defaults.budget.max_steps, Some(40));
+        assert_eq!(cfg.defaults.budget.step_limit, Some(40));
     }
 
     #[test]
@@ -442,7 +442,7 @@ mod tests {
     /// legitimately declares per-provider `extra_env` lists and a top-level
     /// `[shared_env]` map. `deny_unknown_fields` must not reject those keys.
     /// Serde is format-agnostic, so this exercises the same typed parse path
-    /// the TOML loader uses (the serde_json fixture mirrors the TOML shape).
+    /// the `TOML` loader uses (the `serde_json` fixture mirrors the `TOML` shape).
     #[test]
     fn providers_config_parses_authority_extra_env_and_shared_env() {
         let parsed = serde_json::from_value::<ProvidersConfig>(json!({
@@ -479,5 +479,50 @@ mod tests {
             value["shared_env"]["CLOUDFLARE_API_KEY"][1],
             "cloudflare-workers-ai"
         );
+    }
+
+    #[test]
+    fn budget_and_cap_keep_the_original_wire_field_names() {
+        let budget = Budget {
+            token_limit: Some(1),
+            cost_limit_usd: Some(0.5),
+            step_limit: Some(40),
+            tool_call_limit: Some(7),
+            wall_clock_limit_secs: Some(60),
+        };
+        let value = serde_json::to_value(&budget).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "max_total_tokens": 1,
+                "max_cost_usd": 0.5,
+                "max_steps": 40,
+                "max_tool_calls": 7,
+                "max_wall_clock_secs": 60
+            })
+        );
+        let parsed: Budget =
+            serde_json::from_value(json!({ "max_steps": 40, "max_total_tokens": 1 })).unwrap();
+        assert_eq!(parsed.step_limit, Some(40));
+        assert_eq!(parsed.token_limit, Some(1));
+
+        let cap = Cap {
+            canonical_id: "openai/gpt-4o-mini".into(),
+            provider: None,
+            max_output_tokens: Some(512),
+            context_window: Some(4096),
+            tags: Vec::new(),
+        };
+        let value = serde_json::to_value(&cap).unwrap();
+        assert_eq!(value["max_output_tokens_cap"], 512);
+        assert_eq!(value["context_window_cap"], 4096);
+        assert!(value.get("max_output_tokens").is_none());
+        assert!(value.get("context_window").is_none());
+        let parsed: Cap = serde_json::from_value(json!({
+            "canonical_id": "openai/gpt-4o-mini",
+            "max_output_tokens_cap": 512
+        }))
+        .unwrap();
+        assert_eq!(parsed.max_output_tokens, Some(512));
     }
 }

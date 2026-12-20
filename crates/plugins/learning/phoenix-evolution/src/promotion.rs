@@ -216,6 +216,14 @@ mod tests {
     }
 
     #[test]
+    fn a_non_finite_baseline_never_approves_a_candidate() {
+        let gate = PromotionGate::new(EvolutionConfig::default());
+        let decision = gate.evaluate(&candidate(), f64::NAN, 0.9);
+        assert!(!decision.approved);
+        assert!(decision.reason.contains("baseline"), "{}", decision.reason);
+    }
+
+    #[test]
     fn an_improving_candidate_still_needs_approval_by_default() {
         let gate = PromotionGate::new(EvolutionConfig::default());
         let decision = gate.evaluate(&candidate(), 0.5, 0.8);

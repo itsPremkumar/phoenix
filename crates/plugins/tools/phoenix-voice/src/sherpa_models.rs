@@ -17,6 +17,8 @@ pub const TTS_DIR: &str = "tts";
 pub const VAD_DIR: &str = "vad";
 /// File name of the Silero VAD ONNX model.
 pub const VAD_MODEL: &str = "silero_vad.onnx";
+/// File name of the English word-to-phoneme lexicon some TTS models ship.
+pub const LEXICON_FILE: &str = "lexicon-us-en.txt";
 
 /// Transducer files for one STT model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,12 +30,14 @@ pub struct SttModelFiles {
 }
 
 /// TTS files: `voices` present selects a Kokoro-style multi-voice model,
-/// absent selects a VITS single-voice model.
+/// absent selects a VITS single-voice model. `lexicon` is the model's
+/// word-to-phoneme mapping, required by models that ship one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TtsModelFiles {
     pub model: PathBuf,
     pub tokens: PathBuf,
     pub voices: Option<PathBuf>,
+    pub lexicon: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
 }
 
@@ -88,6 +92,7 @@ pub fn resolve_speech_models(
             model: require(dir.join("model.onnx"))?,
             tokens: require(dir.join("tokens.txt"))?,
             voices: optional(dir.join("voices.bin")),
+            lexicon: optional(dir.join(LEXICON_FILE)),
             data_dir: optional(dir.join("espeak-ng-data")),
         })
     } else {

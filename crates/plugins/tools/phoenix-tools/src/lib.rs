@@ -469,6 +469,9 @@ fn audio_config(config: &ToolPolicyConfig) -> audio::AudioConfig {
             .as_ref()
             .filter(|secret| !secret.is_empty())
             .map(|secret| secret.expose().to_string()),
+        // Local speech engines are owned by the voice plugin and wired in the
+        // CLI, not carried on the tool policy configuration.
+        local: None,
     }
 }
 

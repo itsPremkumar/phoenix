@@ -107,6 +107,20 @@ The optional script action (nothing runs it by default):
 - It shares an already-running service; it never starts, stops or rebuilds one.
   `Ctrl+C` ends the share.
 
+For both providers in one place, use `powershell/runtime/share-frontend.ps1`
+(also opt-in; `-WhatIf` shows what would run):
+
+```powershell
+./powershell/runtime/share-frontend.ps1 -Provider kiri -Auth '<passcode>'
+./powershell/runtime/share-frontend.ps1 -Provider cloudflare -Port <port>
+```
+
+- `-Provider` defaults to `PHOENIX_SHARE_PROVIDER`, then `kiri`.
+- `cloudflare` starts a Quick Tunnel with an already installed `cloudflared`
+  (`CLOUDFLARED_PATH` or `-CloudflaredPath`); it never downloads binaries.
+- `-DurationSeconds` stops automatically instead of waiting for `Ctrl+C`.
+
+
 Manual equivalent:
 
 ```powershell
