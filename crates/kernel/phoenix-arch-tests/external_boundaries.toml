@@ -1,0 +1,14 @@
+# External-crate boundaries.
+#
+# Each entry names an external crate and the workspace crates allowed to
+# depend on it (normal, dev or build dependencies alike). A workspace crate
+# outside `allowed_in` that declares the dependency fails the G14 gate in
+# tests/integration/phoenix-arch-tests/gates.rs.
+#
+# This matrix is the single source of truth: the gate has no crate-specific
+# logic. To let another crate use an external crate, add it to `allowed_in`
+# in the same commit as the dependency, so the diff shows the coupling and
+# the decision together.
+
+[crates.boa_engine]
+allowed_in = ["phoenix-code-mode"]

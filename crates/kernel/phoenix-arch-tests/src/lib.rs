@@ -12,6 +12,7 @@
 pub mod affected;
 pub mod boundaries;
 pub mod composition;
+pub mod external_boundaries;
 pub mod gates;
 pub mod panics;
 pub mod registration;

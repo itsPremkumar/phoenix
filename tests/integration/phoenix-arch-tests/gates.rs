@@ -8,7 +8,7 @@ use phoenix_arch_tests::gates::{
     self, CompatCountBaseline, ConcernBaseline, EngineDepBaseline, SurrealFilesBaseline,
     SurrealVersionsBaseline, UnreachableCrateBaseline, UnusedDepsBaseline,
 };
-use phoenix_arch_tests::repo_root;
+use phoenix_arch_tests::{declarations_dir, repo_root};
 
 fn members() -> Vec<phoenix_arch_tests::gates::Member> {
     gates::workspace_members(&repo_root().join("Cargo.toml"))
@@ -223,6 +223,26 @@ fn g12_every_shared_name_has_a_decision() {
         expected, actual,
         "the shared-vocabulary baseline is stale: a name was added, or a decision was \
          revoked by removing its entry. Update g12-shared-vocabulary.json deliberately."
+    );
+}
+
+#[test]
+fn g14_external_crate_boundaries_hold() {
+    let matrix = phoenix_arch_tests::external_boundaries::load_matrix(
+        &declarations_dir().join("external_boundaries.toml"),
+    )
+    .expect("the external boundary matrix parses");
+    let members = phoenix_arch_tests::gates::workspace_members(&repo_root().join("Cargo.toml"))
+        .expect("the workspace members are readable");
+    let found = phoenix_arch_tests::external_boundaries::findings(&matrix, &members);
+    assert!(
+        found.is_empty(),
+        "external crates used outside their allowed workspace crates:\n{}",
+        found
+            .iter()
+            .map(|violation| format!("  {violation}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }
 
