@@ -4,7 +4,8 @@ use std::sync::Arc;
 use phoenix_code_mode::catalog::unknown_tool;
 use phoenix_code_mode::javascript::ToolCallback;
 use phoenix_code_mode::{
-    scan_script, CallableTool, CodeModeConfig, CodeModeMode, DynamicCallPolicy, ScriptScan,
+    scan_script, CallableTool, CodeModeConfig, CodeModeMode, DynamicCallPolicy, ExecutionReport,
+    ScriptScan,
 };
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
@@ -226,7 +227,7 @@ async fn run_program(
             Ok(to_value(&output))
         })
     });
-    match phoenix_code_mode::execute(
+    match phoenix_code_mode::execute_with_report(
         code.to_string(),
         callback,
         config,
@@ -235,8 +236,17 @@ async fn run_program(
     )
     .await
     {
-        Ok(output) => ToolOutput::ok(output),
+        Ok((output, report)) => output_with_report(output, &report, config.report),
         Err(error) => ToolOutput::error(error),
+    }
+}
+
+fn output_with_report(output: String, report: &ExecutionReport, enabled: bool) -> ToolOutput {
+    let result = ToolOutput::ok(output);
+    if enabled {
+        result.with_structured(report.to_value())
+    } else {
+        result
     }
 }
 
@@ -328,5 +338,19 @@ mod tests {
     fn a_plain_text_result_stays_a_string() {
         let output = ToolOutput::ok("hello");
         assert_eq!(to_value(&output), json!("hello"));
+    }
+
+    #[test]
+    fn the_report_is_metadata_only_and_opt_in() {
+        let report = phoenix_code_mode::ExecutionReport {
+            scan: ScriptScan::default(),
+            output_bytes: 2,
+        };
+        let plain = output_with_report("42".into(), &report, false);
+        assert!(plain.structured.is_none());
+        assert_eq!(plain.content, "42");
+        let reported = output_with_report("42".into(), &report, true);
+        assert_eq!(reported.structured, Some(report.to_value()));
+        assert_eq!(reported.content, "42");
     }
 }
