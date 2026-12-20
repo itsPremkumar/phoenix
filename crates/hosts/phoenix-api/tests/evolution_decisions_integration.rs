@@ -116,10 +116,22 @@ async fn seed_experiment(
     experiment_id: &str,
     target_name: &str,
 ) {
-    repositories
-        .evolution
-        .scoped_to(owner_id)
+    let repository = repositories.evolution.scoped_to(owner_id);
+    repository
         .create_evolution_experiment(experiment_id, "prompt", target_name, "{}", None, None)
+        .await
+        .unwrap();
+    // The promotion gate refuses to compare against an absent baseline, so a
+    // seeded experiment records the baseline its run would have stored.
+    repository
+        .finish_evolution_experiment(
+            experiment_id,
+            "completed",
+            "completed",
+            Some(0.5),
+            Some(0.9),
+            None,
+        )
         .await
         .unwrap();
 }
@@ -329,11 +341,24 @@ async fn concurrent_promotions_admit_one_winner() {
             "exp-race",
             "race",
             candidate,
-            "approved",
+            "evaluated",
         )
         .await;
     }
     seed_version(&repositories, &owner_id, "race", "ver-1", "one").await;
+    // Promotion requires the persisted approval (and its digest), so both
+    // candidates are approved through the real endpoint before the race.
+    for candidate in ["cand-a", "cand-b"] {
+        let approved = request(
+            &app,
+            "POST",
+            "/api/evolution/exp-race/approve",
+            Some(json!({"candidate_id": candidate, "expected_version": 1})),
+            Some(&owner_cookie),
+        )
+        .await;
+        assert_eq!(approved.status(), StatusCode::OK, "approve {candidate}");
+    }
 
     let promote = |candidate: &'static str| {
         let app = &app;
@@ -392,6 +417,86 @@ async fn concurrent_promotions_admit_one_winner() {
             .filter(|candidate| candidate.state == "promoted")
             .count(),
         1
+    );
+}
+
+#[tokio::test]
+async fn a_promotion_without_a_matching_approval_is_rejected() {
+    let (app, repositories) = application().await;
+    let (owner_cookie, owner_id) = initialize_owner(&app).await;
+    seed_experiment(&repositories, &owner_id, "exp-unapproved", "unapproved").await;
+    seed_candidate(
+        &repositories,
+        &owner_id,
+        "exp-unapproved",
+        "unapproved",
+        "cand-unapproved",
+        "approved",
+    )
+    .await;
+    seed_version(&repositories, &owner_id, "unapproved", "ver-1", "one").await;
+
+    // An approved row with no approval decision cannot be promoted: there is
+    // no reviewed digest to verify the stored content against.
+    let unapproved = request(
+        &app,
+        "POST",
+        "/api/evolution/exp-unapproved/promote",
+        Some(json!({"candidate_id": "cand-unapproved", "expected_version": 1})),
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(unapproved.status(), StatusCode::CONFLICT);
+
+    // Approving records the digest; changing the stored content afterwards
+    // makes the promotion fail even when the request omits candidate_digest.
+    let approved = request(
+        &app,
+        "POST",
+        "/api/evolution/exp-unapproved/approve",
+        Some(json!({"candidate_id": "cand-unapproved", "expected_version": 1})),
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    repositories
+        .evolution
+        .scoped_to(&owner_id)
+        .set_evolution_candidate_state("cand-unapproved", "approved", Some(0.85), None, None)
+        .await
+        .unwrap();
+    let changed = request(
+        &app,
+        "POST",
+        "/api/evolution/exp-unapproved/promote",
+        Some(json!({"candidate_id": "cand-unapproved", "expected_version": 1})),
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::CONFLICT);
+
+    let repository = repositories.evolution.scoped_to(&owner_id);
+    let versions = repository
+        .list_evolution_versions("prompt", "unapproved")
+        .await
+        .unwrap();
+    assert_eq!(versions.len(), 1, "no promotion was published");
+    assert_eq!(
+        repository
+            .list_evolution_candidates("exp-unapproved")
+            .await
+            .unwrap()[0]
+            .state,
+        "approved"
+    );
+    assert_eq!(
+        repository
+            .list_evolution_decisions("exp-unapproved")
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "only the approval was recorded"
     );
 }
 
