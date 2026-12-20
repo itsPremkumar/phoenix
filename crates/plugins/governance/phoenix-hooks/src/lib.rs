@@ -204,6 +204,8 @@ pub enum HookError {
     NotAllowlisted,
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("hook payload could not be serialized: {0}")]
+    Payload(String),
     #[error("hook timed out")]
     Timeout,
 }
@@ -223,12 +225,20 @@ pub fn run_hook(
         .stderr(Stdio::null())
         .spawn()?;
     let mut stdout_pipe = child.stdout.take();
-    if let Some(stdin) = child.stdin.as_mut() {
-        let body = serde_json::to_vec(payload).unwrap_or_default();
-        let _ = stdin.write_all(&body);
-        let _ = stdin.flush();
-    }
+    let payload_result = match child.stdin.as_mut() {
+        Some(stdin) => write_payload(stdin, payload),
+        None => Ok(()),
+    };
     drop(child.stdin.take());
+    if let Err(error) = payload_result {
+        if let Err(kill_error) = child.kill() {
+            tracing::warn!(%kill_error, "hook child could not be killed after a stdin failure");
+        }
+        if let Err(wait_error) = child.wait() {
+            tracing::warn!(%wait_error, "hook child could not be waited on after a stdin failure");
+        }
+        return Err(error);
+    }
     let status = wait_with_timeout(&mut child, hook.timeout_ms)?;
     let mut stdout_bytes = Vec::new();
     if let Some(mut pipe) = stdout_pipe.take() {
@@ -256,6 +266,13 @@ pub fn run_hook(
         Ok(value) => Ok(interpret(value)),
         Err(_) => Ok(HookDecision::Allow),
     }
+}
+
+fn write_payload(stdin: &mut impl Write, payload: &serde_json::Value) -> Result<(), HookError> {
+    let body = serde_json::to_vec(payload).map_err(|error| HookError::Payload(error.to_string()))?;
+    stdin.write_all(&body)?;
+    stdin.flush()?;
+    Ok(())
 }
 
 fn interpret(value: serde_json::Value) -> HookDecision {
@@ -419,5 +436,22 @@ mod tests {
         assert_eq!(HookEvent::UserPromptSubmit.default_timeout_ms(), 30_000);
         assert_eq!(HookEvent::SessionEnd.default_timeout_ms(), 1_500);
         assert_eq!(HookEvent::PreToolUse.default_timeout_ms(), 600_000);
+    }
+
+    struct FailingWriter;
+
+    impl std::io::Write for FailingWriter {
+        fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "closed"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_closed_pipe_is_reported() {
+        let result = write_payload(&mut FailingWriter, &json!({"event": "pre_tool_use"}));
+        assert!(matches!(result, Err(HookError::Io(_))));
     }
 }
