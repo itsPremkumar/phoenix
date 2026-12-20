@@ -3418,13 +3418,17 @@ impl ToolRegistry {
                         let _ = library.record_use(name);
                     }
                 }
+                let body = bounded_skill_body(
+                    skill.exposed_body(),
+                    Some(skill.activation.effective_max_context_tokens() as usize),
+                );
                 ToolOutput::ok(format!(
                     "Skill: {}\nSource: {}\nTrust: {}\nPath: {}\n\n{}",
                     skill.name,
                     skill.source.as_str(),
                     skill.trust.as_str(),
                     skill.path.display(),
-                    skill.exposed_body()
+                    body
                 ))
             }
             Err(error) => ToolOutput::error(error.to_string()),
@@ -6528,6 +6532,31 @@ impl ToolRegistry {
     }
 }
 
+/// Cuts a skill body at its configured context budget.
+///
+/// The budget is counted in tokens and approximated as four bytes per token.
+/// The cut never splits a UTF-8 character, and the `\n...` marker is appended
+/// outside the budget so a truncated body stays visibly truncated.
+fn bounded_skill_body(body: &str, max_tokens: Option<usize>) -> std::borrow::Cow<'_, str> {
+    let Some(max_tokens) = max_tokens else {
+        return std::borrow::Cow::Borrowed(body);
+    };
+    let limit = max_tokens.saturating_mul(4);
+    if body.len() <= limit {
+        return std::borrow::Cow::Borrowed(body);
+    }
+    let cut = body
+        .char_indices()
+        .take_while(|(index, _)| *index <= limit)
+        .map(|(index, _)| index)
+        .last()
+        .unwrap_or(0);
+    let mut bounded = String::with_capacity(cut + 4);
+    bounded.push_str(&body[..cut]);
+    bounded.push_str("\n...");
+    std::borrow::Cow::Owned(bounded)
+}
+
 fn valid_process_env_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars
@@ -8597,6 +8626,27 @@ mod tests {
             ToolCallResult::ApprovalRequired { .. }
         ));
         assert!(!dir.path().join("proposed/SKILL.md").exists());
+    }
+
+    #[test]
+    fn a_skill_body_is_cut_at_its_context_budget() {
+        let body = "x".repeat(100);
+        let bounded = bounded_skill_body(&body, Some(10));
+        assert!(bounded.len() <= 10 * 4 + 4);
+        assert!(bounded.ends_with("..."));
+    }
+
+    #[test]
+    fn a_skill_body_without_a_budget_is_unchanged() {
+        let body = "short body";
+        assert_eq!(bounded_skill_body(body, None), body);
+    }
+
+    #[test]
+    fn the_cut_respects_multibyte_characters() {
+        let body = "├⌐".repeat(100);
+        let bounded = bounded_skill_body(&body, Some(3));
+        assert!(std::str::from_utf8(bounded.as_bytes()).is_ok());
     }
 
     #[tokio::test]
