@@ -34,6 +34,8 @@ const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf
 const chat = [
   read("../../src/components/ChatView.tsx"),
   read("../../src/components/chat/ComposerFooter.tsx"),
+  // The run stream request moved into the send-message hook with the split.
+  read("../../src/components/chat/use-send-message.ts"),
 ].join("\n");
 
 /** Collapse whitespace so a reflow cannot fail a source pin. */

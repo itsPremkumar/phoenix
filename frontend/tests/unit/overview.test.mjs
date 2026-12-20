@@ -42,7 +42,13 @@ test("the atlas is deep-linkable: ChatView boots its view from the URL", () => {
   // `lib/workspace-view.ts` shipped `workspaceViewFromSearch` with no callers,
   // so `?view=overview` (and the `?demo=1` sample flag the atlas reads) loaded
   // chat anyway and the atlas had no URL at all.
-  const chatView = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+  const chatView = [
+  "../../src/components/ChatView.tsx",
+  // The URL-to-view resolution moved into the navigation hook with the split.
+  "../../src/components/chat/use-navigation-wiring.ts",
+]
+  .map((relative) => readFileSync(new URL(relative, import.meta.url), "utf8"))
+  .join("\n");
   assert.match(chatView, /workspaceViewFromSearch/, "ChatView reads the view from the URL");
   assert.match(chatView, /window\.location\.search/, "the read happens client-side with an SSR guard");
   assert.match(chatView, /typeof window === "undefined"/, "server rendering keeps the old chat default");

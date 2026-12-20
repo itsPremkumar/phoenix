@@ -32,7 +32,11 @@ const MESSAGES_SRC = [
 ].join("\n");
 // The deep-link chain is split across three files; the test reads the two it
 // does not own to prove the whole path still lines up.
-const CHAT_VIEW_SRC = read("../../src/components/ChatView.tsx");
+const CHAT_VIEW_SRC = [
+  read("../../src/components/ChatView.tsx"),
+  // The deep-link resolution moved into the navigation hook with the split.
+  read("../../src/components/chat/use-navigation-wiring.ts"),
+].join("\n");
 const WORKSPACE_VIEW_SRC = read("../../src/lib/workspace-view.ts");
 
 /** Blank out comments before class-name and banned-construct scanning. */
