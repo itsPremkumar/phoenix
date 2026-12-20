@@ -386,7 +386,7 @@ function TranscriptBlock(props: { entries: Transcript["entries"]; empty: string 
 }
 
 /** The submitted prompt(s) and the final answer, in the order they happened. */
-export function ConversationPanel(props: { record: RunRecord; transcript: Transcript | null; error: string | null }) {
+function ConversationPanel(props: { record: RunRecord; transcript: Transcript | null; error: string | null }) {
   const prompts = props.transcript ? transcriptPrompts(props.transcript) : [];
   const answer = props.transcript ? finalAnswer(props.transcript) : null;
   return (

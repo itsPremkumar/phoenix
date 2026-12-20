@@ -36,6 +36,8 @@ const chat = [
   read("../../src/components/chat/ComposerFooter.tsx"),
   // The run stream request moved into the send-message hook with the split.
   read("../../src/components/chat/use-send-message.ts"),
+  // …and the swarm dispatch into its own module when that hook was split.
+  read("../../src/components/chat/send-swarm.ts"),
 ].join("\n");
 
 /** Collapse whitespace so a reflow cannot fail a source pin. */

@@ -177,7 +177,7 @@ export function StateDot({ state }: { state: string }): ReactElement {
 }
 
 /** The background class for a state, shared by the dot and the list rows. */
-export function stateDotClass(state: string): string {
+function stateDotClass(state: string): string {
   switch (state.toLowerCase()) {
     case "active":
     case "running":

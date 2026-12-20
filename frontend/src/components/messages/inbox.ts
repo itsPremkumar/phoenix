@@ -76,14 +76,6 @@ export const FILTER_LABELS: Record<Filter, string> = {
   "needs-you": "Needs you",
 };
 
-export const INBOX_FILTER_LABELS: Record<InboxFilter, string> = {
-  "needs-you": "Needs you",
-  unread: "Unread",
-  a2a: "A2A",
-  a2u: "A→U",
-  all: "All",
-};
-
 /* ---------------- one attention model ---------------- */
 
 /** Why a conversation is asking for the reader's attention, most urgent first. */
@@ -148,7 +140,7 @@ const RUNNING_ACTIVITY: readonly string[] = ["working"];
 const RUNNING_PRESENCE: readonly string[] = ["busy", "online"];
 
 /** One message as the attention model reads it. */
-export interface InboxMessage {
+interface InboxMessage {
   kind: string;
   sender: string;
   to?: string | null | undefined;
@@ -397,7 +389,7 @@ export type InboxSectionKey =
   | "companies";
 
 /** The display order: attention first, then the structural lists. */
-export const INBOX_SECTION_ORDER: readonly InboxSectionKey[] = [
+const INBOX_SECTION_ORDER: readonly InboxSectionKey[] = [
   "needs-you",
   "unread",
   "direct",

@@ -24,7 +24,7 @@ const STATUS_SORT_RANK: Record<AgentStatus, number> = {
 };
 
 /** Case-insensitive match over every field a person might search by. */
-export function matchesAgentQuery(agent: AgentRosterItem, query: string): boolean {
+function matchesAgentQuery(agent: AgentRosterItem, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
   const fields = [
@@ -48,7 +48,7 @@ export function matchesAgentQuery(agent: AgentRosterItem, query: string): boolea
  * them out of the tree - but a non-empty query searches them too. Hiding is a
  * presentation choice, never a reason for a search to miss an agent.
  */
-export function filterRosterAgents(agents: AgentRosterItem[], query: string): AgentRosterItem[] {
+function filterRosterAgents(agents: AgentRosterItem[], query: string): AgentRosterItem[] {
   const searching = query.trim().length > 0;
   return agents.filter((agent) => (searching || !agent.hidden) && matchesAgentQuery(agent, query));
 }
@@ -60,7 +60,7 @@ function lastActiveMs(agent: AgentRosterItem): number {
 }
 
 /** Order one group; ties fall back to the display name so the order is stable. */
-export function sortRosterAgents(agents: AgentRosterItem[], sort: AgentRosterSort): AgentRosterItem[] {
+function sortRosterAgents(agents: AgentRosterItem[], sort: AgentRosterSort): AgentRosterItem[] {
   const ordered = [...agents];
   if (sort === "status") {
     ordered.sort(

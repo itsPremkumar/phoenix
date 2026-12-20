@@ -21,6 +21,9 @@ test("the session archive is IndexedDB-backed, bounded and never uses localStora
 test("opening New Chat is ephemeral and only the first real action creates a thread", () => {
   const source = [
     read("../../src/components/chat/use-send-message.ts"),
+    // The draft admission moved to its own module with the send-path split;
+    // the slice below still spans it because both markers surround this file.
+    read("../../src/components/chat/send-thread-admission.ts"),
     read("../../src/components/ChatView.tsx"),
   ].join("\n");
   const draftScope = read("../../src/components/chat/use-draft-scope.ts");

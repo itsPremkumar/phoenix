@@ -27,28 +27,3 @@ export function EntityLink({
     </Link>
   )
 }
-
-/** The shared "Open in…" link row used by detail panels across features. */
-export function OpenInRow({
-  links,
-  label = "Open in",
-}: {
-  links: EntityRef[]
-  label?: string
-}) {
-  if (links.length === 0) return null
-  return (
-    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-      <span className="text-muted-foreground">{label}:</span>
-      {links.map((entity) => (
-        <EntityLink
-          key={`${entity.kind}:${entity.id}`}
-          entity={entity}
-          className="rounded-md border border-border/60 px-1.5 py-0.5 hover:bg-muted/60"
-        >
-          {entity.kind}
-        </EntityLink>
-      ))}
-    </div>
-  )
-}

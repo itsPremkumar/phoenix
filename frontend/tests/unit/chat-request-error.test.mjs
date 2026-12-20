@@ -76,7 +76,44 @@ function visit(node) {
 }
 visit(ast);
 assert.ok(sendSource);
-assert.match(sendSource, /on_disconnect:\s*["']continue["']/);
+
+// The send path composes helper declarations that live in sibling modules.
+// They are sliced from the real sources with the same AST walk as `sendMessage`
+// above and evaluated in the harness scope, so the executable pin runs the
+// shipped helper code instead of a copy that could drift from it.
+const HELPER_MODULES = [
+  "send-thread-admission.ts",
+  "send-run-request.ts",
+  "send-run-session.ts",
+  "send-swarm.ts",
+  "send-failure.ts",
+];
+const helperDeclarations = HELPER_MODULES.flatMap((file) => {
+  const helperFileSource = readFileSync(
+    new URL(`../../src/components/chat/${file}`, import.meta.url),
+    "utf8",
+  );
+  const helperAst = ts.createSourceFile(
+    file,
+    helperFileSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  return helperAst.statements
+    .filter(
+      (statement) =>
+        ts.isFunctionDeclaration(statement) && statement.name !== undefined,
+    )
+    .map((statement) =>
+      statement.getText(helperAst).replace(/^export\s+/, ""),
+    );
+});
+const sendHelperSource = helperDeclarations.join("\n\n");
+// The pin reads the composed send path: `sendMessage` plus the helper
+// declarations it calls. A slice that moved keeps its regex byte-identical.
+const sendPathSource = [sendSource, sendHelperSource].join("\n");
+assert.match(sendPathSource, /on_disconnect:\s*["']continue["']/);
 
 async function send(
   fetchResponse,
@@ -114,6 +151,9 @@ async function send(
   // Bumped by user navigation. The test can raise it mid-stream to simulate the
   // user opening a different conversation while a run is still streaming.
   const runGenerationRef = { current: 0 };
+  // The committed selection the send path reads after a late answer. Navigation
+  // moves it to the newly opened thread, exactly as the shell's ref does.
+  const activeThreadIdRef = { current: activeThreadId };
   // Byte-level liveness clock behind the silence notice. Exposed on `state`
   // so a test can assert the run-start reset, which is what stops a clock left
   // dead by the previous turn from announcing a stall in this one.
@@ -189,6 +229,15 @@ async function send(
     setStreamReconnect: setter("streamReconnect"),
     setThreads: setter("threads"),
     setActiveThreadId: setter("activeThreadId"),
+    // The run session receives the committed selection ref at its call site
+    // (it reads it only when a run finishes after its thread was reopened), so
+    // the identifier is evaluated on every send.
+    activeThreadIdRef,
+    // The draft admission helper receives this setter at the call site, so the
+    // identifier is evaluated on every send even when the thread is already a
+    // server id and the helper never writes it. Unbound, it masks every
+    // status-code assertion behind a generic ReferenceError.
+    setPendingProjectId: setter("pendingProjectId"),
     pendingProjectId: null,
     draftProjectScope: (projectId) => ({ projectId, workspace: null }),
     localThreadMetaRef: { current: {} },
@@ -250,7 +299,10 @@ async function send(
       state.fetchCalls++;
       if (newerDraft) state.input = newerDraft;
       if (abort) abortRef.current.abort();
-      if (navigateMidStream) runGenerationRef.current += 1;
+      if (navigateMidStream) {
+        runGenerationRef.current += 1;
+        activeThreadIdRef.current = "thread-2";
+      }
       return fetchResponse(abortRef.current, url, init);
     },
   };
@@ -286,7 +338,7 @@ async function send(
   });
   const run = new Function(
     ...Object.keys(dependencies),
-    `${compile(`const sendMessage = ${sendSource};`)}; return sendMessage;`,
+    `${compile(`${sendHelperSource}\nconst sendMessage = ${sendSource};`)}; return sendMessage;`,
   )(...Object.values(dependencies));
   await run(draft);
   if (failPostStream) assert.equal(controllerAborted, true);
@@ -786,5 +838,5 @@ test("the silence notice is fed raw bytes, and the subagent stream mode is reque
   );
   // Subagent `task_*` progress only arrives on the `custom` channel; without
   // it the transcript shows a spinner and nothing else during a delegation.
-  assert.match(sendSource, /stream_mode:\s*\[[^\]]*"custom"/);
+  assert.match(sendPathSource, /stream_mode:\s*\[[^\]]*"custom"/);
 });

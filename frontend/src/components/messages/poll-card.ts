@@ -39,7 +39,7 @@ export interface PollCardView {
 }
 
 /** One voter, one choice: the number of distinct voters. */
-export function pollTotalVotes(poll: Pick<PollLike, "votes">): number {
+function pollTotalVotes(poll: Pick<PollLike, "votes">): number {
   return Object.keys(poll.votes).length;
 }
 
@@ -67,16 +67,16 @@ export function pollPercent(count: number, total: number): number {
   return Math.min(100, Math.max(0, percent));
 }
 
-export function pollStatus(poll: Pick<PollLike, "closed">): "open" | "closed" {
+function pollStatus(poll: Pick<PollLike, "closed">): "open" | "closed" {
   return poll.closed ? "closed" : "open";
 }
 
 /** A closed poll is results-only: voting and closing are both gone. */
-export function canVote(poll: Pick<PollLike, "closed">): boolean {
+function canVote(poll: Pick<PollLike, "closed">): boolean {
   return !poll.closed;
 }
 
-export function pollOptionRows(poll: PollLike, voter: string): PollOptionRow[] {
+function pollOptionRows(poll: PollLike, voter: string): PollOptionRow[] {
   const total = pollTotalVotes(poll);
   const mine = pollYourVote(poll, voter);
   const choices = Object.values(poll.votes);

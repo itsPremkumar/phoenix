@@ -2,7 +2,7 @@
 // file, using the app's own compiled Tailwind CSS, so a change can be SEEN
 // rather than argued about.
 //
-//   node scripts/ui-legibility-shots.mjs <outDir>
+//   node scripts/ui-legibility-shots.mjs [outDir]   (default: .ui-legibility)
 //
 // It is not a test and starts no server. It server-renders `VitalsStrip` — the
 // real component — at the viewport width where the labels used to be hidden,
@@ -13,11 +13,16 @@
 // It exists because the desktop capture tool needs a visible window, which a
 // headless session does not have; the DOM evidence in `ui-legibility.test.mjs`
 // is the authoritative record and this is its visual companion.
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
+// Shared loaders from the test support pack: they already resolve src/lib
+// modules (and their relative imports) and the lucide ESM entry into data:
+// URLs, which is exactly what this harness needs and must not re-implement.
+import { lucideReactUrl } from "../tests/support/lucide-entry.mjs";
+import { moduleUrl } from "../tests/support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
 const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
@@ -37,46 +42,75 @@ const tr = (s) =>
 
 /* ── the app's own CSS, compiled from its own Tailwind config ───────────── */
 
-// The temp CSS input goes in the output dir: Tailwind needs a real path to
-// resolve `@tailwind` against, and this keeps the source tree clean.
-const cssIn = join(outDir, "shots.in.css");
-writeFileSync(
-  cssIn,
-  `@tailwind base;\n@tailwind components;\n@tailwind utilities;\n${read("src/styles/globals.css")}`,
-);
+// `globals.css` is already the app's Tailwind v4 entrypoint: it imports
+// `tailwindcss` with `source(none)` and loads `tailwind.config.cjs` through
+// `@config`, so it is compiled as-is - no v3 `@tailwind` directives prepended.
+//
+// `from` is the real globals.css path rather than the output dir, so
+// `@import "tailwindcss"` and `@config "../../tailwind.config.cjs"` resolve
+// exactly as they do in the app build. `base` pins class-candidate scanning to
+// the frontend root, so the result does not depend on the caller's cwd.
+//
 // Resolve through Node's public package resolution rather than depending on a
 // package manager's private node_modules layout.
 const postcss = require(require.resolve("postcss", { paths: [frontend] }));
-const tw = require(require.resolve("tailwindcss", { paths: [frontend] }));
-const twConfig = require(join(frontend, "tailwind.config.cjs"));
-const result = postcss([tw(twConfig)]).process(readFileSync(cssIn, "utf8"), { from: cssIn, to: join(outDir, "app.css") });
+// Tailwind v4 dropped the PostCSS plugin from `tailwindcss` itself; the
+// supported standalone plugin is `@tailwindcss/postcss` (dev-only tooling,
+// installed with `bun add -d`).
+const tailwind = require(require.resolve("@tailwindcss/postcss", { paths: [frontend] }));
+const result = postcss([tailwind({ base: frontend })]).process(read("src/styles/globals.css"), {
+  from: join(frontend, "src/styles/globals.css"),
+  to: join(outDir, "app.css"),
+});
 const css = await new Promise((res, rej) => result.then((r) => res(r.css), rej));
 writeFileSync(join(outDir, "app.css"), css);
-unlinkSync(cssIn);
 
 /* ── the real component ─────────────────────────────────────────────────── */
 
+// `ui.tsx` pulls in browser-only helpers and sibling primitives that are not
+// exercised when only `Badge` is rendered here; a data-URL module cannot
+// resolve path aliases or relative imports, so supply explicit no-op stubs.
+const inertA11y = dataUrl("export function useFocusTrap() {}\nexport function useScrollLock() {}");
+const inertTabs = dataUrl(
+  'export const TAB_FOCUS = "";\nexport const TAB_DISABLED = "";\nexport function TabCount({ count }) { return count; }',
+);
 const uiUrl = dataUrl(
   tr(read("src/components/ui.tsx"))
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
+    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
+    .replace(/from\s+"@\/lib\/a11y"/, `from "${inertA11y}"`)
+    .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${inertTabs}"`),
 );
 const inert = dataUrl(
   ["probeAll", "fetchConsoleStats", "fetchOpsVersion", "fetchSystemVitals"]
     .map((n) => `export const ${n} = async () => { throw new Error("stub"); };`)
     .join("\n"),
 );
+// The load meter is a real component with one pure dependency; transpile it
+// rather than stubbing it so the header keeps its shipped reading.
+const loadIndicatorUrl = dataUrl(
+  tr(read("src/components/common/LoadIndicator.tsx"))
+    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
+    .replace(/from\s+"@\/lib\/vitals-format"/, `from "${moduleUrl("vitals-format")}"`),
+);
 const { VitalsStrip } = await import(
   dataUrl(
     tr(read("src/components/WorkspaceVitals.tsx"))
       .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
       .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
-      .replace(/from\s+"lucide-react"/, `from "${pathToFileURL(join(frontend, "node_modules", "lucide-react", "dist", "esm", "lucide-react.js")).href}"`)
+      .replace(/from\s+"lucide-react"/, `from "${lucideReactUrl}"`)
       // The three fetching deps are inert: this harness supplies the state.
       .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
       .replace(/from\s+"@\/lib\/system"/, `from "${inert}"`)
       .replace(/from\s+"@\/lib\/workspace"/, `from "${inert}"`)
-      .replace(/from\s+"@\/lib\/systemMonitor"/, `from "${inert}"`),
+      .replace(/from\s+"@\/lib\/systemMonitor"/, `from "${inert}"`)
+      // Everything else is loaded for real, so the rendered text is the
+      // shipped one: formatting, the connectivity verdict and the host meter.
+      .replace(/from\s+"@\/lib\/network"/, `from "${moduleUrl("network")}"`)
+      .replace(/from\s+"@\/lib\/http"/, `from "${moduleUrl("http")}"`)
+      .replace(/from\s+"@\/lib\/visibility"/, `from "${moduleUrl("visibility")}"`)
+      .replace(/from\s+"@\/lib\/vitals-format"/, `from "${moduleUrl("vitals-format")}"`)
+      .replace(/from\s+"@\/components\/common\/LoadIndicator"/, `from "${loadIndicatorUrl}"`),
   )
 );
 const { createElement: h } = await import(resolveUrl("react"));

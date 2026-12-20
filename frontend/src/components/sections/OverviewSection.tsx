@@ -37,7 +37,7 @@ import {
  * CARDS list, so a view added to the rail silently never appeared here and a
  * renamed one showed two different names on two screens.
  */
-export interface OverviewCard {
+interface OverviewCard {
   view: WorkspaceView;
   label: string;
   blurb: string;
@@ -121,7 +121,7 @@ export function filterOverviewGroups(groups: OverviewGroup[], query: string): Ov
     .filter((group) => group.cards.length > 0);
 }
 
-export interface OverviewCountBadge {
+interface OverviewCountBadge {
   text: string;
   tone: "green" | "amber" | "gray" | "blue";
 }

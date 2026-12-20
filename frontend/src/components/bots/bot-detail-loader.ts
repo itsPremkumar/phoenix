@@ -26,7 +26,7 @@ import { fetchBotDetail, type BotDetailBundle } from "@/lib/bot-detail";
 import type { BotProfile } from "@/types/bots";
 
 /** What the existence read answered about one handle. */
-export type BotExistence =
+type BotExistence =
   | { found: true; profile: BotProfile }
   /**
    * `missing` is the Gateway's 404 - the handle names no bot. Any other
@@ -58,7 +58,7 @@ function statusOf(error: unknown): number | null {
  * pressed while the first read is in flight) join one request; the entry is
  * dropped on settle so the next call re-reads.
  */
-export function readBotExistence(name: string): Promise<BotExistence> {
+function readBotExistence(name: string): Promise<BotExistence> {
   const key = name.trim().toLowerCase();
   const pending = inFlight.get(key);
   if (pending) return pending;

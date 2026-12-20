@@ -18,16 +18,16 @@
 import { isInboundToUser, type DirectedMessage } from "@/lib/messages-view";
 
 /** The conversation shapes the workspace selects. */
-export type HeaderConversationKind = "group" | "dm";
+type HeaderConversationKind = "group" | "dm";
 
 /** The direction of a direct thread, as the header and composer read it. */
 export type DirectFlow = "a2a" | "a2u" | "direct";
 
 /** Whether the reader can speak here or is only watching. */
-export type HeaderMode = "reply" | "observe";
+type HeaderMode = "reply" | "observe";
 
 /** A project or company the open room is bound to. */
-export interface HeaderContextChip {
+interface HeaderContextChip {
   kind: "project" | "company";
   id: string;
   name: string;
@@ -95,7 +95,7 @@ export function directFlow(
 }
 
 /** The named agents a direct thread involves, in first-appearance order. */
-export function directParticipants(
+function directParticipants(
   messages: readonly DirectedMessage[],
   me: string,
 ): string[] {

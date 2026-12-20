@@ -14,6 +14,9 @@ const styleSource = readFileSync(new URL("../../src/components/lion-pet/lion-pet
 const chatSource = [
   readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
   readFileSync(new URL("../../src/components/chat/use-send-message.ts", import.meta.url), "utf8"),
+  // The run lifecycle paint moved into the run session module with the
+  // send-path split; the same regexes now read it there.
+  readFileSync(new URL("../../src/components/chat/send-run-session.ts", import.meta.url), "utf8"),
 ].join("\n");
 const navHeaderSource = readFileSync(new URL("../../src/components/chat/WorkspaceNavHeader.tsx", import.meta.url), "utf8");
 const inspectorColumnSource = readFileSync(new URL("../../src/components/chat/ChatInspectorColumn.tsx", import.meta.url), "utf8");

@@ -4,4 +4,3 @@ export { AttentionBadge } from "./AttentionBadge";
 export { MachineGroup } from "./MachineGroup";
 export { StatusDot } from "./StatusDot";
 export { rosterReadState } from "./roster-state";
-export type { RosterReadState } from "./roster-state";

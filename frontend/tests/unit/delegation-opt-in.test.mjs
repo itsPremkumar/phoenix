@@ -32,6 +32,8 @@ const chat = [
   // The run request (autonomous opt-in, worker ceiling, preferred subagent
   // type) moved into the send-message hook with the ChatView split.
   read("../../src/components/chat/use-send-message.ts"),
+  // …and its body into its own module when that hook was split further.
+  read("../../src/components/chat/send-run-request.ts"),
 ].join("\n");
 const composer = read("../../src/components/Composer.tsx");
 // The mode/preset/worker rows moved out of JSX into a projection module when the

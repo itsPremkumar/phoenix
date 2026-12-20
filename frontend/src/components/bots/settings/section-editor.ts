@@ -31,7 +31,7 @@ import {
 } from "@/lib/bot-settings";
 
 /** Structural equality for the scalar/list values settings carry. */
-export function sameSettingValue(a: unknown, b: unknown): boolean {
+function sameSettingValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((item, index) => sameSettingValue(item, b[index]));

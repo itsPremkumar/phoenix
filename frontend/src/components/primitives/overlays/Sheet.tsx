@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 import { Button } from "../Button";
 
-export type SheetSide = "right" | "left";
+type SheetSide = "right" | "left";
 
 export interface SheetProps {
   open: boolean;

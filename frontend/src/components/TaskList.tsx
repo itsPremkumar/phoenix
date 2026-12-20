@@ -55,7 +55,7 @@ import { useActivationKeys } from "@/lib/a11y";
 import type { TodoItem, TodoStatus } from "@/types/chat";
 
 /** Where the plan is shown. Affects density and which chrome is rendered. */
-export type TaskListVariant = "panel" | "inline" | "compact";
+type TaskListVariant = "panel" | "inline" | "compact";
 
 export interface TaskListProps {
   /** The plan. An empty array with `reported` of 0 renders nothing. */
@@ -280,31 +280,4 @@ function Count({ label, value, className = "" }: { label: string; value: number;
       <span className="font-mono">{value}</span> {label.toLowerCase()}
     </span>
   );
-}
-
-/**
- * A single status pill. Exported so a list row, a run card, or a subagent header
- * can label one step without pulling in the whole list.
- */
-export function TaskStatusBadge({ status }: { status: TodoStatus }) {
-  const view = STATUS_VIEW[status] ?? STATUS_VIEW.pending;
-  const Icon = view.icon;
-  return (
-    <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${view.badge}`}>
-      <Icon className={`size-3 ${view.spin ? "animate-spin" : ""}`} aria-hidden="true" />
-      {view.label}
-    </span>
-  );
-}
-
-/**
- * A one-line "3 of 7 done" summary for places with no room for a list —
- * a run row, a thread row, a workforce card.
- *
- * Renders nothing when no plan was reported, so a caller can drop it in
- * unconditionally instead of guarding every call site.
- */
-export function TaskListSummary(props: Omit<TaskListProps, "variant">) {
-  const has = (props.reportedAtAll ?? true) || props.todos.length > 0;
-  return has ? <TaskList {...props} variant="compact" /> : null;
 }

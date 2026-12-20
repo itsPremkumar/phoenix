@@ -20,7 +20,6 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 
 import {
-  BOT_SETTING_SECTIONS,
   type BotSettingSection,
   fetchBotSettings,
 } from "@/lib/bot-settings";
@@ -34,7 +33,7 @@ import { MemoryContextPanel } from "./MemoryContextPanel";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
 /** Slots the host may register a component for. */
-export type BotSettingsSlot = "tools" | "plugins" | "providers" | "safety";
+type BotSettingsSlot = "tools" | "plugins" | "providers" | "safety";
 
 type SettingsSectionId = BotSettingSection | "extensions";
 
@@ -224,6 +223,3 @@ export function BotSettingsPanel({ name, registered, children, profile, profileK
     </section>
   );
 }
-
-/** Contract order, re-exported so a host can render the same list. */
-export { BOT_SETTING_SECTIONS };

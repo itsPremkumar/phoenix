@@ -368,6 +368,8 @@ test("an unresolvable model id is reported as fixed, never as a load failure", (
 const chatView = [
   "../../src/components/ChatView.tsx",
   "../../src/components/chat/use-send-message.ts",
+  // The run request body moved here with the send-path split.
+  "../../src/components/chat/send-run-request.ts",
   "../../src/components/chat/ComposerFooter.tsx",
   "../../src/components/chat/WorkspaceSections.tsx",
 ]

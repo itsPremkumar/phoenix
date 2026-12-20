@@ -293,7 +293,7 @@ function PluginInventoryRow({ plugin, healthReported }: { plugin: PluginInventor
  * empty state: a failed health read above never blanks it, and its refresh
  * never reloads the wiring picture.
  */
-export function PluginInventoryPanel() {
+function PluginInventoryPanel() {
   const [inventory, setInventory] = useState<PluginInventory | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

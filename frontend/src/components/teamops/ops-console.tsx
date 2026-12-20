@@ -51,7 +51,7 @@ function rowKey(row: Record<string, unknown>, index: number, prefix: string): st
 }
 
 /** Two-letter monogram for a bot; the roster has no image URL to trust. */
-export function botInitials(name: string): string {
+function botInitials(name: string): string {
   const parts = name.trim().split(/[\s._-]+/).filter(Boolean);
   const initials = parts.slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("");
   return initials || "?";
@@ -116,7 +116,7 @@ export interface BotPauseView {
 }
 
 /** The roster row's status words; the dot only repeats them. */
-export function botPauseView(bot: WorkerLiveness): BotPauseView {
+function botPauseView(bot: WorkerLiveness): BotPauseView {
   if (bot.pausedReason) {
     return { paused: true, label: "Paused", detail: bot.pausedReason, dot: "bg-agent-status-paused" };
   }
@@ -132,7 +132,7 @@ export function botPauseView(bot: WorkerLiveness): BotPauseView {
   return { paused: false, label: "Liveness unknown", detail: "The Gateway did not report this bot's liveness.", dot: "bg-agent-status-offline" };
 }
 
-export type SummaryTone = "neutral" | "online" | "attention" | "error";
+type SummaryTone = "neutral" | "online" | "attention" | "error";
 
 export interface SummaryTile {
   id: "fleet" | "paused" | "stop" | "events";
@@ -225,7 +225,7 @@ export function teamOpsSummary(input: TeamOpsSummaryInput): SummaryTile[] {
   ];
 }
 
-export interface OrgChartRow {
+interface OrgChartRow {
   key: string;
   name: string;
   role: string;
@@ -257,7 +257,7 @@ function orgChartRow(row: Record<string, unknown>, department: string, index: nu
  * shape, so an older or newer envelope still renders something readable
  * instead of falling back to a raw object.
  */
-export function orgChartGroups(chart: Record<string, unknown> | null): OrgChartGroup[] {
+function orgChartGroups(chart: Record<string, unknown> | null): OrgChartGroup[] {
   if (!chart) return [];
   const groups: OrgChartGroup[] = [];
   if (Array.isArray(chart["data"])) {
@@ -293,12 +293,12 @@ export function orgChartGroups(chart: Record<string, unknown> | null): OrgChartG
   return groups;
 }
 
-export function orgChartRowCount(groups: OrgChartGroup[]): number {
+function orgChartRowCount(groups: OrgChartGroup[]): number {
   return groups.reduce((count, group) => count + group.rows.length, 0);
 }
 
 /** Slice whole groups to a row budget, so a group header never renders empty. */
-export function visibleOrgGroups(groups: OrgChartGroup[], limit: number): OrgChartGroup[] {
+function visibleOrgGroups(groups: OrgChartGroup[], limit: number): OrgChartGroup[] {
   let remaining = limit;
   const visible: OrgChartGroup[] = [];
   for (const group of groups) {
@@ -320,7 +320,7 @@ export interface OrgEventRow {
 }
 
 /** The audit trail as timeline rows; every absent field says so. */
-export function orgEventRows(events: Array<Record<string, unknown>> | null): OrgEventRow[] {
+function orgEventRows(events: Array<Record<string, unknown>> | null): OrgEventRow[] {
   if (!events) return [];
   return events.map((event, index) => {
     const extra: Array<[string, string]> = [];
@@ -350,7 +350,7 @@ export interface MatchBotsRow {
 }
 
 /** Ranked discover results; the rank is the server's order, not a re-sort. */
-export function matchBotsRows(matches: Array<Record<string, unknown>> | null): MatchBotsRow[] {
+function matchBotsRows(matches: Array<Record<string, unknown>> | null): MatchBotsRow[] {
   if (!matches) return [];
   return matches.map((match, index) => {
     const reasons = Array.isArray(match["reasons"])

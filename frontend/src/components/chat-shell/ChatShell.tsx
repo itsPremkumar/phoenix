@@ -7,11 +7,8 @@ import type { WorkspaceView } from "@/lib/workspace-view";
 import type { InspectorTab } from "@/lib/project-hub";
 import { threadTitle } from "@/lib/threads-ext";
 import { BotWorkspaceRail } from "./BotWorkspaceRail";
-import { ProjectContextHeader } from "./ProjectContextHeader";
 import { ChatShellLanding } from "./ChatShellLanding";
 import { WorkspaceTopBar } from "./WorkspaceTopBar";
-import { BotDropdownMenu } from "./BotDropdownMenu";
-import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
 import { BotGlyph, LeadGlyph, PresenceLine } from "./Honest";
 import { botPresence } from "@/lib/chat-shell";
 import type { Thread } from "@/types/chat";
@@ -92,13 +89,7 @@ export function ChatShell(props: ChatShellProps) {
  * The landing state, mounted into the empty message viewport.
  */
 export { ChatShellLanding as ChatShellEmptyState };
-export {
-  BotWorkspaceRail,
-  ProjectContextHeader,
-  WorkspaceTopBar,
-  BotDropdownMenu,
-  ProjectDropdownMenu,
-};
+export { WorkspaceTopBar };
 
 /** The one-line "who and where" summary, for callers that want just that. */
 export function ChatShellSummary(props: {

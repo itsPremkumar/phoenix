@@ -22,7 +22,7 @@ export interface PollActionTransport<P> {
   close: (room: string, pollId: string, actor: string) => Promise<P | null>;
 }
 
-export type PollActionResult<P> =
+type PollActionResult<P> =
   | { ran: true; poll: P | null }
   /** `busy`: the same poll already has a call in flight, so nothing ran. */
   | { ran: false; reason: "busy" };

@@ -94,6 +94,11 @@ test("only a route-level 404 reports the endpoint as unsupported", async () => {
 
 const view = [
   readFileSync(new URL("../../src/components/chat/use-send-message.ts", import.meta.url), "utf8"),
+  // The run-stream body and the replay's failed-turn restore moved to their own
+  // modules with the send-path split; the slice below still spans them because
+  // both markers surround these files.
+  readFileSync(new URL("../../src/components/chat/send-run-request.ts", import.meta.url), "utf8"),
+  readFileSync(new URL("../../src/components/chat/send-run-session.ts", import.meta.url), "utf8"),
   readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
 ].join("\n");
 

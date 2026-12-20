@@ -249,6 +249,12 @@ test("ChatView wires structured fields and a truthful replay-gap notice separate
       new URL("../../src/components/chat/use-send-message.ts", import.meta.url),
       "utf8",
     ),
+    // The structured-field folding moved into the run session module with the
+    // send-path split; the pin keeps the same regexes at the new path.
+    readFileSync(
+      new URL("../../src/components/chat/send-run-session.ts", import.meta.url),
+      "utf8",
+    ),
   ].join("\n");
   assert.match(source, /thinking: message.thinking/);
   assert.match(source, /toolCalls: message.toolCalls/);
@@ -480,6 +486,12 @@ test("ChatView surfaces the support identity instead of discarding it", () => {
     ),
     readFileSync(
       new URL("../../src/components/chat/use-send-message.ts", import.meta.url),
+      "utf8",
+    ),
+    // The failure classification (support id, server reason, failure kind)
+    // moved into its own module with the send-path split.
+    readFileSync(
+      new URL("../../src/components/chat/send-failure.ts", import.meta.url),
       "utf8",
     ),
   ].join("\n");

@@ -9,7 +9,7 @@
 import { directFlow } from "./room-header";
 
 /** The sentence an observer sees instead of a silent input. */
-export const OBSERVE_ONLY_NOTICE = "Observe only - sending joins the room";
+const OBSERVE_ONLY_NOTICE = "Observe only - sending joins the room";
 
 /**
  * The default row, exactly: the message field, @ mention, attach and send.
@@ -24,8 +24,6 @@ export const COMPOSER_CORE_ROW = [
   "attach",
   "send",
 ] as const;
-
-export type ComposerCoreAction = (typeof COMPOSER_CORE_ROW)[number];
 
 /** What the Attach context menu carries: the bindings and the details rail. */
 export const COMPOSER_ATTACH_ACTIONS = ["project", "company", "details"] as const;

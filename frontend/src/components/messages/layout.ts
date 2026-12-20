@@ -27,7 +27,7 @@ export type MessagesLayout =
   | "single";
 
 /** The widths at which the shape changes, in CSS pixels. */
-export const MESSAGES_BREAKPOINTS = {
+const MESSAGES_BREAKPOINTS = {
   /** Below this the inbox and the conversation share one column. */
   list: 768,
   /** At/above this the inbox is a column beside the conversation. */

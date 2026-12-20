@@ -13,7 +13,7 @@ import type { MemberPresence, PresenceState } from "@/lib/comm";
  * (`unknown`). `unknown` is deliberately its own state, never `offline`: an
  * unanswered read is not an observation that the member is gone.
  */
-export type PresenceKind = "online" | "busy" | "paused" | "offline" | "unknown";
+type PresenceKind = "online" | "busy" | "paused" | "offline" | "unknown";
 
 /** One presence answer: the kind, its label, its dot and whether it works. */
 export interface PresenceFact {

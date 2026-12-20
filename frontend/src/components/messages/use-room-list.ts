@@ -98,7 +98,7 @@ import type { RoomPresence } from "./use-room-presence";
 import type { RoomActivityApi } from "./use-room-activity";
 
 /** The shell props the list reads. */
-export interface RoomListProps {
+interface RoomListProps {
   threadId: string | null;
   openRoomRequest?: { name: string; nonce: number } | null;
   onOpenRoomRequestHandled?: () => void;

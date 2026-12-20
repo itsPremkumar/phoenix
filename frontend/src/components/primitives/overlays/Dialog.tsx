@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 import { Button } from "../Button";
 
-export type DialogSize = "sm" | "md" | "lg";
+type DialogSize = "sm" | "md" | "lg";
 
 export interface DialogProps {
   open: boolean;

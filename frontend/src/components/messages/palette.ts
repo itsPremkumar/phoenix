@@ -11,7 +11,7 @@
 import type { Conv } from "./types";
 
 /** How a palette row is filed: a group room or a direct/link thread. */
-export type PaletteKind = "room" | "thread";
+type PaletteKind = "room" | "thread";
 
 /** One selectable row: the conversation plus what the listbox renders. */
 export interface PaletteEntry {
