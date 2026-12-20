@@ -1,5 +1,6 @@
 pub use crate::core_records::*;
 pub use crate::memory_types::{MemoryRow, PendingMemoryProposalRow};
+use crate::repositories::common::storage_error;
 use crate::*;
 use phoenix_core::PhoenixError;
 
@@ -313,7 +314,7 @@ impl Store {
             .engine
             .checkpoint()
             .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))
+            .map_err(|error| storage_error(error))
     }
 
     /// Owner-scoped retention pruning for the high-volume append-only tables.
@@ -330,7 +331,7 @@ impl Store {
                 10_000,
             )
             .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))
+            .map_err(|error| storage_error(error))
     }
     pub async fn schema_version(&self) -> phoenix_core::Result<i64> {
         unavailable("schema_version")

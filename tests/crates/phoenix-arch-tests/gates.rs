@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use phoenix_arch_tests::{
-    affected, boundaries, composition, declarations_dir, panics, repo_root, sources,
+    affected, boundaries, composition, declarations_dir, panics, registration, repo_root, sources,
 };
 
 /// The dependency boundary matrix holds.
@@ -141,6 +141,30 @@ fn no_file_gained_a_panic() {
          Handle the error instead of unwrapping it, or prove the panic is impossible \
          with a test.",
         worse.join("\n  ")
+    );
+}
+
+/// Every test file is compiled by a Cargo target, or is a reviewed orphan.
+///
+/// Cargo discovers nothing from the repository-level `tests/` tree: an
+/// unregistered file never compiles and rots silently. The baseline records
+/// the reviewed legacy remainder and may only shrink.
+#[test]
+fn every_test_file_is_registered() {
+    let baseline: registration::OrphanBaseline = toml::from_str(
+        &std::fs::read_to_string(declarations_dir().join("orphan_test_baseline.toml"))
+            .expect("the orphan test baseline is readable"),
+    )
+    .expect("the orphan test baseline parses");
+    let found = registration::unregistered_test_files(&repo_root())
+        .expect("the test tree and the workspace manifests are readable");
+    let mut problems = registration::new_orphan_findings(&found, &baseline);
+    problems.extend(registration::stale_orphan_findings(&found, &baseline));
+    assert!(
+        problems.is_empty(),
+        "test files outside a Cargo target:\n  {}\n\
+         Register the file in its crate's Cargo.toml or delete it; the baseline only shrinks.",
+        problems.join("\n  ")
     );
 }
 

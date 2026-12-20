@@ -1,4 +1,4 @@
-use phoenix_storage::{skills::SkillTier, SkillRepository};
+use phoenix_storage_surrealdb::skills::SkillTier;
 use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
@@ -12,12 +12,12 @@ async fn skill_metadata_curation_and_graph_use_the_shared_surreal_database() {
         .register_skill("example", "first description", Some("skills/example"))
         .await
         .unwrap();
-    let original = skills.list_skills().await.unwrap().remove(0);
+    let original = skills.list_skills(100, 0).await.unwrap().remove(0);
     skills
         .register_skill("example", "updated description", Some("skills/new-example"))
         .await
         .unwrap();
-    let updated = skills.list_skills().await.unwrap().remove(0);
+    let updated = skills.list_skills(100, 0).await.unwrap().remove(0);
     assert_eq!(updated.id, original.id);
     assert_eq!(updated.installed_at, original.installed_at);
     assert_eq!(updated.description.as_deref(), Some("updated description"));
@@ -48,10 +48,10 @@ async fn skill_metadata_curation_and_graph_use_the_shared_surreal_database() {
 
     skills.record_skill_use("example").await.unwrap();
     skills.record_skill_use("example").await.unwrap();
-    assert_eq!(skills.list_skill_usage().await.unwrap()[0].count, 2);
+    assert_eq!(skills.list_skill_usage(100, 0).await.unwrap()[0].count, 2);
 
     skills.pin_skill("example").await.unwrap();
-    let first_pin = skills.list_pinned_skills().await.unwrap();
+    let first_pin = skills.list_pinned_skills(100, 0).await.unwrap();
     skills.pin_skill("example").await.unwrap();
-    assert_eq!(skills.list_pinned_skills().await.unwrap(), first_pin);
+    assert_eq!(skills.list_pinned_skills(100, 0).await.unwrap(), first_pin);
 }

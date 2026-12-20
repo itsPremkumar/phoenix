@@ -7,6 +7,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{optional, value, SurrealEngine};
 
 /// Bounded retries for optimistic write conflicts. SurrealDB aborts one of two
@@ -53,10 +54,6 @@ pub struct SurrealPlanEvolutionRepository {
 
 impl SurrealPlanEvolutionRepository {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn row(record: PlanRevisionRecord) -> PlanRevision {
         PlanRevision {
@@ -385,7 +382,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 
@@ -402,7 +399,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 }

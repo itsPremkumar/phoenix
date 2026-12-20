@@ -7,6 +7,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{optional, value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -45,10 +46,6 @@ pub struct SurrealProviderDiagnosticsRepository {
 impl SurrealProviderDiagnosticsRepository {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
 
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
-
     fn row(record: ProviderDiagnosticRecord) -> ProviderDiagnostic {
         ProviderDiagnostic {
             record_id: record.record_id,
@@ -81,10 +78,7 @@ impl ProviderDiagnosticsRepository for SurrealProviderDiagnosticsRepository {
         Arc::new(Self::new(self.engine.clone(), owner_id.to_owned()))
     }
 
-    async fn record(
-        &self,
-        entry: ProviderDiagnosticEntry<'_>,
-    ) -> Result<ProviderDiagnostic> {
+    async fn record(&self, entry: ProviderDiagnosticEntry<'_>) -> Result<ProviderDiagnostic> {
         let ProviderDiagnosticEntry {
             provider,
             model,
@@ -132,7 +126,7 @@ impl ProviderDiagnosticsRepository for SurrealProviderDiagnosticsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .next()
@@ -172,7 +166,7 @@ impl ProviderDiagnosticsRepository for SurrealProviderDiagnosticsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .next()
@@ -191,7 +185,7 @@ impl ProviderDiagnosticsRepository for SurrealProviderDiagnosticsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::route_row))
     }
 
@@ -236,7 +230,7 @@ impl ProviderDiagnosticsRepository for SurrealProviderDiagnosticsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 }

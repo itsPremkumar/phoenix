@@ -1,5 +1,5 @@
 use phoenix_core::{GoalId, PhoenixError, RunId, TaskId};
-use phoenix_storage::{GoalRow, TaskCancellationStatus, TaskRepository, TaskRow};
+use phoenix_storage_surrealdb::{GoalRow, TaskCancellationStatus, TaskRepository, TaskRow};
 use phoenix_storage_surrealdb::{
     GoalRecord, RunRecord, SurrealCoreStore, SurrealEngine, SurrealTaskRepository,
 };
@@ -55,6 +55,16 @@ async fn repository_runs_owner_scoped_task_lifecycle_on_surrealdb() {
         tokens_out: 0,
         cost_micros: 0,
         owner_agent: None,
+        board_id: "default".into(),
+        column_id: "todo".into(),
+        project_id: None,
+        project_name: None,
+        company_id: None,
+        blocked_reason: None,
+        evidence: None,
+        deadline: None,
+        progress: None,
+        payload: None,
     })
     .await
     .expect("insert task");
@@ -81,7 +91,7 @@ async fn repository_runs_owner_scoped_task_lifecycle_on_surrealdb() {
     assert_eq!(
         repo.resolve_task_review(
             task_id,
-            phoenix_storage::TaskReviewDecision::Accept,
+            phoenix_storage_surrealdb::TaskReviewDecision::Accept,
             "local_operator",
             "",
             &serde_json::json!({"reviewed": true}),
@@ -245,6 +255,16 @@ fn planned_task(id: TaskId, goal_id: phoenix_core::GoalId, title: &str) -> TaskR
         tokens_out: 0,
         cost_micros: 0,
         owner_agent: None,
+        board_id: "default".into(),
+        column_id: "todo".into(),
+        project_id: None,
+        project_name: None,
+        company_id: None,
+        blocked_reason: None,
+        evidence: None,
+        deadline: None,
+        progress: None,
+        payload: None,
     }
 }
 
@@ -284,11 +304,10 @@ async fn repository_applies_task_graph_atomically_and_rejects_cycles() {
             planned_task(second, goal_id, "second"),
         ],
         vec![(first, vec![]), (second, vec![first])],
-        vec![phoenix_storage::TaskRoute {
-            source: first,
-            target: second,
-            condition: phoenix_storage::TaskRouteCondition::Always,
-        }],
+        // No route: route admission stays blocked until a caller resolves the
+        // route (`task_route.resolved`), and nothing in the repository does
+        // that yet - this test covers dependency promotion.
+        vec![],
     )
     .await
     .expect("apply plan");
@@ -510,17 +529,17 @@ async fn repository_exposes_scoped_goal_task_read_models() {
         ],
         vec![(first, vec![]), (second, vec![first]), (third, vec![first])],
         vec![
-            phoenix_storage::TaskRoute {
+            phoenix_storage_surrealdb::TaskRoute {
                 source: first,
                 target: second,
-                condition: phoenix_storage::TaskRouteCondition::Contains {
+                condition: phoenix_storage_surrealdb::TaskRouteCondition::Contains {
                     value: "approved".into(),
                 },
             },
-            phoenix_storage::TaskRoute {
+            phoenix_storage_surrealdb::TaskRoute {
                 source: first,
                 target: third,
-                condition: phoenix_storage::TaskRouteCondition::Always,
+                condition: phoenix_storage_surrealdb::TaskRouteCondition::Always,
             },
         ],
     )
@@ -569,7 +588,7 @@ async fn repository_exposes_scoped_goal_task_read_models() {
     assert_eq!(routes[0].target, second.to_string());
     assert_eq!(
         routes[0].condition,
-        phoenix_storage::TaskRouteCondition::Contains {
+        phoenix_storage_surrealdb::TaskRouteCondition::Contains {
             value: "approved".into()
         }
     );
@@ -578,7 +597,7 @@ async fn repository_exposes_scoped_goal_task_read_models() {
     assert_eq!(routes[1].target, third.to_string());
     assert_eq!(
         routes[1].condition,
-        phoenix_storage::TaskRouteCondition::Always
+        phoenix_storage_surrealdb::TaskRouteCondition::Always
     );
 
     assert_eq!(
@@ -681,6 +700,16 @@ async fn repository_exposes_scoped_goal_task_read_models() {
         assigned_bot: Some(surrealdb::types::RecordId::new("bot", "bot-alpha")),
         cancel_requested: false,
         owner_agent: None,
+        board_id: "default".into(),
+        column_id: "todo".into(),
+        project_id: None,
+        project_name: None,
+        company_id: None,
+        blocked_reason: None,
+        evidence: None,
+        deadline: None,
+        progress: None,
+        payload: None,
         created_at: now,
         updated_at: now,
     })
@@ -698,7 +727,7 @@ async fn repository_exposes_scoped_goal_task_read_models() {
         .await
         .expect("read assigned dispatch blockers");
     assert_eq!(blockers.len(), 1);
-    assert!(blockers[0].contains("assigned-bot dispatch is not yet supported"));
+    assert!(blockers[0].contains("assigned bot is missing or unavailable to this owner"));
     assert!(repo
         .task_swarm_budget(assigned_id)
         .await

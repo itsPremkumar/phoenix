@@ -1,5 +1,5 @@
 use phoenix_core::{RunId, RunState, ThreadId};
-use phoenix_storage::{ConversationRepository, RunRepository, UsageRecord, UsageRepository};
+use phoenix_storage_surrealdb::{ConversationRepository, RunRepository, UsageRecord, UsageRepository};
 use phoenix_storage_surrealdb::{
     SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealRunRepository,
     SurrealUsageRepository,
@@ -16,7 +16,8 @@ fn observation(id: &str, run_id: Option<&str>, input: i64, output: i64, ok: bool
         output_tokens: output,
         cached: Some(10),
         reasoning: None,
-        cost_micros: 12_500,
+        cost_micros: Some(12_500),
+        cost_unknown: false,
         latency_ms: 42,
         ok,
         error_kind: (!ok).then(|| "unavailable".into()),
@@ -106,7 +107,7 @@ async fn usage_repository_folds_observations_into_surreal_runs_and_totals() {
     let other = usage_repo.scoped_to("other-usage-owner");
     assert_eq!(
         other.usage_totals(None).await.unwrap(),
-        phoenix_storage::UsageTotals::default()
+        phoenix_storage_surrealdb::UsageTotals::default()
     );
     assert!(other
         .list_usage_records(Some(child.to_string()), 10)

@@ -343,8 +343,13 @@ impl Store {
 
     pub async fn list_scheduled_jobs(
         &self,
+        limit: usize,
+        offset: usize,
     ) -> phoenix_core::Result<Vec<crate::scheduled::ScheduledJob>> {
-        self.repositories.scheduled_jobs.list_scheduled_jobs().await
+        self.repositories
+            .scheduled_jobs
+            .list_scheduled_jobs(limit, offset)
+            .await
     }
 
     pub async fn get_scheduled_job(
@@ -909,8 +914,13 @@ impl crate::ScheduledJobRepository for Store {
     }
     async fn list_scheduled_jobs(
         &self,
+        limit: usize,
+        offset: usize,
     ) -> phoenix_core::Result<Vec<crate::scheduled::ScheduledJob>> {
-        self.repositories.scheduled_jobs.list_scheduled_jobs().await
+        self.repositories
+            .scheduled_jobs
+            .list_scheduled_jobs(limit, offset)
+            .await
     }
     async fn list_scheduled_jobs_page(
         &self,

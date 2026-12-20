@@ -663,8 +663,11 @@ impl SurrealMemoryStore {
             .engine
             .query_with(
                 "SELECT embedding, embedding_dim, embedding_model FROM memory_vector \
-                 WHERE record_id = $record AND owner_id = $owner LIMIT 1;",
-                vec![("record", value(record_id)), ("owner", value(owner_id))],
+                 WHERE id = $vector AND owner_id = $owner LIMIT 1;",
+                vec![
+                    ("vector", value(Self::vector_id(record_id))),
+                    ("owner", value(owner_id)),
+                ],
             )
             .await?;
         let mut row = memory_row_from_record(record)?;
@@ -1456,11 +1459,11 @@ impl SurrealMemoryStore {
             .query_with_at(
                 "BEGIN TRANSACTION; \
                  DELETE memory_item WHERE id = $id AND owner_id = $owner RETURN BEFORE; \
-                 DELETE memory_vector WHERE record_id = $record AND owner_id = $owner; \
+                 DELETE memory_vector WHERE id = $vector AND owner_id = $owner; \
                  DELETE memory_rel WHERE (in = $id OR out = $id) AND owner_id = $owner; \
                  COMMIT TRANSACTION;",
                 vec![
-                    ("record", value(record_id)),
+                    ("vector", value(Self::vector_id(record_id))),
                     ("owner", value(owner_id)),
                     ("id", value(id)),
                 ],
@@ -2254,7 +2257,7 @@ impl crate::MemoryRepository for SurrealMemoryStore {
     ) -> phoenix_core::Result<bool> {
         let owner = self.repository_owner()?;
         let mut sets = vec!["updated_at = time::now()".to_string()];
-        let mut params = vec![("id", value(id)), ("owner", value(owner))];
+        let mut params = vec![("id", value(Self::record_id(id))), ("owner", value(owner))];
         if let Some(content) = &patch.content {
             sets.push("content = $content".to_string());
             params.push(("content", value(content.clone())));
@@ -2304,7 +2307,7 @@ impl crate::MemoryRepository for SurrealMemoryStore {
             params.push(("affect_arousal", value(arousal.clamp(0.0, 1.0))));
         }
         let statement = format!(
-            "UPDATE memory_item SET {} WHERE record_id = $id AND owner_id = $owner RETURN AFTER;",
+            "UPDATE memory_item SET {} WHERE id = $id AND owner_id = $owner RETURN AFTER;",
             sets.join(", ")
         );
         let updated: Vec<MemoryRecord> = self.engine.query_with(&statement, params).await?;
@@ -2316,8 +2319,11 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         let updated: Vec<MemoryRecord> = self.engine.query_with(
             "UPDATE memory_item SET last_reinforced_at = time::now(), accessed_at = time::now(), \
              access_count += 1, importance = math::min([1.0, importance + 0.05]), \
-             updated_at = time::now() WHERE record_id = $id AND owner_id = $owner RETURN AFTER;",
-            vec![("id", value(id)), ("owner", value(owner))],
+             updated_at = time::now() WHERE id = $id AND owner_id = $owner RETURN AFTER;",
+            vec![
+                ("id", value(Self::record_id(id))),
+                ("owner", value(owner)),
+            ],
         ).await?;
         Ok(!updated.is_empty())
     }
@@ -2334,10 +2340,10 @@ impl crate::MemoryRepository for SurrealMemoryStore {
                 "UPDATE memory_item SET success_count += $success, failure_count += $failure, \
              confidence = math::clamp(confidence + $delta, 0.0, 1.0), \
              last_reinforced_at = time::now(), accessed_at = time::now(), access_count += 1, \
-             updated_at = time::now() WHERE record_id = $id AND owner_id = $owner \
+             updated_at = time::now() WHERE id = $id AND owner_id = $owner \
              AND memory_type = 'procedural' RETURN AFTER;",
                 vec![
-                    ("id", value(id)),
+                    ("id", value(Self::record_id(id))),
                     ("owner", value(owner)),
                     ("success", value(i64::from(success))),
                     ("failure", value(i64::from(!success))),
@@ -2369,8 +2375,8 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         }
         let changed: Vec<MemoryRecord> = self.engine.query_with(
             "UPDATE memory_item SET state = 'superseded', superseded_by = $by, updated_at = time::now() \
-             WHERE record_id = $id AND owner_id = $owner RETURN AFTER;",
-            vec![("id", value(id)), ("by", value(superseded_by)), ("owner", value(owner))],
+             WHERE id = $id AND owner_id = $owner RETURN AFTER;",
+            vec![("id", value(Self::record_id(id))), ("by", value(superseded_by)), ("owner", value(owner))],
         ).await?;
         Ok(!changed.is_empty())
     }
@@ -2381,8 +2387,8 @@ impl crate::MemoryRepository for SurrealMemoryStore {
             .engine
             .query_with(
                 "UPDATE memory_item SET accessed_at = time::now(), access_count += 1, \
-             updated_at = time::now() WHERE record_id = $id AND owner_id = $owner RETURN AFTER;",
-                vec![("id", value(id)), ("owner", value(owner))],
+             updated_at = time::now() WHERE id = $id AND owner_id = $owner RETURN AFTER;",
+                vec![("id", value(Self::record_id(id))), ("owner", value(owner))],
             )
             .await?;
         Ok(())
@@ -2894,9 +2900,9 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         let rows: Vec<EpisodicRecord> = self
             .engine
             .query_with(
-                "DELETE memory_episodic WHERE record_id = $id AND owner_id = $owner RETURN BEFORE;",
+                "DELETE memory_episodic WHERE id = $id AND owner_id = $owner RETURN BEFORE;",
                 vec![
-                    ("id", value(id)),
+                    ("id", value(RecordId::new("memory_episodic", id))),
                     ("owner", value(self.repository_owner()?)),
                 ],
             )
@@ -2951,16 +2957,17 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         confidence: Option<f64>,
     ) -> phoenix_core::Result<bool> {
         let owner = self.repository_owner()?;
+        let id = RecordId::new("memory_semantic", id);
         let rows: Vec<SemanticRecord> = self.engine.query_with(
-            "UPDATE memory_semantic SET state = $state, updated_at = time::now() WHERE record_id = $id AND owner_id = $owner RETURN AFTER;",
-            vec![("state", value(state)), ("id", value(id)), ("owner", value(owner))],
+            "UPDATE memory_semantic SET state = $state, updated_at = time::now() WHERE id = $id AND owner_id = $owner RETURN AFTER;",
+            vec![("state", value(state)), ("id", value(id.clone())), ("owner", value(owner))],
         ).await?;
         if rows.is_empty() {
             return Ok(false);
         }
         if let Some(confidence) = confidence {
             self.engine.query_with::<SemanticRecord>(
-                "UPDATE memory_semantic SET confidence = $confidence WHERE record_id = $id AND owner_id = $owner;",
+                "UPDATE memory_semantic SET confidence = $confidence WHERE id = $id AND owner_id = $owner;",
                 vec![("confidence", value(confidence.clamp(0.0, 1.0))), ("id", value(id)), ("owner", value(owner))],
             ).await?;
         }
@@ -3018,7 +3025,8 @@ impl crate::MemoryRepository for SurrealMemoryStore {
             });
         }
         const RECONCILE_TRANSACTION: &str = "BEGIN TRANSACTION; FOR $change IN $changes { LET $updated = UPDATE memory_semantic SET state = $change.state, superseded_by = $change.superseded_by, updated_at = time::now() WHERE owner_id = $owner AND scope = $scope AND record_id = $change.id AND state = $change.expected_state RETURN AFTER; IF array::len($updated) = 0 { THROW 'semantic memory changed during reconciliation'; }; }; FOR $evidence_row IN $evidence { LET $existing = SELECT * FROM semantic_memory_conflict WHERE owner_id = $owner AND evidence_id = $evidence_row.evidence_id; IF array::len($existing) = 0 { CREATE $evidence_row.id CONTENT { evidence_id: $evidence_row.evidence_id, owner_id: $owner, scope: $evidence_row.scope, subject: $evidence_row.subject, predicate: $evidence_row.predicate, record_a: $evidence_row.record_a, record_b: $evidence_row.record_b, detail: $evidence_row.detail, outcome: $evidence_row.outcome, created_at: $evidence_row.created_at }; }; }; COMMIT TRANSACTION;";
-        for attempt in 0..3 {
+        let mut attempt = 0;
+        loop {
             match self
                 .engine
                 .execute_with(
@@ -3033,20 +3041,19 @@ impl crate::MemoryRepository for SurrealMemoryStore {
                 .await
             {
                 Ok(()) => return Ok(()),
-                Err(error) if is_transaction_conflict(&error) => {
-                    if attempt == 2 {
-                        return Err(SurrealError::Transaction(
-                            "semantic reconciliation exceeded its transaction conflict retry limit"
-                                .into(),
-                        )
-                        .into());
-                    }
+                Err(error) if is_transaction_conflict(&error) && attempt < 2 => {
                     tokio::time::sleep(std::time::Duration::from_millis(20_u64 << attempt)).await;
+                    attempt += 1;
+                }
+                Err(error) if is_transaction_conflict(&error) => {
+                    return Err(SurrealError::Transaction(
+                        "retry budget exhausted for semantic memory reconciliation".into(),
+                    )
+                    .into());
                 }
                 Err(error) => return Err(error.into()),
             }
         }
-        unreachable!("the bounded reconciliation retry loop returns on every path")
     }
 
     async fn list_semantic_conflicts(
@@ -3078,9 +3085,9 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         let rows: Vec<SemanticRecord> = self
             .engine
             .query_with(
-                "DELETE memory_semantic WHERE record_id = $id AND owner_id = $owner RETURN BEFORE;",
+                "DELETE memory_semantic WHERE id = $id AND owner_id = $owner RETURN BEFORE;",
                 vec![
-                    ("id", value(id)),
+                    ("id", value(RecordId::new("memory_semantic", id))),
                     ("owner", value(self.repository_owner()?)),
                 ],
             )
@@ -3100,8 +3107,8 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         ).await?;
         if let Some(record) = existing.first() {
             let rows: Vec<ProceduralRecord> = self.engine.query_with(
-                "UPDATE memory_procedural SET title = $title, steps = $steps, updated_at = time::now() WHERE record_id = $id AND owner_id = $owner RETURN AFTER;",
-                vec![("title", value(row.title.as_str())), ("steps", value(row.steps.as_str())), ("id", value(record.record_id.as_str())), ("owner", value(owner))],
+                "UPDATE memory_procedural SET title = $title, steps = $steps, updated_at = time::now() WHERE id = $id AND owner_id = $owner RETURN AFTER;",
+                vec![("title", value(row.title.as_str())), ("steps", value(row.steps.as_str())), ("id", value(RecordId::new("memory_procedural", record.record_id.as_str()))), ("owner", value(owner))],
             ).await?;
             if rows.is_empty() {
                 return Err(phoenix_core::PhoenixError::Storage(
@@ -3137,8 +3144,11 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         let rows: Vec<ProceduralRecord> = self
             .engine
             .query_with(
-                "DELETE memory_procedural WHERE record_id = $id AND owner_id = $owner RETURN BEFORE;",
-                vec![("id", value(id)), ("owner", value(self.repository_owner()?))],
+                "DELETE memory_procedural WHERE id = $id AND owner_id = $owner RETURN BEFORE;",
+                vec![
+                    ("id", value(RecordId::new("memory_procedural", id))),
+                    ("owner", value(self.repository_owner()?)),
+                ],
             )
             .await?;
         Ok(!rows.is_empty())
@@ -3160,9 +3170,9 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         ).await?;
         if let Some(record) = existing.first() {
             self.engine.query_with::<WorkingRecord>(
-                "UPDATE memory_working SET value = $value, expires_at = $expires WHERE record_id = $id AND owner_id = $owner;",
+                "UPDATE memory_working SET value = $value, expires_at = $expires WHERE id = $id AND owner_id = $owner;",
                 vec![("value", value(value_text)), ("expires", optional(expires_at.map(parse_datetime).transpose()?)),
-                    ("id", value(record.record_id.as_str())), ("owner", value(owner))],
+                    ("id", value(RecordId::new("memory_working", record.record_id.as_str()))), ("owner", value(owner))],
             ).await?;
         } else {
             let record = WorkingRecord {
@@ -3214,11 +3224,11 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         let rows: Vec<WorkingRecord> = self
             .engine
             .query_with(
-                "DELETE memory_working WHERE owner_id = $owner AND scope = $scope AND record_id = $id RETURN BEFORE;",
+                "DELETE memory_working WHERE owner_id = $owner AND scope = $scope AND id = $id RETURN BEFORE;",
                 vec![
                     ("owner", value(self.repository_owner()?)),
                     ("scope", value(scope)),
-                    ("id", value(id)),
+                    ("id", value(RecordId::new("memory_working", id))),
                 ],
             )
             .await?;
@@ -3266,8 +3276,8 @@ impl crate::MemoryRepository for SurrealMemoryStore {
 
     async fn resolve_prospective(&self, id: &str, state: &str) -> phoenix_core::Result<bool> {
         let rows: Vec<ProspectiveRecord> = self.engine.query_with(
-            "UPDATE memory_prospective SET state = $state, completed_at = time::now() WHERE record_id = $id AND owner_id = $owner AND state = 'pending' RETURN AFTER;",
-            vec![("state", value(state)), ("id", value(id)), ("owner", value(self.repository_owner()?))],
+            "UPDATE memory_prospective SET state = $state, completed_at = time::now() WHERE id = $id AND owner_id = $owner AND state = 'pending' RETURN AFTER;",
+            vec![("state", value(state)), ("id", value(RecordId::new("memory_prospective", id))), ("owner", value(self.repository_owner()?))],
         ).await?;
         Ok(!rows.is_empty())
     }
@@ -3921,7 +3931,10 @@ mod recall_adapter_tests {
         assert_eq!(repository.owner_id, "owner-a");
         assert_eq!(repository.scope, "team");
         assert!(!repository.all_scopes);
-        assert_eq!(repository.candidate_pool, 64, "9 * 4 saturates at the 64 floor");
+        assert_eq!(
+            repository.candidate_pool, 64,
+            "9 * 4 saturates at the 64 floor"
+        );
         assert_eq!(repository.vector.as_ref().map(Vec::len), Some(128));
 
         let restored = crate::memory_substrate::RecallQuery::from(&repository);
@@ -4069,6 +4082,64 @@ mod tier_total_tests {
             episodic,
             Some(episodes.len()),
             "the tier total is a COUNT, not a capped page"
+        );
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use crate::MemoryRepository;
+
+    /// The bounded reconciliation retry used to end in `unreachable!`: a
+    /// persistent conflict exited the loop and panicked. An always-conflicting
+    /// update drives every attempt; the call must return the typed exhaustion
+    /// error.
+    #[tokio::test]
+    async fn an_exhausted_retry_returns_an_error_instead_of_panicking() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealMemoryStore {
+            engine: engine.clone(),
+            repository_owner: Some("retry-owner".into()),
+        };
+        engine
+            .execute_with(
+                "CREATE $id SET record_id = 'semantic-1', owner_id = $owner, \
+                 scope = 'scope-a', subject = 'subject-a', content = 'content-a', \
+                 state = 'active', created_at = time::now();",
+                vec![
+                    ("id", value(RecordId::new("memory_semantic", "semantic-1"))),
+                    ("owner", value("retry-owner".to_string())),
+                ],
+            )
+            .await
+            .expect("seed the semantic row");
+        engine
+            .execute(
+                "DEFINE EVENT IF NOT EXISTS injected_reconcile_conflict \
+                 ON TABLE memory_semantic WHEN $event = 'UPDATE' \
+                 THEN { THROW 'injected transaction conflict: can be retried'; };",
+            )
+            .await
+            .expect("define the injecting event");
+        let error = store
+            .update_semantic_states(
+                "scope-a",
+                &[(
+                    "semantic-1".to_owned(),
+                    "active".to_owned(),
+                    "superseded".to_owned(),
+                    None,
+                )],
+                &[],
+            )
+            .await
+            .expect_err("an exhausted retry returns an error");
+        assert!(
+            error
+                .to_string()
+                .contains("retry budget exhausted for semantic memory reconciliation"),
+            "the terminal is a typed error, not a panic: {error}"
         );
     }
 }

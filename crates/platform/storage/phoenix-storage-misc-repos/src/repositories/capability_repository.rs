@@ -1,3 +1,4 @@
+use super::common::storage_error;
 use crate::{
     CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow, CapabilityRepository,
 };
@@ -51,9 +52,6 @@ impl SurrealCapabilityRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
     }
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
     fn profile(row: ProfileRecord) -> CapabilityProfileRow {
         CapabilityProfileRow {
             bot_name: row.bot_name,
@@ -101,7 +99,7 @@ impl CapabilityRepository for SurrealCapabilityRepository {
                 vec![("name", value(bot_name.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::profile))
     }
 
@@ -116,7 +114,7 @@ impl CapabilityRepository for SurrealCapabilityRepository {
             vec![("key", value(Self::key(bot_name))), ("name", value(bot_name.to_owned())),
                 ("capabilities", value(capabilities.to_owned())), ("calibration", value(calibration.to_owned())),
                 ("now", value(chrono::Utc::now().to_rfc3339()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         if rows.is_empty() {
             return Err(PhoenixError::Storage(
                 "SurrealDB did not return the capability profile".into(),
@@ -135,7 +133,7 @@ impl CapabilityRepository for SurrealCapabilityRepository {
                 ("samples", value(record.samples)), ("detail", optional(record.detail.clone())),
                 ("created", value(record.created_at.clone())), ("updated", optional(record.updated_at.clone())),
                 ("now", value(chrono::Utc::now().to_rfc3339()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         if rows.is_empty() {
             return Err(PhoenixError::Storage(
                 "SurrealDB did not return the capability record".into(),
@@ -148,7 +146,7 @@ impl CapabilityRepository for SurrealCapabilityRepository {
         let rows: Vec<CapabilityRecord> = self.engine.query_with(
             "SELECT * FROM capability_record WHERE $bot = NONE OR bot_name = $bot ORDER BY bot_name ASC, capability ASC;",
             vec![("bot", optional(bot_name.map(str::to_owned)))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::record).collect())
     }
 
@@ -160,7 +158,7 @@ impl CapabilityRepository for SurrealCapabilityRepository {
                 ("name", value(composition.name.clone())), ("members", value(composition.members.clone())),
                 ("intent", optional(composition.intent.clone())), ("state", value(composition.state.clone())),
                 ("created", value(composition.created_at.clone()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         if rows.is_empty() {
             return Err(PhoenixError::Storage(
                 "SurrealDB did not return the capability composition".into(),
@@ -177,7 +175,7 @@ impl CapabilityRepository for SurrealCapabilityRepository {
                 vec![],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::composition).collect())
     }
 
@@ -189,7 +187,7 @@ impl CapabilityRepository for SurrealCapabilityRepository {
                 vec![("name", value(name.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::composition))
     }
 }

@@ -1,14 +1,11 @@
 use crate::{GoalLoop, GoalLoopTurn, GoalRepository, GoalState, Judgement};
 use async_trait::async_trait;
-use phoenix_core::{PhoenixError, Result};
+use phoenix_core::Result;
 use std::sync::Arc;
 
+use super::common::storage_error;
 use crate::repositories::core::{GoalLoopRecord, GoalLoopTurnRecord};
 use crate::SurrealCoreStore;
-
-fn storage(error: impl std::fmt::Display) -> PhoenixError {
-    PhoenixError::Storage(error.to_string())
-}
 
 fn goal_loop_to_row(record: GoalLoopRecord) -> GoalLoop {
     let thread_id = match record.thread_id.key {
@@ -91,7 +88,7 @@ impl GoalRepository for SurrealGoalRepository {
                 owner_id.unwrap_or(&self.owner_id),
             )
             .await
-            .map_err(storage)
+            .map_err(storage_error)
     }
 
     async fn active_goal_loop(&self, thread_id: &str) -> Result<Option<GoalLoop>> {
@@ -99,7 +96,7 @@ impl GoalRepository for SurrealGoalRepository {
             .core
             .active_goal_loop_for_owner(thread_id, &self.owner_id)
             .await
-            .map_err(storage)?;
+            .map_err(storage_error)?;
         Ok(record.map(goal_loop_to_row))
     }
 
@@ -108,7 +105,7 @@ impl GoalRepository for SurrealGoalRepository {
             .core
             .get_goal_loop_for_owner(id, &self.owner_id)
             .await
-            .map_err(storage)?;
+            .map_err(storage_error)?;
         Ok(record.map(goal_loop_to_row))
     }
 
@@ -117,7 +114,7 @@ impl GoalRepository for SurrealGoalRepository {
             .core
             .list_goal_loops_for_owner(thread_id, &self.owner_id)
             .await
-            .map_err(storage)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().map(goal_loop_to_row).collect())
     }
 
@@ -139,14 +136,14 @@ impl GoalRepository for SurrealGoalRepository {
                 acceptance_met,
             )
             .await
-            .map_err(storage)
+            .map_err(storage_error)
     }
 
     async fn set_goal_state(&self, goal_id: &str, state: GoalState) -> Result<GoalState> {
         self.core
             .set_goal_state_for_owner(goal_id, &self.owner_id, state)
             .await
-            .map_err(storage)
+            .map_err(storage_error)
     }
 
     async fn list_goal_turns(&self, goal_id: &str) -> Result<Vec<GoalLoopTurn>> {
@@ -154,7 +151,7 @@ impl GoalRepository for SurrealGoalRepository {
             .core
             .list_goal_turns_for_owner(goal_id, &self.owner_id)
             .await
-            .map_err(storage)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().map(goal_turn_to_row).collect())
     }
 }

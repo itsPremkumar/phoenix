@@ -14,6 +14,11 @@ use phoenix_storage_surrealdb::{
 
 use phoenix_api_kernel::AppState;
 
+/// Default page size for the skill catalogue routes: the shared list page,
+/// used when the client sends no `limit`. [`SkillsListQuery::bounds`] clamps
+/// requests to the shared maximum.
+const SKILL_PAGE: usize = phoenix_storage_surrealdb::DEFAULT_LIST_LIMIT;
+
 /// Central Unavailable -> 501 mapping: a skill operation without a typed
 /// implementation is not a server fault and must not be reported as a 500.
 fn skills_error_response(error: phoenix_core::PhoenixError) -> Response {
@@ -186,6 +191,28 @@ pub struct RetrieveQuery {
     pub limit: Option<usize>,
 }
 
+/// Client paging for the catalogue list routes. `limit` defaults to the shared
+/// list page and is clamped to the shared maximum; `offset` starts at zero,
+/// matching the other list routes.
+#[derive(Debug, Default, Deserialize)]
+pub struct SkillsListQuery {
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub offset: Option<usize>,
+}
+
+impl SkillsListQuery {
+    fn bounds(&self) -> (usize, usize) {
+        (
+            self.limit
+                .unwrap_or(SKILL_PAGE)
+                .clamp(1, phoenix_storage_surrealdb::capability_ledger::MAX_LIST_LIMIT),
+            self.offset.unwrap_or(0),
+        )
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ProposalsQuery {
     #[serde(default)]
@@ -194,68 +221,110 @@ pub struct ProposalsQuery {
     pub state: Option<String>,
 }
 
-async fn list_skills(State(state): State<AppState>) -> Response {
+/// Point-read a skill's tier: a capped tier page could otherwise omit the
+/// row that belongs to a catalogue entry outside the page.
+async fn skill_tier(state: &AppState, name: &str) -> Result<String, Response> {
+    match state.skills().get_skill_tier(name).await {
+        Ok(row) => Ok(row
+            .map(|entry| entry.tier)
+            .unwrap_or_else(|| "observed".into())),
+        Err(error) => Err(skills_error_response(error)),
+    }
+}
+
+/// Point-read the pin state: a capped pin page could otherwise omit a pin.
+async fn skill_pinned(state: &AppState, name: &str) -> Result<bool, Response> {
+    state
+        .skills()
+        .is_skill_pinned(name)
+        .await
+        .map_err(skills_error_response)
+}
+
+async fn skill_usage(state: &AppState, name: &str) -> Result<i64, Response> {
+    match state.skills().get_skill_usage(name).await {
+        Ok(row) => Ok(row.map(|entry| entry.count).unwrap_or(0)),
+        Err(error) => Err(skills_error_response(error)),
+    }
+}
+
+/// Point-read install state: the installed page is not a membership set.
+async fn skill_installed(state: &AppState, name: &str) -> Result<bool, Response> {
+    match state.skills().get_skill(name).await {
+        Ok(row) => Ok(row.is_some()),
+        Err(error) => Err(skills_error_response(error)),
+    }
+}
+
+async fn list_skills(
+    State(state): State<AppState>,
+    Query(query): Query<SkillsListQuery>,
+) -> Response {
+    let (limit, offset) = query.bounds();
     let discovered = discover(&state);
-    let installed = match state.skills().list_skills().await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
-    let tiers = match state.skills().list_skill_tiers().await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
-    let usage = match state.skills().list_skill_usage().await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
-    let pinned = match state.skills().list_pinned_skills().await {
+    let installed = match state.skills().list_skills(limit, offset).await {
         Ok(rows) => rows,
-        Err(error) => { return skills_error_response(error) }
+        Err(error) => return skills_error_response(error),
     };
 
     let mut data: Vec<Value> = Vec::new();
     for skill in &discovered {
-        let tier = tiers
-            .iter()
-            .find(|entry| entry.skill_name == skill.name)
-            .map(|entry| entry.tier.clone())
-            .unwrap_or_else(|| "observed".into());
-        let count = usage
-            .iter()
-            .find(|entry| entry.skill_name == skill.name)
-            .map(|entry| entry.count)
-            .unwrap_or(0);
-        let installed_row = installed.iter().find(|row| row.name == skill.name);
+        // The per-skill joins are point reads: a capped page of installed
+        // rows, tiers or pins would silently omit an entry outside the page.
+        let tier = match skill_tier(&state, &skill.name).await {
+            Ok(tier) => tier,
+            Err(response) => return response,
+        };
+        let pinned = match skill_pinned(&state, &skill.name).await {
+            Ok(pinned) => pinned,
+            Err(response) => return response,
+        };
+        let usage = match skill_usage(&state, &skill.name).await {
+            Ok(usage) => usage,
+            Err(response) => return response,
+        };
+        let installed_here = match skill_installed(&state, &skill.name).await {
+            Ok(installed) => installed,
+            Err(response) => return response,
+        };
         data.push(json!({
             "name": skill.name,
             "description": skill.description,
             "tier": tier,
-            "pinned": pinned.contains(&skill.name),
-            "usage": count,
+            "pinned": pinned,
+            "usage": usage,
             "source": format!("{:?}", skill.source),
-            "installed": installed_row.is_some(),
-            "enabled": installed_row.is_some_and(|row| row.enabled),
+            "installed": installed_here,
+            "enabled": installed_here,
         }));
     }
     for row in &installed {
-        if !discovered.iter().any(|skill| skill.name == row.name) {
-            let tier = tiers
-                .iter()
-                .find(|entry| entry.skill_name == row.name)
-                .map(|entry| entry.tier.clone())
-                .unwrap_or_else(|| "observed".into());
-            data.push(json!({
-                "name": row.name,
-                "description": row.description,
-                "tier": tier,
-                "pinned": pinned.contains(&row.name),
-                "usage": 0,
-                "source": "installed",
-                "installed": true,
-                "enabled": row.enabled,
-                "missing": true,
-            }));
+        if discovered.iter().any(|skill| skill.name == row.name) {
+            continue;
         }
+        let tier = match skill_tier(&state, &row.name).await {
+            Ok(tier) => tier,
+            Err(response) => return response,
+        };
+        let pinned = match skill_pinned(&state, &row.name).await {
+            Ok(pinned) => pinned,
+            Err(response) => return response,
+        };
+        let usage = match skill_usage(&state, &row.name).await {
+            Ok(usage) => usage,
+            Err(response) => return response,
+        };
+        data.push(json!({
+            "name": row.name,
+            "description": row.description,
+            "tier": tier,
+            "pinned": pinned,
+            "usage": usage,
+            "source": "installed",
+            "installed": true,
+            "enabled": true,
+            "missing": true,
+        }));
     }
     Json(json!({"data": data})).into_response()
 }
@@ -281,11 +350,9 @@ async fn get_skill(State(state): State<AppState>, Path(skill_name): Path<String>
         .flatten();
     let usage = state
         .skills()
-        .list_skill_usage()
+        .get_skill_usage(&skill_name)
         .await
-        .unwrap_or_default()
-        .into_iter()
-        .find(|entry| entry.skill_name == skill_name);
+        .unwrap_or_default();
     let tier = tier
         .map(|entry| entry.tier)
         .unwrap_or_else(|| "observed".into());
@@ -350,6 +417,10 @@ async fn update_skill(
     // the field (which used to reset the toggle on the next reload).
     let mut enabled = false;
     if let Some(requested) = body.get("enabled").and_then(Value::as_bool) {
+        let is_installed = match state.skills().get_skill(&skill_name).await {
+            Ok(row) => row.is_some(),
+            Err(error) => { return skills_error_response(error) }
+        };
         let result = if requested && !is_installed {
             let path = discovered_skill.and_then(|skill| skill.path.to_str());
             let desc = description.unwrap_or("");
@@ -415,7 +486,7 @@ async fn reload(State(state): State<AppState>, principal: phoenix_security::iden
 }
 
 async fn curator_status(State(state): State<AppState>) -> Response {
-    let tiers = match state.skills().list_skill_tiers().await {
+    let tiers = match state.skills().list_skill_tiers(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -433,11 +504,11 @@ async fn curator_status(State(state): State<AppState>) -> Response {
 
 async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     let discovered = discover(&state);
-    let installed = match state.skills().list_skills().await {
+    let installed = match state.skills().list_skills(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
-    let usage = match state.skills().list_skill_usage().await {
+    let usage = match state.skills().list_skill_usage(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -695,11 +766,11 @@ async fn retrieve(
         }
     }
     let discovered = discover(&state);
-    let tiers = match state.skills().list_skill_tiers().await {
+    let tiers = match state.skills().list_skill_tiers(limit, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
-    let installed = match state.skills().list_skills().await {
+    let installed = match state.skills().list_skills(limit, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -762,24 +833,34 @@ async fn retrieve(
     Json(json!({"data": data})).into_response()
 }
 
-async fn list_tiers(State(state): State<AppState>) -> Response {
-    let tiers = match state.skills().list_skill_tiers().await {
+async fn list_tiers(
+    State(state): State<AppState>,
+    Query(query): Query<SkillsListQuery>,
+) -> Response {
+    let (limit, offset) = query.bounds();
+    let tiers = match state.skills().list_skill_tiers(limit, offset).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
     Json(json!({"data": tiers.iter().map(tier_json).collect::<Vec<_>>()})).into_response()
 }
 
-async fn quarantined_tiers(State(state): State<AppState>) -> Response {
-    let tiers = match state.skills().list_skill_tiers().await {
+async fn quarantined_tiers(
+    State(state): State<AppState>,
+    Query(query): Query<SkillsListQuery>,
+) -> Response {
+    let (limit, offset) = query.bounds();
+    // The tier filter is part of the SQL: post-filtering a capped page would
+    // silently omit quarantined rows beyond the page.
+    let tiers = match state
+        .skills()
+        .list_skill_tiers_by_tier(SkillTier::Quarantined, limit, offset)
+        .await
+    {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
-    let data = tiers
-        .iter()
-        .filter(|entry| entry.tier == SkillTier::Quarantined.as_str())
-        .map(tier_json)
-        .collect::<Vec<_>>();
+    let data = tiers.iter().map(tier_json).collect::<Vec<_>>();
     Json(json!({"data": data})).into_response()
 }
 
@@ -817,8 +898,12 @@ async fn graduate(State(state): State<AppState>, Path(skill_name): Path<String>)
     }
 }
 
-async fn usage(State(state): State<AppState>) -> Response {
-    let usage = match state.skills().list_skill_usage().await {
+async fn usage(
+    State(state): State<AppState>,
+    Query(query): Query<SkillsListQuery>,
+) -> Response {
+    let (limit, offset) = query.bounds();
+    let usage = match state.skills().list_skill_usage(limit, offset).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -832,8 +917,12 @@ async fn usage(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn list_custom(State(state): State<AppState>) -> Response {
-    let installed = match state.skills().list_skills().await {
+async fn list_custom(
+    State(state): State<AppState>,
+    Query(query): Query<SkillsListQuery>,
+) -> Response {
+    let (limit, offset) = query.bounds();
+    let installed = match state.skills().list_skills(limit, offset).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -856,11 +945,9 @@ async fn list_custom(State(state): State<AppState>) -> Response {
 async fn get_custom(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
     let Some(row) = state
         .skills()
-        .list_skills()
+        .get_skill(&skill_name)
         .await
         .unwrap_or_default()
-        .into_iter()
-        .find(|row| row.name == skill_name)
     else {
         return api_error(StatusCode::NOT_FOUND, "skill not found");
     };
@@ -1376,6 +1463,32 @@ use phoenix_api_kernel::api_error_json as api_error;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_query_bounds_clamp_the_page_and_pass_the_offset() {
+        assert_eq!(SkillsListQuery::default().bounds(), (SKILL_PAGE, 0));
+        assert_eq!(
+            SkillsListQuery {
+                limit: Some(0),
+                offset: Some(7),
+            }
+            .bounds(),
+            (1, 7),
+            "a zero limit is clamped to one, the offset is carried"
+        );
+        assert_eq!(
+            SkillsListQuery {
+                limit: Some(usize::MAX),
+                offset: None,
+            }
+            .bounds(),
+            (
+                phoenix_storage_surrealdb::capability_ledger::MAX_LIST_LIMIT,
+                0
+            ),
+            "a client can never request an unbounded read"
+        );
+    }
 
     #[test]
     fn a_real_storage_error_maps_to_500_without_recursing() {

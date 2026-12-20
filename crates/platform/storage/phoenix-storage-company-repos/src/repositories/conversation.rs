@@ -8,7 +8,8 @@ use phoenix_core::{PhoenixError, Result, ThreadId};
 use std::{str::FromStr, sync::Arc};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, Value};
 
-use crate::{MessageRecord, SurrealCoreStore, ThreadRecord};
+use super::common::storage_error;
+use crate::{MessageRecord, SurrealCoreStore, ThreadRecord, MESSAGE_LIST_FIELDS};
 
 #[derive(Debug, Clone, serde::Deserialize, surrealdb::types::SurrealValue)]
 struct ThreadBotRecord {
@@ -167,10 +168,6 @@ pub struct SurrealConversationRepository {
 
 impl SurrealConversationRepository {
     phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
-
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn parse_time(value: &str) -> Result<Datetime> {
         value
@@ -351,14 +348,14 @@ impl ConversationRepository for SurrealConversationRepository {
                 history_seq: 0,
             })
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn get_thread(&self, id: ThreadId) -> Result<Option<ThreadRow>> {
         self.core
             .get_thread_for_owner(&id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .map(Self::thread_row)
             .transpose()
     }
@@ -371,7 +368,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ("thread", crate::engine::value(id.to_string())),
                 ("owner", crate::engine::value(self.owner_id.clone())),
             ],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(!updated.is_empty())
     }
 
@@ -382,7 +379,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ("thread", crate::engine::value(id.to_string())),
                 ("owner", crate::engine::value(self.owner_id.clone())),
             ],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .next()
@@ -394,7 +391,7 @@ impl ConversationRepository for SurrealConversationRepository {
         self.core
             .list_threads(&self.owner_id, limit)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .into_iter()
             .map(Self::thread_row)
             .collect()
@@ -404,7 +401,7 @@ impl ConversationRepository for SurrealConversationRepository {
         self.core
             .list_threads_page(&self.owner_id, offset, limit)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .into_iter()
             .map(Self::thread_row)
             .collect()
@@ -428,7 +425,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .core
             .get_thread_for_owner(&id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .map(|thread| thread.mode)
             .unwrap_or_else(|| "default".to_string()))
     }
@@ -450,7 +447,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(!updated.is_empty())
     }
 
@@ -459,7 +456,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .core
             .get_thread_for_owner(&id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .and_then(|thread| thread.session_name))
     }
 
@@ -495,7 +492,7 @@ impl ConversationRepository for SurrealConversationRepository {
                         "the session name `{name}` is already taken"
                     )))
                 } else {
-                    Err(Self::storage_error(message))
+                    Err(PhoenixError::Storage(message))
                 }
             }
         }
@@ -529,7 +526,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .engine()
             .query_with(&statement, params)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(!updated.is_empty())
     }
 
@@ -544,23 +541,29 @@ impl ConversationRepository for SurrealConversationRepository {
             .core
             .get_thread_for_owner(&source.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
         else {
             return Ok(false);
         };
 
+        let statement = format!(
+            "SELECT {MESSAGE_LIST_FIELDS} FROM message WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC, id ASC;"
+        );
         let mut messages: Vec<MessageRecord> = self
             .core
             .engine()
             .query_with(
-                "SELECT * FROM message WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC, id ASC;",
+                &statement,
                 vec![
-                    ("thread", crate::engine::value(RecordId::new("thread", source.to_string()))),
+                    (
+                        "thread",
+                        crate::engine::value(RecordId::new("thread", source.to_string())),
+                    ),
                     ("owner", crate::engine::value(self.owner_id.clone())),
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
 
         if let Some(cutoff) = at_message_id {
             match messages
@@ -614,7 +617,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .core
             .fork_thread_with_messages(&fork, &copied, &self.owner_id)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
         {
             return Err(PhoenixError::NotFound {
                 entity: "thread",
@@ -628,7 +631,7 @@ impl ConversationRepository for SurrealConversationRepository {
         self.core
             .delete_thread_for_owner(&id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn insert_message(&self, row: &MessageRow) -> Result<()> {
@@ -651,7 +654,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .core
             .append_message_for_owner(&message, &self.owner_id)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
         {
             Ok(())
         } else {
@@ -666,7 +669,7 @@ impl ConversationRepository for SurrealConversationRepository {
         self.core
             .list_messages_for_owner(&id.to_string(), &self.owner_id, limit)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
             .map(|rows| rows.into_iter().map(Self::message_row).collect())
     }
 
@@ -674,7 +677,7 @@ impl ConversationRepository for SurrealConversationRepository {
         self.core
             .list_recent_messages_for_owner(&id.to_string(), &self.owner_id, limit)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
             .map(|rows| rows.into_iter().map(Self::message_row).collect())
     }
 
@@ -682,7 +685,7 @@ impl ConversationRepository for SurrealConversationRepository {
         self.core
             .list_run_messages_for_owner(run_id, &self.owner_id, limit)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
             .map(|rows| rows.into_iter().map(Self::message_row).collect())
     }
 
@@ -704,7 +707,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::thread_state_row).collect())
     }
 
@@ -732,7 +735,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .upsert(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -759,7 +762,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::thread_history_row).collect())
     }
 
@@ -798,7 +801,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 4,
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         next_seq.first().copied().ok_or_else(|| {
             PhoenixError::Storage("thread history append returned no sequence".into())
         })
@@ -830,7 +833,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -861,7 +864,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -885,7 +888,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ("owner", crate::engine::value(self.owner_id.clone())),
                 ("run", crate::engine::value(run_id.map(str::to_string))),
             ],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::thread_artifact_row).collect())
     }
 
@@ -916,7 +919,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -940,7 +943,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ("owner", crate::engine::value(self.owner_id.clone())),
                 ("run", crate::engine::value(run_id.map(str::to_string))),
             ],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::thread_feedback_row).collect())
     }
 
@@ -960,7 +963,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
                 ("owner", crate::engine::value(self.owner_id.clone())),
             ],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(!deleted.is_empty())
     }
 
@@ -991,7 +994,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -1008,7 +1011,7 @@ impl ConversationRepository for SurrealConversationRepository {
             "SELECT * FROM thread_upload WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC;",
             vec![("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
                  ("owner", crate::engine::value(self.owner_id.clone()))],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::thread_upload_row).collect())
     }
 
@@ -1028,7 +1031,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ("owner", crate::engine::value(self.owner_id.clone())),
                 ("filename", crate::engine::value(filename.to_string())),
             ],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(!deleted.is_empty())
     }
 
@@ -1062,7 +1065,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -1084,7 +1087,7 @@ impl ConversationRepository for SurrealConversationRepository {
             vec![("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
                  ("owner", crate::engine::value(self.owner_id.clone())),
                  ("agent", crate::engine::value(agent.map(str::to_string)))],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .map(Self::thread_agent_message_row)
@@ -1106,7 +1109,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
                 ("owner", crate::engine::value(self.owner_id.clone())),
             ],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::thread_suggestion_row).collect())
     }
 
@@ -1138,7 +1141,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -1160,7 +1163,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
                 ("owner", crate::engine::value(self.owner_id.clone())),
             ],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .map(Self::thread_scheduled_task_row)
@@ -1200,7 +1203,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .upsert(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -1219,7 +1222,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
                 ("owner", crate::engine::value(self.owner_id.clone())),
             ],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .map(Self::thread_agent_roster_row)
@@ -1261,7 +1264,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(QueuedMessage {
             id: id_string,
             thread_id: id.to_string(),
@@ -1293,7 +1296,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::queued_row).collect())
     }
 
@@ -1324,7 +1327,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 3,
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::queued_row).collect())
     }
 }

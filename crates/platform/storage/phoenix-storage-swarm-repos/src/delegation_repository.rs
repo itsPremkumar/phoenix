@@ -1,21 +1,26 @@
+use crate::{DelegationRecord, DelegationRepository, DelegationStatus};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use crate::{DelegationRecord, DelegationRepository, DelegationStatus};
 use serde::Deserialize;
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
+use surrealdb::types::{Datetime, RecordId, SurrealValue, Value};
 
+use crate::repositories::common::storage_error;
 use crate::SurrealEngine;
 
 const TABLE: &str = "delegation_route";
 
+// The link columns are declared `string`/`option<string>` by migration 0022,
+// so the repository writes the record id's string form (`run:<key>`) and matches
+// that same form in its queries. Stored rows therefore keep the table prefix and
+// older rows written the same way still match.
 #[derive(Debug, Deserialize, SurrealValue)]
 struct RouteRow {
     record_id: String,
     owner_id: String,
-    run_id: RecordId,
-    thread_id: RecordId,
-    child_run_id: Option<RecordId>,
+    run_id: String,
+    thread_id: String,
+    child_run_id: Option<String>,
     backend: String,
     label: Option<String>,
     provider: Option<String>,
@@ -34,9 +39,9 @@ impl RouteRow {
     fn into_record(self) -> DelegationRecord {
         DelegationRecord {
             id: Some(self.record_id),
-            run_id: record_key(self.run_id.key),
-            thread_id: record_key(self.thread_id.key),
-            child_run_id: self.child_run_id.map(|id| record_key(id.key)),
+            run_id: link_key(&self.run_id),
+            thread_id: link_key(&self.thread_id),
+            child_run_id: self.child_run_id.map(|id| link_key(&id)),
             backend: self.backend,
             label: self.label,
             provider: self.provider,
@@ -53,21 +58,24 @@ impl RouteRow {
     }
 }
 
-fn record_key(key: RecordIdKey) -> String {
-    crate::repositories::common::record_key_from_key_ref(&key)
+/// The domain id of a stored link: the key after the table prefix
+/// (`run:abc` -> `abc`), or the whole value when it carries no prefix.
+fn link_key(stored: &str) -> String {
+    match stored.split_once(':') {
+        Some((_, key)) => key.to_owned(),
+        None => stored.to_owned(),
+    }
 }
 
-fn link(table: &str, key: &str) -> Result<RecordId> {
+fn link(table: &str, key: &str) -> Result<String> {
     if key.trim().is_empty() {
         return Err(PhoenixError::Storage(format!(
             "a delegation route needs a non-empty {table} id"
         )));
     }
-    Ok(RecordId::new(table, key))
-}
-
-fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-    PhoenixError::Storage(error.to_string())
+    // The schema declares the link columns as strings, so the stored form is
+    // the record id's textual form (`table:key`).
+    Ok(format!("{table}:{key}"))
 }
 
 #[derive(Clone)]
@@ -128,10 +136,7 @@ impl DelegationRepository for SurrealDelegationRepository {
                     ("label", optional_text(record.label.as_deref())),
                     ("provider", optional_text(record.provider.as_deref())),
                     ("model", optional_text(record.model.as_deref())),
-                    (
-                        "effort",
-                        optional_text(record.reasoning_effort.as_deref()),
-                    ),
+                    ("effort", optional_text(record.reasoning_effort.as_deref())),
                     ("tier", optional_text(record.service_tier.as_deref())),
                     (
                         "fallbacks",
@@ -143,7 +148,10 @@ impl DelegationRepository for SurrealDelegationRepository {
                     ),
                     ("status", Value::from_t(record.status.as_str().to_string())),
                     ("error", optional_text(record.error.as_deref())),
-                    ("duration", Value::from_t(record.duration_ms.min(i64::MAX as u64) as i64)),
+                    (
+                        "duration",
+                        Value::from_t(record.duration_ms.min(i64::MAX as u64) as i64),
+                    ),
                 ],
             )
             .await
@@ -338,9 +346,6 @@ mod tests {
         assert!(other.list_delegations("run-1").await.unwrap().is_empty());
 
         let scoped = repository.scoped_to("owner-a");
-        assert_eq!(
-            scoped.list_delegations("run-1").await.unwrap().len(),
-            1
-        );
+        assert_eq!(scoped.list_delegations("run-1").await.unwrap().len(), 1);
     }
 }

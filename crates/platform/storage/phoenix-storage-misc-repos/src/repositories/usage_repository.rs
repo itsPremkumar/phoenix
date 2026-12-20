@@ -2,10 +2,11 @@ use crate::usage::{DailyUsageRow, ModelUsageRow, SessionUsageRow};
 use crate::{UsageDashboardData, UsageRecord, UsageRepository, UsageTotals};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use phoenix_core::{PhoenixError, Result};
+use phoenix_core::Result;
 use std::sync::Arc;
 use surrealdb::types::Datetime;
 
+use super::common::storage_error;
 use crate::engine::value;
 use crate::{MessageRecord, SurrealCoreStore, UsageRecordRow};
 
@@ -19,10 +20,6 @@ pub struct SurrealUsageRepository {
 
 impl SurrealUsageRepository {
     phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
-
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn usage_row(row: UsageRecordRow) -> UsageRecord {
         UsageRecord {
@@ -99,7 +96,7 @@ impl UsageRepository for SurrealUsageRepository {
         self.core
             .apply_provider_usage_for_owner(&self.owner_id, record, steps)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn list_usage_records(
@@ -111,7 +108,7 @@ impl UsageRepository for SurrealUsageRepository {
             .list_usage_records_for_owner(&self.owner_id, run_id.as_deref(), limit)
             .await
             .map(|rows| rows.into_iter().map(Self::usage_row).collect())
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn usage_totals(&self, run_id: Option<String>) -> Result<UsageTotals> {
@@ -119,7 +116,7 @@ impl UsageRepository for SurrealUsageRepository {
             .core
             .usage_totals_for_owner(&self.owner_id, run_id.as_deref())
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         // AL-06: `math::sum` skips unpriced rows and returns 0 for a group with
         // no priced values, so the sum alone cannot tell "free" from
         // "unpriced". Count the rows with no persisted cost explicitly.
@@ -144,7 +141,7 @@ impl UsageRepository for SurrealUsageRepository {
             .engine()
             .query_with::<CostUnknownCount>(sql, bindings)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .into_iter()
             .next()
             .unwrap_or_default();
@@ -189,7 +186,7 @@ impl UsageRepository for SurrealUsageRepository {
             .engine()
             .query_with::<ModelDashboardRecord>(&model_sql, model_bindings)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let by_model = model_rows.into_iter().map(ModelUsageRow::from).collect();
 
         let day_sql = format!(
@@ -204,7 +201,7 @@ impl UsageRepository for SurrealUsageRepository {
             .engine()
             .query_with::<DailyDashboardRecord>(&day_sql, day_bindings)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .into_iter()
             .map(DailyUsageRow::from)
             .collect();

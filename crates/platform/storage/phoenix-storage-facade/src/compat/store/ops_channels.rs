@@ -2386,7 +2386,9 @@ impl crate::WarRoomRepository for Store {
 mod tests {
     use super::*;
     use crate::AuditReadRepository;
+    use async_trait::async_trait;
     use phoenix_core::{AuditEvent, AuditKind, AuditOutcome};
+    use std::sync::Arc;
 
     fn audit_event(action: &str, source: &str) -> AuditEvent {
         AuditEvent::new(
@@ -2459,6 +2461,153 @@ mod tests {
             },
         );
         assert!(notes.iter().any(|note| note.contains("truncated")));
+    }
+
+    /// A company repository whose document read and save can each be made to
+    /// fail, so the hire path's error propagation is pinned at both steps.
+    struct ProbeCompanyOs {
+        doc: crate::company_os::CompanyDoc,
+        read_error: Option<&'static str>,
+        save_error: Option<&'static str>,
+    }
+
+    #[async_trait]
+    impl crate::CompanyOsRepository for ProbeCompanyOs {
+        async fn get_company_doc(
+            &self,
+            _owner_id: &str,
+            _company_id: &str,
+        ) -> phoenix_core::Result<Option<crate::company_os::CompanyDoc>> {
+            match self.read_error {
+                Some(message) => Err(phoenix_core::PhoenixError::Storage(message.into())),
+                None => Ok(Some(self.doc.clone())),
+            }
+        }
+
+        async fn list_company_ids(&self, _owner_id: &str) -> phoenix_core::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+
+        async fn save_company_doc(
+            &self,
+            _doc: &crate::company_os::CompanyDoc,
+        ) -> phoenix_core::Result<()> {
+            match self.save_error {
+                Some(message) => Err(phoenix_core::PhoenixError::Storage(message.into())),
+                None => Ok(()),
+            }
+        }
+
+        async fn delete_company_doc(
+            &self,
+            _owner_id: &str,
+            _company_id: &str,
+        ) -> phoenix_core::Result<bool> {
+            Ok(false)
+        }
+
+        async fn append_company_tick(
+            &self,
+            _owner_id: &str,
+            _tick: &crate::company_os::TickRecord,
+        ) -> phoenix_core::Result<()> {
+            Err(phoenix_core::PhoenixError::Unavailable(
+                "company ticks are not part of this probe".into(),
+            ))
+        }
+
+        async fn list_company_ticks(
+            &self,
+            _owner_id: &str,
+            _company_id: &str,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<crate::company_os::TickRecord>> {
+            Ok(Vec::new())
+        }
+
+        async fn append_company_figure(
+            &self,
+            _owner_id: &str,
+            _figure: &crate::companies::CompanyFigureRow,
+        ) -> phoenix_core::Result<()> {
+            Err(phoenix_core::PhoenixError::Unavailable(
+                "company figures are not part of this probe".into(),
+            ))
+        }
+
+        async fn list_company_figures(
+            &self,
+            _owner_id: &str,
+            _company_id: &str,
+            _basis: Option<&str>,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<crate::companies::CompanyFigureRow>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_company_doc_save_is_returned_to_the_caller() {
+        let repositories = crate::SurrealRepositories::open_isolated("g3-company-doc")
+            .await
+            .expect("isolated repositories");
+        let mut contracts = repositories.storage_contracts();
+        let doc: crate::company_os::CompanyDoc = serde_json::from_value(serde_json::json!({
+            "company_id": "co-g3",
+            "owner_id": "g3-company-doc",
+            "name": "G3 probe",
+        }))
+        .expect("sample company document");
+        contracts.company_os = Arc::new(ProbeCompanyOs {
+            doc,
+            read_error: None,
+            save_error: Some("injected company doc save failure"),
+        });
+        let store = Store::from_repositories_for_owner(contracts, "g3-company-doc");
+
+        let error = store
+            .hire_employee("co-g3", "bot-g3", None, "engineer")
+            .await
+            .expect_err("a hire whose company-doc save failed must not report success");
+        assert!(
+            error
+                .to_string()
+                .contains("injected company doc save failure"),
+            "{error}"
+        );
+    }
+
+    /// A failed company-document read is a real storage error, not "company
+    /// missing": the hire must return it instead of silently succeeding.
+    #[tokio::test]
+    async fn a_failed_company_doc_read_is_returned_to_the_caller() {
+        let repositories = crate::SurrealRepositories::open_isolated("g3-company-read")
+            .await
+            .expect("isolated repositories");
+        let mut contracts = repositories.storage_contracts();
+        let doc: crate::company_os::CompanyDoc = serde_json::from_value(serde_json::json!({
+            "company_id": "co-g3",
+            "owner_id": "g3-company-read",
+            "name": "G3 probe",
+        }))
+        .expect("sample company document");
+        contracts.company_os = Arc::new(ProbeCompanyOs {
+            doc,
+            read_error: Some("injected company doc read failure"),
+            save_error: None,
+        });
+        let store = Store::from_repositories_for_owner(contracts, "g3-company-read");
+
+        let error = store
+            .hire_employee("co-g3", "bot-g3", None, "engineer")
+            .await
+            .expect_err("a hire whose company-doc read failed must not report success");
+        assert!(
+            error
+                .to_string()
+                .contains("injected company doc read failure"),
+            "{error}"
+        );
     }
 
     #[tokio::test]

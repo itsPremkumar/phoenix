@@ -1,7 +1,4 @@
-use phoenix_storage::{
-    mods::{ACTION_HOLD, HOLD_APPROVED, HOLD_HELD},
-    ModRepository,
-};
+use phoenix_storage_surrealdb::mods::{ACTION_HOLD, HOLD_APPROVED, HOLD_HELD};
 use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
@@ -12,16 +9,16 @@ async fn surreal_mod_policy_rules_holds_and_audit_share_the_primary_engine() {
 
     repositories
         .mods
-        .upsert_rule(
-            "rule-write",
-            "review writes",
-            "local",
-            1,
-            "fs_write",
-            None,
-            ACTION_HOLD,
-            "writes require review",
-        )
+        .upsert_rule(phoenix_storage_surrealdb::ModRuleSpec {
+            id: "rule-write",
+            name: "review writes",
+            origin: "local",
+            position: 1,
+            command_pattern: "fs_write",
+            argument_contains: None,
+            action: ACTION_HOLD,
+            reason: "writes require review",
+        })
         .await
         .expect("the rule is persisted");
     let first_rule = repositories
@@ -33,16 +30,16 @@ async fn surreal_mod_policy_rules_holds_and_audit_share_the_primary_engine() {
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     let updated_rule = repositories
         .mods
-        .upsert_rule(
-            "rule-write",
-            "review writes again",
-            "local",
-            1,
-            "fs_write",
-            None,
-            ACTION_HOLD,
-            "writes still require review",
-        )
+        .upsert_rule(phoenix_storage_surrealdb::ModRuleSpec {
+            id: "rule-write",
+            name: "review writes again",
+            origin: "local",
+            position: 1,
+            command_pattern: "fs_write",
+            argument_contains: None,
+            action: ACTION_HOLD,
+            reason: "writes still require review",
+        })
         .await
         .expect("the existing rule can be updated");
     assert_eq!(updated_rule.created_at, first_rule.created_at);

@@ -10230,6 +10230,7 @@ dependencies = [
  "surrealdb",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
@@ -10250,6 +10251,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "surrealdb",
+ "tokio",
  "uuid",
 ]
 
@@ -10639,6 +10641,7 @@ dependencies = [
  "phoenix-orchestrator",
  "phoenix-plugin-sdk",
  "phoenix-plugins",
+ "phoenix-storage-live",
  "phoenix-storage-surrealdb",
  "phoenix-subagents",
  "phoenix-superagent-core",

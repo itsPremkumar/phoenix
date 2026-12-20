@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use surrealdb::types::{RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::{engine::value, SurrealCoreStore};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -40,10 +41,6 @@ pub struct SurrealNotificationRepository {
 
 impl SurrealNotificationRepository {
     phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn notification_row(record: NotificationRecord) -> NotificationRow {
         NotificationRow {
@@ -99,7 +96,7 @@ impl NotificationRepository for SurrealNotificationRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -131,7 +128,7 @@ impl NotificationRepository for SurrealNotificationRepository {
             .engine()
             .query_with(sql, bindings)
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().map(Self::notification_row).collect())
     }
 
@@ -150,7 +147,7 @@ impl NotificationRepository for SurrealNotificationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!records.is_empty())
     }
 
@@ -182,7 +179,7 @@ impl NotificationRepository for SurrealNotificationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(records.len())
     }
 
@@ -195,7 +192,7 @@ impl NotificationRepository for SurrealNotificationRepository {
                 vec![("owner", value(self.owner_id.clone()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(records.first().and_then(|record| record.count).unwrap_or(0) as usize)
     }
 
@@ -208,7 +205,7 @@ impl NotificationRepository for SurrealNotificationRepository {
                 vec![("owner", value(self.owner_id.clone()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().map(Self::preference_row).collect())
     }
 
@@ -235,7 +232,7 @@ impl NotificationRepository for SurrealNotificationRepository {
             .upsert(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 }

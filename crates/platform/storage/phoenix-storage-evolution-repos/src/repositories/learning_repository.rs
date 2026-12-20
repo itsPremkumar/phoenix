@@ -1,3 +1,4 @@
+use super::common::storage_error;
 use crate::{
     feedback::{FeedbackEvent, FeedbackOpportunity, FeedbackStats, StoredBelief, StoredDecision},
     FeedbackSubmission, LearningRepository,
@@ -12,9 +13,16 @@ use crate::{
     SurrealEngine,
 };
 
+/// Read shape of `learning_feedback`.
+///
+/// The domain id is read from `record_id`, never from `id`: SurrealDB reserves
+/// `id` for the record id itself, so the historical `SET id = $id` write never
+/// created a data field. Rows written before the rename therefore carry no
+/// `record_id`; their domain id is the hex-encoded record key, so an upgrade
+/// backfill must decode it (`record_id = <hex decode of id>`).
 #[derive(Debug, Clone, SurrealValue)]
 struct FeedbackRecord {
-    id: String,
+    record_id: String,
     kind: String,
     tool: Option<String>,
     success: Option<bool>,
@@ -59,15 +67,12 @@ impl SurrealLearningRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
     }
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
     fn key(value: &str) -> String {
         super::common::hex_encode(value)
     }
     fn feedback(row: FeedbackRecord) -> FeedbackEvent {
         FeedbackEvent {
-            id: row.id,
+            id: row.record_id,
             kind: row.kind,
             tool: row.tool,
             success: row.success,
@@ -107,10 +112,7 @@ impl SurrealLearningRepository {
 
 #[async_trait]
 impl LearningRepository for SurrealLearningRepository {
-    async fn record_feedback(
-        &self,
-        feedback: FeedbackSubmission<'_>,
-    ) -> Result<FeedbackEvent> {
+    async fn record_feedback(&self, feedback: FeedbackSubmission<'_>) -> Result<FeedbackEvent> {
         let FeedbackSubmission {
             kind,
             tool,
@@ -125,13 +127,13 @@ impl LearningRepository for SurrealLearningRepository {
         let now = Utc::now().to_rfc3339();
         let key = Self::key(&id);
         let rows: Vec<FeedbackRecord> = self.engine.query_with(
-            "CREATE type::record('learning_feedback', $key) SET id = $id, kind = $kind, tool = $tool, success = $success, error_kind = $error_kind, message = $message, run_id = $run_id, thread_id = $thread_id, digest = $digest, created_at = $now RETURN AFTER;",
+            "CREATE type::record('learning_feedback', $key) SET record_id = $id, kind = $kind, tool = $tool, success = $success, error_kind = $error_kind, message = $message, run_id = $run_id, thread_id = $thread_id, digest = $digest, created_at = $now RETURN AFTER;",
             vec![("key", value(key)), ("id", value(id)), ("kind", value(kind.as_str().to_owned())),
                 ("tool", optional(tool.map(str::to_owned))), ("success", optional(success)),
                 ("error_kind", optional(error_kind.map(str::to_owned))), ("message", optional(message.map(str::to_owned))),
                 ("run_id", optional(run_id.map(str::to_owned))), ("thread_id", optional(thread_id.map(str::to_owned))),
                 ("digest", optional(digest.map(str::to_owned))), ("now", value(now))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         rows.into_iter().next().map(Self::feedback).ok_or_else(|| {
             PhoenixError::Storage("SurrealDB did not return the learning feedback record".into())
         })
@@ -141,7 +143,7 @@ impl LearningRepository for SurrealLearningRepository {
         let rows: Vec<FeedbackRecord> = self.engine.query_with(
             "SELECT * FROM learning_feedback WHERE $kind = NONE OR kind = $kind ORDER BY created_at DESC, id DESC LIMIT $limit;",
             vec![("kind", optional(kind.map(str::to_owned))), ("limit", value(limit.clamp(1, 1000) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::feedback).collect())
     }
 
@@ -155,7 +157,7 @@ impl LearningRepository for SurrealLearningRepository {
                 vec![("since", value(since))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let mut stats = FeedbackStats::default();
         for row in rows {
             match row.kind.as_str() {
@@ -241,12 +243,12 @@ impl LearningRepository for SurrealLearningRepository {
     async fn store_decision(&self, decision: &StoredDecision) -> Result<()> {
         let key = Self::key(&decision.digest);
         let _: Vec<DecisionRecord> = self.engine.query_with(
-            "UPSERT type::record('learning_decision', $key) SET digest = digest ?? $digest, tool = tool ?? $tool, canonical = canonical ?? $canonical, output = $output, is_error = $is_error, saved_tokens = $saved_tokens, recorded_at = $recorded_at RETURN AFTER;",
+            "UPSERT type::record('learning_decision', $key) SET record_id = $key, digest = digest ?? $digest, tool = tool ?? $tool, canonical = canonical ?? $canonical, output = $output, is_error = $is_error, saved_tokens = $saved_tokens, recorded_at = $recorded_at RETURN AFTER;",
             vec![("key", value(key)), ("digest", value(decision.digest.clone())), ("tool", value(decision.tool.clone())),
                 ("canonical", value(decision.canonical.clone())), ("output", value(decision.output.clone())),
                 ("is_error", value(decision.is_error)), ("saved_tokens", value(decision.saved_tokens)),
                 ("recorded_at", value(decision.recorded_at.clone()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(())
     }
 
@@ -258,7 +260,7 @@ impl LearningRepository for SurrealLearningRepository {
                 vec![("limit", value(limit.clamp(1, 1000) as i64))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::decision).collect())
     }
 
@@ -267,20 +269,20 @@ impl LearningRepository for SurrealLearningRepository {
             .engine
             .query_with("DELETE learning_decision RETURN BEFORE;", vec![])
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.len())
     }
 
     async fn store_belief(&self, belief: &StoredBelief) -> Result<()> {
         let key = Self::key(&belief.key);
         let _: Vec<BeliefRecord> = self.engine.query_with(
-            "UPSERT type::record('learning_belief', $record_key) SET key = $key, value = $value, confidence = $confidence, origin = origin ?? $origin, recorded_at = recorded_at ?? $recorded_at, last_verified = $last_verified, hits = $hits, last_used = $last_used, notes = $notes RETURN AFTER;",
+            "UPSERT type::record('learning_belief', $record_key) SET record_id = $record_key, key = $key, value = $value, confidence = $confidence, origin = origin ?? $origin, recorded_at = recorded_at ?? $recorded_at, last_verified = $last_verified, hits = $hits, last_used = $last_used, notes = $notes RETURN AFTER;",
             vec![("record_key", value(key)), ("key", value(belief.key.clone())),
                 ("value", value(belief.value.clone())), ("confidence", value(belief.confidence.clone())),
                 ("origin", value(belief.origin.clone())), ("recorded_at", value(belief.recorded_at.clone())),
                 ("last_verified", value(belief.last_verified.clone())), ("hits", value(belief.hits)),
                 ("last_used", optional(belief.last_used.clone())), ("notes", optional(belief.notes.clone()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(())
     }
 
@@ -292,7 +294,7 @@ impl LearningRepository for SurrealLearningRepository {
         let rows: Vec<BeliefRecord> = self.engine.query_with(
             "SELECT * FROM learning_belief WHERE $confidence = NONE OR confidence = $confidence ORDER BY key ASC LIMIT $limit;",
             vec![("confidence", optional(confidence.map(str::to_owned))), ("limit", value(limit.clamp(1, 1000) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::belief).collect())
     }
 
@@ -300,7 +302,7 @@ impl LearningRepository for SurrealLearningRepository {
         let rows: Vec<BeliefRecord> = self.engine.query_with(
             "UPDATE learning_belief SET hits += 1, last_used = $now WHERE key = $key RETURN AFTER;",
             vec![("key", value(key.to_owned())), ("now", value(Utc::now().to_rfc3339()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 }

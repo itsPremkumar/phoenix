@@ -7,6 +7,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
 
@@ -45,10 +46,6 @@ pub struct SurrealCapabilityLedger {
 
 impl SurrealCapabilityLedger {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn conflict(expected: u64, actual: Option<u64>) -> PhoenixError {
         PhoenixError::Invalid(format!(
@@ -149,7 +146,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                         ],
                     )
                     .await
-                    .map_err(Self::storage)?;
+                    .map_err(storage_error)?;
                 row.into_iter()
                     .next()
                     .map(Self::record)
@@ -193,7 +190,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                         ],
                     )
                     .await
-                    .map_err(Self::storage)?;
+                    .map_err(storage_error)?;
                 match row.into_iter().next() {
                     Some(row) => Self::record(row),
                     None => Err(Self::conflict(next, None)),
@@ -360,7 +357,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
             Err(SurrealError::Other(message)) if message.starts_with("version_conflict:") => {
                 Err(PhoenixError::Invalid(message))
             }
-            Err(error) => Err(Self::storage(error)),
+            Err(error) => Err(storage_error(error)),
         }
     }
 
@@ -384,7 +381,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter().next().map(Self::record).transpose()
     }
 
@@ -416,7 +413,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                     ],
                 )
                 .await
-                .map_err(Self::storage)?,
+                .map_err(storage_error)?,
             None => self
                 .engine
                 .query_with(
@@ -434,7 +431,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                     ],
                 )
                 .await
-                .map_err(Self::storage)?,
+                .map_err(storage_error)?,
         };
         rows.into_iter().map(Self::record).collect()
     }
@@ -472,7 +469,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter().map(Self::record).collect()
     }
 
@@ -503,7 +500,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter().map(Self::record).collect()
     }
 
@@ -527,7 +524,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
     async fn append_event(
@@ -563,7 +560,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                     ],
                 )
                 .await
-                .map_err(Self::storage)?;
+                .map_err(storage_error)?;
             let next = max.first().copied().unwrap_or(0) + 1;
 
             let attempt: SurrealResult<Vec<CapabilityEventRow>> = self
@@ -604,7 +601,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                             PhoenixError::Storage("capability event create returned no row".into())
                         });
                 }
-                Err(error) => last_error = Some(Self::storage(error)),
+                Err(error) => last_error = Some(storage_error(error)),
             }
         }
         Err(last_error.unwrap_or_else(|| {
@@ -642,7 +639,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter().map(Self::event).collect()
     }
 }

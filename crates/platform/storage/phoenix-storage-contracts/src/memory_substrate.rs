@@ -1980,10 +1980,10 @@ impl MemorySubstrate {
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         self.engine
             .execute_with(
-                "RELATE $session->recalled->$item \
+                "RELATE $session_record->recalled->$item \
                  SET at = time::now(), query = $query, rank = $rank, owner_id = $owner;",
                 vec![
-                    ("session", value(session_id(&session))),
+                    ("session_record", value(session_id(&session))),
                     ("item", value(memory_id(record_id))),
                     ("query", value(query)),
                     ("rank", value(rank as i64)),

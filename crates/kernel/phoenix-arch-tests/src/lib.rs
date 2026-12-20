@@ -14,6 +14,7 @@ pub mod boundaries;
 pub mod composition;
 pub mod gates;
 pub mod panics;
+pub mod registration;
 pub mod sources;
 
 use std::path::{Path, PathBuf};

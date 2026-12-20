@@ -2,13 +2,12 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{capability_ledger::CapabilityLedger, PeerRepository, Store};
+use phoenix_storage_surrealdb::PeerRepository;
 use phoenix_storage_surrealdb::{SurrealPeerRepository, SurrealRepositories};
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::sync::Once;
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 fn ensure_peer_credential_key() {
@@ -21,8 +20,7 @@ fn ensure_peer_credential_key() {
 
 #[tokio::test]
 async fn peer_routes_use_surreal_repository_and_isolate_owners() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let mut config = Config::default();
     config.database.engine = phoenix_config::DatabaseEngine::Surreal;
     let models = ModelRouter::new(
@@ -102,7 +100,6 @@ async fn peer_routes_use_surreal_repository_and_isolate_owners() {
 
 #[tokio::test]
 async fn peer_network_roster_returns_the_frontend_card_contract_from_surrealdb() {
-    let directory = tempdir().unwrap();
     let mut config = Config::default();
     config.database.engine = phoenix_config::DatabaseEngine::Surreal;
     let models = ModelRouter::new(
@@ -117,7 +114,7 @@ async fn peer_network_roster_returns_the_frontend_card_contract_from_surrealdb()
         .unwrap();
     let peers = Arc::new(SurrealPeerRepository::new(
         repositories.core.clone(),
-        phoenix_storage::peers::NETWORK_OWNER,
+        phoenix_storage_surrealdb::peers::NETWORK_OWNER,
     ));
     peers
         .upsert_peer_identity(
@@ -131,7 +128,7 @@ async fn peer_network_roster_returns_the_frontend_card_contract_from_surrealdb()
         .await
         .unwrap();
     let app = phoenix_api::router_with_extras(
-        Store::new(&directory.path().join("legacy.db")).unwrap(),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config,
         models,
         tools,
@@ -170,8 +167,7 @@ async fn peer_network_roster_returns_the_frontend_card_contract_from_surrealdb()
 #[tokio::test]
 async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
     ensure_peer_credential_key();
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let mut config = Config::default();
     config.database.engine = phoenix_config::DatabaseEngine::Surreal;
     config.peer_network.enabled = true;
@@ -187,7 +183,7 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
         .unwrap();
     let peer_repository = Arc::new(SurrealPeerRepository::new(
         repositories.core.clone(),
-        phoenix_storage::peers::NETWORK_OWNER,
+        phoenix_storage_surrealdb::peers::NETWORK_OWNER,
     ));
     peer_repository
         .upsert_peer_identity("remote-a", "Remote A", &[])
@@ -262,7 +258,9 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
     .unwrap();
     assert_eq!(status["identity"]["agent_id"], card["agent_id"]);
     assert_eq!(status["persistence"]["backend"], "surrealdb");
-    assert!(status["discovery"]["udp"]["enabled"] == false);
+    // UDP discovery mirrors the peer-network switch (`peer_network.enabled`),
+    // which this test turns on; `mdns_enabled` is a separate mDNS toggle.
+    assert!(status["discovery"]["udp"]["enabled"] == true);
 
     let remote_invite = peer_repository
         .create_peer_invite("Remote B", Some("test-owner"), 3600)
@@ -343,7 +341,7 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
 
     let peer_network_ledger = repositories
         .capability_ledger
-        .scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+        .scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
     let blocked_trust = peer_network_ledger
         .put(
             "peer_trust",
@@ -401,7 +399,7 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
     assert_eq!(
         repositories
             .capability_ledger
-            .scoped_to(phoenix_storage::peers::NETWORK_OWNER)
+            .scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER)
             .list("peer_message", None, 10)
             .await
             .unwrap()
@@ -442,8 +440,6 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
 #[tokio::test]
 async fn outbound_pair_completes_alpha_handshake_between_surreal_installations() {
     ensure_peer_credential_key();
-    let directory_a = tempdir().unwrap();
-    let directory_b = tempdir().unwrap();
     let mut config_a = Config::default();
     config_a.database.engine = phoenix_config::DatabaseEngine::Surreal;
     config_a.peer_network.enabled = true;
@@ -459,11 +455,11 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
         .unwrap();
     let peers_a = Arc::new(SurrealPeerRepository::new(
         repositories_a.core.clone(),
-        phoenix_storage::peers::NETWORK_OWNER,
+        phoenix_storage_surrealdb::peers::NETWORK_OWNER,
     ));
     config_a.server.public_url = Some("http://127.0.0.1:8181".into());
     let app_a = phoenix_api::router_with_extras(
-        Store::new(&directory_a.path().join("legacy-a.db")).unwrap(),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config_a,
         models_a,
         tools_a,
@@ -490,7 +486,7 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
         .unwrap();
     let peers_b = Arc::new(SurrealPeerRepository::new(
         repositories_b.core.clone(),
-        phoenix_storage::peers::NETWORK_OWNER,
+        phoenix_storage_surrealdb::peers::NETWORK_OWNER,
     ));
     let invite_b = peers_b
         .create_peer_invite("Phoenix A", Some("owner-b"), 3600)
@@ -511,7 +507,7 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
     let local_b_agent_id = local_b.agent_id.unwrap();
     config_b.server.public_url = Some(format!("http://{address}"));
     let app_b = phoenix_api::router_with_extras(
-        Store::new(&directory_b.path().join("legacy-b.db")).unwrap(),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config_b,
         models_b,
         tools_b,
@@ -643,7 +639,7 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
     assert_eq!(websocket_delivery["delivery"]["state"], "delivered");
     let inbound = repositories_b
         .capability_ledger
-        .scoped_to(phoenix_storage::peers::NETWORK_OWNER)
+        .scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER)
         .list("peer_message", None, 20)
         .await
         .unwrap();
@@ -653,7 +649,6 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
 
 #[tokio::test]
 async fn connection_invites_match_frontend_contract_and_persist_monotonic_epochs() {
-    let directory = tempdir().unwrap();
     let mut config = Config::default();
     config.database.engine = phoenix_config::DatabaseEngine::Surreal;
     config.peer_network.enabled = true;
@@ -670,11 +665,11 @@ async fn connection_invites_match_frontend_contract_and_persist_monotonic_epochs
         .unwrap();
     let peer_repository = Arc::new(SurrealPeerRepository::new(
         repositories.core.clone(),
-        phoenix_storage::peers::NETWORK_OWNER,
+        phoenix_storage_surrealdb::peers::NETWORK_OWNER,
     ));
-    let ledger = repositories.capability_ledger.scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+    let ledger = repositories.capability_ledger.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
     let app = phoenix_api::router_with_extras(
-        Store::new(&directory.path().join("legacy.db")).unwrap(),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config,
         models,
         tools,
@@ -725,8 +720,6 @@ async fn connection_invites_match_frontend_contract_and_persist_monotonic_epochs
 #[tokio::test]
 async fn alpha_invite_redeem_pairs_two_surreal_installations_and_refuses_replay() {
     ensure_peer_credential_key();
-    let directory_a = tempdir().unwrap();
-    let directory_b = tempdir().unwrap();
     let mut config_a = Config::default();
     config_a.database.engine = phoenix_config::DatabaseEngine::Surreal;
     config_a.peer_network.enabled = true;
@@ -741,10 +734,10 @@ async fn alpha_invite_redeem_pairs_two_surreal_installations_and_refuses_replay(
     let repositories_a = SurrealRepositories::open_isolated("bootstrap").await.unwrap();
     let peers_a = Arc::new(SurrealPeerRepository::new(
         repositories_a.core.clone(),
-        phoenix_storage::peers::NETWORK_OWNER,
+        phoenix_storage_surrealdb::peers::NETWORK_OWNER,
     ));
     let app_a = phoenix_api::router_with_extras(
-        Store::new(&directory_a.path().join("legacy-a.db")).unwrap(),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config_a,
         models_a,
         tools_a,
@@ -769,13 +762,13 @@ async fn alpha_invite_redeem_pairs_two_surreal_installations_and_refuses_replay(
     let repositories_b = SurrealRepositories::open_isolated("bootstrap").await.unwrap();
     let peers_b = Arc::new(SurrealPeerRepository::new(
         repositories_b.core.clone(),
-        phoenix_storage::peers::NETWORK_OWNER,
+        phoenix_storage_surrealdb::peers::NETWORK_OWNER,
     ));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     config_b.server.public_url = Some(format!("http://{address}"));
     let app_b = phoenix_api::router_with_extras(
-        Store::new(&directory_b.path().join("legacy-b.db")).unwrap(),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config_b,
         models_b,
         tools_b,
@@ -820,7 +813,7 @@ async fn alpha_invite_redeem_pairs_two_surreal_installations_and_refuses_replay(
     ).unwrap();
     assert!(replay["error"].as_str().unwrap().contains("already used"));
     let epoch_state = repositories_b.capability_ledger
-        .scoped_to(phoenix_storage::peers::NETWORK_OWNER)
+        .scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER)
         .get("peer_invite_state", "issuer").await.unwrap().unwrap();
     assert_eq!(epoch_state.body["consumed_epoch"], 1);
     server.abort();

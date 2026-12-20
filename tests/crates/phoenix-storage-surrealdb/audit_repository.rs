@@ -1,5 +1,5 @@
 use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
-use phoenix_storage::AuditReadRepository;
+use phoenix_storage_surrealdb::AuditReadRepository;
 use phoenix_storage_surrealdb::{SurrealAuditRepository, SurrealCoreStore, SurrealEngine};
 
 fn event(id: &str, source: &str, sequence: i64) -> AuditEvent {

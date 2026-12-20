@@ -8,6 +8,7 @@ use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{optional, value, Param, SurrealEngine};
 use crate::{SurrealError, SurrealResult};
 
@@ -95,10 +96,6 @@ impl SurrealAutomationRepository {
 
     pub fn engine(&self) -> &SurrealEngine {
         &self.engine
-    }
-
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
     }
 
     fn id(table: &str, key: &str) -> RecordId {
@@ -590,13 +587,13 @@ impl SurrealAutomationRepository {
 #[async_trait]
 impl AutomationRepository for SurrealAutomationRepository {
     async fn insert_automation(&self, job: &AutomationRow) -> Result<()> {
-        let record = Self::automation_record(job).map_err(Self::storage_error)?;
+        let record = Self::automation_record(job).map_err(storage_error)?;
         self.engine
             .db()
             .create::<Option<AutomationRecord>>(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -605,7 +602,7 @@ impl AutomationRepository for SurrealAutomationRepository {
             .db()
             .select(Self::id("automation", id))
             .await
-            .map_err(Self::storage_error)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))
             .map(|row: Option<AutomationRecord>| row.map(Self::automation_row))
     }
 
@@ -628,13 +625,12 @@ impl AutomationRepository for SurrealAutomationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::automation_row).collect())
     }
 
     async fn update_automation(&self, job: &AutomationRow) -> Result<bool> {
-        let record =
-            Self::scoped_automation_record(job, &self.owner_id).map_err(Self::storage_error)?;
+        let record = Self::scoped_automation_record(job, &self.owner_id).map_err(storage_error)?;
         let rows = self
             .engine
             .query_with::<AutomationRecord>(
@@ -642,7 +638,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 Self::update_automation_params(&record, &self.owner_id),
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -654,7 +650,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 Self::delete_automation_params(id, &self.owner_id),
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -885,18 +881,18 @@ impl AutomationRepository for SurrealAutomationRepository {
     }
 
     async fn insert_automation_run(&self, run: &AutomationRunRow) -> Result<()> {
-        let record = Self::run_record(run).map_err(Self::storage_error)?;
+        let record = Self::run_record(run).map_err(storage_error)?;
         self.engine
             .db()
             .create::<Option<AutomationRunRecord>>(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
     async fn update_automation_run(&self, run: &AutomationRunRow) -> Result<bool> {
-        let record = Self::run_record(run).map_err(Self::storage_error)?;
+        let record = Self::run_record(run).map_err(storage_error)?;
         let rows = self
             .engine
             .query_with::<AutomationRunRecord>(
@@ -912,7 +908,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -931,7 +927,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::run_row).collect())
     }
 
@@ -943,7 +939,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 vec![("limit", value(limit.clamp(1, 500) as i64))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::run_row).collect())
     }
 
@@ -960,7 +956,7 @@ impl AutomationRepository for SurrealAutomationRepository {
             Err(error) => self
                 .get_automation_receipt(job_id, occurrence_at)
                 .await?
-                .ok_or_else(|| Self::storage_error(error)),
+                .ok_or_else(|| storage_error(error)),
         }
     }
 
@@ -975,7 +971,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -984,7 +980,7 @@ impl AutomationRepository for SurrealAutomationRepository {
         job_id: &str,
         occurrence_at: &str,
     ) -> Result<Option<AutomationReceiptRow>> {
-        let occurrence = Self::datetime(occurrence_at).map_err(Self::storage_error)?;
+        let occurrence = Self::datetime(occurrence_at).map_err(storage_error)?;
         let rows = self
             .engine
             .query_with::<AutomationReceiptRecord>(
@@ -995,7 +991,7 @@ impl AutomationRepository for SurrealAutomationRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::receipt_row))
     }
 }

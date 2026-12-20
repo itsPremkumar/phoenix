@@ -1,4 +1,4 @@
-use phoenix_storage::{NotificationRepository, NotificationRow};
+use phoenix_storage_surrealdb::{NotificationRepository, NotificationRow};
 use phoenix_storage_surrealdb::{SurrealCoreStore, SurrealEngine, SurrealNotificationRepository};
 
 fn notification(id: &str, created_at: &str) -> NotificationRow {

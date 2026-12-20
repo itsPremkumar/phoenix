@@ -7,6 +7,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{optional, value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -44,10 +45,6 @@ pub struct SurrealSessionSnapshotRepository {
 
 impl SurrealSessionSnapshotRepository {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn row(record: SessionSnapshotRecord) -> SessionSnapshot {
         SessionSnapshot {
@@ -92,14 +89,14 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
         let checksum = snapshot_checksum(state);
         self.engine
             .query_with::<serde_json::Value>(
-                "UPDATE session_snapshot SET current = false WHERE owner_id = $owner AND session_id = $session AND current = true;",
+                "UPDATE session_snapshot SET current = false WHERE owner_id = $owner AND session_id = $session_key AND current = true;",
                 vec![
                     ("owner", value(self.owner_id.clone())),
-                    ("session", value(session_id.to_owned())),
+                    ("session_key", value(session_id.to_owned())),
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let id = phoenix_core::EventId::new().to_string();
         let records: Vec<SessionSnapshotRecord> = self
             .engine
@@ -108,7 +105,7 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
                 CREATE type::record('session_snapshot', $id) CONTENT {
                     record_id: $id,
                     owner_id: $owner,
-                    session_id: $session,
+                    session_id: $session_key,
                     goal_id: $goal,
                     version: $version,
                     state: $state,
@@ -120,7 +117,7 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
                 vec![
                     ("id", value(id)),
                     ("owner", value(self.owner_id.clone())),
-                    ("session", value(session_id.to_owned())),
+                    ("session_key", value(session_id.to_owned())),
                     ("goal", optional(goal_id.map(str::to_owned))),
                     ("version", value(version.max(1))),
                     ("state", value(state.to_owned())),
@@ -128,7 +125,7 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .next()
@@ -140,14 +137,14 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
         let rows: Vec<SessionSnapshotRecord> = self
             .engine
             .query_with(
-                "SELECT * FROM session_snapshot WHERE owner_id = $owner AND session_id = $session AND current = true LIMIT 1;",
+                "SELECT * FROM session_snapshot WHERE owner_id = $owner AND session_id = $session_key AND current = true LIMIT 1;",
                 vec![
                     ("owner", value(self.owner_id.clone())),
-                    ("session", value(session_id.to_owned())),
+                    ("session_key", value(session_id.to_owned())),
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::row))
     }
 
@@ -156,15 +153,15 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
         let rows: Vec<SessionSnapshotRecord> = self
             .engine
             .query_with(
-                "SELECT * FROM session_snapshot WHERE owner_id = $owner AND session_id = $session ORDER BY created_at DESC LIMIT $limit;",
+                "SELECT * FROM session_snapshot WHERE owner_id = $owner AND session_id = $session_key ORDER BY created_at DESC LIMIT $limit;",
                 vec![
                     ("owner", value(self.owner_id.clone())),
-                    ("session", value(session_id.to_owned())),
+                    ("session_key", value(session_id.to_owned())),
                     ("limit", value(limit)),
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 
@@ -202,7 +199,7 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .next()
@@ -219,14 +216,16 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
         let updated: Vec<SnapshotImportRecord> = self
             .engine
             .query_with(
-                "UPDATE type::record('snapshot_import', $id) SET review = $review RETURN AFTER;",
+                "UPDATE type::record('snapshot_import', $id) SET review = $review \
+                 WHERE owner_id = $owner RETURN AFTER;",
                 vec![
                     ("id", value(import_id.to_owned())),
                     ("review", value(decision.to_owned())),
+                    ("owner", value(self.owner_id.clone())),
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         updated
             .into_iter()
             .next()

@@ -118,6 +118,90 @@ path = "../../../tests/crates/phoenix-api/estop_authority.rs"
 name = "input_polish"
 path = "../../../tests/crates/phoenix-api/input_polish.rs"
 
+[[test]]
+name = "surreal_agent_memory_routes"
+path = "../../../tests/crates/phoenix-api/surreal_agent_memory_routes.rs"
+
+[[test]]
+name = "surreal_approvals"
+path = "../../../tests/crates/phoenix-api/surreal_approvals.rs"
+
+[[test]]
+name = "surreal_assistants"
+path = "../../../tests/crates/phoenix-api/surreal_assistants.rs"
+
+[[test]]
+name = "surreal_audit"
+path = "../../../tests/crates/phoenix-api/surreal_audit.rs"
+
+[[test]]
+name = "surreal_conversations"
+path = "../../../tests/crates/phoenix-api/surreal_conversations.rs"
+
+[[test]]
+name = "surreal_cron"
+path = "../../../tests/crates/phoenix-api/surreal_cron.rs"
+
+[[test]]
+name = "surreal_evolution"
+path = "../../../tests/crates/phoenix-api/surreal_evolution.rs"
+
+[[test]]
+name = "surreal_group_graph"
+path = "../../../tests/crates/phoenix-api/surreal_group_graph.rs"
+
+[[test]]
+name = "surreal_learning"
+path = "../../../tests/crates/phoenix-api/surreal_learning.rs"
+
+[[test]]
+name = "surreal_mod_kernel"
+path = "../../../tests/crates/phoenix-api/surreal_mod_kernel.rs"
+
+[[test]]
+name = "surreal_operations"
+path = "../../../tests/crates/phoenix-api/surreal_operations.rs"
+
+[[test]]
+name = "surreal_peers"
+path = "../../../tests/crates/phoenix-api/surreal_peers.rs"
+
+[[test]]
+name = "surreal_projects"
+path = "../../../tests/crates/phoenix-api/surreal_projects.rs"
+
+[[test]]
+name = "surreal_queue"
+path = "../../../tests/crates/phoenix-api/surreal_queue.rs"
+
+[[test]]
+name = "surreal_repair"
+path = "../../../tests/crates/phoenix-api/surreal_repair.rs"
+
+[[test]]
+name = "surreal_run_messages"
+path = "../../../tests/crates/phoenix-api/surreal_run_messages.rs"
+
+[[test]]
+name = "surreal_scheduled_jobs"
+path = "../../../tests/crates/phoenix-api/surreal_scheduled_jobs.rs"
+
+[[test]]
+name = "surreal_session_search"
+path = "../../../tests/crates/phoenix-api/surreal_session_search.rs"
+
+[[test]]
+name = "surreal_skills"
+path = "../../../tests/crates/phoenix-api/surreal_skills.rs"
+
+[[test]]
+name = "surreal_thread_run_inspection"
+path = "../../../tests/crates/phoenix-api/surreal_thread_run_inspection.rs"
+
+[[test]]
+name = "surreal_workflows"
+path = "../../../tests/crates/phoenix-api/surreal_workflows.rs"
+
 
 
 

@@ -9,7 +9,7 @@ use surrealdb::opt::auth::Root;
 use surrealdb::Surreal;
 
 use crate::config::{ConnectionTuning, SurrealConfig};
-use crate::error::{SurrealError, SurrealResult};
+use crate::error::{is_retryable_conflict, SurrealError, SurrealResult};
 use crate::schema;
 
 pub type Db = Surreal<Any>;
@@ -350,6 +350,10 @@ pub struct SurrealEngine {
     /// clones so a test (or metric) can prove a batched path opens one
     /// transaction instead of one per row.
     transactions_started: Arc<std::sync::atomic::AtomicU64>,
+    /// Statements executed through this handle. Shared by clones so a test
+    /// can prove a batched path issues a constant number of statements for a
+    /// whole page instead of one per row.
+    statements_executed: Arc<std::sync::atomic::AtomicU64>,
     tuning: crate::config::ConnectionTuning,
     query_latency: Arc<QueryLatencyMetrics>,
 }
@@ -574,23 +578,6 @@ impl MigrationStatus {
     }
 }
 
-/// Coarse, static error kind for `phoenix.db.migration.failed`. Derived from the
-/// error variant only: the payload of a `SurrealError::Query` can embed the
-/// failed statement text, so it must never be formatted into the event.
-fn storage_error_kind(error: &SurrealError) -> &'static str {
-    match error {
-        SurrealError::Connect(_) => "connect",
-        SurrealError::Locked(_) => "locked",
-        SurrealError::Query(_) => "query",
-        SurrealError::Transaction(_) => "transaction",
-        SurrealError::Record(_) => "record",
-        SurrealError::Health(_) => "health",
-        SurrealError::Backup(_) => "backup",
-        SurrealError::RetentionGap { .. } => "retention_gap",
-        SurrealError::Other(_) => "other",
-    }
-}
-
 /// Emit the once-per-open migration preflight (`phoenix.db.migration.preflight`).
 ///
 /// Field choices: `pending` is the *count* of pending versions
@@ -615,12 +602,12 @@ fn log_migration_preflight(status: &MigrationStatus) {
 }
 
 /// Emit a failed migration apply (`phoenix.db.migration.failed`). Carries only the
-/// version and the static error kind â€” never the error payload or DDL. The
+/// version and the static error kind Ã¢â‚¬â€ never the error payload or DDL. The
 /// original error is still returned to the caller unchanged.
 fn log_migration_failed(version: u32, error: &SurrealError) {
     tracing::error!(
         version = version,
-        error_kind = storage_error_kind(error),
+        error_kind = error.kind(),
         "phoenix.db.migration.failed"
     );
 }
@@ -797,6 +784,7 @@ impl SurrealEngine {
             username: config.username.clone(),
             password: config.password.clone(),
             transactions_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            statements_executed: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             tuning: config.tuning,
             query_latency: Arc::new(QueryLatencyMetrics::default()),
         })
@@ -855,6 +843,14 @@ impl SurrealEngine {
     /// N rows instead of N transactions.
     pub fn transactions_started(&self) -> u64 {
         self.transactions_started
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Statements executed through this handle (shared by clones). Used by
+    /// tests to prove a batched path issues a constant number of statements
+    /// for a whole page instead of one per row.
+    pub fn statements_executed(&self) -> u64 {
+        self.statements_executed
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -924,6 +920,7 @@ impl SurrealEngine {
                     username: config.username.clone(),
                     password: config.password.clone(),
                     transactions_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    statements_executed: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     tuning: config.tuning,
                     query_latency: Arc::new(QueryLatencyMetrics::default()),
                 })
@@ -1070,11 +1067,7 @@ impl SurrealEngine {
                 Ok(_) => return Ok(()),
                 Err(error) => {
                     last_error = error;
-                    let lower = last_error.to_ascii_lowercase();
-                    let retryable = lower.contains("write conflict")
-                        || lower.contains("transaction conflict")
-                        || lower.contains("can be retried");
-                    if !retryable {
+                    if !is_retryable_conflict(&last_error) {
                         break;
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(50 * (attempt + 1))).await;
@@ -1292,6 +1285,12 @@ impl SurrealEngine {
     /// explicit release step (`phoenix db migrate`); it never runs from a
     /// plain boot. Groups are executed in ledger order and marked applied one
     /// by one, so an interrupted run resumes with the first unapplied group.
+    ///
+    /// A pending row is resolved through the current data classification first,
+    /// then through the embedded boot set by `(version, group index)`: a group
+    /// that was deferred by an older binary but has since been reclassified
+    /// into the boot path still drains (its statement is idempotent). Only a
+    /// row that exists in no boot migration is an error.
     pub async fn apply_pending_data_backfills(&self) -> SurrealResult<usize> {
         #[derive(surrealdb::types::SurrealValue)]
         struct PendingBackfill {
@@ -1335,6 +1334,10 @@ impl SurrealEngine {
             let backfill = backfills
                 .iter()
                 .find(|backfill| backfill.version == version && backfill.group_index == group_index)
+                .cloned()
+                .or_else(|| {
+                    migrations::data_backfill_group(version, group_index, owners.as_config())
+                })
                 .ok_or_else(|| {
                     SurrealError::Query(format!(
                         "the backfill ledger references unknown migration group \
@@ -1849,6 +1852,8 @@ impl SurrealEngine {
     ) -> SurrealResult<T> {
         use tracing::Instrument;
 
+        self.statements_executed
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let kind = statement_kind(statement);
         let span = tracing::info_span!(
             "phoenix.db.query",
@@ -1910,11 +1915,88 @@ impl SurrealEngine {
         }
         Ok(())
     }
+}
 
+/// A transaction handle that counts each statement issued through it on the
+/// engine's shared statement counter.
+///
+/// The pinned SDK owns `Transaction`, so the count cannot live inside it.
+/// This wrapper intercepts [`query`](CountedTransaction::query) and forwards
+/// every other operation through `Deref`/`DerefMut`, so call sites keep using
+/// the transaction exactly as before while
+/// [`SurrealEngine::statements_executed`] sees the statements a transaction
+/// body issues, not only the ones sent through the engine handle directly.
+#[derive(Debug)]
+pub struct CountedTransaction<'a> {
+    inner: &'a mut surrealdb::method::Transaction<Any>,
+    statements: &'a std::sync::atomic::AtomicU64,
+}
+
+impl CountedTransaction<'_> {
+    /// See [`surrealdb::method::Transaction::query`]; counted once per call
+    /// (one call is one statement round trip, matching `run_statement`).
+    pub fn query<'client>(
+        &'client self,
+        query: impl Into<std::borrow::Cow<'client, str>>,
+    ) -> surrealdb::method::Query<'client, Any> {
+        self.statements
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.inner.query(query)
+    }
+}
+
+impl std::ops::Deref for CountedTransaction<'_> {
+    type Target = surrealdb::method::Transaction<Any>;
+
+    fn deref(&self) -> &Self::Target {
+        self.inner
+    }
+}
+
+impl std::ops::DerefMut for CountedTransaction<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.inner
+    }
+}
+
+/// A handle that issues one SurrealQL statement at a time.
+///
+/// Implemented by a raw [`surrealdb::method::Transaction`] and by
+/// [`CountedTransaction`], so a shared helper can take either: the claim loop
+/// passes the counted handle and every statement lands on
+/// [`SurrealEngine::statements_executed`], while other callers keep the raw
+/// transaction.
+pub trait StatementSource {
+    /// Build a statement exactly like `Transaction::query`.
+    fn statement<'client>(
+        &'client self,
+        query: impl Into<std::borrow::Cow<'client, str>>,
+    ) -> surrealdb::method::Query<'client, Any>;
+}
+
+impl StatementSource for surrealdb::method::Transaction<Any> {
+    fn statement<'client>(
+        &'client self,
+        query: impl Into<std::borrow::Cow<'client, str>>,
+    ) -> surrealdb::method::Query<'client, Any> {
+        self.query(query)
+    }
+}
+
+impl StatementSource for CountedTransaction<'_> {
+    fn statement<'client>(
+        &'client self,
+        query: impl Into<std::borrow::Cow<'client, str>>,
+    ) -> surrealdb::method::Query<'client, Any> {
+        self.query(query)
+    }
+}
+
+impl SurrealEngine {
     pub async fn transaction<F, T>(&self, body: F) -> SurrealResult<T>
     where
         F: for<'a> FnOnce(
-            &'a mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+            &'a mut CountedTransaction<'a>,
         ) -> std::pin::Pin<
             Box<dyn std::future::Future<Output = SurrealResult<T>> + Send + 'a>,
         >,
@@ -1944,7 +2026,12 @@ impl SurrealEngine {
                 }
             }
         };
-        match body(&mut transaction).await {
+        let statements = Arc::clone(&self.statements_executed);
+        let mut counted = CountedTransaction {
+            inner: &mut transaction,
+            statements: &statements,
+        };
+        match body(&mut counted).await {
             Ok(value) => {
                 // Commit consumes the transaction; a conflict cannot be
                 // replayed without re-running `body`, so report it honestly.
@@ -1973,7 +2060,7 @@ impl SurrealEngine {
     where
         F: Fn() -> B,
         B: for<'a> FnOnce(
-                &'a mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+                &'a mut CountedTransaction<'a>,
             ) -> std::pin::Pin<
                 Box<dyn std::future::Future<Output = SurrealResult<T>> + Send + 'a>,
             > + Send,
@@ -1999,7 +2086,12 @@ impl SurrealEngine {
                 }
             };
             let body = make_body();
-            match body(&mut transaction).await {
+            let statements = Arc::clone(&self.statements_executed);
+            let mut counted = CountedTransaction {
+                inner: &mut transaction,
+                statements: &statements,
+            };
+            match body(&mut counted).await {
                 Ok(value) => match transaction.commit().await {
                     Ok(_) => return Ok(value),
                     Err(error) => {
@@ -2028,7 +2120,7 @@ impl SurrealEngine {
     /// engine owns the WAL. This operation writes a monotonically increasing
     /// checkpoint record inside a committed SurrealQL transaction, which
     /// forces all earlier writes in this session to be committed and leaves
-    /// an auditable barrier. Callers must describe it accurately â€” it does
+    /// an auditable barrier. Callers must describe it accurately Ã¢â‚¬â€ it does
     /// not truncate a WAL file.
     pub async fn checkpoint(&self) -> SurrealResult<CheckpointReport> {
         let id = surrealdb::types::RecordId::new("engine_checkpoint", "last");
@@ -2152,7 +2244,7 @@ impl SurrealEngine {
                                 "phoenix.db.prune.metric"
                             ),
                             Err(error) => tracing::warn!(
-                                error_kind = storage_error_kind(&error),
+                                error_kind = error.kind(),
                                 "phoenix.db.prune.failed"
                             ),
                         }
@@ -2277,7 +2369,7 @@ async fn connect_with_retry(
             Ok(db) => return Ok(db),
             Err(error) => {
                 let message = error.to_string();
-                if !is_retryable(endpoint, &message) || attempt >= open_attempts(endpoint, tuning) {
+                if !is_unreachable(&message) || attempt >= open_attempts(endpoint, tuning) {
                     return Err(describe_connect_error(endpoint, &message, attempt));
                 }
                 let delay = retry_delay(attempt, tuning);
@@ -2356,19 +2448,6 @@ fn retry_delay(attempt: u32, tuning: &crate::config::ConnectionTuning) -> std::t
     std::time::Duration::from_millis(exponential.min(tuning.connect_retry_max_ms))
 }
 
-fn is_retryable_conflict(message: &str) -> bool {
-    let message = message.to_ascii_lowercase();
-    [
-        "write conflict",
-        "transaction conflict",
-        "can be retried",
-        "concurrent transaction",
-        "too many concurrent",
-    ]
-    .iter()
-    .any(|needle| message.contains(needle))
-}
-
 fn conflict_retry_delay(attempt: u32) -> std::time::Duration {
     let exponential = 20u64.saturating_mul(1u64 << (attempt - 1).min(4));
     // Jitter from the monotonic clock keeps concurrent writers from retrying
@@ -2379,29 +2458,6 @@ fn conflict_retry_delay(attempt: u32) -> std::time::Duration {
         .subsec_nanos() as u64;
     let jitter = nanos % 25;
     std::time::Duration::from_millis(exponential.min(400) + jitter)
-}
-
-fn is_retryable(endpoint: &crate::config::SurrealEndpoint, message: &str) -> bool {
-    match endpoint {
-        crate::config::SurrealEndpoint::Local { .. } => is_lock_contention(message),
-        crate::config::SurrealEndpoint::Remote { .. } => is_unreachable(message),
-    }
-}
-
-fn is_lock_contention(message: &str) -> bool {
-    let message = message.to_ascii_lowercase();
-    [
-        "os error 32",
-        "os error 33",
-        "os error 11",
-        "locked",
-        "lock file",
-        "already in use",
-        "another process",
-        "resource temporarily unavailable",
-    ]
-    .iter()
-    .any(|needle| message.contains(needle))
 }
 
 fn is_unreachable(message: &str) -> bool {
@@ -2422,38 +2478,23 @@ fn is_unreachable(message: &str) -> bool {
     .any(|needle| message.contains(needle))
 }
 
+/// Describe a failed connection to the SurrealDB server.
+///
+/// Callers reject `Local` endpoints before opening anything, so this never
+/// describes a local datastore: the client has no embedded engine and always
+/// talks to the external server.
 fn describe_connect_error(
     endpoint: &crate::config::SurrealEndpoint,
     error: &str,
     attempts: u32,
 ) -> SurrealError {
-    use crate::config::SurrealEndpoint;
-    match endpoint {
-        SurrealEndpoint::Local { path } => {
-            if is_lock_contention(error) {
-                SurrealError::Locked(format!(
-                    "another Phoenix process is using the embedded datastore at `{}` \
-                     (gave up after {attempts} attempt(s)). The embedded SurrealKV engine \
-                     allows exactly one process per directory: stop the running server \
-                     (`phoenix service stop`) before using a second Phoenix process, or set \
-                     `[database.surreal] endpoint = \"ws://127.0.0.1:8000\"` so every process \
-                     shares one SurrealDB server. Underlying error: {error}",
-                    path.display()
-                ))
-            } else {
-                SurrealError::Connect(format!(
-                    "cannot open the embedded datastore at `{}`: {error}",
-                    path.display()
-                ))
-            }
-        }
-        SurrealEndpoint::Remote { url } => SurrealError::Connect(format!(
-            "cannot connect to the SurrealDB server at {url} after {attempts} attempt(s): {error}. \
-             Check that the server is running and reachable, that a non-loopback address uses \
-             `wss://` with `[database.surreal] username` and `password`, and that the \
-             namespace/database exist"
-        )),
-    }
+    SurrealError::Connect(format!(
+        "cannot connect to the SurrealDB server at {} after {attempts} attempt(s): {error}. \
+         Check that the server is running and reachable, that a non-loopback address uses \
+         `wss://` with `[database.surreal] username` and `password`, and that the \
+         namespace/database exist",
+        endpoint.as_url()
+    ))
 }
 
 /// Classify statements without allocating or retaining statement text.
@@ -2567,6 +2608,34 @@ mod tests {
     fn retention_policy_has_finite_defaults() {
         let policy = RetentionPolicy::default();
         assert!(policy.event_days > 0 && policy.message_days >= policy.event_days);
+    }
+
+    #[test]
+    fn local_endpoints_are_refused_with_the_external_server_guidance() {
+        use crate::config::SurrealEndpoint;
+
+        let endpoint = SurrealEndpoint::Local {
+            path: PathBuf::from("phoenix.surrealdb"),
+        };
+        let refusal = reject_local_client(&endpoint).expect_err("a local endpoint is refused");
+        assert_eq!(
+            refusal.to_string(),
+            "cannot reach the database: the datastore at `phoenix.surrealdb` is served by the \
+             Phoenix CLI-managed SurrealDB server; connect to its ws:// endpoint instead of \
+             opening the directory directly"
+        );
+
+        // The client only ever talks to the external SurrealDB server, so no
+        // connection-layer message may claim an embedded datastore.
+        for message in [
+            refusal.to_string(),
+            describe_connect_error(&endpoint, "permission denied", 2).to_string(),
+        ] {
+            assert!(
+                !message.to_ascii_lowercase().contains("embedded"),
+                "stale embedded-datastore wording: {message}"
+            );
+        }
     }
 
     #[test]
@@ -3360,7 +3429,7 @@ mod tests {
         let error = SurrealError::Query(format!("schema statement failed: {ddl}"));
         log_migration_failed(424_242, &error);
 
-        // The kind is derived from the error variant only â€” static strings,
+        // The kind is derived from the error variant only Ã¢â‚¬â€ static strings,
         // never from the error payload, which can embed statement text.
         let kinds = [
             (SurrealError::Connect("x".into()), "connect"),
@@ -3373,7 +3442,7 @@ mod tests {
             (SurrealError::Other("x".into()), "other"),
         ];
         for (variant, kind) in &kinds {
-            assert_eq!(storage_error_kind(variant), *kind);
+            assert_eq!(variant.kind(), *kind);
         }
 
         let events = capture.events();
@@ -3608,16 +3677,16 @@ mod tests {
             .expect("a boot from the previous ledger version succeeds");
 
         let status = engine.migration_status().await.expect("status is readable");
-        assert!(status.drift.is_none(), "0118 is an append-only addition");
+        assert!(status.drift.is_none(), "0120 is an append-only addition");
         assert_eq!(
             status.database_latest(),
-            118,
+            120,
             "the boot applies the new DDL migration"
         );
         assert_eq!(
             backfill_rows(&engine).await,
             pending_before,
-            "applying 0118 neither runs nor rewrites a deferred data group"
+            "applying 0120 neither runs nor rewrites a deferred data group"
         );
 
         // A second boot is a no-op: neither the version ledger nor the
@@ -3939,6 +4008,72 @@ mod tests {
         assert!(
             error.to_string().contains("out of range"),
             "unexpected error: {error}"
+        );
+    }
+
+    /// A database created while a group was deferred keeps a `pending` ledger
+    /// row after the group is reclassified into the boot path. The release step
+    /// must drain it from the embedded boot set (the statement is idempotent)
+    /// instead of failing with "unknown migration group".
+    #[tokio::test]
+    async fn a_pending_row_for_a_reclassified_group_drains_from_the_boot_set() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("the isolated engine opens and applies every migration");
+        let pending_before = engine
+            .pending_data_backfills()
+            .await
+            .expect("the ledger is readable")
+            .len();
+        // 0004 group 1 was deferred by an older binary; it now runs at boot.
+        engine
+            .execute_with(
+                "CREATE type::record('schema_backfill', '4_1') SET version = 4, \
+                 group_index = 1, name = '0004_core', status = 'pending';",
+                vec![],
+            )
+            .await
+            .expect("the stale pending row is seeded");
+
+        let applied = engine
+            .apply_pending_data_backfills()
+            .await
+            .expect("a reclassified group drains instead of erroring");
+        assert_eq!(
+            applied,
+            pending_before + 1,
+            "every pending row, including the reclassified 4/1, runs once"
+        );
+
+        let rows: Vec<BackfillRow> = engine
+            .query(
+                "SELECT version, group_index, status FROM schema_backfill \
+                 WHERE version = 4 AND group_index = 1;",
+            )
+            .await
+            .expect("schema_backfill is readable");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, "applied");
+
+        // A row that exists in no boot migration is still an error: the
+        // fallback resolves real groups, it does not paper over corruption.
+        engine
+            .execute_with(
+                "CREATE type::record('schema_backfill', '9999_0') SET version = 9999, \
+                 group_index = 0, name = 'unknown', status = 'pending';",
+                vec![],
+            )
+            .await
+            .expect("the unknown pending row is seeded");
+        let error = engine
+            .apply_pending_data_backfills()
+            .await
+            .expect_err("a genuinely unknown group still errors");
+        assert!(
+            error
+                .to_string()
+                .contains("unknown migration group 9999/0"),
+            "{error}"
         );
     }
 

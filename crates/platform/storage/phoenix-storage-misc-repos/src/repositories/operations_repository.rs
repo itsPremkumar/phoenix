@@ -3,6 +3,7 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId};
 use surrealdb::types::{RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -45,10 +46,6 @@ pub struct SurrealOperationsRepository {
 impl SurrealOperationsRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
-    }
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
     }
 
     fn benchmark_row(row: BenchmarkRecord) -> BenchmarkResultRow {
@@ -104,7 +101,7 @@ impl OperationsRepository for SurrealOperationsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::benchmark_row).collect())
     }
 
@@ -125,7 +122,7 @@ impl OperationsRepository for SurrealOperationsRepository {
             .create(id)
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -137,7 +134,7 @@ impl OperationsRepository for SurrealOperationsRepository {
                 vec![],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::credential_row).collect())
     }
 
@@ -158,7 +155,7 @@ impl OperationsRepository for SurrealOperationsRepository {
             .create(id)
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -175,7 +172,7 @@ impl OperationsRepository for SurrealOperationsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!changed.is_empty())
     }
 
@@ -187,7 +184,7 @@ impl OperationsRepository for SurrealOperationsRepository {
                 vec![("limit", value(limit.clamp(1, 1000) as i64))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::prediction_row).collect())
     }
 
@@ -218,7 +215,7 @@ impl OperationsRepository for SurrealOperationsRepository {
             .create(record_id)
             .content(record.clone())
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(Self::prediction_row(record))
     }
 
@@ -235,7 +232,7 @@ impl OperationsRepository for SurrealOperationsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!changed.is_empty())
     }
 }

@@ -84,6 +84,24 @@ impl SurrealError {
     }
 }
 
+/// Classify a SurrealDB error message as a retryable write conflict.
+///
+/// Shared by the engine's transaction retry loops (which classify raw driver
+/// errors) and [`SurrealError::is_conflict`] (which classifies typed engine
+/// errors). Validation errors are never conflicts: retrying them cannot help.
+pub(crate) fn is_retryable_conflict(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "write conflict",
+        "transaction conflict",
+        "can be retried",
+        "concurrent transaction",
+        "too many concurrent",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
 impl From<SurrealError> for PhoenixError {
     fn from(error: SurrealError) -> Self {
         match error {

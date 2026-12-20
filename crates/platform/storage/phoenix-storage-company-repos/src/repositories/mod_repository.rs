@@ -1,3 +1,4 @@
+use super::common::storage_error;
 use crate::{
     mods::{
         ModAuditEntry, ModHold, ModRule, ACTION_DENY, ACTION_HOLD, ACTION_NOTE, HOLD_APPROVED,
@@ -59,9 +60,6 @@ pub struct SurrealModRepository {
 impl SurrealModRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
-    }
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
     }
     fn rule(row: RuleRecord) -> ModRule {
         ModRule {
@@ -148,7 +146,7 @@ impl ModRepository for SurrealModRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter().next().map(Self::rule).ok_or_else(|| {
             PhoenixError::Storage("SurrealDB did not return the upserted mod rule".into())
         })
@@ -157,7 +155,7 @@ impl ModRepository for SurrealModRepository {
     async fn list_rules(&self, enabled_only: bool) -> Result<Vec<ModRule>> {
         let rows: Vec<RuleRecord> = self.engine.query_with(
             "SELECT * FROM mod_rule WHERE $all OR enabled = true ORDER BY position ASC, created_at ASC, record_id ASC;",
-            vec![("all", value(!enabled_only))],).await.map_err(Self::storage)?;
+            vec![("all", value(!enabled_only))],).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::rule).collect())
     }
 
@@ -169,7 +167,7 @@ impl ModRepository for SurrealModRepository {
                 vec![("id", value(id.trim().to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -204,7 +202,7 @@ impl ModRepository for SurrealModRepository {
             .create(RecordId::new("mod_hold", row.record_id.clone()))
             .content(row.clone())
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(Self::hold(row))
     }
 
@@ -212,7 +210,7 @@ impl ModRepository for SurrealModRepository {
         let rows: Vec<HoldRecord> = self.engine.query_with(
             "SELECT * FROM mod_hold WHERE $state = NONE OR state = $state ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
             vec![("state", optional(state.map(str::to_owned))), ("limit", value(limit.clamp(1, 500) as i64))],)
-            .await.map_err(Self::storage)?;
+            .await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::hold).collect())
     }
 
@@ -234,7 +232,7 @@ impl ModRepository for SurrealModRepository {
             vec![("decision", value(decision.to_owned())), ("now", value(chrono::Utc::now().to_rfc3339())),
                 ("actor", value(resolved_by.trim().to_owned())), ("note", optional(note.map(str::to_owned))),
                 ("id", value(id.trim().to_owned())), ("held", value(HOLD_HELD.to_owned()))],)
-            .await.map_err(Self::storage)?;
+            .await.map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::hold))
     }
 
@@ -266,7 +264,7 @@ impl ModRepository for SurrealModRepository {
             .create(RecordId::new("mod_audit", row.record_id.clone()))
             .content(row.clone())
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(Self::audit(row))
     }
 
@@ -278,7 +276,7 @@ impl ModRepository for SurrealModRepository {
                 vec![("limit", value(limit.clamp(1, 500) as i64))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::audit).collect())
     }
 }

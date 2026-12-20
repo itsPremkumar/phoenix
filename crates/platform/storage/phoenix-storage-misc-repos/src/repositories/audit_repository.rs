@@ -1,10 +1,11 @@
 use crate::{AuditReadRepository, AuditRow};
 use async_trait::async_trait;
-use phoenix_core::{AuditEvent, AuditKind, PhoenixError, Result};
+use phoenix_core::{AuditEvent, AuditKind, Result};
 use phoenix_security::{redact_json, Redactor};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, SurrealValue, Value};
 
+use super::common::storage_error;
 use crate::{engine::value, SurrealCoreStore};
 
 #[derive(Debug, SurrealValue)]
@@ -109,10 +110,6 @@ impl SurrealAuditRepository {
             source_sequence: record.source_sequence,
             detail: Self::redacted_detail(record.detail),
         }
-    }
-
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
     }
 
     /// Canonical append path. The legacy `append_audit` endpoint carried an
@@ -257,7 +254,7 @@ impl SurrealAuditRepository {
                 })
             })
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 }
 
@@ -292,7 +289,7 @@ impl AuditReadRepository for SurrealAuditRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().map(Self::row).collect())
     }
 
@@ -305,7 +302,7 @@ impl AuditReadRepository for SurrealAuditRepository {
                 vec![("limit", value(limit.clamp(1, 1000) as i64))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().map(Self::row).collect())
     }
 
@@ -319,7 +316,7 @@ impl AuditReadRepository for SurrealAuditRepository {
             .engine()
             .query("SELECT seq FROM audit_event ORDER BY seq DESC LIMIT 1;")
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(records.first().map_or(0, |record| record.seq))
     }
 
@@ -332,7 +329,7 @@ impl AuditReadRepository for SurrealAuditRepository {
                 vec![("id", value(RecordId::new("audit_event", id)))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().next().map(Self::row))
     }
 
@@ -357,7 +354,7 @@ impl AuditReadRepository for SurrealAuditRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().map(Self::row).collect())
     }
 
@@ -373,7 +370,7 @@ impl AuditReadRepository for SurrealAuditRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().map(Self::row).collect())
     }
 
@@ -390,7 +387,7 @@ impl AuditReadRepository for SurrealAuditRepository {
                 vec![("owner", value(owner_id.to_string()))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(records.first().map_or(0, |record| record.seq))
     }
 
@@ -406,7 +403,7 @@ impl AuditReadRepository for SurrealAuditRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().next().map(Self::row))
     }
 }

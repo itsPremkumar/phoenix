@@ -1,13 +1,11 @@
 use axum::body::{to_bytes, Body};
 use http::{header, Request, StatusCode};
 use phoenix_config::Config;
-use phoenix_identity::{hash_password, UserId};
+use phoenix_security::identity::{hash_password, UserId};
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{AssistantRepository, Store};
 use phoenix_storage_surrealdb::SurrealRepositories;
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 async fn body(response: axum::response::Response) -> Value {
@@ -45,11 +43,13 @@ async fn login(app: &axum::Router, email: &str) -> String {
 
 #[tokio::test]
 async fn assistant_compat_routes_use_injected_surreal_repository() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("sqlite-sentinel.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    const ORIGIN: &str = "http://127.0.0.1:3033";
     let mut config = Config::default();
     config.auth.enabled = true;
     config.auth.secure_cookies = false;
+    // Cookie-authenticated mutations require a trusted browser Origin.
+    config.server.cors_origins = vec![ORIGIN.into()];
     let models = ModelRouter::new(
         Vec::new(),
         ModelRegistry::build(&config.models, &config.providers),
@@ -88,7 +88,7 @@ async fn assistant_compat_routes_use_injected_surreal_repository() {
         .unwrap()
         .unwrap()
         .id;
-    let owner = repositories.scoped_to(owner_id.to_string());
+    let owner = repositories.scoped_to(&owner_id.to_string());
 
     let stranger_id = UserId::new();
     sqlite
@@ -108,6 +108,7 @@ async fn assistant_compat_routes_use_injected_surreal_repository() {
         .oneshot(
             Request::post("/v1/assistants")
                 .header(header::COOKIE, owner_cookie.clone())
+                .header(header::ORIGIN, ORIGIN)
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({"name":"API assistant","model":"local"}).to_string(),
@@ -116,8 +117,9 @@ async fn assistant_compat_routes_use_injected_surreal_repository() {
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::CREATED);
+    let status = response.status();
     let assistant = body(response).await;
+    assert_eq!(status, StatusCode::CREATED, "{assistant}");
     let id = assistant["id"].as_str().unwrap();
     assert!(owner.assistants.get_assistant(id).await.unwrap().is_some());
     assert!(sqlite.get_assistant(id).await.unwrap().is_none());
@@ -127,6 +129,7 @@ async fn assistant_compat_routes_use_injected_surreal_repository() {
         .oneshot(
             Request::post("/v1/threads")
                 .header(header::COOKIE, owner_cookie)
+                .header(header::ORIGIN, ORIGIN)
                 .header("content-type", "application/json")
                 .body(Body::from(json!({"assistant_id":id}).to_string()))
                 .unwrap(),

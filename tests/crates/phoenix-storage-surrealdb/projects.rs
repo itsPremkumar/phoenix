@@ -1,4 +1,4 @@
-use phoenix_storage::{ProjectRepository, ProjectRow};
+use phoenix_storage_surrealdb::ProjectRow;
 use phoenix_storage_surrealdb::SurrealRepositories;
 use serde_json::json;
 
@@ -14,6 +14,9 @@ fn project(id: &str, name: &str) -> ProjectRow {
         created_at: "2026-10-24T00:00:00Z".into(),
         updated_at: None,
         archived_at: None,
+        company_id: None,
+        folder: None,
+        presentation: None,
     }
 }
 

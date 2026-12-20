@@ -2,17 +2,15 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{GroupGraphRepository, Store};
+use phoenix_storage_surrealdb::{GroupGraphRepository};
 use phoenix_storage_surrealdb::SurrealRepositories;
 use phoenix_tools::ToolRegistry;
 use serde_json::Value;
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn nested_group_routes_use_the_injected_surreal_graph_repository() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("sqlite-sentinel.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -21,10 +19,16 @@ async fn nested_group_routes_use_the_injected_surreal_graph_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_isolated("groups-api-test")
-        .await
-        .unwrap();
-    repositories.engine.execute("CREATE phoenix_group:grp_child SET record_id = 'grp_child', name = 'child', state = 'active', policy = '{}', created_at = '2026-01-01T00:00:00Z'; CREATE phoenix_group:grp_parent SET record_id = 'grp_parent', name = 'parent', state = 'active', policy = '{}', created_at = '2026-01-01T00:00:00Z';").await.unwrap();
+    // The API handlers resolve the request principal's owner; the injected
+    // repository must be bound to that same local owner.
+    let repositories =
+        SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+            .await
+            .unwrap();
+    // The routes resolve groups for the request principal's owner, so the
+    // raw fixture groups must carry the same owner.
+    let owner = phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE;
+    repositories.engine.execute(&format!("CREATE phoenix_group:grp_child SET record_id = 'grp_child', owner_id = '{owner}', name = 'child', state = 'active', policy = '{{}}', created_at = '2026-01-01T00:00:00Z'; CREATE phoenix_group:grp_parent SET record_id = 'grp_parent', owner_id = '{owner}', name = 'parent', state = 'active', policy = '{{}}', created_at = '2026-01-01T00:00:00Z';")).await.unwrap();
     let app = phoenix_api::router_with_extras(
         sqlite.clone(),
         config,
@@ -43,7 +47,7 @@ async fn nested_group_routes_use_the_injected_surreal_graph_repository() {
     ] {
         repositories
             .group_graph
-            .insert_group_link(&phoenix_storage::GroupLinkRow {
+            .insert_group_link(&phoenix_storage_surrealdb::GroupLinkRow {
                 id: id.into(),
                 group_id: "grp_child".into(),
                 target_group_id: target_group_id.into(),
@@ -96,7 +100,7 @@ async fn nested_group_routes_use_the_injected_surreal_graph_repository() {
     let body: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
             .unwrap();
-    let message_id = body["id"].as_str().unwrap();
+    let message_id = body["message"]["id"].as_str().unwrap();
     let response = app
         .clone()
         .oneshot(
@@ -107,10 +111,11 @@ async fn nested_group_routes_use_the_injected_surreal_graph_repository() {
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    let status = response.status();
     let body: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
             .unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["message"]["content"], "after edit");
     assert!(sqlite
         .list_group_messages(&group_id, 10)

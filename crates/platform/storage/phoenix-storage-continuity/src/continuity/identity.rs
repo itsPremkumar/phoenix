@@ -150,9 +150,119 @@ impl IdentityResolver {
         };
 
         self.register_user(new_user.clone()).await;
-        let _ = self
-            .link_external_identity(platform, external_id, &canonical_id)
+        self.link_created_user(platform, external_id, &canonical_id)
             .await;
         new_user
+    }
+
+    /// Links a user that [`Self::register_user`] just stored to its external
+    /// identity.
+    ///
+    /// The link cannot fail once the same user id is registered, so this
+    /// failure branch is defensive; it is still reported instead of being
+    /// discarded. It is deliberately not propagated: [`Self::resolve_or_create`]
+    /// returns the created user to an HTTP handler that has no error contract
+    /// for it, and the failure would only be reachable through a broken
+    /// invariant.
+    async fn link_created_user(
+        &self,
+        platform: PlatformKind,
+        external_id: &str,
+        canonical_user_id: &str,
+    ) {
+        if let Err(error) = self
+            .link_external_identity(platform, external_id, canonical_user_id)
+            .await
+        {
+            tracing::warn!(
+                platform = platform.as_str(),
+                external_id,
+                canonical_user_id,
+                %error,
+                "a created canonical user could not be linked to its external identity"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+    use tracing_subscriber::fmt::MakeWriter;
+
+    /// A [`MakeWriter`] that keeps every formatted event in memory so the test
+    /// can assert on what was reported.
+    #[derive(Clone, Default)]
+    struct CapturedOutput(Arc<Mutex<Vec<u8>>>);
+
+    impl CapturedOutput {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().expect("capture buffer").clone())
+                .expect("formatted tracing output is UTF-8")
+        }
+    }
+
+    impl Write for CapturedOutput {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .expect("capture buffer")
+                .extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl MakeWriter<'_> for CapturedOutput {
+        type Writer = Self;
+
+        fn make_writer(&self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    #[test]
+    fn identity_link_failures_are_not_discarded() {
+        let resolver = IdentityResolver::new();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread test runtime");
+        let output = CapturedOutput::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(output.clone())
+            .without_time()
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+
+        // The user is deliberately not registered, so the link fails. This is
+        // the same branch `resolve_or_create` takes if linking a just-created
+        // user ever fails: the failure must be reported, not dropped.
+        runtime.block_on(resolver.link_created_user(
+            PlatformKind::GitHub,
+            "external-42",
+            "user_never_registered",
+        ));
+        drop(guard);
+
+        let text = output.text();
+        for expected in [
+            "WARN",
+            "could not be linked",
+            "platform",
+            "github",
+            "external_id",
+            "external-42",
+            "canonical_user_id",
+            "user_never_registered",
+            "does not exist",
+        ] {
+            assert!(text.contains(expected), "missing `{expected}` in:\n{text}");
+        }
     }
 }

@@ -1,3 +1,4 @@
+use super::common::storage_error;
 use crate::{
     estop::{Estop, SCOPE_GLOBAL, SCOPE_OWNER, STATE_ACTIVE, STATE_CLEARED},
     EstopRepository,
@@ -49,9 +50,6 @@ impl SurrealEstopRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
     }
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 }
 
 #[async_trait]
@@ -96,7 +94,7 @@ impl EstopRepository for SurrealEstopRepository {
             if let Some(existing) = self.active_estop(scope).await? {
                 return Ok(existing);
             }
-            return Err(Self::storage(error));
+            return Err(PhoenixError::Storage(error.to_string()));
         }
         Ok(row.into())
     }
@@ -105,7 +103,7 @@ impl EstopRepository for SurrealEstopRepository {
         let rows: Vec<EstopRecord> = self.engine.query_with(
             "SELECT * FROM phoenix_estop WHERE scope = $scope AND state = $active ORDER BY created_at DESC, record_id DESC LIMIT 1;",
             vec![("scope", value(scope.trim().to_owned())), ("active", value(STATE_ACTIVE.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Into::into))
     }
     async fn global_estop(&self) -> Result<Option<Estop>> {
@@ -131,7 +129,7 @@ impl EstopRepository for SurrealEstopRepository {
             vec![("cleared", value(STATE_CLEARED.to_owned())), ("now", value(chrono::Utc::now().to_rfc3339())),
                 ("actor", value(cleared_by.trim().to_owned())), ("note", optional(note.map(str::to_owned))),
                 ("id", value(id.trim().to_owned())), ("active", value(STATE_ACTIVE.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Into::into))
     }
 
@@ -139,7 +137,7 @@ impl EstopRepository for SurrealEstopRepository {
         let rows: Vec<EstopRecord> = self.engine.query_with(
             "SELECT * FROM phoenix_estop ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
             vec![("limit", value(limit.clamp(1, 500) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
 }

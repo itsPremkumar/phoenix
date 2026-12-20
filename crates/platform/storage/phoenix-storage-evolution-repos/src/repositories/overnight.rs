@@ -7,6 +7,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{optional, value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -47,10 +48,6 @@ pub struct SurrealOvernightRunRepository {
 
 impl SurrealOvernightRunRepository {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn row(record: BackgroundRunRecord) -> BackgroundRun {
         BackgroundRun {
@@ -125,7 +122,7 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .next()
@@ -153,7 +150,7 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let _ = started_at;
         updated
             .into_iter()
@@ -197,7 +194,7 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         self.engine
             .query_with::<BackgroundRunRecord>(
                 "UPDATE type::record('background_run', $id) SET steps = $steps, tokens = $tokens, cost_micros = $cost, progress = $message, updated_at = time::now() RETURN AFTER;",
@@ -210,7 +207,7 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         reports
             .into_iter()
             .next()
@@ -229,7 +226,7 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let record = current.into_iter().next().ok_or_else(|| {
             PhoenixError::Invalid(format!("no background run {background_run_id}"))
         })?;
@@ -263,7 +260,7 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::row))
     }
 
@@ -280,7 +277,7 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::progress_row).collect())
     }
 }

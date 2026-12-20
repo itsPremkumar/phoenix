@@ -23,6 +23,15 @@ fn recall_embedder(config: &Config) -> std::sync::Arc<dyn phoenix_memory::Embedd
     phoenix_memory::embedder_for(config)
 }
 
+/// The readiness line the direct SurrealDB memory path prints.
+///
+/// The version comes from the canonical pin
+/// (`phoenix_config::versions::surrealdb_version`) so the CLI never reports a
+/// second, stale literal.
+fn status_line(version: &str, ns: &str, db: &str) -> String {
+    format!("SurrealDB {version} is ready (namespace={ns}, database={db})")
+}
+
 async fn surreal_memory(config: &Config, command: SurrealMemorySubcommand) -> Result<()> {
     use phoenix_storage_surrealdb::{
         RecallQuery, SurrealConfig, SurrealEngine, SurrealMemoryStore,
@@ -56,10 +65,12 @@ async fn surreal_memory(config: &Config, command: SurrealMemorySubcommand) -> Re
             SurrealMemorySubcommand::Status => {
                 engine.health_check().await?;
                 println!(
-                    "SurrealDB {} is ready (namespace={}, database={})",
-                    phoenix_config::versions::surrealdb_version(),
-                    surreal.namespace,
-                    surreal.database
+                    "{}",
+                    status_line(
+                        phoenix_config::versions::surrealdb_version(),
+                        &surreal.namespace,
+                        &surreal.database
+                    )
                 );
             }
             SurrealMemorySubcommand::List {
@@ -582,6 +593,16 @@ mod tests {
             ..phoenix_config::ProviderConfig::default()
         });
         config
+    }
+
+    #[test]
+    fn the_engine_version_is_never_a_second_literal() {
+        let canonical = phoenix_config::versions::surrealdb_version();
+        assert_eq!(
+            status_line(canonical, "phoenix", "phoenix"),
+            format!("SurrealDB {canonical} is ready (namespace=phoenix, database=phoenix)"),
+            "the status line must print the canonical pinned version, not a compiled-in literal"
+        );
     }
 
     #[test]

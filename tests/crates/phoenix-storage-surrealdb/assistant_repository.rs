@@ -1,4 +1,3 @@
-use phoenix_storage::AssistantRepository;
 use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
@@ -46,7 +45,7 @@ async fn compat_assistants_threads_messages_and_runs_use_surreal_records() {
         .expect("read message window");
     assert_eq!(messages.len(), 1);
     assert_eq!(
-        phoenix_storage::assistants::parts_text(&messages[0].2),
+        phoenix_storage_surrealdb::assistants::parts_text(&messages[0].2),
         "hello"
     );
 

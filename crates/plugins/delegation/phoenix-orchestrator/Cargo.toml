@@ -31,6 +31,17 @@ tracing.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
-phoenix-tools.workspace = true
+# The bare phoenix-tools configuration does not compile: handlers reference the
+# multimodal and computer modules unconditionally, so a test consumer must opt
+# into the subsystems those modules are gated behind.
+phoenix-tools = { workspace = true, features = ["multimodal", "computer"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "surreal_task_scheduler"
+path = "../../../../tests/crates/phoenix-orchestrator/surreal_task_scheduler.rs"
+
+[[test]]
+name = "surreal_agent_executor"
+path = "../../../../tests/crates/phoenix-orchestrator/surreal_agent_executor.rs"

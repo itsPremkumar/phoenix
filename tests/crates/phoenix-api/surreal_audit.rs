@@ -2,17 +2,14 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::Store;
 use phoenix_storage_surrealdb::{SurrealAuditRepository, SurrealCoreStore, SurrealEngine};
 use phoenix_tools::ToolRegistry;
 use serde_json::Value;
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn audit_routes_read_cursor_and_event_from_injected_surreal_repository() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -23,10 +20,13 @@ async fn audit_routes_read_cursor_and_event_from_injected_surreal_repository() {
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
     let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine.clone());
-    core.append_audit("audit-one", "owner-one", "succeeded", "run.finished", None)
+    // The API reads the audit trail of the request principal's owner, which is
+    // the local installation scope in an unauthenticated test.
+    let owner = phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE;
+    core.append_audit("audit-one", owner, "succeeded", "run.finished", None)
         .await
         .unwrap();
-    core.append_audit("audit-two", "owner-two", "failed", "tool.failed", None)
+    core.append_audit("audit-two", owner, "failed", "tool.failed", None)
         .await
         .unwrap();
 
@@ -71,7 +71,10 @@ async fn audit_routes_read_cursor_and_event_from_injected_surreal_repository() {
     let after: Value =
         serde_json::from_slice(&to_bytes(after.into_body(), 1024 * 1024).await.unwrap()).unwrap();
     assert_eq!(after["cursor"], 2);
-    assert_eq!(after["data"][0]["actor_id"], "owner-two");
+    assert_eq!(
+        after["data"][0]["actor_id"],
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE
+    );
 
     let show = app
         .oneshot(

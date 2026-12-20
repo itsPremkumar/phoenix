@@ -8,6 +8,7 @@ use phoenix_core::{PhoenixError, Result, RunId, ThreadId};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -119,10 +120,6 @@ impl SurrealArtifactRepository {
             decided_by: record.decided_by,
         }
     }
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 }
 
 #[async_trait]
@@ -188,7 +185,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
                 6,
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let record = records.into_iter().next().ok_or_else(|| {
             PhoenixError::Storage("artifact lineage insert returned no record".into())
         })?;
@@ -199,7 +196,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
         let rows: Vec<ArtifactRecord> = self.engine.query_with(
             "SELECT * FROM artifact_lineage WHERE owner_id = $owner AND path = $path ORDER BY sequence DESC LIMIT 1;",
             vec![("owner", value(self.owner_id.clone())), ("path", value(path.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().next().map(|row| row.digest))
     }
 
@@ -215,7 +212,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -228,7 +225,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
         let rows: Vec<ArtifactRecord> = self.engine.query_with(
             "SELECT * FROM artifact_lineage WHERE owner_id = $owner AND path = $path ORDER BY sequence ASC LIMIT $limit;",
             vec![("owner", value(self.owner_id.clone())), ("path", value(path.to_owned())), ("limit", value(limit))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 
@@ -241,7 +238,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
         let rows: Vec<ArtifactRecord> = self.engine.query_with(
             "SELECT * FROM artifact_lineage WHERE owner_id = $owner AND run_id = $run ORDER BY created_at DESC LIMIT $limit;",
             vec![("owner", value(self.owner_id.clone())), ("run", value(run_id.to_string())), ("limit", value(limit))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 
@@ -295,7 +292,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let record = rows
             .into_iter()
             .next()
@@ -311,7 +308,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
                 vec![("owner", value(self.owner_id.clone()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::brain_file_row).collect())
     }
 
@@ -324,7 +321,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
                 vec![("key", value(key)), ("owner", value(self.owner_id.clone()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -374,7 +371,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let record = rows.into_iter().next().ok_or_else(|| {
             PhoenixError::Storage("brain proposal insert returned no record".into())
         })?;
@@ -408,7 +405,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
             .engine
             .query_with(statement, params)
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::brain_proposal_row).collect())
     }
 
@@ -445,7 +442,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let record = rows
             .into_iter()
             .next()

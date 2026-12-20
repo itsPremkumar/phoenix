@@ -638,9 +638,9 @@ pub fn realtime_router(api: Arc<SuperagentPanelApi>) -> Router {
 }
 
 async fn get_realtime_tickets(State(api): State<Arc<SuperagentPanelApi>>) -> Response {
-    let scope = api.scope().clone();
-    let db = api.coordinator.engine().db().clone();
-    match crate::realtime::ticket_event_stream(db, &scope).await {
+    let workspace = api.scope().workspace.clone();
+    let hubs = api.coordinator.realtime_hubs();
+    match crate::realtime::ticket_event_stream(&hubs, Some(workspace)).await {
         Ok(stream) => {
             let mut response = Sse::new(stream.map(crate::realtime::ticket_sse_event))
                 .keep_alive(KeepAlive::default())
@@ -935,7 +935,7 @@ mod tests {
             .expect_err("unknown ticket is refused");
         assert!(
             matches!(err, PanelApiError::NotFound(ref msg) if msg.contains("ghost")),
-            "unknown ticket → NotFound, got {err}"
+            "unknown ticket â†’ NotFound, got {err}"
         );
 
         panel
@@ -956,7 +956,7 @@ mod tests {
             .expect_err("wrong-stage ticket is refused");
         assert!(
             matches!(err, PanelApiError::Conflict(ref msg) if msg.contains("not awaiting an approval decision")),
-            "wrong stage → Conflict, got {err}"
+            "wrong stage â†’ Conflict, got {err}"
         );
 
         panel
@@ -987,7 +987,7 @@ mod tests {
             .expect_err("ended ticket is refused");
         assert!(
             matches!(err, PanelApiError::Conflict(ref msg) if msg.contains("ended")),
-            "ended ticket → Conflict, got {err}"
+            "ended ticket â†’ Conflict, got {err}"
         );
     }
 

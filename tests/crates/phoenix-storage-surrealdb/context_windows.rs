@@ -1,5 +1,5 @@
 use chrono::Utc;
-use phoenix_storage::{ContextWindowMessageRow, ContextWindowRepository, ContextWindowRow};
+use phoenix_storage_surrealdb::{ContextWindowMessageRow, ContextWindowRepository, ContextWindowRow};
 use phoenix_storage_surrealdb::{
     SurrealContextWindowRepository, SurrealCoreStore, SurrealEngine, ThreadRecord,
 };
@@ -16,8 +16,13 @@ async fn context_windows_round_trip_search_and_prune() {
         owner_id: "owner-1".into(),
         title: Some("thread".into()),
         workspace: None,
+        mode: "chat".into(),
+        session_name: None,
+        forked_from: None,
+        forked_at_message_id: None,
         created_at: surrealdb::types::Datetime::now(),
         updated_at: surrealdb::types::Datetime::now(),
+        history_seq: 0,
     })
     .await
     .expect("create thread");

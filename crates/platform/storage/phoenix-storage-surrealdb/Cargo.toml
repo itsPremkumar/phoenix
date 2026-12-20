@@ -102,20 +102,164 @@ name = "schema_invariants"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/schema_invariants.rs"
 
 [[test]]
+name = "agent_message_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/agent_message_repository.rs"
+
+[[test]]
+name = "assistant_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/assistant_repository.rs"
+
+[[test]]
+name = "audit_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/audit_repository.rs"
+
+[[test]]
+name = "automation"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/automation.rs"
+
+[[test]]
+name = "bot_config_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/bot_config_repository.rs"
+
+[[test]]
+name = "capability_ledger"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/capability_ledger.rs"
+
+[[test]]
+name = "company_os_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/company_os_repository.rs"
+
+[[test]]
+name = "context_windows"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/context_windows.rs"
+
+[[test]]
+name = "conversation"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/conversation.rs"
+
+[[test]]
+name = "core"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/core.rs"
+
+[[test]]
+name = "cron_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/cron_repository.rs"
+
+[[test]]
+name = "cross_session"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/cross_session.rs"
+
+[[test]]
+name = "estop_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/estop_repository.rs"
+
+[[test]]
 name = "evolution_repository"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/evolution_repository.rs"
+
+[[test]]
+name = "goal_contract_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/goal_contract_repository.rs"
+
+[[test]]
+name = "identity"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/identity.rs"
+
+[[test]]
+name = "learning_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/learning_repository.rs"
+
+[[test]]
+name = "managed_subagent_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/managed_subagent_repository.rs"
+
+[[test]]
+name = "mcp_task_notifications"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/mcp_task_notifications.rs"
+
+[[test]]
+name = "memory"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/memory.rs"
+
+[[test]]
+name = "mod_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/mod_repository.rs"
+
+[[test]]
+name = "notification_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/notification_repository.rs"
+
+[[test]]
+name = "operations_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/operations_repository.rs"
+
+[[test]]
+name = "peer_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/peer_repository.rs"
 
 [[test]]
 name = "proactive_repository"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/proactive_repository.rs"
 
 [[test]]
+name = "projects"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/projects.rs"
+
+[[test]]
+name = "repair_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/repair_repository.rs"
+
+[[test]]
 name = "run_recovery"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/run_recovery.rs"
 
 [[test]]
-name = "managed_subagent_repository"
-path = "../../../../tests/crates/phoenix-storage-surrealdb/managed_subagent_repository.rs"
+name = "run_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/run_repository.rs"
+
+[[test]]
+name = "skill_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/skill_repository.rs"
+
+[[test]]
+name = "task_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/task_repository.rs"
+
+[[test]]
+name = "tool_ledger"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/tool_ledger.rs"
+
+[[test]]
+name = "usage_dashboard"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/usage_dashboard.rs"
+
+[[test]]
+name = "usage_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/usage_repository.rs"
+
+[[test]]
+name = "workflow_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/workflow_repository.rs"
+
+[[test]]
+name = "worktree"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/worktree.rs"
+
+[[test]]
+name = "war_room"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/war_room.rs"
+
+[[test]]
+name = "session_snapshot"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/session_snapshot.rs"
+
+[[test]]
+name = "delegation"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/delegation.rs"
+
+[[test]]
+name = "unification"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/unification.rs"
 
 [dependencies]
 anyhow.workspace = true

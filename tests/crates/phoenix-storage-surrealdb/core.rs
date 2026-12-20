@@ -16,8 +16,13 @@ fn thread(record_id: &str, owner: &str) -> ThreadRecord {
         owner_id: owner.to_string(),
         title: Some("a conversation".to_string()),
         workspace: Some("default".to_string()),
+        mode: "chat".to_string(),
+        session_name: None,
+        forked_from: None,
+        forked_at_message_id: None,
         created_at: surrealdb::types::Datetime::now(),
         updated_at: surrealdb::types::Datetime::now(),
+        history_seq: 0,
     }
 }
 
@@ -71,6 +76,16 @@ fn task(record_id: &str, owner: &str, state: &str) -> TaskRecord {
         assigned_bot: None,
         cancel_requested: false,
         owner_agent: None,
+        board_id: "default".to_string(),
+        column_id: "todo".to_string(),
+        project_id: None,
+        project_name: None,
+        company_id: None,
+        blocked_reason: None,
+        evidence: None,
+        deadline: None,
+        progress: None,
+        payload: None,
         created_at: surrealdb::types::Datetime::now(),
         updated_at: surrealdb::types::Datetime::now(),
     }
@@ -455,7 +470,7 @@ fn bot(record_id: &str, owner: &str) -> BotRecord {
         heartbeat_task_id: None,
         heartbeat_details: None,
         version: 1,
-        event_seq: 1,
+        event_seq: Some(1),
         metadata: None,
         created_at: surrealdb::types::Datetime::now(),
         updated_at: surrealdb::types::Datetime::now(),
@@ -886,6 +901,7 @@ async fn a_swarm_membership_is_a_graph() {
             result: None,
             error: None,
             terminal_reason: None,
+            event_seq: 0,
             created_at: surrealdb::types::Datetime::now(),
             updated_at: surrealdb::types::Datetime::now(),
             started_at: None,
@@ -1236,10 +1252,9 @@ async fn a_terminal_event_closes_its_run() {
         .expect("the run reads")
         .expect("it is still there");
     assert_eq!(run.state, "completed", "the terminal event closed the run");
-    assert!(
-        run.finished_at.is_some(),
-        "the run records when it finished"
-    );
+    // `ended_at` is the contract-visible completion stamp (`RunRow` exposes it;
+    // `finished_at` is a legacy internal duplicate the projection never set).
+    assert!(run.ended_at.is_some(), "the run records when it ended");
 }
 
 #[tokio::test]

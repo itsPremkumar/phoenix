@@ -404,7 +404,9 @@ impl SuperagentRepository {
         // Existing installs had a non-nullable cost column; make it nullable
         // so unpriced observations can be stored as NONE (AL-06).
         self.engine
-            .execute("DEFINE FIELD OVERWRITE cost_micros ON TABLE superagent_cost TYPE option<int>;")
+            .execute(
+                "DEFINE FIELD OVERWRITE cost_micros ON TABLE superagent_cost TYPE option<int>;",
+            )
             .await
             .map_err(|e| format!("failed to widen the cost ledger column: {e}"))
     }
@@ -834,8 +836,7 @@ impl SuperagentRepository {
             })).await;
             match result {
                 Ok(created) => return Ok(created),
-                Err(error)
-                    if attempt < 3 && error.is_conflict() => {}
+                Err(error) if attempt < 3 && error.is_conflict() => {}
                 Err(error) => return Err(error.to_string()),
             }
         }
@@ -1409,8 +1410,7 @@ impl SuperagentRepository {
                 .await;
             match result {
                 Ok(()) => return Ok(()),
-                Err(error)
-                    if attempt < 3 && error.is_conflict() => {}
+                Err(error) if attempt < 3 && error.is_conflict() => {}
                 Err(error) => return Err(error.to_string()),
             }
         }

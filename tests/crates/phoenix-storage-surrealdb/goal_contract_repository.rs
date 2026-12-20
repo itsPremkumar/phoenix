@@ -1,5 +1,5 @@
 use phoenix_core::{GoalId, TaskId};
-use phoenix_storage::{GoalContractRepository, TaskRepository, TaskRow};
+use phoenix_storage_surrealdb::{GoalContractRepository, TaskRepository, TaskRow};
 use phoenix_storage_surrealdb::{
     GoalRecord, SurrealCoreStore, SurrealEngine, SurrealGoalContractRepository,
     SurrealTaskRepository,
@@ -29,6 +29,16 @@ fn task(id: TaskId, goal_id: GoalId, result: Option<&str>) -> TaskRow {
         tokens_out: 0,
         cost_micros: 0,
         owner_agent: None,
+        board_id: "default".into(),
+        column_id: "todo".into(),
+        project_id: None,
+        project_name: None,
+        company_id: None,
+        blocked_reason: None,
+        evidence: None,
+        deadline: None,
+        progress: None,
+        payload: None,
     }
 }
 

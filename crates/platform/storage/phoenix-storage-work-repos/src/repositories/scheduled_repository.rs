@@ -201,6 +201,16 @@ impl SurrealScheduledJobRepository {
     /// record id or an RFC 3339 timestamp.
     const CURSOR_SEPARATOR: char = '\u{1f}';
 
+    // The plain list carries the page bound into SQL too, so no caller can
+    // read the whole table through it. The owner variant is ordered exactly
+    // like the 0108 `scheduled_job_owner_created` index.
+    const LIST_SCHEDULED_JOBS_BY_OWNER_STATEMENT: &str =
+        "SELECT * FROM scheduled_job WHERE owner_id = $owner \
+         ORDER BY created_at DESC, record_id DESC LIMIT $limit START $offset;";
+    const LIST_SCHEDULED_JOBS_STATEMENT: &str =
+        "SELECT * FROM scheduled_job ORDER BY created_at DESC, record_id DESC \
+         LIMIT $limit START $offset;";
+
     fn page_cursor(created_at: &Datetime, record_id: &str) -> String {
         format!("{created_at}{}{record_id}", Self::CURSOR_SEPARATOR)
     }
@@ -316,25 +326,21 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         Ok(())
     }
 
-    async fn list_scheduled_jobs(&self) -> Result<Vec<ScheduledJob>> {
-        let rows = match &self.owner_id {
+    async fn list_scheduled_jobs(&self, limit: usize, offset: usize) -> Result<Vec<ScheduledJob>> {
+        let (limit, offset) = crate::page_bounds(limit, offset);
+        let mut bindings = vec![("limit", value(limit)), ("offset", value(offset))];
+        let statement = match &self.owner_id {
             Some(owner_id) => {
-                self.engine
-                    .query_with::<ScheduledJobRecord>(
-                        "SELECT * FROM scheduled_job WHERE owner_id = $owner ORDER BY created_at DESC, record_id DESC;",
-                        vec![("owner", value(owner_id.clone()))],
-                    )
-                    .await
+                bindings.push(("owner", value(owner_id.clone())));
+                Self::LIST_SCHEDULED_JOBS_BY_OWNER_STATEMENT
             }
-            None => {
-                self.engine
-                    .query::<ScheduledJobRecord>(
-                        "SELECT * FROM scheduled_job ORDER BY created_at DESC, record_id DESC;",
-                    )
-                    .await
-            }
-        }
-        .map_err(Self::error)?;
+            None => Self::LIST_SCHEDULED_JOBS_STATEMENT,
+        };
+        let rows = self
+            .engine
+            .query_with::<ScheduledJobRecord>(statement, bindings)
+            .await
+            .map_err(Self::error)?;
         Ok(rows.into_iter().map(Self::job_row).collect())
     }
 
@@ -1231,7 +1237,7 @@ mod tests {
         owned_b.owner_id = Some("owner-b".into());
         owner_b.create_scheduled_job(&owned_b).await.unwrap();
 
-        let visible_to_a = owner_a.list_scheduled_jobs().await.unwrap();
+        let visible_to_a = owner_a.list_scheduled_jobs(100, 0).await.unwrap();
         assert_eq!(visible_to_a.len(), 1);
         assert_eq!(visible_to_a[0].id, owned_a.id);
         assert!(owner_a
@@ -1584,6 +1590,68 @@ mod tests {
                 .unwrap()
                 .name,
             "job job-scope-update"
+        );
+    }
+
+    /// Task E2: the list endpoint must be bounded by the datastore, not by an
+    /// in-memory truncation of a full table read. Four rows with a page of
+    /// three must return three rows, and the second page the remaining one.
+    #[tokio::test]
+    async fn list_endpoints_bound_the_datastore_work_not_just_the_response() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let system = SurrealScheduledJobRepository::new(engine.clone());
+        for index in 0..4 {
+            let seed = job(
+                &format!("page-job-{index}"),
+                "every",
+                "2026-01-01T09:00:00Z",
+            );
+            system.create_scheduled_job(&seed).await.unwrap();
+        }
+        let limit = 3;
+        assert_eq!(
+            system.list_scheduled_jobs(limit, 0).await.unwrap().len(),
+            limit,
+            "list_scheduled_jobs must carry the page bound into SQL"
+        );
+        assert_eq!(
+            system
+                .list_scheduled_jobs(limit, limit)
+                .await
+                .unwrap()
+                .len(),
+            1,
+            "the second page carries the offset into SQL"
+        );
+        for statement in [
+            SurrealScheduledJobRepository::LIST_SCHEDULED_JOBS_BY_OWNER_STATEMENT,
+            SurrealScheduledJobRepository::LIST_SCHEDULED_JOBS_STATEMENT,
+        ] {
+            assert!(
+                statement.contains("LIMIT $limit START $offset"),
+                "the list statement must bound the datastore work: {statement}"
+            );
+        }
+        let plan: String = engine
+            .query_with(
+                &format!(
+                    "EXPLAIN {}",
+                    SurrealScheduledJobRepository::LIST_SCHEDULED_JOBS_BY_OWNER_STATEMENT
+                ),
+                vec![
+                    ("owner", value("owner-a")),
+                    ("limit", value(limit as i64)),
+                    ("offset", value(0i64)),
+                ],
+            )
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        assert!(
+            plan.contains("scheduled_job_owner_created"),
+            "the owner page must ride the 0108 index: {plan}"
         );
     }
 }

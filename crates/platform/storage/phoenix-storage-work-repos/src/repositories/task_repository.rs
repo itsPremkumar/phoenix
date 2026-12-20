@@ -263,9 +263,10 @@ impl TaskRepository for SurrealTaskRepository {
             to_state: event.to_state.clone(),
             worker_id: event.worker_id.clone(),
             detail: event.detail.clone(),
-            created_at: event.created_at.parse().unwrap_or_else(|_| {
-                surrealdb::types::Datetime::now()
-            }),
+            created_at: event
+                .created_at
+                .parse()
+                .unwrap_or_else(|_| surrealdb::types::Datetime::now()),
         };
         self.core
             .append_task_event_next(&record)

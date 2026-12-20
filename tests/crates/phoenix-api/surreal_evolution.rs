@@ -2,17 +2,14 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{EvolutionRepository, Store};
 use phoenix_storage_surrealdb::SurrealRepositories;
 use phoenix_tools::ToolRegistry;
 use serde_json::Value;
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn evolution_routes_scope_surreal_records_and_keep_sqlite_empty() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("sqlite-sentinel.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -33,21 +30,21 @@ async fn evolution_routes_scope_surreal_records_and_keep_sqlite_empty() {
     repositories
         .evolution
         .scoped_to("another-owner")
-        .insert_evolution_candidate(
-            "private-candidate",
-            "surreal-exp",
-            1,
-            "prompt",
-            "system",
-            "private candidate text",
-            None,
-            "proposed",
-            None,
-            None,
-            "[]",
-            None,
-            None,
-        )
+        .insert_evolution_candidate(phoenix_storage_surrealdb::EvolutionCandidateSpec {
+            id: "private-candidate",
+            experiment_id: "surreal-exp",
+            iteration: 1,
+            target_kind: "prompt",
+            target_name: "system",
+            body: "private candidate text",
+            parent_id: None,
+            state: "proposed",
+            score_json: None,
+            composite: None,
+            constraints_json: "[]",
+            rejection_reason: None,
+            rationale: None,
+        })
         .await
         .unwrap();
     repositories

@@ -343,13 +343,23 @@ impl crate::WorktreeRepository for Store {
     async fn list_worktrees(
         &self,
         scope_id: &str,
+        limit: usize,
+        offset: usize,
     ) -> phoenix_core::Result<Vec<crate::worktree::Worktree>> {
-        self.repositories.worktrees.list_worktrees(scope_id).await
+        self.repositories
+            .worktrees
+            .list_worktrees(scope_id, limit, offset)
+            .await
     }
     async fn list_changes(
         &self,
         worktree_id: &str,
+        limit: usize,
+        offset: usize,
     ) -> phoenix_core::Result<Vec<crate::worktree::ChangedFile>> {
-        self.repositories.worktrees.list_changes(worktree_id).await
+        self.repositories
+            .worktrees
+            .list_changes(worktree_id, limit, offset)
+            .await
     }
 }

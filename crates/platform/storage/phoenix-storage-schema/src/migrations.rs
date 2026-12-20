@@ -154,20 +154,23 @@ pub fn data_backfills_enabled() -> bool {
 /// Statement groups that mutate data rather than define schema, as
 /// `(migration version, index into Migration::statements)`.
 ///
-/// Every entry is a reviewed exception from the 2026-12-06 query survey: these
-/// are the only groups in the boot migration set whose top-level statements are
-/// `UPDATE` (backfills of legacy rows). Keeping them out of the unconditional
-/// boot path means a startup never rewrites rows; the per-group
-/// `schema_backfill` ledger records them as pending and `phoenix db migrate`
-/// runs them as an explicit release step. Append-only rule: never renumber or
-/// remove an entry for an applied migration; add a new migration instead.
+/// Boot only runs *reviewed* data groups: every group in the boot migration
+/// set whose first top-level statement is `UPDATE` must be listed here or
+/// recorded as an already-applied exception in `REVIEWED_BOOT_DATA_GROUPS`
+/// (the `every_boot_time_data_group_is_classified_or_reviewed` test enforces
+/// this). Listed groups are kept out of the unconditional boot path: the
+/// per-group `schema_backfill` ledger records them as pending and
+/// `phoenix db migrate` runs them as an explicit release step. New data groups
+/// must be ledgered here rather than silently riding along with boot DDL.
+/// Entries are never renumbered; an entry is removed only when its group is
+/// shown to carry DDL that a fresh database needs (see the note in the list),
+/// because the group then belongs in the boot path.
 pub const DATA_BACKFILL_GROUPS: &[(u32, usize)] = &[
-    // 0004_core: `UPDATE thread SET history_seq/mode` legacy defaults.
-    (4, 1),
-    // 0004_core: `UPDATE mcp_task SET notification_*` legacy defaults.
-    (4, 35),
-    // 0016_artifact: `UPDATE capability_doc SET thread_id` from body_json.
-    (16, 0),
+    // 0004_core groups 1 and 35, and 0016_artifact group 0, are deliberately
+    // absent: their `UPDATE ...` legacy defaults share a statement group with
+    // table/field DDL (`thread`, `mcp_task`, `capability_doc`, artifact
+    // lineage). Deferring them also deferred that DDL on a fresh database, so
+    // they stay in the boot path; the UPDATEs are idempotent.
     // 0101_task_legacy_defaults: full `task` backfill + checksum rebaseline.
     (101, 0),
     // 0113_memory_item_defaults: fills NONE pillar/category/trust.
@@ -175,6 +178,22 @@ pub const DATA_BACKFILL_GROUPS: &[(u32, usize)] = &[
     // 0119_desktop_record_privacy_backfill: redacts text, chords and titles
     // already written by the first desktop control revision.
     (119, 0),
+];
+
+/// Boot migration groups that mutate data but are already applied, so they
+/// cannot be moved to [`DATA_BACKFILL_GROUPS`]: the backfill ledger only
+/// defers groups that have not run yet. Each entry is
+/// `(migration version, group index, why it stays in the boot path)`.
+/// Mixed DDL+data groups belong here rather than in the backfill list,
+/// because deferring them would also defer their DDL on a fresh database.
+#[cfg(test)]
+const REVIEWED_BOOT_DATA_GROUPS: &[(u32, usize, &str)] = &[
+    (
+        110,
+        0,
+        "mixed DDL+owner backfill, already applied; splitting would violate append-only",
+    ),
+    (111, 1, "search_text recompute, idempotent, already applied"),
 ];
 
 /// One deferred data group: where it lives and the SQL to run.
@@ -206,6 +225,37 @@ pub fn data_backfills(owners: OwnerConfig<'_>) -> Vec<DataBackfill> {
         }
     }
     backfills
+}
+
+/// Resolve one `(version, group index)` from the embedded boot migration set,
+/// whether or not the group is still classified as a data backfill.
+///
+/// A database created while a group was deferred keeps a `pending` row in
+/// `schema_backfill` even after a later binary reclassifies the group into the
+/// boot path (mixed DDL+data groups must run at boot). The release step still
+/// has to drain that row: boot statements are idempotent by design, so the
+/// group runs once more and is recorded applied. `None` means the version or
+/// the group no longer exists in the boot set at all - a genuinely unknown
+/// ledger reference.
+pub fn data_backfill_group(
+    version: u32,
+    group_index: usize,
+    owners: OwnerConfig<'_>,
+) -> Option<DataBackfill> {
+    migrations(owners)
+        .into_iter()
+        .find(|migration| migration.version == version)
+        .and_then(|migration| {
+            migration
+                .statements
+                .get(group_index)
+                .map(|statement| DataBackfill {
+                    version: migration.version,
+                    group_index,
+                    name: migration.name,
+                    statement: statement.clone(),
+                })
+        })
 }
 
 /// Exact SHA-256 checksums of the *pre-change* bytes of the files whose DDL
@@ -419,6 +469,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 118, name: "0118_plan_revision_unique", content: include_str!("../migrations/0118_plan_revision_unique.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 119, name: "0119_desktop_embodiment", content: include_str!("../migrations/0119_desktop_embodiment.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 120, name: "0120_desktop_record_privacy_backfill", content: include_str!("../migrations/0120_desktop_record_privacy_backfill.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 121, name: "0121_remove_unused_computed_fields", content: include_str!("../migrations/0121_remove_unused_computed_fields.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -1061,7 +1112,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 256 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 257 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
@@ -1072,9 +1123,9 @@ mod tests {
     /// the 0112 memory_fact schemafull repair, the 0113 memory_item
     /// defaults backfill, the three 0114 subagent plus three 0115 swarm
     /// table groups, the 0116 evolution decision audit columns, the three
-    /// 0117 reissued-DDL groups, the 0118 plan revision unique index and the
-    /// five 0119 desktop record tables plus the one 0120 desktop privacy
-    /// backfill group) plus one
+    /// 0117 reissued-DDL groups, the 0118 plan revision unique index, the
+    /// five 0119 desktop record tables, the one 0120 desktop privacy
+    /// backfill group and the 0121 computed-field removal) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -1084,7 +1135,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 256);
+        assert_eq!(migration_statements().len(), 257);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1095,6 +1146,146 @@ mod tests {
         assert_eq!(
             migrations(OwnerConfig::defaults()).len(),
             MIGRATION_FILES.len() + 2
+        );
+    }
+
+    /// `(table, field)` from one `DEFINE FIELD` or `REMOVE FIELD` DDL line.
+    ///
+    /// Handles the optional `IF [NOT] EXISTS` / `OVERWRITE` clause and the
+    /// optional `TABLE` keyword, so it reads both the historical definition
+    /// and the removal statements.
+    fn field_target(line: &str, keyword: &str) -> Option<(String, String)> {
+        let rest = line.trim().strip_prefix(keyword)?.trim();
+        let rest = rest
+            .strip_prefix("IF NOT EXISTS")
+            .or_else(|| rest.strip_prefix("IF EXISTS"))
+            .or_else(|| rest.strip_prefix("OVERWRITE"))
+            .map(str::trim)
+            .unwrap_or(rest);
+        let (field, location) = rest.split_once(" ON ")?;
+        let table = location
+            .trim()
+            .strip_prefix("TABLE ")
+            .unwrap_or(location.trim());
+        let table = table.split_whitespace().next()?.trim_end_matches(';');
+        Some((table.to_string(), field.trim().to_string()))
+    }
+
+    /// Computed fields defined by one embedded migration, as `(table, field)`.
+    fn computed_fields(version: u32) -> BTreeSet<(String, String)> {
+        let mut fields = BTreeSet::new();
+        for statement in statements_for_version(version) {
+            // One field definition per `;`-terminated chunk: a chunk is
+            // computed only when its own DDL carries the COMPUTED clause.
+            for chunk in statement.split(';') {
+                if !chunk.contains("COMPUTED") {
+                    continue;
+                }
+                for line in chunk.lines() {
+                    if let Some(target) = field_target(line, "DEFINE FIELD") {
+                        fields.insert(target);
+                    }
+                }
+            }
+        }
+        fields
+    }
+
+    /// Fields removed by one embedded migration, as `(table, field)`.
+    fn removed_fields(version: u32) -> BTreeSet<(String, String)> {
+        statements_for_version(version)
+            .iter()
+            .flat_map(|statement| statement.lines())
+            .filter_map(|line| field_target(line, "REMOVE FIELD"))
+            .collect()
+    }
+
+    /// Every `(relative file, field)` mention of `fields` in the `.rs` and
+    /// `.surql` files under `root`. Paths use `/` separators so assertions are
+    /// platform independent.
+    fn field_name_mentions(
+        root: &std::path::Path,
+        fields: &BTreeSet<(String, String)>,
+    ) -> BTreeSet<(String, String)> {
+        let mut mentions = BTreeSet::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(&directory).expect("scan the source tree") {
+                let entry = entry.expect("read a directory entry");
+                let path = entry.path();
+                if path.is_dir() {
+                    let name = entry.file_name();
+                    if name == "target" || name == "node_modules" || name == ".git" {
+                        continue;
+                    }
+                    pending.push(path);
+                    continue;
+                }
+                let scanned = path
+                    .extension()
+                    .is_some_and(|extension| extension == "rs" || extension == "surql");
+                if !scanned {
+                    continue;
+                }
+                let content = std::fs::read_to_string(&path).expect("read a UTF-8 source file");
+                let relative = path
+                    .strip_prefix(root)
+                    .expect("walked path is under the scan root")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                for (_, field) in fields {
+                    if content.contains(field.as_str()) {
+                        mentions.insert((relative.clone(), field.clone()));
+                    }
+                }
+            }
+        }
+        mentions
+    }
+
+    #[test]
+    fn no_query_reads_a_computed_field_the_schema_does_not_define() {
+        // 0020 is the historical definition of every COMPUTED field.
+        let defined = computed_fields(20);
+        assert_eq!(defined.len(), 3, "0020 defines three computed fields");
+
+        // The append-only removal must drop exactly those fields, and only
+        // through idempotent REMOVE FIELD IF EXISTS statements.
+        let removal = statements_for_version(116);
+        assert!(!removal.is_empty(), "0116 is embedded");
+        assert!(
+            removal
+                .iter()
+                .all(|statement| statement.contains("REMOVE FIELD IF EXISTS")),
+            "0116 only removes fields idempotently"
+        );
+        assert_eq!(
+            removed_fields(116),
+            defined,
+            "0116 removes every computed field"
+        );
+
+        // Nothing under crates/ may name a removed field again: a query left
+        // behind would silently read NONE from the dropped field. The only
+        // allowed mentions are the historical definition and the removal.
+        let crates = std::fs::canonicalize(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        )
+        .expect("the crates directory exists");
+        let mentions = field_name_mentions(&crates, &defined);
+        let allowed_files = [
+            "platform/storage/phoenix-storage-schema/migrations/0020_surrealdb4_agentic.surql",
+            "platform/storage/phoenix-storage-schema/migrations/0116_remove_unused_computed_fields.surql",
+        ];
+        let mut allowed = BTreeSet::new();
+        for file in allowed_files {
+            for (_, field) in &defined {
+                allowed.insert((file.to_string(), field.clone()));
+            }
+        }
+        assert_eq!(
+            mentions, allowed,
+            "a removed computed field is still named outside its definition and removal"
         );
     }
 
@@ -1155,7 +1346,10 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120])
+                .chain([
+                    99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114,
+                    115, 116, 117, 118, 119, 120, 121
+                ])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -2231,6 +2425,12 @@ mod tests {
     /// UPDATE groups: an inserted separator or a re-split file would silently
     /// shift an index onto a pure-DDL group and either defer DDL or run data at
     /// boot. Each entry is pinned to a distinctive fragment of its statement.
+    ///
+    /// 0004 group 1 (`thread`), 0004 group 35 (`mcp_task`) and 0016 group 0
+    /// (`capability_doc`, artifact lineage) are deliberately absent: they mix
+    /// the legacy UPDATE defaults with table/field DDL, so deferring them left
+    /// a fresh database without those fields while still recording the
+    /// migration as applied.
     #[test]
     fn data_backfill_groups_point_at_the_reviewed_legacy_updates() {
         assert!(data_backfills_requested(Some("1")));
@@ -2242,9 +2442,6 @@ mod tests {
         }
 
         let expected = [
-            (4, 1, "UPDATE thread SET history_seq = 0"),
-            (4, 35, "UPDATE mcp_task SET notification_dispatch_attempt = 0"),
-            (16, 0, "UPDATE capability_doc SET thread_id"),
             (101, 0, "UPDATE task SET priority = priority ?? 0"),
             (113, 0, "pillar = pillar ?? 'experiential'"),
             (119, 0, "redacted by migration 0119"),
@@ -2275,6 +2472,134 @@ mod tests {
             assert!(
                 *index < migration.statements.len(),
                 "version {version} has no group {index}"
+            );
+        }
+    }
+
+    /// Mixed DDL+data groups stay in the boot path.
+    ///
+    /// These groups carry table and field definitions next to idempotent
+    /// legacy UPDATE defaults. Deferring them skipped the DDL on a fresh
+    /// database while the migration was still recorded as applied, so those
+    /// tables kept only the fields re-declared later.
+    #[test]
+    fn mixed_ddl_and_data_groups_are_not_deferred() {
+        let all = migrations(OwnerConfig::defaults());
+        for (version, index, needle) in [
+            (4u32, 1usize, "DEFINE TABLE IF NOT EXISTS thread"),
+            (4, 35, "DEFINE TABLE IF NOT EXISTS mcp_task"),
+            (16, 0, "DEFINE TABLE IF NOT EXISTS artifact_lineage"),
+        ] {
+            let migration = all
+                .iter()
+                .find(|migration| migration.version == version)
+                .unwrap_or_else(|| panic!("{version} is not embedded"));
+            assert!(
+                migration.statements[index].contains(needle),
+                "{version} group {index} no longer defines its table"
+            );
+            assert!(
+                !DATA_BACKFILL_GROUPS.contains(&(version, index)),
+                "{version} group {index} would defer its DDL to the release step"
+            );
+        }
+    }
+
+    /// A ledger row can outlive a group's data classification: the group is
+    /// still in the boot set, so the release step must resolve it by identity.
+    #[test]
+    fn a_ledgered_group_resolves_from_the_boot_set_after_reclassification() {
+        let owners = OwnerConfig::defaults();
+        let group = data_backfill_group(4, 1, owners).expect("0004 group 1 is a boot group");
+        let all = migrations(owners);
+        let migration = all
+            .iter()
+            .find(|migration| migration.version == 4)
+            .expect("0004 is embedded");
+        assert_eq!(group.statement, migration.statements[1]);
+        assert!(group.statement.contains("DEFINE TABLE IF NOT EXISTS thread"));
+        assert!(
+            !DATA_BACKFILL_GROUPS.contains(&(4, 1)),
+            "the group is no longer data-classified, which is exactly the stale-ledger case"
+        );
+        assert!(data_backfill_group(9_999, 0, owners).is_none());
+        assert!(data_backfill_group(4, 9_999, owners).is_none());
+    }
+
+    /// First SQL keyword of a statement group, after skipping leading
+    /// whitespace and comments. Only the group's first top-level statement is
+    /// classified: UPDATEs nested later inside a DDL group are not data groups
+    /// of their own.
+    fn first_statement_keyword(group: &str) -> Option<&str> {
+        let mut rest = group;
+        loop {
+            rest = rest.trim_start();
+            if rest.starts_with("--") || rest.starts_with("//") {
+                rest = rest.split_once('\n').map_or("", |(_, tail)| tail);
+            } else if let Some(comment) = rest.strip_prefix("/*") {
+                rest = comment.split_once("*/").map_or("", |(_, tail)| tail);
+            } else {
+                break;
+            }
+        }
+        rest.split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+            .next()
+            .filter(|keyword| !keyword.is_empty())
+    }
+
+    /// Guards migration discipline: every boot group whose first top-level
+    /// statement is `UPDATE` mutates data, so it must be deferred through
+    /// [`DATA_BACKFILL_GROUPS`] or explicitly reviewed in
+    /// [`REVIEWED_BOOT_DATA_GROUPS`]. A new data group cannot slip into the
+    /// unconditional boot path unnoticed.
+    #[test]
+    fn every_boot_time_data_group_is_classified_or_reviewed() {
+        let mut data_groups = Vec::new();
+        for migration in migrations(OwnerConfig::defaults()) {
+            // The generated re-baseline migration only rewrites
+            // `schema_version` checksums, guarded by the old checksum and the
+            // migration name, under the explicit PHOENIX_MIGRATION_REBASELINE
+            // opt-in. It never touches data rows, so it is not a data group.
+            if migration.version == REBASELINE_MIGRATION_VERSION {
+                continue;
+            }
+            for (group_index, statement) in migration.statements.iter().enumerate() {
+                if first_statement_keyword(statement)
+                    .is_some_and(|keyword| keyword.eq_ignore_ascii_case("UPDATE"))
+                {
+                    data_groups.push((migration.version, group_index));
+                }
+            }
+        }
+
+        let unclassified: Vec<(u32, usize)> = data_groups
+            .iter()
+            .copied()
+            .filter(|(version, index)| {
+                !DATA_BACKFILL_GROUPS.contains(&(*version, *index))
+                    && !REVIEWED_BOOT_DATA_GROUPS.iter().any(
+                        |(reviewed_version, reviewed_index, _)| {
+                            (reviewed_version, reviewed_index) == (version, index)
+                        },
+                    )
+            })
+            .collect();
+        assert!(
+            unclassified.is_empty(),
+            "boot-time data groups must be in DATA_BACKFILL_GROUPS or \
+             REVIEWED_BOOT_DATA_GROUPS: {unclassified:?}"
+        );
+
+        // A reviewed entry must stay a real data group with a reason: a stale
+        // or mistyped index would otherwise silently widen the exception list.
+        for (version, index, reason) in REVIEWED_BOOT_DATA_GROUPS {
+            assert!(
+                data_groups.contains(&(*version, *index)),
+                "REVIEWED_BOOT_DATA_GROUPS entry ({version}, {index}) is not a boot-time data group"
+            );
+            assert!(
+                !reason.is_empty(),
+                "REVIEWED_BOOT_DATA_GROUPS entry ({version}, {index}) needs a reason"
             );
         }
     }

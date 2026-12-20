@@ -5,12 +5,13 @@ use crate::{
     SearchHit, SearchMode, SearchQuery, SearchResults, SessionSearchRepository, SessionSummary,
 };
 use async_trait::async_trait;
-use phoenix_core::{PhoenixError, Result};
+use phoenix_core::Result;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
 
+use super::common::storage_error;
 use crate::{SurrealCoreStore, SurrealEngine};
 
 // Keep owner-scoped thread and message summary queries at a bounded size.
@@ -29,6 +30,8 @@ struct SearchRow {
     score: Option<f64>,
 }
 
+/// The thread columns a summary needs. The row is keyed by the record id, the
+/// same key the hits carry.
 #[derive(Debug, Deserialize, SurrealValue)]
 struct ThreadSummaryRow {
     record_id: String,
@@ -60,8 +63,9 @@ impl SurrealSessionSearchRepository {
         }
     }
 
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
+    async fn thread_summary(&self, thread_id: &str) -> Result<Option<SessionSummary>> {
+        let thread_ids = [thread_id.to_string()];
+        Ok(self.thread_summaries(&thread_ids).await?.into_iter().next())
     }
 
     async fn thread_summary_batch(&self, thread_ids: &[String]) -> Result<Vec<SessionSummary>> {
@@ -168,7 +172,7 @@ impl SurrealSessionSearchRepository {
         self.engine
             .query_with(statement, params)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn browse(&self, request: &SearchQuery) -> Result<SearchResults> {
@@ -421,7 +425,7 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                     .core
                     .get_thread_for_owner(thread_id, &self.owner_id)
                     .await
-                    .map_err(Self::storage_error)?
+                    .map_err(storage_error)?
                     .is_none()
                 {
                     return Ok(empty("read"));
@@ -528,11 +532,11 @@ mod tests {
 
     #[test]
     fn truncation_stops_at_the_character_limit_without_splitting_unicode() {
-        let input = "é".repeat(READ_MAX_CONTENT.saturating_add(1));
+        let input = "Ã©".repeat(READ_MAX_CONTENT.saturating_add(1));
         let (output, truncated) = truncate(&input);
         assert!(truncated);
         assert_eq!(output.chars().count(), READ_MAX_CONTENT);
-        assert_eq!(output, "é".repeat(READ_MAX_CONTENT));
+        assert_eq!(output, "Ã©".repeat(READ_MAX_CONTENT));
     }
 
     #[test]

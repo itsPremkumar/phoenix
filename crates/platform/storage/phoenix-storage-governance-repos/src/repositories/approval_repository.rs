@@ -4,6 +4,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::RecordIdKey;
 
+use super::common::storage_error;
 use crate::{ApprovalRecord, SurrealCoreStore};
 
 #[derive(Clone)]
@@ -14,10 +15,6 @@ pub struct SurrealApprovalRepository {
 
 impl SurrealApprovalRepository {
     phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
-
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn key(key: &RecordIdKey) -> String {
         super::common::record_key_from_key_ref(key)
@@ -60,7 +57,7 @@ impl ApprovalRepository for SurrealApprovalRepository {
         self.core
             .create_approval_for_owner(&record)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn get_approval(&self, id: &str) -> Result<Option<ApprovalRow>> {
@@ -68,7 +65,7 @@ impl ApprovalRepository for SurrealApprovalRepository {
             .get_approval_for_owner(&self.owner_id, id)
             .await
             .map(|record| record.map(Self::approval_row))
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn get_approval_for_call(
@@ -80,7 +77,7 @@ impl ApprovalRepository for SurrealApprovalRepository {
             .get_approval_for_call_for_owner(&self.owner_id, run_id, call_id)
             .await
             .map(|record| record.map(Self::approval_row))
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn list_pending_approvals(&self, limit: usize) -> Result<Vec<ApprovalRow>> {
@@ -88,7 +85,7 @@ impl ApprovalRepository for SurrealApprovalRepository {
             .list_pending_approvals_for_owner(&self.owner_id, limit)
             .await
             .map(|records| records.into_iter().map(Self::approval_row).collect())
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn list_resumable_approvals(&self, limit: usize) -> Result<Vec<ApprovalRow>> {
@@ -96,7 +93,7 @@ impl ApprovalRepository for SurrealApprovalRepository {
             .list_resumable_approvals_for_owner(&self.owner_id, limit)
             .await
             .map(|records| records.into_iter().map(Self::approval_row).collect())
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn decide_tool_approval(
@@ -111,7 +108,7 @@ impl ApprovalRepository for SurrealApprovalRepository {
             .decide_tool_approval_for_owner(approval_id, &self.owner_id, allow, actor, note, scope)
             .await
             .map(Self::approval_row)
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn consume_tool_approval(&self, approval_id: &str) -> Result<ApprovalRow> {
@@ -119,21 +116,21 @@ impl ApprovalRepository for SurrealApprovalRepository {
             .consume_tool_approval_for_owner_record(&self.owner_id, approval_id)
             .await
             .map(Self::approval_row)
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn expire_tool_approval(&self, approval_id: &str) -> Result<bool> {
         self.core
             .expire_tool_approval_for_owner(&self.owner_id, approval_id)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn revoke_tool_approval(&self, approval_id: &str, reason: &str) -> Result<()> {
         self.core
             .revoke_tool_approval_for_owner(&self.owner_id, approval_id, reason)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn create_tool_approval(
@@ -146,7 +143,7 @@ impl ApprovalRepository for SurrealApprovalRepository {
             .create_tool_approval_for_owner_with_checkpoint(&record, checkpoint_json)
             .await
             .map(|_| ())
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 }
 

@@ -1,4 +1,4 @@
-use phoenix_storage::{BotConfigRepository, BotModelConfigRow, BotRoutineRow};
+use phoenix_storage_surrealdb::{BotConfigRepository, BotModelConfigRow, BotRoutineRow};
 use phoenix_storage_surrealdb::runtime::SurrealRepositories;
 
 #[tokio::test]
@@ -8,21 +8,21 @@ async fn bot_configs_and_routines_round_trip_with_owner_isolation() {
         .unwrap();
     let bot = repositories
         .bots
-        .create_bot(
-            "work-bot",
-            None,
-            "general",
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            &[],
-            None,
-            1,
-            None,
-            "test",
-        )
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: "work-bot",
+            display_name: None,
+            role: "general",
+            soul: None,
+            model: None,
+            department: None,
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: None,
+            actor: "test",
+        })
         .await
         .unwrap();
     let config = BotModelConfigRow {

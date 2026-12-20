@@ -607,7 +607,7 @@ impl PreparedInstance {
             .map_err(|e| format!("Failed to spawn superagent background passes task: {e}"))?;
 
         let coord_wake = self.coordinator.clone();
-        let watcher = crate::realtime::RealtimeWatcher::new(self.coordinator.engine().db().clone())
+        let watcher = crate::realtime::RealtimeWatcher::new(self.coordinator.realtime_hubs())
             .in_workspace(self.coordinator.repo().scope().workspace.clone())
             .with_live_flag(self.coordinator.realtime_live_flag())
             .on_change(std::sync::Arc::new(move || coord_wake.request_pass()));
