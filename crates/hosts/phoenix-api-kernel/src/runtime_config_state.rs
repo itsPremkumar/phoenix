@@ -89,16 +89,30 @@ impl RuntimeConfigState {
     }
 
     /// Compatibility constructor for call sites that only have the boot
-    /// `Config` (today: the single `AppStateFields` literal).
+    /// `Config` (the `None` fallback of the single `AppStateFields` literal).
     ///
     /// The boot configuration becomes both the initial published snapshot
     /// ([`RuntimeConfig::from_boot`]) and the legacy fallback, so every read
-    /// that has not migrated yet keeps its exact boot value. A later boot
-    /// phase replaces this with the handle installed by the serve startup.
+    /// that has not migrated yet keeps its exact boot value. When the host has
+    /// a running coordinator, [`Self::from_coordinator`] is the authority
+    /// instead.
     #[must_use]
     pub fn from_boot(boot: &Config) -> Self {
         let coordinator = Arc::new(ConfigCoordinator::new(RuntimeConfig::from_boot(boot)));
         Self::new(RuntimeConfigHandle::new(coordinator).with_legacy_config(boot.clone()))
+    }
+
+    /// Build the adapter around the host's live coordinator.
+    ///
+    /// The state keeps only the `Arc` and every accessor reads
+    /// [`ConfigCoordinator::snapshot`] through the handle, so a reload
+    /// published by the file watcher or the admin API after construction is
+    /// visible without rebuilding the state. No boot `Config` is attached: the
+    /// coordinator's snapshot already carries the boot values, and
+    /// [`Self::legacy_config`] reports the absent fallback as a typed error.
+    #[must_use]
+    pub fn from_coordinator(coordinator: Arc<ConfigCoordinator>) -> Self {
+        Self::new(RuntimeConfigHandle::new(coordinator))
     }
 
     /// The wrapped handle, for callers that need the coordinator or version.
@@ -166,4 +180,92 @@ impl RuntimeConfigState {
 fn empty_boot() -> &'static Config {
     static EMPTY: OnceLock<Config> = OnceLock::new();
     EMPTY.get_or_init(Config::default)
+}
+
+#[cfg(test)]
+mod tests {
+    use phoenix_config::runtime_config::coordinator::{ConfigCoordinator, ReloadSource};
+    use phoenix_config::{ModelConfig, ProviderConfig, ToolsetConfig};
+    use phoenix_core::ProviderKind;
+
+    use super::*;
+
+    /// A boot configuration with one resolvable model, so the snapshot it
+    /// produces passes the coordinator's whole-candidate validation.
+    fn valid_config() -> Config {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "local".into(),
+            kind: ProviderKind::Ollama,
+            base_url: "http://127.0.0.1:11434".into(),
+            ..ProviderConfig::default()
+        });
+        config.models.push(ModelConfig {
+            id: "local/llama".into(),
+            provider: "local".into(),
+            model: "llama".into(),
+            display_name: "Llama".into(),
+            ..ModelConfig::default()
+        });
+        config.default_model = Some("local/llama".into());
+        config
+    }
+
+    /// A valid candidate that changes only one workspace toolset, so the
+    /// change is observable through the adapter without touching the catalog.
+    fn candidate(toolset: &str) -> RuntimeConfig {
+        let mut candidate = RuntimeConfig::from_boot(&valid_config());
+        candidate
+            .workspace
+            .toolsets
+            .insert(toolset.to_string(), ToolsetConfig::default());
+        candidate
+    }
+
+    #[test]
+    fn coordinator_state_follows_published_reloads_without_rebuilding() {
+        let coordinator = Arc::new(ConfigCoordinator::new(RuntimeConfig::from_boot(
+            &valid_config(),
+        )));
+        coordinator
+            .apply(candidate("alpha"), ReloadSource::AdminApi)
+            .expect("valid candidate");
+
+        let state = RuntimeConfigState::from_coordinator(Arc::clone(&coordinator));
+
+        assert_eq!(state.handle().version(), coordinator.version());
+        let view = state.view();
+        assert_eq!(
+            view.snapshot().map(|snapshot| snapshot.version),
+            Some(coordinator.version()),
+            "the state reads the coordinator's published snapshot"
+        );
+        assert!(
+            view.toolsets()
+                .snapshot()
+                .is_some_and(|toolsets| toolsets.contains_key("alpha")),
+            "the applied candidate is visible through the existing state"
+        );
+
+        coordinator
+            .apply(candidate("beta"), ReloadSource::AdminApi)
+            .expect("valid candidate");
+
+        assert_eq!(state.handle().version(), coordinator.version());
+        let view = state.view();
+        assert_eq!(
+            view.snapshot().map(|snapshot| snapshot.version),
+            Some(coordinator.version())
+        );
+        let toolsets = view.toolsets();
+        let toolsets = toolsets.snapshot().expect("snapshot workspace");
+        assert!(
+            toolsets.contains_key("beta"),
+            "the second apply is visible without rebuilding the state"
+        );
+        assert!(
+            !toolsets.contains_key("alpha"),
+            "the whole snapshot was swapped, not merged in place"
+        );
+    }
 }

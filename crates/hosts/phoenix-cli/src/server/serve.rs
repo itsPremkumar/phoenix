@@ -1997,6 +1997,12 @@ async fn run_startup(
         durable: durable_harness
             .clone()
             .map(|harness| phoenix_durable_api::DurableState::new(harness)),
+        // The boot coordinator is the single runtime-config authority: the
+        // API adapter reads its snapshot so watcher and admin-API reloads
+        // reach routes without a restart.
+        runtime_config: Some(std::sync::Arc::clone(
+            runtime_config_boot.handle().coordinator(),
+        )),
         ..Default::default()
     };
     extras.mcp_task_worker_available = mcp_task_service.is_some();

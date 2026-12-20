@@ -179,6 +179,7 @@ pub fn router_with_automations(
             run_recovery_repository: None,
             overnight_run_repository: None,
             company_os_repository: None,
+            runtime_config: None,
         },
     )
 }
@@ -728,7 +729,10 @@ pub fn router_with_extras(
         council_cases: std::sync::Arc::default(),
         capability_ledger: extras.capability_ledger.clone(),
         config: config.clone(),
-        runtime_config: RuntimeConfigState::from_boot(&config),
+        runtime_config: match extras.runtime_config {
+            Some(coordinator) => RuntimeConfigState::from_coordinator(coordinator),
+            None => RuntimeConfigState::from_boot(&config),
+        },
         autopilot: extras.autopilot,
         agent: runner,
         tools,

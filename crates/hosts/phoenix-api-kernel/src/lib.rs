@@ -765,6 +765,13 @@ pub struct Extras {
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OvernightRunRepository>>,
     pub company_os_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CompanyOsRepository>>,
+    /// The host's live runtime-config coordinator, when one is running.
+    ///
+    /// `router_with_extras` builds the API adapter around it so reloads
+    /// published by the file watcher or the admin API reach routes without a
+    /// restart. `None` keeps the boot-config-only adapter for tests and hosts
+    /// that have no coordinator.
+    pub runtime_config: Option<std::sync::Arc<phoenix_config::runtime_config::ConfigCoordinator>>,
 }
 
 #[derive(Clone)]
