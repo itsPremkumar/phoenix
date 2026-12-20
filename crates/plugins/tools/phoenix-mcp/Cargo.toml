@@ -15,7 +15,7 @@ default = []
 bundled-mcp = ["autovisualiser", "computer-controller", "document-tools", "memory-server", "tutorial-server"]
 rustls-tls = []
 autovisualiser = []
-computer-controller = ["dep:lopdf", "dep:docx-rs", "dep:image", "dep:umya-spreadsheet"]
+computer-controller = ["dep:lopdf", "dep:docx-rs", "dep:image", "dep:umya-spreadsheet", "dep:phoenix-desktop-types"]
 document-tools = ["computer-controller"]
 memory-server = []
 tutorial-server = ["dep:include_dir"]
@@ -35,6 +35,7 @@ chrono.workspace = true
 uuid.workspace = true
 phoenix-storage-surrealdb.workspace = true
 phoenix-mcp-tasks.workspace = true
+phoenix-desktop-types = { workspace = true, optional = true }
 # servers module (former phoenix-mcp-servers)
 rmcp = { version = "3", features = ["server", "client", "transport-io", "macros"] }
 tracing-subscriber.workspace = true

@@ -1,0 +1,34 @@
+[package]
+name = "phoenix-desktop-native"
+description = "Native OS desktop driver: capture, accessibility and input for Phoenix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-core.workspace = true
+phoenix-desktop-types.workspace = true
+phoenix-plugin-sdk.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+enigo.workspace = true
+xcap.workspace = true
+
+# The pure-Rust X11 client: no libxcb, no libc and no unsafe code (the
+# `allow-unsafe-code` feature stays off). The extensions match the backend:
+# RandR for monitor geometry, MIT-SHM for capture and XTEST for input.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { workspace = true, features = ["image", "randr", "shm", "xtest"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

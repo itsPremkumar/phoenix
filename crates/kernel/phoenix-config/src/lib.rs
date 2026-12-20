@@ -2619,6 +2619,7 @@ impl Config {
                 message: error,
             });
         }
+        errs.extend(self.tools.validate());
         for root in &self.security.workspace_roots {
             if !root.is_dir() {
                 errs.push(ValidationError {
@@ -5128,6 +5129,85 @@ pub struct ModelConfig {
     pub fallback_mode: Option<FallbackMode>,
 }
 
+/// When a computer action needs the local review prompt: only actions
+/// classified as destructive (the default), every action, or none. `never`
+/// removes only the local review; the destructive gate still requires the
+/// approval dispatcher or refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerConfirmPolicy {
+    Destructive,
+    Always,
+    Never,
+}
+
+impl Default for ComputerConfirmPolicy {
+    fn default() -> Self {
+        Self::Destructive
+    }
+}
+
+/// The desktop driver backend. `auto` picks the native backend for the host;
+/// the named variants force one, mostly for testing and diagnostics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerBackend {
+    Auto,
+    X11,
+    Wayland,
+    Win32,
+    Macos,
+}
+
+impl Default for ComputerBackend {
+    fn default() -> Self {
+        Self::Auto
+    }
+}
+
+impl ComputerBackend {
+    /// The wire name written in configuration files and diagnostics.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ComputerBackend::Auto => "auto",
+            ComputerBackend::X11 => "x11",
+            ComputerBackend::Wayland => "wayland",
+            ComputerBackend::Win32 => "win32",
+            ComputerBackend::Macos => "macos",
+        }
+    }
+
+    /// Whether this backend can serve on the host the code is compiled for.
+    /// `auto` resolves to the native backend, so it is always available.
+    pub fn is_available_on_this_host(&self) -> bool {
+        match self {
+            ComputerBackend::Auto => true,
+            ComputerBackend::Win32 => cfg!(windows),
+            ComputerBackend::X11 | ComputerBackend::Wayland => cfg!(target_os = "linux"),
+            ComputerBackend::Macos => cfg!(target_os = "macos"),
+        }
+    }
+}
+
+const fn default_computer_confirm_policy() -> ComputerConfirmPolicy {
+    ComputerConfirmPolicy::Destructive
+}
+const fn default_computer_capture_fps() -> u32 {
+    30
+}
+const fn default_computer_hud_enabled() -> bool {
+    true
+}
+const fn default_computer_backend() -> ComputerBackend {
+    ComputerBackend::Auto
+}
+const fn default_computer_takeover_deadband_px() -> i32 {
+    8
+}
+const fn default_computer_max_actions_per_second() -> u32 {
+    10
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolsConfig {
@@ -5245,6 +5325,26 @@ pub struct ToolsConfig {
     pub computer_allow_paste: bool,
     #[serde(default)]
     pub computer_allowed_windows: Vec<String>,
+    /// Local review policy for computer actions.
+    #[serde(default = "default_computer_confirm_policy")]
+    pub computer_confirm_policy: ComputerConfirmPolicy,
+    /// Capture rate of the desktop control loop, in frames per second.
+    #[serde(default = "default_computer_capture_fps")]
+    pub computer_capture_fps: u32,
+    /// Whether the on-screen HUD overlay is shown. Its region is excluded from
+    /// capture.
+    #[serde(default = "default_computer_hud_enabled")]
+    pub computer_hud_enabled: bool,
+    /// Desktop driver backend; `auto` picks the native one for the host.
+    #[serde(default = "default_computer_backend")]
+    pub computer_backend: ComputerBackend,
+    /// Physical pointer movement, in pixels, that pauses the session
+    /// (takeover). Zero pauses on any movement.
+    #[serde(default = "default_computer_takeover_deadband_px")]
+    pub computer_takeover_deadband_px: i32,
+    /// Upper bound on dispatched computer actions per second.
+    #[serde(default = "default_computer_max_actions_per_second")]
+    pub computer_max_actions_per_second: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5278,6 +5378,11 @@ pub struct RealtimeVoiceConfig {
     pub wake_word_window_frames: u32,
     #[serde(default)]
     pub stt_local_endpoint: Option<String>,
+    /// Live duplex voice provider for the native desktop session (for example
+    /// `gemini-live` or `openai-realtime`). Unset keeps the existing
+    /// wake-word/VAD/STT/TTS path.
+    #[serde(default)]
+    pub live_provider: Option<String>,
 }
 
 impl Default for RealtimeVoiceConfig {
@@ -5297,6 +5402,7 @@ impl Default for RealtimeVoiceConfig {
             wake_word_threshold: default_voice_wake_threshold(),
             wake_word_window_frames: default_voice_wake_window_frames(),
             stt_local_endpoint: None,
+            live_provider: None,
         }
     }
 }
@@ -5487,7 +5593,52 @@ impl Default for ToolsConfig {
             computer_control: false,
             computer_allow_paste: false,
             computer_allowed_windows: Vec::new(),
+            computer_confirm_policy: default_computer_confirm_policy(),
+            computer_capture_fps: default_computer_capture_fps(),
+            computer_hud_enabled: default_computer_hud_enabled(),
+            computer_backend: default_computer_backend(),
+            computer_takeover_deadband_px: default_computer_takeover_deadband_px(),
+            computer_max_actions_per_second: default_computer_max_actions_per_second(),
         }
+    }
+}
+
+impl ToolsConfig {
+    /// Validate the desktop-control limits. Out-of-range values are rejected
+    /// here so a misconfigured capture rate or input rate cannot reach the
+    /// desktop loop, and a backend the host build cannot serve is refused
+    /// instead of failing later at driver selection.
+    pub fn validate(&self) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
+        if !(1..=60).contains(&self.computer_capture_fps) {
+            errors.push(ValidationError {
+                path: "tools.computer_capture_fps".into(),
+                message: "must be between 1 and 60 frames per second".into(),
+            });
+        }
+        if !(0..=200).contains(&self.computer_takeover_deadband_px) {
+            errors.push(ValidationError {
+                path: "tools.computer_takeover_deadband_px".into(),
+                message: "must be between 0 and 200 pixels".into(),
+            });
+        }
+        if !(1..=100).contains(&self.computer_max_actions_per_second) {
+            errors.push(ValidationError {
+                path: "tools.computer_max_actions_per_second".into(),
+                message: "must be between 1 and 100 actions per second".into(),
+            });
+        }
+        if !self.computer_backend.is_available_on_this_host() {
+            errors.push(ValidationError {
+                path: "tools.computer_backend".into(),
+                message: format!(
+                    "computer_backend `{}` is not available on this {} build; use `auto`",
+                    self.computer_backend.as_str(),
+                    std::env::consts::OS,
+                ),
+            });
+        }
+        errors
     }
 }
 
@@ -7131,6 +7282,155 @@ mod tests {
             .validate()
             .iter()
             .any(|error| error.path == "tools.realtime_voice"));
+    }
+
+    #[test]
+    fn computer_control_defaults_are_bounded_and_valid() {
+        let config = configured_host();
+        assert_eq!(
+            config.tools.computer_confirm_policy,
+            ComputerConfirmPolicy::Destructive
+        );
+        assert_eq!(config.tools.computer_capture_fps, 30);
+        assert!(config.tools.computer_hud_enabled);
+        assert_eq!(config.tools.computer_backend, ComputerBackend::Auto);
+        assert_eq!(config.tools.computer_takeover_deadband_px, 8);
+        assert_eq!(config.tools.computer_max_actions_per_second, 10);
+        assert_eq!(config.tools.realtime_voice.live_provider, None);
+        assert!(config.validate().is_empty());
+    }
+
+    #[test]
+    fn computer_control_limits_reject_out_of_range_values() {
+        let mut config = configured_host();
+        for fps in [0, 61] {
+            config.tools.computer_capture_fps = fps;
+            assert!(
+                config
+                    .validate()
+                    .iter()
+                    .any(|error| error.path == "tools.computer_capture_fps"),
+                "capture_fps {fps} should be rejected"
+            );
+        }
+        config.tools.computer_capture_fps = 60;
+        assert!(config.validate().is_empty());
+
+        for deadband in [-1, 201] {
+            config.tools.computer_takeover_deadband_px = deadband;
+            assert!(
+                config
+                    .validate()
+                    .iter()
+                    .any(|error| error.path == "tools.computer_takeover_deadband_px"),
+                "takeover_deadband_px {deadband} should be rejected"
+            );
+        }
+        config.tools.computer_takeover_deadband_px = 0;
+        assert!(config.validate().is_empty());
+
+        for rate in [0, 101] {
+            config.tools.computer_max_actions_per_second = rate;
+            assert!(
+                config
+                    .validate()
+                    .iter()
+                    .any(|error| error.path == "tools.computer_max_actions_per_second"),
+                "max_actions_per_second {rate} should be rejected"
+            );
+        }
+        config.tools.computer_max_actions_per_second = 100;
+        assert!(config.validate().is_empty());
+    }
+
+    #[test]
+    fn computer_control_wire_names_are_snake_case_and_unknown_fields_still_rejected() {
+        for (raw, expected) in [
+            ("destructive", ComputerConfirmPolicy::Destructive),
+            ("always", ComputerConfirmPolicy::Always),
+            ("never", ComputerConfirmPolicy::Never),
+        ] {
+            let decoded =
+                toml::from_str::<ToolsConfig>(&format!("computer_confirm_policy = \"{raw}\""));
+            assert!(
+                decoded.is_ok(),
+                "confirm policy {raw} should decode: {decoded:?}"
+            );
+            if let Ok(decoded) = decoded {
+                assert_eq!(decoded.computer_confirm_policy, expected);
+            }
+        }
+        for (raw, expected) in [
+            ("auto", ComputerBackend::Auto),
+            ("x11", ComputerBackend::X11),
+            ("wayland", ComputerBackend::Wayland),
+            ("win32", ComputerBackend::Win32),
+            ("macos", ComputerBackend::Macos),
+        ] {
+            let decoded = toml::from_str::<ToolsConfig>(&format!("computer_backend = \"{raw}\""));
+            assert!(decoded.is_ok(), "backend {raw} should decode: {decoded:?}");
+            if let Ok(decoded) = decoded {
+                assert_eq!(decoded.computer_backend, expected);
+            }
+        }
+
+        let decoded =
+            toml::from_str::<ToolsConfig>("[realtime_voice]\nlive_provider = \"gemini-live\"");
+        assert!(decoded.is_ok(), "live_provider should decode: {decoded:?}");
+        if let Ok(decoded) = decoded {
+            assert_eq!(
+                decoded.realtime_voice.live_provider.as_deref(),
+                Some("gemini-live")
+            );
+        }
+
+        assert!(toml::from_str::<ToolsConfig>("computer_backend = \"solaris\"").is_err());
+        assert!(toml::from_str::<ToolsConfig>("computer_unknown_setting = 1").is_err());
+    }
+
+    #[test]
+    fn computer_backend_must_be_servable_by_the_host_build(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        // The expected set is selected by the target this test is compiled
+        // for, independently of the implementation's own availability check.
+        let native: &[ComputerBackend] = if cfg!(windows) {
+            &[ComputerBackend::Win32]
+        } else if cfg!(target_os = "linux") {
+            &[ComputerBackend::X11, ComputerBackend::Wayland]
+        } else if cfg!(target_os = "macos") {
+            &[ComputerBackend::Macos]
+        } else {
+            &[]
+        };
+
+        let mut config = configured_host();
+        for (backend, raw) in [
+            (ComputerBackend::Auto, "auto"),
+            (ComputerBackend::X11, "x11"),
+            (ComputerBackend::Wayland, "wayland"),
+            (ComputerBackend::Win32, "win32"),
+            (ComputerBackend::Macos, "macos"),
+        ] {
+            config.tools.computer_backend = backend;
+            let errors = config.validate();
+            if backend == ComputerBackend::Auto || native.contains(&backend) {
+                assert!(
+                    errors.is_empty(),
+                    "{raw} should validate on this host: {errors:?}"
+                );
+                continue;
+            }
+            let error = errors
+                .iter()
+                .find(|error| error.path == "tools.computer_backend")
+                .ok_or_else(|| format!("{raw} should be rejected on this host"))?;
+            assert!(
+                error.message.contains(raw),
+                "error for {raw} should name the configured value: {}",
+                error.message
+            );
+        }
+        Ok(())
     }
 
     #[test]

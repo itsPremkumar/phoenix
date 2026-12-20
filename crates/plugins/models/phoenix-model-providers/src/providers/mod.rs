@@ -21,6 +21,7 @@ pub mod browser_live_transport;
 pub mod declarative;
 pub mod http_status;
 pub mod live;
+pub mod live_frame;
 #[cfg(feature = "live-websocket")]
 pub mod live_transport_websocket;
 pub mod live_voice_provider;
@@ -28,6 +29,7 @@ pub mod ollama;
 pub mod openai;
 pub mod openai_compatible;
 pub mod openai_live;
+pub mod openai_realtime;
 #[cfg(feature = "live-websocket")]
 pub mod openai_live_voice_provider;
 pub mod openrouter;

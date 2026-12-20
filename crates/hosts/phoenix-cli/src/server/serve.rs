@@ -1863,6 +1863,21 @@ async fn run_startup(
     tracing::info!("startup checkpoint 5b: control plane supervisor spawned");
     let router_started_at = std::time::Instant::now();
     tracing::info!("startup checkpoint 6: building router");
+    // Seed the API-side desktop policy from the same `[tools]` mapping the
+    // control session receives, so the two sides cannot drift to different
+    // defaults. A failure leaves the historical default seed in place; the
+    // session's own policy is unaffected and remains the execution authority.
+    #[cfg(feature = "desktop")]
+    {
+        let safety = phoenix_host_composition::desktop_safety_policy(&config.tools);
+        if let Err(error) = phoenix_api::routes::execution::operator::install_computer_policy(safety)
+        {
+            tracing::error!(
+                %error,
+                "the API-side desktop policy was not seeded from the [tools] configuration"
+            );
+        }
+    }
     let router = phoenix_api::router_with_extras(
         store.clone(),
         config.clone(),

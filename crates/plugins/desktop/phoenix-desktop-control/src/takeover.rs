@@ -1,0 +1,222 @@
+//! Physical-input takeover: pause the session when a person uses the desktop.
+//!
+//! Injected events are filtered by provenance so the automation never pauses
+//! itself. Events whose provenance the OS cannot establish are treated as
+//! physical (fail closed), and a lost input listener pauses the session
+//! because input is unsafe until a new subscription is healthy.
+
+use std::sync::Arc;
+
+use phoenix_desktop_types::{Driver, InputEvent, InputKind, InputProvenance, InputSignal};
+use tokio::task::JoinHandle;
+
+use crate::owner::ControlHandle;
+
+/// Watches the system input stream for physical takeover.
+#[derive(Debug)]
+pub struct Takeover;
+
+impl Takeover {
+    /// Spawn the listener that pauses the session behind `handle` on physical
+    /// input.
+    ///
+    /// The task ends when the driver's input stream closes.
+    #[must_use]
+    pub fn watch(driver: Arc<dyn Driver>, handle: ControlHandle) -> JoinHandle<()> {
+        tokio::spawn(async move {
+            let deadband = handle.takeover_deadband();
+            let mut events = driver.input_events();
+            let mut last_pointer = None;
+            while let Some(signal) = events.recv().await {
+                match signal {
+                    InputSignal::Event(event) => {
+                        if is_takeover(&event, deadband, &mut last_pointer) {
+                            handle.pause();
+                        }
+                    }
+                    InputSignal::ListenerLost { reason } => {
+                        tracing::warn!(%reason, "input listener lost; pausing the desktop session");
+                        handle.pause();
+                    }
+                }
+            }
+        })
+    }
+}
+
+/// True when `event` is input that should pause automation.
+///
+/// Injected events (`SelfInjected`, `OtherInjected`) are deliberate synthetic
+/// input and never pause. `Unknown` provenance is treated as physical because
+/// the OS could not prove otherwise. A key press counts; a pointer move counts
+/// once it leaves the deadband around the previous pointer position.
+fn is_takeover(
+    event: &InputEvent,
+    deadband_px: i32,
+    last_pointer: &mut Option<(i32, i32)>,
+) -> bool {
+    if matches!(
+        event.provenance,
+        InputProvenance::SelfInjected | InputProvenance::OtherInjected
+    ) {
+        return false;
+    }
+    match &event.kind {
+        InputKind::Key { pressed, .. } => *pressed,
+        InputKind::PointerMove { x, y } => match *last_pointer {
+            None => {
+                *last_pointer = Some((*x, *y));
+                false
+            }
+            Some((last_x, last_y)) => {
+                let dx = i64::from(*x) - i64::from(last_x);
+                let dy = i64::from(*y) - i64::from(last_y);
+                let deadband = i64::from(deadband_px);
+                // Keep the anchor on small moves so a slow drift still adds up.
+                let moved = dx * dx + dy * dy > deadband * deadband;
+                if moved {
+                    *last_pointer = Some((*x, *y));
+                }
+                moved
+            }
+        },
+        InputKind::Button { .. } | InputKind::Wheel { .. } => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use phoenix_desktop_types::testing::{FakeDriver, FakeHud};
+    use phoenix_desktop_types::{
+        Action, Envelope, InputEvent, InputKind, InputProvenance, Primitive, SafetyPolicy,
+        SessionState,
+    };
+
+    use super::{is_takeover, Takeover};
+    use crate::support::{self, settle};
+
+    fn event(kind: InputKind, provenance: InputProvenance) -> InputEvent {
+        InputEvent {
+            kind,
+            provenance,
+            at_ms: 1,
+        }
+    }
+
+    fn key(provenance: InputProvenance) -> InputEvent {
+        event(
+            InputKind::Key {
+                name: "a".into(),
+                pressed: true,
+            },
+            provenance,
+        )
+    }
+
+    #[test]
+    fn pointer_moves_pause_only_past_the_deadband() {
+        let mut last = None;
+        let physical = InputProvenance::Physical;
+        let first = event(InputKind::PointerMove { x: 100, y: 100 }, physical);
+        assert!(
+            !is_takeover(&first, 8, &mut last),
+            "first move is the baseline"
+        );
+        let small = event(InputKind::PointerMove { x: 104, y: 103 }, physical);
+        assert!(!is_takeover(&small, 8, &mut last), "inside the deadband");
+        let large = event(InputKind::PointerMove { x: 120, y: 100 }, physical);
+        assert!(is_takeover(&large, 8, &mut last), "past the deadband");
+    }
+
+    #[tokio::test]
+    async fn a_physical_key_pauses_but_an_injected_key_does_not(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let driver = Arc::new(FakeDriver::new());
+        let hud = Arc::new(FakeHud::new());
+        let (handle, _task) = support::spawn(driver.clone(), hud, SafetyPolicy::default());
+        let _takeover = Takeover::watch(driver.clone(), handle.clone());
+
+        assert!(driver.send_input(key(InputProvenance::SelfInjected)));
+        settle().await;
+        assert_eq!(handle.status().state, SessionState::Active);
+
+        assert!(driver.send_input(key(InputProvenance::Physical)));
+        settle().await;
+        assert_eq!(handle.status().state, SessionState::Paused);
+
+        handle.resume().await?;
+        assert_eq!(handle.status().state, SessionState::Active);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unknown_provenance_pauses_like_physical_input(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let driver = Arc::new(FakeDriver::new());
+        let hud = Arc::new(FakeHud::new());
+        let (handle, _task) = support::spawn(driver.clone(), hud, SafetyPolicy::default());
+        let _takeover = Takeover::watch(driver.clone(), handle.clone());
+
+        assert!(driver.send_input(key(InputProvenance::Unknown)));
+        settle().await;
+        assert_eq!(handle.status().state, SessionState::Paused);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_lost_listener_pauses_the_session() -> Result<(), Box<dyn std::error::Error>> {
+        let driver = Arc::new(FakeDriver::new());
+        let hud = Arc::new(FakeHud::new());
+        let (handle, _task) = support::spawn(driver.clone(), hud, SafetyPolicy::default());
+        let _takeover = Takeover::watch(driver.clone(), handle.clone());
+
+        assert!(driver.send_listener_lost("hook removed"));
+        settle().await;
+        assert_eq!(handle.status().state, SessionState::Paused);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn physical_takeover_pauses_and_releases_held_inputs(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let driver = Arc::new(FakeDriver::new());
+        let hud = Arc::new(FakeHud::new());
+        let (handle, _task) = support::spawn(driver.clone(), hud, SafetyPolicy::default());
+        let _takeover = Takeover::watch(driver.clone(), handle.clone());
+
+        let observation = handle.capture().await?;
+        handle.submit(
+            Envelope {
+                observation_id: observation.id,
+                revision: 0,
+            },
+            Action::Key {
+                chord: "ctrl".into(),
+                down: true,
+            },
+        )?;
+        settle().await;
+        assert_eq!(
+            driver.held_inputs(),
+            vec![Primitive::Key {
+                name: "ctrl".into(),
+                pressed: true
+            }]
+        );
+
+        assert!(driver.send_input(key(InputProvenance::Physical)));
+        settle().await;
+        assert_eq!(handle.status().state, SessionState::Paused);
+        assert_eq!(driver.held_inputs(), Vec::new());
+        assert_eq!(
+            driver.performed().last(),
+            Some(&Primitive::Key {
+                name: "ctrl".into(),
+                pressed: false
+            })
+        );
+        Ok(())
+    }
+}

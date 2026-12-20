@@ -32,7 +32,9 @@ pub mod context_windows;
 pub mod conversation_repository;
 pub mod cron_repository;
 pub use crate::records::core_records;
+pub mod desktop_repository;
 pub use crate::records::cron;
+pub use crate::records::desktop;
 pub mod cross_session;
 pub mod delegation_repository;
 pub mod effects;
@@ -157,6 +159,7 @@ pub use self::cross_session::{
 pub use self::delegation_repository::{
     DelegationRecord, DelegationRepository, DelegationStatus, NoDelegationRepository,
 };
+pub use self::desktop_repository::DesktopRepository;
 pub use self::epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use self::estop_repository::EstopRepository;
 pub use self::evolution_repository::{

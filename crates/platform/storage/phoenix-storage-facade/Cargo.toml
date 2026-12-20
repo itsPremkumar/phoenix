@@ -18,6 +18,7 @@ phoenix-storage-memory-graph = { workspace = true }
 phoenix-storage-company-repos = { workspace = true }
 phoenix-storage-evolution-repos = { workspace = true }
 phoenix-storage-governance-repos = { workspace = true }
+phoenix-storage-desktop-repos = { workspace = true }
 phoenix-storage-swarm-repos = { workspace = true }
 phoenix-storage-work-repos = { workspace = true }
 phoenix-storage-memory-records = { workspace = true }

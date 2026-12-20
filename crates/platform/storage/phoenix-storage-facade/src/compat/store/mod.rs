@@ -54,6 +54,7 @@ pub struct Repositories {
     pub conversations: std::sync::Arc<dyn crate::ConversationRepository>,
     pub cron: std::sync::Arc<dyn crate::CronRepository>,
     pub cross_session: std::sync::Arc<dyn crate::CrossSessionRepository>,
+    pub desktop: std::sync::Arc<dyn crate::DesktopRepository>,
     pub estops: std::sync::Arc<dyn crate::EstopRepository>,
     pub evolution: std::sync::Arc<dyn crate::EvolutionRepository>,
     pub experts: std::sync::Arc<dyn crate::ExpertRepository>,
@@ -123,6 +124,7 @@ impl Repositories {
             conversations: self.conversations.scoped_to(owner_id),
             cron: self.cron.scoped_to(owner_id),
             cross_session: self.cross_session.scoped_to(owner_id),
+            desktop: self.desktop.scoped_to(owner_id),
             estops: self.estops.clone(),
             evolution: self.evolution.scoped_to(owner_id),
             experts: self.experts.clone(),
@@ -184,6 +186,7 @@ pub struct Store {
 mod artifacts_brain;
 mod automation;
 mod bots_agents;
+mod desktop;
 mod groups;
 mod identity_auth;
 mod memory;

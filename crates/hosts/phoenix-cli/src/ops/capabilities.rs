@@ -660,6 +660,8 @@ const TOOL_FAMILIES: &[(&str, &[&str])] = &[
     ("checkpoints", &["checkpoint"]),
     ("models", &["mixture", "council"]),
     ("computer", &["computer_observe", "computer_act"]),
+    #[cfg(feature = "desktop")]
+    ("desktop", phoenix_tools::builtins::DESKTOP_FAMILY),
 ];
 
 fn tool_family_switch(config: &Config, family: &str) -> (bool, String) {
@@ -700,7 +702,7 @@ fn tool_family_switch(config: &Config, family: &str) -> (bool, String) {
             config.tools.mixture_models.len() >= 2,
             "the mixture needs at least two models in [tools] mixture_models".to_string(),
         ),
-        "computer" => (
+        "computer" | "desktop" => (
             config.tools.computer_control,
             "the desktop control is off in [tools]".to_string(),
         ),
@@ -1583,5 +1585,27 @@ mod tests {
             assert!(row.detail.contains("--allow-mutating-probes"));
         }
         assert_ne!(Status::Skip.label(), Status::Ok.label());
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn the_desktop_family_is_probed_from_the_computer_control_switch(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (_, names) = TOOL_FAMILIES
+            .iter()
+            .find(|(family, _)| *family == "desktop")
+            .ok_or("the desktop family is in the probe list")?;
+        assert_eq!(*names, phoenix_tools::builtins::DESKTOP_FAMILY);
+
+        let mut config = phoenix_config::Config::default();
+        let (enabled, reason) = tool_family_switch(&config, "desktop");
+        assert!(!enabled);
+        assert!(reason.contains("desktop control"), "{reason}");
+
+        config.tools.computer_control = true;
+        let (enabled, reason) = tool_family_switch(&config, "desktop");
+        assert!(enabled);
+        assert!(reason.contains("desktop control"), "{reason}");
+        Ok(())
     }
 }

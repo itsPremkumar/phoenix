@@ -23,6 +23,7 @@
 
 pub mod auth;
 pub mod background_jobs;
+pub mod desktop_dispatch;
 pub mod http_security;
 pub mod model_support;
 pub mod ownership;
@@ -30,6 +31,10 @@ pub mod runtime_config_state;
 pub mod workflow_admission;
 pub mod workflow_executor;
 
+pub use desktop_dispatch::{
+    DesktopCommand, DesktopDispatch, DesktopDispatchError, DesktopDispatchHandle, DesktopReceipt,
+    DesktopSessionStatus, DesktopSubmission,
+};
 pub use runtime_config_state::{LegacyConfigUnavailable, RuntimeConfigState};
 
 use axum::extract::{FromRequestParts, Path, State};
@@ -302,6 +307,21 @@ impl AppState {
             Some(repository) => repository.health_check_with_timeout(timeout).await,
             None => self.store.health_check_with_timeout(timeout).await,
         }
+    }
+
+    /// The desktop control session, when the host composed one.
+    ///
+    /// The handle travels through [`phoenix_tools::ToolRegistry`]'s typed
+    /// runtime-service registry: `phoenix-host-composition` registers a
+    /// [`DesktopDispatchHandle`] when the desktop control plugins are active,
+    /// and nothing registers one when they are not, so this answers `None` by
+    /// default. Keeping the seam in the registry leaves [`AppStateFields`] -
+    /// which `phoenix-api` builds with an explicit field list - unchanged.
+    #[must_use]
+    pub fn desktop_dispatch(&self) -> Option<std::sync::Arc<dyn DesktopDispatch>> {
+        self.tools
+            .runtime_service::<DesktopDispatchHandle>()
+            .map(|handle| handle.dispatch())
     }
 
     pub fn scheduler(&self) -> phoenix_scheduler::Scheduler {

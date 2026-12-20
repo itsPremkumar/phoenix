@@ -14,6 +14,7 @@ pub mod cognitive;
 pub mod companies;
 pub mod core_records;
 pub mod cron;
+pub mod desktop;
 pub mod engines;
 pub mod epistemic;
 pub mod estop;

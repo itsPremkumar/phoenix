@@ -293,7 +293,7 @@ mod tests {
         let handle = registry_handle(root.path());
         handle.reload("acme.status").unwrap();
         let previous = handle.layer("acme.status").unwrap();
-        let mut events = handle.subscribe();
+        let events = handle.subscribe();
 
         write_plugin(root.path(), "acme.status", "broken");
         let error = handle.reload("acme.status").unwrap_err();
@@ -314,7 +314,7 @@ mod tests {
         write_plugin(root.path(), "acme.status", "v1");
         let handle = registry_handle(root.path());
         handle.reload("acme.status").unwrap();
-        let mut events = handle.subscribe();
+        let events = handle.subscribe();
 
         assert_eq!(
             handle.reload("acme.status").unwrap(),

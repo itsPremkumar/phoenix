@@ -1,21 +1,23 @@
 use std::sync::Arc;
 
+use phoenix_plugin_sdk::{PluginContext, PluginError, ServiceKey};
+
 use crate::{
     AgentMessageRepository, ApprovalRepository, ArtifactRepository, AssessmentRepository,
     AssistantRepository, AuditReadRepository, AutomationRepository, BoardRepository,
     BotConfigRepository, BotRepository, CapabilityLedger, CapabilityRepository,
     CompanyOsRepository, ContextWindowRepository, ConversationRepository, CronRepository,
-    CrossSessionRepository, EstopRepository, EvolutionRepository, ExpertRepository,
-    FileIntentRepository, GoalContractRepository, GoalRepository, GroupGraphRepository,
-    IdentityRepository, LearningRepository, ManagedSubagentRepository, McpTaskRepository,
-    MemoryRepository, ModRepository, NotificationRepository, OperationsRepository,
-    OvernightRunRepository, OwnershipRepository, PeerRepository, PlanEvolutionRepository,
-    ProactiveCandidateRepository, ProjectRepository, ProviderDiagnosticsRepository,
-    RepairRepository, RoutingRepository, RunRecoveryRepository, RunRepository,
-    RuntimeConfigRepository, ScheduledJobRepository, ScopeRepository, ScorecardRepository,
-    SessionSearchRepository, SessionSnapshotRepository, SkillRepository, StorageHealthRepository,
-    SwarmRepository, TaskRepository, ToolLedgerRepository, UsageRepository, WarRoomRepository,
-    WorkflowRepository, WorktreeRepository,
+    CrossSessionRepository, DesktopRepository, EstopRepository, EvolutionRepository,
+    ExpertRepository, FileIntentRepository, GoalContractRepository, GoalRepository,
+    GroupGraphRepository, IdentityRepository, LearningRepository, ManagedSubagentRepository,
+    McpTaskRepository, MemoryRepository, ModRepository, NotificationRepository,
+    OperationsRepository, OvernightRunRepository, OwnershipRepository, PeerRepository,
+    PlanEvolutionRepository, ProactiveCandidateRepository, ProjectRepository,
+    ProviderDiagnosticsRepository, RepairRepository, RoutingRepository, RunRecoveryRepository,
+    RunRepository, RuntimeConfigRepository, ScheduledJobRepository, ScopeRepository,
+    ScorecardRepository, SessionSearchRepository, SessionSnapshotRepository, SkillRepository,
+    StorageHealthRepository, SwarmRepository, TaskRepository, ToolLedgerRepository,
+    UsageRepository, WarRoomRepository, WorkflowRepository, WorktreeRepository,
 };
 
 use crate::{
@@ -25,7 +27,7 @@ use crate::{
     SurrealBotRepository, SurrealCapabilityLedger, SurrealCapabilityRepository,
     SurrealCompanyOsRepository, SurrealConfig, SurrealContextWindowRepository,
     SurrealConversationRepository, SurrealCoreStore, SurrealCronRepository,
-    SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository,
+    SurrealCrossSessionRepository, SurrealDesktopRepository, SurrealEngine, SurrealEstopRepository,
     SurrealEvolutionRepository, SurrealExpertRepository, SurrealFileIntentRepository,
     SurrealGoalContractRepository, SurrealGoalRepository, SurrealGroupGraphRepository,
     SurrealIdentityRepository, SurrealLearningRepository, SurrealManagedSubagentRepository,
@@ -65,6 +67,7 @@ pub struct SurrealRepositories {
     pub bot_config: Arc<dyn BotConfigRepository>,
     pub managed_subagents: Arc<dyn ManagedSubagentRepository>,
     pub delegation: Arc<dyn crate::DelegationRepository>,
+    pub desktop: Arc<dyn DesktopRepository>,
     pub tasks: Arc<dyn TaskRepository>,
     pub mcp_tasks: Arc<dyn McpTaskRepository>,
     pub war_rooms: Arc<dyn WarRoomRepository>,
@@ -152,6 +155,7 @@ impl SurrealRepositories {
             conversations: self.conversations.clone(),
             cron: self.cron.clone(),
             cross_session: self.cross_session.clone(),
+            desktop: self.desktop.clone(),
             estops: self.estops.clone(),
             evolution: self.evolution.clone(),
             experts: self.experts.clone(),
@@ -277,6 +281,10 @@ impl SurrealRepositories {
                 owner_id.clone(),
             )),
             delegation: Arc::new(crate::SurrealDelegationRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            desktop: Arc::new(SurrealDesktopRepository::new(
                 engine.clone(),
                 owner_id.clone(),
             )),
@@ -464,6 +472,7 @@ impl SurrealRepositories {
                 self.engine.clone(),
                 owner_id.clone(),
             )),
+            desktop: self.desktop.scoped_to(&owner_id),
             tasks: Arc::new(SurrealTaskRepository::new(
                 self.core.clone(),
                 owner_id.clone(),
@@ -594,6 +603,68 @@ impl SurrealRepositories {
             )),
         }
     }
+}
+
+/// Service name under which [`DesktopRepositoryHandle`] is registered.
+///
+/// A composition that owns the storage runtime registers the owner-scoped
+/// desktop repository under this name, grants it to the desktop plugins in
+/// their activation's `accessible_services`, and those plugins resolve it with
+/// [`DESKTOP_REPOSITORY_SERVICE_KEY`].
+pub const DESKTOP_REPOSITORY_SERVICE: &str = "phoenix.desktop.repository";
+
+/// Typed key of the desktop record repository service.
+pub const DESKTOP_REPOSITORY_SERVICE_KEY: ServiceKey<DesktopRepositoryHandle> =
+    ServiceKey::new(DESKTOP_REPOSITORY_SERVICE);
+
+/// Sized handle carrying `Arc<dyn DesktopRepository>` as a plugin service.
+///
+/// [`ServiceKey`] needs a sized service type and `dyn DesktopRepository` is
+/// unsized, so the trait object travels inside this newtype - the same shape
+/// as the other trait-object services in the plugin SDK (for example the
+/// agent loop service).
+#[derive(Clone)]
+pub struct DesktopRepositoryHandle {
+    repository: Arc<dyn DesktopRepository>,
+}
+
+impl DesktopRepositoryHandle {
+    /// Wrap one owner-scoped desktop repository.
+    #[must_use]
+    pub fn new(repository: Arc<dyn DesktopRepository>) -> Self {
+        Self { repository }
+    }
+
+    /// The wrapped owner-scoped repository.
+    #[must_use]
+    pub fn repository(&self) -> Arc<dyn DesktopRepository> {
+        Arc::clone(&self.repository)
+    }
+}
+
+impl std::fmt::Debug for DesktopRepositoryHandle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DesktopRepositoryHandle")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Register `repository` on `context` for the desktop plugins to resolve.
+///
+/// # Errors
+///
+/// Returns the plugin error when the context lacks the `services.register`
+/// permission, the service name is invalid, or a service of that name and
+/// type is already registered.
+pub fn register_desktop_repository(
+    context: &PluginContext,
+    repository: Arc<dyn DesktopRepository>,
+) -> Result<(), PluginError> {
+    context.register_service_key(
+        &DESKTOP_REPOSITORY_SERVICE_KEY,
+        Arc::new(DesktopRepositoryHandle::new(repository)),
+    )
 }
 
 #[cfg(test)]

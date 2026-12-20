@@ -23,6 +23,8 @@ pub use phoenix_computer as computer;
 pub use phoenix_computer::computer_windows;
 pub use phoenix_scheduler::cron::cron_tool;
 pub use phoenix_decisions::decisions;
+#[cfg(feature = "desktop")]
+pub use phoenix_desktop_control as desktop;
 #[cfg(feature = "documents")]
 pub use phoenix_documents::documents;
 pub use phoenix_groupchat as group_chat;
@@ -355,6 +357,7 @@ fn strictest_decision(left: ToolDecision, right: ToolDecision) -> ToolDecision {
     }
 }
 
+#[cfg(feature = "multimodal")]
 fn audio_config(config: &ToolPolicyConfig) -> audio::AudioConfig {
     audio::AudioConfig {
         tts_endpoint: config.tts_endpoint.clone(),
@@ -647,16 +650,19 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
             "council",
             "the council was configured with at least two models",
         ),
+        #[cfg(feature = "multimodal")]
         (
             config.vision_enabled,
             vision::VISION_TOOL,
             "vision analysis was explicitly enabled in [tools] vision",
         ),
+        #[cfg(feature = "multimodal")]
         (
             config.tts_enabled,
             audio::TTS_TOOL,
             "text-to-speech was explicitly enabled in [tools] tts",
         ),
+        #[cfg(feature = "multimodal")]
         (
             config.stt_enabled,
             audio::STT_TOOL,
@@ -858,6 +864,7 @@ pub struct ToolRegistry {
     image_model: Option<String>,
     image_model_id: Option<String>,
     vision_model: Option<String>,
+    #[cfg(feature = "multimodal")]
     audio: audio::AudioConfig,
     code_kernel: code_exec::KernelConfig,
     browser: std::sync::Arc<std::sync::Mutex<Option<browser::Browser>>>,
@@ -872,7 +879,7 @@ pub struct ToolRegistry {
     browser_config: browser::BrowserConfig,
     computer_policy: computer::ControlPolicy,
     computer_last_capture:
-        std::sync::Arc<std::sync::Mutex<Option<computer_windows::CaptureHandles>>>,
+        std::sync::Arc<std::sync::Mutex<Option<computer::IssuedSnapshot>>>,
     research_model: Option<String>,
     research_output_root: Option<PathBuf>,
     skill_write_approval: bool,
@@ -1176,6 +1183,7 @@ impl ToolRegistry {
                 .clone()
                 .or_else(|| config.image_model.clone()),
             vision_model: config.vision_model.clone(),
+            #[cfg(feature = "multimodal")]
             audio: audio_config(config),
             code_kernel: code_kernel(config),
             browser: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -1428,12 +1436,15 @@ impl ToolRegistry {
                 ).with_timeout_ms(120_000).with_max_output_bytes(16 * 1024).with_categories(&["image", "network"]),
             );
         }
+        #[cfg(feature = "multimodal")]
         if config.vision_enabled {
             specs.push(vision::spec());
         }
+        #[cfg(feature = "multimodal")]
         if config.tts_enabled {
             specs.push(audio::tts_spec());
         }
+        #[cfg(feature = "multimodal")]
         if config.stt_enabled {
             specs.push(audio::stt_spec());
         }
@@ -1639,6 +1650,7 @@ impl ToolRegistry {
                 .clone()
                 .or_else(|| config.image_model.clone()),
             vision_model: config.vision_model.clone(),
+            #[cfg(feature = "multimodal")]
             audio: audio_config(config),
             code_kernel: code_kernel(config),
             browser: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -3245,6 +3257,7 @@ impl ToolRegistry {
         Some(phoenix_skills::SkillLibrary::new(user_root, project_root))
     }
 
+    #[cfg(feature = "multimodal")]
     async fn execute_text_to_speech(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -3279,6 +3292,7 @@ impl ToolRegistry {
         }
     }
 
+    #[cfg(feature = "multimodal")]
     async fn execute_transcribe_audio(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -3335,7 +3349,13 @@ impl ToolRegistry {
             let mut guard = last_capture
                 .lock()
                 .map_err(|_| "the desktop-control state lock is poisoned".to_string())?;
-            *guard = Some(handles);
+            // Keep the issued observation with its platform identities so a
+            // later action validates its token against what the caller saw,
+            // then re-identifies the target in the current UI.
+            *guard = Some(computer::IssuedSnapshot {
+                observation: observation.clone(),
+                identities: handles.handles.clone(),
+            });
             let mut structured = serde_json::to_value(&observation)
                 .map_err(|error| format!("the observation could not be encoded: {error}"))?;
             if let Some(bytes) = screenshot {
@@ -3406,44 +3426,52 @@ impl ToolRegistry {
                 ));
             }
         };
-        {
-            let guard = match self.computer_last_capture.lock() {
+        // One action per issued observation: taking the snapshot makes a
+        // replay impossible even if the action below is refused.
+        let issued = {
+            let mut guard = match self.computer_last_capture.lock() {
                 Ok(guard) => guard,
                 Err(_) => return ToolOutput::error("the desktop-control state lock is poisoned"),
             };
-            if guard.is_none() {
-                return ToolOutput::error(
-                    "observe first: an action is resolved against the observation that precedes it",
-                );
+            match guard.take() {
+                Some(issued) => issued,
+                None => {
+                    return ToolOutput::error(
+                        "observe first: an action is resolved against the observation that precedes it",
+                    );
+                }
             }
-        }
+        };
         let policy = self.computer_policy.clone();
         let task = tokio::task::spawn_blocking(move || -> Result<(String, Value), String> {
             let (fresh, handles, _) = computer_windows::capture(false)?;
-            match computer::resolve_dispatch(&policy, &fresh, &sentinel, &action) {
+            match computer::resolve_issued(
+                &policy,
+                &issued,
+                &fresh,
+                &handles.handles,
+                &sentinel,
+                &action,
+            ) {
                 computer::DispatchDecision::Refused(refusal) => Err(format!(
                     "refused ({}): the action did not run",
                     refusal.as_str()
                 )),
-                computer::DispatchDecision::Allowed { .. } => {
+                computer::DispatchDecision::Allowed { element, .. } => {
                     let handle = handles
                         .handles
-                        .get(action.index())
+                        .get(element.index)
                         .copied()
                         .ok_or_else(|| "the element is gone from the fresh capture".to_string())?;
                     computer_windows::perform(&action, handle, policy.allow_paste)?;
-                    let element = fresh.elements.get(&action.index()).cloned();
-                    let step = element
-                        .and_then(|element| {
-                            computer::to_step(
-                                &fresh,
-                                &computer::DispatchDecision::Allowed {
-                                    action: action.as_str().to_string(),
-                                    element,
-                                },
-                            )
-                        })
-                        .ok_or_else(|| "the dispatch could not be stepped".to_string())?;
+                    let step = computer::to_step(
+                        &fresh,
+                        &computer::DispatchDecision::Allowed {
+                            action: action.as_str().to_string(),
+                            element,
+                        },
+                    )
+                    .ok_or_else(|| "the dispatch could not be stepped".to_string())?;
                     Ok((
                         format!(
                             "done: {} on `{}` in `{}`",
@@ -3899,6 +3927,7 @@ impl ToolRegistry {
         .map_err(|error| format!("browser input task failed: {error}"))?
     }
 
+    #[cfg(feature = "multimodal")]
     async fn execute_vision_analyze(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");

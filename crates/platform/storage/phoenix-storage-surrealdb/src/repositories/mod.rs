@@ -40,6 +40,7 @@ pub use phoenix_storage_misc_repos::repositories::notification_repository;
 pub use phoenix_storage_misc_repos::repositories::operations_repository;
 pub use phoenix_storage_evolution_repos::repositories::overnight;
 pub use phoenix_storage_swarm_repos::repositories::peer_repository;
+pub use phoenix_storage_desktop_repos::repositories::desktop_repository;
 pub use phoenix_storage_evolution_repos::repositories::plan_evolution;
 pub use phoenix_storage_evolution_repos::repositories::proactive_repository;
 pub use phoenix_storage_work_repos::repositories::project_repository;
