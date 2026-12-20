@@ -712,11 +712,12 @@ fn install(
             println!("the notification-area tray is only available on Windows");
         }
     }
-    if no_start {
+    if no_start && !registers_windows_autostart_without_start(registration.manager) {
         println!("to activate it: {}", registration.activation);
         return Ok(0);
     }
-    if let Err(error) = activate(&registration, true) {
+    let start_now = !no_start;
+    if let Err(error) = activate(&registration, start_now) {
         if !system {
             return Err(error);
         }
@@ -749,7 +750,7 @@ fn install(
         spec = fallback_spec;
         registration = fallback_registration;
         watchdog_spec = fallback_watchdog_spec;
-        activate(&registration, true)?;
+        activate(&registration, start_now)?;
     }
     // SL-14: after activation, only the launchers referenced by the active
     // tasks are valid. Older digest-named copies are dead weight and can point
@@ -762,7 +763,13 @@ fn install(
         keep.push(launcher);
     }
     prune_stale_launchers(&paths, &keep);
-    println!("{}", activation_summary(registration.manager));
+    if no_start {
+        println!(
+            "the service startup task was registered; the install command did not directly launch Phoenix"
+        );
+    } else {
+        println!("{}", activation_summary(registration.manager));
+    }
     Ok(0)
 }
 
@@ -1361,6 +1368,16 @@ fn activation_starts_service(manager: ServiceManager) -> bool {
     !matches!(manager, ServiceManager::Container | ServiceManager::Manual)
 }
 
+/// Windows task activation creates an ONSTART/ONLOGON registration without
+/// launching Phoenix. `--no-start` must still run that activation so the task
+/// exists for the next boot or login.
+fn registers_windows_autostart_without_start(manager: ServiceManager) -> bool {
+    matches!(
+        manager,
+        ServiceManager::WindowsTaskScheduler | ServiceManager::WindowsOnStartTask
+    )
+}
+
 fn activation_summary(manager: ServiceManager) -> &'static str {
     if activation_starts_service(manager) {
         "the service is registered and starting"
@@ -1781,5 +1798,21 @@ mod tests {
                 "{manager:?}"
             );
         }
+    }
+
+    #[test]
+    fn no_start_still_activates_windows_autostart_registration() {
+        assert!(registers_windows_autostart_without_start(
+            ServiceManager::WindowsTaskScheduler
+        ));
+        assert!(registers_windows_autostart_without_start(
+            ServiceManager::WindowsOnStartTask
+        ));
+        assert!(!registers_windows_autostart_without_start(
+            ServiceManager::SystemdSystem
+        ));
+        assert!(!registers_windows_autostart_without_start(
+            ServiceManager::Launchd
+        ));
     }
 }
