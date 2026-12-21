@@ -5221,6 +5221,39 @@ const fn default_computer_max_actions_per_second() -> u32 {
     10
 }
 
+/// The browser engine the tool drives. `chrome_cdp` talks to a Chrome-family
+/// browser over the DevTools protocol; `agent_browser` and `obscura` are the
+/// optional external engines, enabled only when their binary is configured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserBackendSetting {
+    ChromeCdp,
+    AgentBrowser,
+    Obscura,
+}
+
+impl Default for BrowserBackendSetting {
+    fn default() -> Self {
+        Self::ChromeCdp
+    }
+}
+
+const fn default_browser_backend() -> BrowserBackendSetting {
+    BrowserBackendSetting::ChromeCdp
+}
+fn default_browser_engine_allowlist() -> Vec<String> {
+    vec!["chrome".to_string()]
+}
+const fn default_browser_idle_timeout_s() -> u64 {
+    300
+}
+const fn default_browser_snapshot_max_depth() -> usize {
+    8
+}
+const fn default_browser_snapshot_max_nodes() -> usize {
+    500
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolsConfig {
@@ -5350,6 +5383,23 @@ pub struct ToolsConfig {
     pub browser_timeout_ms: u64,
     #[serde(default)]
     pub browser_allow_private_urls: bool,
+    #[serde(default = "default_browser_backend")]
+    pub browser_backend: BrowserBackendSetting,
+    /// Engine names the browser tool may launch, in preference order.
+    #[serde(default = "default_browser_engine_allowlist")]
+    pub browser_engine_allowlist: Vec<String>,
+    #[serde(default)]
+    pub browser_agent_browser_binary: Option<String>,
+    #[serde(default)]
+    pub browser_obscura_binary: Option<String>,
+    #[serde(default = "default_browser_idle_timeout_s")]
+    pub browser_idle_timeout_s: u64,
+    #[serde(default = "default_browser_snapshot_max_depth")]
+    pub browser_snapshot_max_depth: usize,
+    #[serde(default = "default_browser_snapshot_max_nodes")]
+    pub browser_snapshot_max_nodes: usize,
+    #[serde(default)]
+    pub browser_allow_private_network: bool,
     #[serde(default)]
     pub computer_control: bool,
     #[serde(default)]
@@ -5627,6 +5677,14 @@ impl Default for ToolsConfig {
             browser_headless: default_browser_headless(),
             browser_timeout_ms: default_browser_timeout_ms(),
             browser_allow_private_urls: false,
+            browser_backend: default_browser_backend(),
+            browser_engine_allowlist: default_browser_engine_allowlist(),
+            browser_agent_browser_binary: None,
+            browser_obscura_binary: None,
+            browser_idle_timeout_s: default_browser_idle_timeout_s(),
+            browser_snapshot_max_depth: default_browser_snapshot_max_depth(),
+            browser_snapshot_max_nodes: default_browser_snapshot_max_nodes(),
+            browser_allow_private_network: false,
             computer_control: false,
             computer_allow_paste: false,
             computer_allowed_windows: Vec::new(),
