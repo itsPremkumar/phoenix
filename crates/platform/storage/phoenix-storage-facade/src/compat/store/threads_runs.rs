@@ -1259,6 +1259,38 @@ impl crate::RunRepository for Store {
     async fn recover_in_flight_runs(&self) -> phoenix_core::Result<crate::RunRecoverySummary> {
         self.repositories.runs.recover_in_flight_runs().await
     }
+    async fn claim_run_lease(
+        &self,
+        id: phoenix_core::RunId,
+        lease_owner: &str,
+        ttl: std::time::Duration,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .runs
+            .claim_run_lease(id, lease_owner, ttl)
+            .await
+    }
+    async fn renew_run_lease(
+        &self,
+        id: phoenix_core::RunId,
+        lease_owner: &str,
+        ttl: std::time::Duration,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .runs
+            .renew_run_lease(id, lease_owner, ttl)
+            .await
+    }
+    async fn release_run_lease(
+        &self,
+        id: phoenix_core::RunId,
+        lease_owner: &str,
+    ) -> phoenix_core::Result<()> {
+        self.repositories
+            .runs
+            .release_run_lease(id, lease_owner)
+            .await
+    }
     async fn create_run_with_parent(
         &self,
         id: phoenix_core::RunId,

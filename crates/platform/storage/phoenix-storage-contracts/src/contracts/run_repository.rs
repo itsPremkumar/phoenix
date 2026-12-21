@@ -7,6 +7,40 @@ use std::sync::Arc;
 pub trait RunRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn RunRepository>;
     async fn recover_in_flight_runs(&self) -> Result<RunRecoverySummary>;
+    /// Claims the executor lease for an in-flight run.
+    ///
+    /// The lease marks the process driving the run so periodic recovery never
+    /// settles a run whose executor is still alive. Backends without lease
+    /// support report the operation as unavailable; recovery then keeps its
+    /// pre-lease behavior for their runs.
+    async fn claim_run_lease(
+        &self,
+        _id: RunId,
+        _lease_owner: &str,
+        _ttl: std::time::Duration,
+    ) -> Result<bool> {
+        Err(PhoenixError::Unavailable(
+            "run leases are not implemented by this backend".into(),
+        ))
+    }
+    /// Extends a lease this executor still holds. `Ok(false)` means the lease
+    /// is no longer ours (the run settled or another executor took over).
+    async fn renew_run_lease(
+        &self,
+        _id: RunId,
+        _lease_owner: &str,
+        _ttl: std::time::Duration,
+    ) -> Result<bool> {
+        Err(PhoenixError::Unavailable(
+            "run leases are not implemented by this backend".into(),
+        ))
+    }
+    /// Clears the lease only when `lease_owner` still holds it.
+    async fn release_run_lease(&self, _id: RunId, _lease_owner: &str) -> Result<()> {
+        Err(PhoenixError::Unavailable(
+            "run leases are not implemented by this backend".into(),
+        ))
+    }
     async fn create_run_with_parent(
         &self,
         id: RunId,

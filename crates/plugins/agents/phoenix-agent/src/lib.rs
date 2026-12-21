@@ -52,6 +52,7 @@ use phoenix_storage_surrealdb::memory_substrate::{
     DEFAULT_TRUST as HEURISTIC_TRUST,
 };
 use selfheal::{SelfHealAction, SelfHealContext};
+use run_lease::RunLeaseGuard;
 
 /// Auto-captured memories have no judge or measurement behind their scores.
 /// The storage contract requires concrete f64 values, so we use its canonical
@@ -82,6 +83,7 @@ pub mod personality;
 pub mod presets;
 mod profile;
 pub mod recipes;
+mod run_lease;
 pub mod roles;
 pub mod runs_surface;
 mod scoped;
@@ -5870,7 +5872,8 @@ impl AgentRunner {
             run_id.to_string(),
             cancellation.clone(),
         );
-        match runner
+        let mut run_lease = RunLeaseGuard::acquire(runner.runs(), run_id).await;
+        let outcome = match runner
             .run_loop(
                 thread_id,
                 run_id,
@@ -5910,7 +5913,9 @@ impl AgentRunner {
                     .await;
                 Err(error)
             }
-        }
+        };
+        run_lease.release().await;
+        outcome
     }
 
     pub async fn resume_approved_call(&self, approval_id: ApprovalId) -> Result<MessageRow> {
@@ -6267,6 +6272,7 @@ impl AgentRunner {
             .find(|message| message.role == Role::User && !is_turn_aborted_marker(message))
             .cloned()
             .ok_or_else(|| PhoenixError::Storage("resumed turn has no user message".into()))?;
+        let mut run_lease = RunLeaseGuard::acquire(self.runs(), run_id).await;
         let result = self
             .run_loop(
                 thread_id,
@@ -6282,7 +6288,7 @@ impl AgentRunner {
                 Vec::new(),
             )
             .await;
-        match result {
+        let outcome = match result {
             Ok(row) => {
                 self.runs()
                     .complete_run_with_output(
@@ -6344,7 +6350,9 @@ impl AgentRunner {
                     .log_if_failed("run_finished_failure");
                 Err(error)
             }
-        }
+        };
+        run_lease.release().await;
+        outcome
     }
 
     pub fn execute_turn_stream(
@@ -7087,7 +7095,8 @@ impl AgentRunner {
                 .await;
             return Err(error);
         }
-        match self
+        let mut run_lease = RunLeaseGuard::acquire(self.runs(), run_id).await;
+        let outcome = match self
             .run_loop(
                 thread_id,
                 run_id,
@@ -7136,6 +7145,7 @@ impl AgentRunner {
             }
             Err(error) => {
                 if matches!(&error, PhoenixError::ApprovalRequired { .. }) {
+                    run_lease.release().await;
                     return Err(error);
                 }
                 let interrupted = matches!(&error, PhoenixError::Cancelled)
@@ -7196,7 +7206,9 @@ impl AgentRunner {
                     .log_if_failed("run_finished_failure");
                 Err(error)
             }
-        }
+        };
+        run_lease.release().await;
+        outcome
     }
 
     async fn record_turn_aborted(&self, thread_id: ThreadId, run_id: RunId) {

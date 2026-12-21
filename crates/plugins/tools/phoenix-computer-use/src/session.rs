@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ComputerUseSettings;
 
+/// The largest request the plugin writes to the child's stdin.
+pub const MAX_REQUEST_BYTES: usize = 128 * 1024;
 /// Per-node byte budget used to size the bounded response envelope.
 pub const TREE_NODE_BUDGET_BYTES: usize = 2 * 1024;
 /// Room for protocol fields around the tree and screenshot in one response.
@@ -240,19 +242,21 @@ pub fn secure_elements(tree: &str) -> BTreeSet<u64> {
 
 fn looks_secure(description: &str) -> bool {
     let lower = description.to_ascii_lowercase();
-    const MARKERS: &[&str] = &[
-        "passwordfield",
-        "securetextfield",
-        "axsecure",
-        "password text",
-        "ispassword",
-        "protected=true",
-        "value=<secure>",
-        "value=\"<secure>\"",
-    ];
-    MARKERS.iter().any(|marker| lower.contains(marker))
+    SECURE_MARKERS.iter().any(|marker| lower.contains(marker))
         || lower.split_whitespace().any(|token| token == "secure")
 }
+
+/// Substrings that identify a password or secure field in one tree line.
+const SECURE_MARKERS: &[&str] = &[
+    "passwordfield",
+    "securetextfield",
+    "axsecure",
+    "password text",
+    "ispassword",
+    "protected=true",
+    "value=<secure>",
+    "value=\"<secure>\"",
+];
 
 /// The idle clock of one session.
 #[derive(Debug, Clone)]
@@ -277,9 +281,8 @@ impl SessionClock {
 
     #[must_use]
     pub fn is_expired(&self, now: Instant) -> bool {
-        self.timeout.is_some_and(|timeout| {
-            now.saturating_duration_since(self.last_activity) >= timeout
-        })
+        self.timeout
+            .is_some_and(|timeout| now.saturating_duration_since(self.last_activity) >= timeout)
     }
 
     pub fn record(&mut self, now: Instant) {
@@ -319,7 +322,11 @@ mod tests {
 
     #[test]
     fn a_tree_over_the_node_limit_is_truncated_with_a_marker() {
-        let tree: String = (0..20).map(|index| format!("[{index}] Pane value=\"\"\n")).collect();
+        use std::fmt::Write as _;
+        let mut tree = String::new();
+        for index in 0..20 {
+            writeln!(tree, "[{index}] Pane value=\"\"").unwrap();
+        }
         let bounded = bound_tree(&tree, 5, 99);
         assert!(bounded.truncated);
         assert_eq!(bounded.nodes, 5);

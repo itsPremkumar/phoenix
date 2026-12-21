@@ -1063,15 +1063,29 @@ impl ToolRegistry {
     }
 
     /// The server of an `mcp.<server>.<tool>` name.
-    fn mcp_server_of(name: &str) -> Option<&str> {
-        name.strip_prefix("mcp.")
-            .and_then(|rest| rest.split('.').next())
-            .filter(|server| !server.is_empty())
+    ///
+    /// Server ids may contain dots (`github.com`), so the name is attributed to
+    /// the longest configured server id, exactly like
+    /// [`phoenix_mcp::tasks::attribution::attribute_server`]. When no
+    /// configured id matches, the first segment is kept for diagnostics only.
+    fn mcp_server_of<'a>(&'a self, name: &'a str) -> Option<&'a str> {
+        self.mcp_tool_parts(name).map(|(server, _)| server)
+    }
+
+    /// Split an `mcp.<server>.<tool>` name at the longest configured server id.
+    fn mcp_tool_parts<'a>(&'a self, name: &'a str) -> Option<(&'a str, &'a str)> {
+        let configured = self.mcp_servers.iter().map(|server| server.id.as_str());
+        if let Some(parts) = phoenix_mcp::tasks::attribution::attribute_server(name, configured) {
+            return Some(parts);
+        }
+        let rest = name.strip_prefix("mcp.")?;
+        let (server, tool) = rest.split_once('.')?;
+        (!server.is_empty() && !tool.is_empty()).then_some((server, tool))
     }
 
     /// The typed refusal for a dispatch naming an ungranted MCP server.
     fn mcp_grant_refusal(&self, name: &str) -> Option<String> {
-        let server = Self::mcp_server_of(name)?;
+        let server = self.mcp_server_of(name)?;
         (!self.mcp_server_allowed(server))
             .then(|| phoenix_mcp::McpError::NotGranted(server.to_string()).to_string())
     }
@@ -2043,13 +2057,9 @@ impl ToolRegistry {
         name: &str,
         arguments: &Value,
     ) -> Result<phoenix_mcp::CallToolResult, String> {
-        let mut parts = name.splitn(3, '.');
-        let prefix = parts.next().unwrap_or_default();
-        let server = parts.next().unwrap_or_default();
-        let tool = parts.next().unwrap_or_default();
-        if prefix != "mcp" || server.is_empty() || tool.is_empty() {
-            return Err(format!("`{name}` is not an MCP tool name"));
-        }
+        let (server, tool) = self
+            .mcp_tool_parts(name)
+            .ok_or_else(|| format!("`{name}` is not an MCP tool name"))?;
         let server_trust = self
             .mcp_servers
             .iter()
@@ -2306,7 +2316,7 @@ impl ToolRegistry {
         let mut specs: Vec<ToolSpec> = self
             .specs
             .iter()
-            .filter(|spec| match Self::mcp_server_of(&spec.name) {
+            .filter(|spec| match self.mcp_server_of(&spec.name) {
                 Some(server) => self.mcp_server_allowed(server),
                 None => true,
             })

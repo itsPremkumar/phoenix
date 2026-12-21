@@ -471,6 +471,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 120, name: "0120_desktop_record_privacy_backfill", content: include_str!("../migrations/0120_desktop_record_privacy_backfill.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 121, name: "0121_remove_unused_computed_fields", content: include_str!("../migrations/0121_remove_unused_computed_fields.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 122, name: "0122_subagent_batch_cancelled_counter", content: include_str!("../migrations/0122_subagent_batch_cancelled_counter.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 123, name: "0123_run_lease", content: include_str!("../migrations/0123_run_lease.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -1126,8 +1127,8 @@ mod tests {
     /// table groups, the 0116 evolution decision audit columns, the three
     /// 0117 reissued-DDL groups, the 0118 plan revision unique index, the
     /// five 0119 desktop record tables, the one 0120 desktop privacy
-    /// backfill group, the 0121 computed-field removal and the 0122
-    /// subagent-batch cancelled counter) plus one
+    /// backfill group, the 0121 computed-field removal, the 0122
+    /// subagent-batch cancelled counter and the 0123 run lease fields) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -1137,7 +1138,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 259);
+        assert_eq!(migration_statements().len(), 260);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1350,7 +1351,7 @@ mod tests {
             (1..=REBASELINE_MIGRATION_VERSION)
                 .chain([
                     99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114,
-                    115, 116, 117, 118, 119, 120, 121, 122
+                    115, 116, 117, 118, 119, 120, 121, 122, 123
                 ])
                 .collect::<Vec<_>>()
         );
@@ -1401,11 +1402,11 @@ mod tests {
         assert_eq!(reapply.version, 117);
         assert_eq!(reapply.kind, MigrationKind::Base);
         assert_eq!(reapply.statements.len(), 3, "one group per reissued source group");
-        assert_eq!(latest_base_migration_version(), 122);
+        assert_eq!(latest_base_migration_version(), 123);
         assert_eq!(
             versions.last().copied(),
-            Some(122),
-            "0122 is the highest boot migration; 0117 stays embedded"
+            Some(123),
+            "0123 is the highest boot migration; 0117 stays embedded"
         );
         assert!(
             versions.contains(&99),

@@ -12,7 +12,7 @@
 //! [`ComputerUseSettings`] mirrors that section with serde defaults so this
 //! crate can be used and tested before the host wiring lands.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -186,8 +186,14 @@ mod tests {
         assert_eq!(settings.max_tree_nodes, DEFAULT_MAX_TREE_NODES);
         assert_eq!(settings.max_tree_depth, DEFAULT_MAX_TREE_DEPTH);
         assert_eq!(settings.action_rate_limit, DEFAULT_ACTION_RATE_LIMIT);
-        assert_eq!(settings.per_action_deadline_ms, DEFAULT_PER_ACTION_DEADLINE_MS);
-        assert_eq!(settings.session_idle_timeout_s, DEFAULT_SESSION_IDLE_TIMEOUT_S);
+        assert_eq!(
+            settings.per_action_deadline_ms,
+            DEFAULT_PER_ACTION_DEADLINE_MS
+        );
+        assert_eq!(
+            settings.session_idle_timeout_s,
+            DEFAULT_SESSION_IDLE_TIMEOUT_S
+        );
     }
 
     #[test]

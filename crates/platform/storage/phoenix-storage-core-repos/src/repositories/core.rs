@@ -85,6 +85,14 @@ pub struct RunRecord {
     pub checkpoint: Option<String>,
 }
 
+/// Expiry timestamp for a lease TTL, saturating at the representable range.
+fn lease_expiry(ttl: std::time::Duration) -> Datetime {
+    Datetime::from(
+        chrono::Utc::now()
+            + chrono::Duration::seconds(i64::try_from(ttl.as_secs()).unwrap_or(i64::MAX)),
+    )
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct RunEventRecord {
     pub id: RecordId,
@@ -2668,6 +2676,98 @@ impl SurrealCoreStore {
         Ok(total)
     }
 
+    /// Claims the executor lease for an in-flight run.
+    ///
+    /// The lease marks the process currently driving the run so the periodic
+    /// recovery pass never settles a run whose executor is still alive (see
+    /// `recover_in_flight_runs_for_owner`). Takeover is safe without reading
+    /// the previous owner: the run state machine rejects `running -> running`,
+    /// so only the process that transitioned the run into an active state can
+    /// be executing it. A settled run is never claimable.
+    pub async fn claim_run_lease_for_owner(
+        &self,
+        record_id: &str,
+        owner_id: &str,
+        lease_owner: &str,
+        ttl: std::time::Duration,
+    ) -> SurrealResult<bool> {
+        #[derive(Deserialize, SurrealValue)]
+        struct ClaimedLease {
+            id: RecordId,
+        }
+        let rows: Vec<ClaimedLease> = self
+            .engine
+            .query_with(
+                "UPDATE $id SET lease_owner = $lease, lease_expires = $until \
+                 WHERE owner_id = $owner AND state NOT IN ['completed','failed','cancelled'] \
+                 RETURN AFTER;",
+                vec![
+                    ("id", value(Self::id("run", record_id))),
+                    ("owner", value(owner_id.to_string())),
+                    ("lease", value(lease_owner.to_string())),
+                    ("until", value(lease_expiry(ttl))),
+                ],
+            )
+            .await
+            .map_err(|error| SurrealError::Query(format!("cannot claim run lease: {error}")))?;
+        Ok(!rows.is_empty())
+    }
+
+    /// Extends a lease this executor still holds. Returns `false` once the run
+    /// settled or another executor took the lease over.
+    pub async fn renew_run_lease_for_owner(
+        &self,
+        record_id: &str,
+        owner_id: &str,
+        lease_owner: &str,
+        ttl: std::time::Duration,
+    ) -> SurrealResult<bool> {
+        #[derive(Deserialize, SurrealValue)]
+        struct RenewedLease {
+            id: RecordId,
+        }
+        let rows: Vec<RenewedLease> = self
+            .engine
+            .query_with(
+                "UPDATE $id SET lease_expires = $until \
+                 WHERE owner_id = $owner AND lease_owner = $lease \
+                   AND state NOT IN ['completed','failed','cancelled'] \
+                 RETURN AFTER;",
+                vec![
+                    ("id", value(Self::id("run", record_id))),
+                    ("owner", value(owner_id.to_string())),
+                    ("lease", value(lease_owner.to_string())),
+                    ("until", value(lease_expiry(ttl))),
+                ],
+            )
+            .await
+            .map_err(|error| SurrealError::Query(format!("cannot renew run lease: {error}")))?;
+        Ok(!rows.is_empty())
+    }
+
+    /// Clears the lease only while `lease_owner` still holds it, so a stale
+    /// release can never erase a newer executor's lease.
+    pub async fn release_run_lease_for_owner(
+        &self,
+        record_id: &str,
+        owner_id: &str,
+        lease_owner: &str,
+    ) -> SurrealResult<()> {
+        self.engine
+            .query_with::<RunRecord>(
+                "UPDATE $id SET lease_owner = NONE, lease_expires = NONE \
+                 WHERE owner_id = $owner AND lease_owner = $lease RETURN NONE;",
+                vec![
+                    ("id", value(Self::id("run", record_id))),
+                    ("owner", value(owner_id.to_string())),
+                    ("lease", value(lease_owner.to_string())),
+                ],
+            )
+            .await
+            .map_err(|error| SurrealError::Query(format!("cannot release run lease: {error}")))?;
+        Ok(())
+    }
+
     pub async fn recover_in_flight_runs_for_owner(
         &self,
         owner_id: &str,
@@ -2684,12 +2784,13 @@ impl SurrealCoreStore {
         #[derive(SurrealValue)]
         struct PersistedState {
             state: String,
+            leased: Option<bool>,
         }
 
         let candidates: Vec<RunRecord> = self
             .engine()
             .query_with(
-                "SELECT * FROM run WHERE owner_id = $owner AND state NOT IN ['completed','failed','cancelled','paused'] ORDER BY created_at ASC;",
+                "SELECT * FROM run WHERE owner_id = $owner AND state NOT IN ['completed','failed','cancelled','paused'] AND (lease_expires = NONE OR lease_expires <= time::now()) ORDER BY created_at ASC;",
                 vec![("owner", value(owner_id.to_string()))],
             )
             .await?;
@@ -2748,9 +2849,10 @@ impl SurrealCoreStore {
                     for decision in decisions {
                         let run_id = decision.run.id.clone();
                         // Never overwrite a state another actor settled between
-                        // classification and this write.
+                        // classification and this write, and never settle a
+                        // run whose executor renewed its lease meanwhile.
                         let mut state_response = transaction
-                            .query("SELECT state FROM $run WHERE owner_id = $owner LIMIT 1;")
+                            .query("SELECT state, (lease_expires != NONE AND lease_expires > time::now()) AS leased FROM $run WHERE owner_id = $owner LIMIT 1;")
                             .bind(("run", value(run_id.clone())))
                             .bind(("owner", value(owner.clone())))
                             .await
@@ -2758,12 +2860,15 @@ impl SurrealCoreStore {
                             .check()
                             .map_err(|error| SurrealError::Query(format!("cannot re-read interrupted run: {error}")))?;
                         let current: Vec<PersistedState> = state_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted run state: {error}")))?;
-                        if current.first().map(|row| row.state.as_str()) != Some(decision.from.as_str()) {
+                        if current.first().is_none_or(|row| {
+                            row.state.as_str() != decision.from.as_str()
+                                || row.leased == Some(true)
+                        }) {
                             continue;
                         }
                         let target = decision.target;
                         transaction
-                            .query("UPDATE $run SET state = $target, updated_at = time::now(), ended_at = IF $target = 'paused' THEN NONE ELSE time::now() END, finished_at = IF $target = 'paused' THEN NONE ELSE time::now() END, error = IF $target = 'paused' OR error != NONE THEN error ELSE $reason END, checkpoint = IF $target = 'paused' THEN checkpoint ELSE NONE END WHERE owner_id = $owner;")
+                            .query("UPDATE $run SET state = $target, lease_owner = NONE, lease_expires = NONE, updated_at = time::now(), ended_at = IF $target = 'paused' THEN NONE ELSE time::now() END, finished_at = IF $target = 'paused' THEN NONE ELSE time::now() END, error = IF $target = 'paused' OR error != NONE THEN error ELSE $reason END, checkpoint = IF $target = 'paused' THEN checkpoint ELSE NONE END WHERE owner_id = $owner;")
                             .bind(("run", value(run_id.clone())))
                             .bind(("owner", value(owner.clone())))
                             .bind(("target", value(target.as_str().to_string())))
@@ -6081,6 +6186,282 @@ mod tests {
             .expect("read recovered run")
             .expect("the run still exists");
         assert_eq!(recovered.state, "failed");
+    }
+
+    #[derive(Debug, Deserialize, SurrealValue)]
+    struct RunLeaseRow {
+        lease_owner: Option<String>,
+        lease_expires: Option<Datetime>,
+    }
+
+    async fn seed_run_in_state(store: &SurrealCoreStore, key: &str, state: &str) {
+        let now = Datetime::now();
+        store
+            .start_run(&RunRecord {
+                id: SurrealCoreStore::id("run", key),
+                record_id: key.to_string(),
+                owner_id: OWNER.to_string(),
+                thread_id: None,
+                goal_id: None,
+                parent_run_id: None,
+                agent_id: None,
+                state: state.to_string(),
+                input: Some("prompt".to_string()),
+                output: None,
+                error: None,
+                failure_class: None,
+                model: None,
+                created_at: now,
+                updated_at: None,
+                started_at: now,
+                ended_at: None,
+                finished_at: None,
+                steps: 0,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                cancel_requested: false,
+                checkpoint: None,
+            })
+            .await
+            .expect("seed run");
+    }
+
+    async fn read_run_lease(engine: &SurrealEngine, key: &str) -> RunLeaseRow {
+        let rows: Vec<RunLeaseRow> = engine
+            .query_with(
+                "SELECT lease_owner, lease_expires FROM $id;",
+                vec![("id", value(SurrealCoreStore::id("run", key)))],
+            )
+            .await
+            .expect("read run lease");
+        rows.into_iter().next().expect("the run row exists")
+    }
+
+    /// The executor lease marks the process that drives an in-flight run. A
+    /// resumed run may take it over (the state machine already guarantees one
+    /// executor per running run), and a settled run can never be claimed.
+    #[tokio::test]
+    async fn run_lease_claiming_marks_the_executor_and_takes_over_on_resume() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealCoreStore::new(engine.clone());
+        seed_run_in_state(&store, "run-lease-claim", "running").await;
+
+        assert!(
+            store
+                .claim_run_lease_for_owner(
+                    "run-lease-claim",
+                    OWNER,
+                    WORKER,
+                    std::time::Duration::from_secs(300),
+                )
+                .await
+                .expect("claim"),
+            "a running run is claimable"
+        );
+        let claimed = read_run_lease(&engine, "run-lease-claim").await;
+        assert_eq!(claimed.lease_owner.as_deref(), Some(WORKER));
+        assert!(claimed.lease_expires.is_some());
+
+        assert!(
+            store
+                .claim_run_lease_for_owner(
+                    "run-lease-claim",
+                    OWNER,
+                    "claim-loop-worker-2",
+                    std::time::Duration::from_secs(300),
+                )
+                .await
+                .expect("takeover"),
+            "a resumed run takes the lease over"
+        );
+        assert_eq!(
+            read_run_lease(&engine, "run-lease-claim")
+                .await
+                .lease_owner
+                .as_deref(),
+            Some("claim-loop-worker-2")
+        );
+
+        store
+            .transition_run_state_for_owner("run-lease-claim", OWNER, "completed", None)
+            .await
+            .expect("complete the run");
+        assert!(
+            !store
+                .claim_run_lease_for_owner(
+                    "run-lease-claim",
+                    OWNER,
+                    WORKER,
+                    std::time::Duration::from_secs(300),
+                )
+                .await
+                .expect("claim after completion"),
+            "a settled run is never claimable"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_lease_renewing_requires_the_owner() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealCoreStore::new(engine.clone());
+        seed_run_in_state(&store, "run-lease-renew", "running").await;
+        store
+            .claim_run_lease_for_owner(
+                "run-lease-renew",
+                OWNER,
+                WORKER,
+                std::time::Duration::from_secs(300),
+            )
+            .await
+            .expect("claim");
+        let first = read_run_lease(&engine, "run-lease-renew")
+            .await
+            .lease_expires
+            .expect("the lease has an expiry")
+            .into_inner();
+
+        assert!(
+            !store
+                .renew_run_lease_for_owner(
+                    "run-lease-renew",
+                    OWNER,
+                    "someone-else",
+                    std::time::Duration::from_secs(300),
+                )
+                .await
+                .expect("foreign renew"),
+            "only the lease owner may renew"
+        );
+        assert!(
+            store
+                .renew_run_lease_for_owner(
+                    "run-lease-renew",
+                    OWNER,
+                    WORKER,
+                    std::time::Duration::from_secs(600),
+                )
+                .await
+                .expect("renew"),
+            "the owner renews its lease"
+        );
+        let second = read_run_lease(&engine, "run-lease-renew")
+            .await
+            .lease_expires
+            .expect("the lease has an expiry")
+            .into_inner();
+        assert!(second > first, "renewing pushes the expiry forward");
+    }
+
+    #[tokio::test]
+    async fn run_lease_releasing_clears_only_the_owner() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealCoreStore::new(engine.clone());
+        seed_run_in_state(&store, "run-lease-release", "running").await;
+        store
+            .claim_run_lease_for_owner(
+                "run-lease-release",
+                OWNER,
+                WORKER,
+                std::time::Duration::from_secs(300),
+            )
+            .await
+            .expect("claim");
+
+        store
+            .release_run_lease_for_owner("run-lease-release", OWNER, "someone-else")
+            .await
+            .expect("foreign release");
+        assert_eq!(
+            read_run_lease(&engine, "run-lease-release")
+                .await
+                .lease_owner
+                .as_deref(),
+            Some(WORKER),
+            "a foreign release leaves the lease alone"
+        );
+
+        store
+            .release_run_lease_for_owner("run-lease-release", OWNER, WORKER)
+            .await
+            .expect("release");
+        let released = read_run_lease(&engine, "run-lease-release").await;
+        assert!(released.lease_owner.is_none());
+        assert!(released.lease_expires.is_none());
+    }
+
+    /// The incident regression: a recovery pass that runs while a live
+    /// executor holds the lease must leave the run alone.
+    #[tokio::test]
+    async fn a_run_with_a_live_lease_is_not_recovered() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealCoreStore::new(engine.clone());
+        seed_run_in_state(&store, "run-live-lease", "running").await;
+        store
+            .claim_run_lease_for_owner(
+                "run-live-lease",
+                OWNER,
+                WORKER,
+                std::time::Duration::from_secs(300),
+            )
+            .await
+            .expect("claim");
+
+        let summary = store
+            .recover_in_flight_runs_for_owner(OWNER)
+            .await
+            .expect("recover");
+        assert_eq!(
+            (summary.failed, summary.cancelled, summary.resumable),
+            (0, 0, 0),
+            "a run whose executor is alive is never settled"
+        );
+        let run = store
+            .get_run("run-live-lease")
+            .await
+            .expect("read run")
+            .expect("the run still exists");
+        assert_eq!(run.state, "running");
+    }
+
+    #[tokio::test]
+    async fn a_run_is_recovered_after_its_lease_expires() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealCoreStore::new(engine.clone());
+        seed_run_in_state(&store, "run-expired-lease", "running").await;
+        store
+            .claim_run_lease_for_owner(
+                "run-expired-lease",
+                OWNER,
+                WORKER,
+                std::time::Duration::from_secs(300),
+            )
+            .await
+            .expect("claim");
+        engine
+            .execute_with(
+                "UPDATE $id SET lease_expires = time::now() - 1s;",
+                vec![("id", value(SurrealCoreStore::id("run", "run-expired-lease")))],
+            )
+            .await
+            .expect("force the lease to expire");
+
+        let summary = store
+            .recover_in_flight_runs_for_owner(OWNER)
+            .await
+            .expect("recover");
+        assert_eq!(summary.failed, 1, "an expired lease means the executor is gone");
+        let run = store
+            .get_run("run-expired-lease")
+            .await
+            .expect("read run")
+            .expect("the run still exists");
+        assert_eq!(run.state, "failed");
+        let lease = read_run_lease(&engine, "run-expired-lease").await;
+        assert!(
+            lease.lease_owner.is_none() && lease.lease_expires.is_none(),
+            "settling a run clears its lease"
+        );
     }
 
     /// The bounded claim retry used to end in `unreachable!`: if every attempt

@@ -179,6 +179,37 @@ impl RunRepository for SurrealRunRepository {
             .map_err(storage_error)
     }
 
+    async fn claim_run_lease(
+        &self,
+        id: RunId,
+        lease_owner: &str,
+        ttl: std::time::Duration,
+    ) -> Result<bool> {
+        self.core
+            .claim_run_lease_for_owner(&id.to_string(), &self.owner_id, lease_owner, ttl)
+            .await
+            .map_err(storage_error)
+    }
+
+    async fn renew_run_lease(
+        &self,
+        id: RunId,
+        lease_owner: &str,
+        ttl: std::time::Duration,
+    ) -> Result<bool> {
+        self.core
+            .renew_run_lease_for_owner(&id.to_string(), &self.owner_id, lease_owner, ttl)
+            .await
+            .map_err(storage_error)
+    }
+
+    async fn release_run_lease(&self, id: RunId, lease_owner: &str) -> Result<()> {
+        self.core
+            .release_run_lease_for_owner(&id.to_string(), &self.owner_id, lease_owner)
+            .await
+            .map_err(storage_error)
+    }
+
     async fn create_run_with_parent(
         &self,
         id: RunId,

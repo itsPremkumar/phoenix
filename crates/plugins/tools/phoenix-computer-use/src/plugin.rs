@@ -53,10 +53,12 @@ pub fn build_backend(settings: &ComputerUseSettings) -> Arc<dyn DesktopBackend> 
     match settings.backend {
         BackendKind::Fake => Arc::new(FakeBackend::new(settings.policy(), settings.limits())),
         BackendKind::Native => match settings.resolve_binary() {
-            Ok(binary) => match NativeBackend::spawn(&binary, &settings.policy(), &settings.limits()) {
-                Ok(backend) => Arc::new(backend),
-                Err(error) => Arc::new(UnavailableBackend::new(error)),
-            },
+            Ok(binary) => {
+                match NativeBackend::spawn(&binary, &settings.policy(), &settings.limits()) {
+                    Ok(backend) => Arc::new(backend),
+                    Err(error) => Arc::new(UnavailableBackend::new(error)),
+                }
+            }
             Err(error) => Arc::new(UnavailableBackend::new(error)),
         },
     }
@@ -73,7 +75,9 @@ impl PhoenixPlugin for ComputerUsePlugin {
         manifest
             .requested_permissions
             .insert("routes.register".into());
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
         manifest
     }
 
@@ -167,10 +171,7 @@ mod tests {
             CancellationToken::new()
         }
 
-        fn register_route(
-            &self,
-            contribution: ApiRouteContribution,
-        ) -> Result<(), PluginError> {
+        fn register_route(&self, contribution: ApiRouteContribution) -> Result<(), PluginError> {
             self.routes
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -195,7 +196,9 @@ mod tests {
         assert_eq!(manifest.category.unwrap().category, "computer_use");
         assert!(manifest.requested_permissions.contains("routes.register"));
         assert!(manifest.requested_permissions.contains("tools.register"));
-        assert!(manifest.capabilities.contains(&"computer.observe".to_owned()));
+        assert!(manifest
+            .capabilities
+            .contains(&"computer.observe".to_owned()));
     }
 
     #[test]

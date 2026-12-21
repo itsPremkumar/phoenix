@@ -4,9 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::backend::{
-    ActionResult, CapabilityState, DesktopBackend, DoctorReport, Observation,
-};
+use crate::backend::{ActionResult, CapabilityState, DesktopBackend, DoctorReport, Observation};
 use crate::error::ComputerError;
 use crate::policy::{ActionPolicy, ComputerAction, Target};
 use crate::protocol::DisplayInfo;
@@ -213,9 +211,12 @@ mod tests {
     }
 
     fn long_tree(nodes: usize) -> String {
-        (0..nodes)
-            .map(|index| format!("[{index}] Pane value=\"\"\n"))
-            .collect()
+        use std::fmt::Write as _;
+        let mut tree = String::new();
+        for index in 0..nodes {
+            writeln!(tree, "[{index}] Pane value=\"\"").unwrap();
+        }
+        tree
     }
 
     #[test]
@@ -230,8 +231,7 @@ mod tests {
             max_screenshot_bytes: 1024,
             ..Limits::default()
         };
-        let backend =
-            FakeBackend::with_desktop(policy(&["notepad.exe"], 10), limits, desktop);
+        let backend = FakeBackend::with_desktop(policy(&["notepad.exe"], 10), limits, desktop);
         let observation = backend
             .observe(&Target::new("notepad.exe").with_screenshot(true))
             .unwrap();
@@ -255,8 +255,7 @@ mod tests {
             per_action_deadline: Duration::from_millis(5),
             ..Limits::default()
         };
-        let backend =
-            FakeBackend::with_desktop(policy(&["notepad.exe"], 10), limits, desktop);
+        let backend = FakeBackend::with_desktop(policy(&["notepad.exe"], 10), limits, desktop);
         let action = ComputerAction::new(
             Target::new("notepad.exe"),
             ActionVerb::Key {
@@ -282,7 +281,8 @@ mod tests {
             backend.observe(&Target::new("notepad.exe")),
             Err(ComputerError::SessionClosed)
         ));
-        let action = ComputerAction::new(Target::new("notepad.exe"), ActionVerb::Focus { element: 1 });
+        let action =
+            ComputerAction::new(Target::new("notepad.exe"), ActionVerb::Focus { element: 1 });
         assert!(matches!(
             backend.act(&action),
             Err(ComputerError::SessionClosed)
@@ -309,7 +309,7 @@ mod tests {
             backend.act(&action),
             Err(ComputerError::PolicyDenied { .. })
         ));
-        assert!(backend.recorded_actions().is_empty());
+        assert_eq!(backend.recorded_actions(), Vec::<String>::new());
     }
 
     #[test]
@@ -331,13 +331,14 @@ mod tests {
             backend.act(&action),
             Err(ComputerError::PasswordField { element: 7 })
         ));
-        assert!(backend.recorded_actions().is_empty());
+        assert_eq!(backend.recorded_actions(), Vec::<String>::new());
     }
 
     #[test]
     fn the_eleventh_action_in_a_second_is_rate_limited() {
         let backend = FakeBackend::new(policy(&["notepad.exe"], 10), Limits::default());
-        let action = ComputerAction::new(Target::new("notepad.exe"), ActionVerb::Focus { element: 1 });
+        let action =
+            ComputerAction::new(Target::new("notepad.exe"), ActionVerb::Focus { element: 1 });
         for _ in 0..10 {
             backend.act(&action).unwrap();
         }
@@ -346,7 +347,10 @@ mod tests {
             Err(ComputerError::RateLimited { limit: 10 })
         ));
         backend.advance_clock(Duration::from_secs(1));
-        assert!(backend.act(&action).is_ok(), "the window frees after a second");
+        assert!(
+            backend.act(&action).is_ok(),
+            "the window frees after a second"
+        );
     }
 
     #[test]

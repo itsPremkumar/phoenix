@@ -149,7 +149,11 @@ fn window_suffix(window: Option<&str>) -> String {
 
 fn observation_summary(observation: &Observation) -> String {
     let screenshot = match (&observation.screenshot, &observation.screenshot_note) {
-        (Some(shot), _) => format!("; screenshot {}x{}", shot.width.unwrap_or(0), shot.height.unwrap_or(0)),
+        (Some(shot), _) => format!(
+            "; screenshot {}x{}",
+            shot.width.unwrap_or(0),
+            shot.height.unwrap_or(0)
+        ),
         (None, Some(note)) => format!("; {note}"),
         (None, None) => String::new(),
     };
@@ -251,12 +255,11 @@ impl PhoenixTool for ComputerActTool {
         let outcome = tokio::task::spawn_blocking(move || backend.act(&action)).await;
         match outcome {
             Ok(Ok(result)) => match serde_json::to_value(&result) {
-                Ok(structured) => ToolOutput::ok(format!(
-                    "`{}` on `{}` succeeded",
-                    result.action, result.app
-                ))
-                .with_structured(structured)
-                .truncate_to(self.spec.max_output_bytes),
+                Ok(structured) => {
+                    ToolOutput::ok(format!("`{}` on `{}` succeeded", result.action, result.app))
+                        .with_structured(structured)
+                        .truncate_to(self.spec.max_output_bytes)
+                }
                 Err(error) => ToolOutput::error(format!("internal_error: {error}")),
             },
             Ok(Err(error)) => ToolOutput::error(format!("{}: {error}", error.code())),

@@ -236,11 +236,10 @@ impl ActionVerb {
                     return Err(invalid("click count must be 1, 2 or 3"));
                 }
                 match (element, x, y) {
-                    (Some(_), None, None) => Ok(()),
-                    (Some(_), _, _) => {
-                        Err(invalid("click takes either an element or a point, not both"))
-                    }
-                    (None, Some(_), Some(_)) => Ok(()),
+                    (Some(_), None, None) | (None, Some(_), Some(_)) => Ok(()),
+                    (Some(_), _, _) => Err(invalid(
+                        "click takes either an element or a point, not both",
+                    )),
                     _ => Err(invalid("click needs an element index or both x and y")),
                 }
             }
@@ -466,7 +465,10 @@ mod tests {
     use serde_json::json;
 
     fn policy(allowlist: &[&str], rate_limit: u32) -> ActionPolicy {
-        ActionPolicy::new(allowlist.iter().map(|app| (*app).to_owned()).collect(), rate_limit)
+        ActionPolicy::new(
+            allowlist.iter().map(|app| (*app).to_owned()).collect(),
+            rate_limit,
+        )
     }
 
     #[test]
@@ -534,7 +536,9 @@ mod tests {
 
     #[test]
     fn an_unknown_verb_is_not_deserializable() {
-        assert!(serde_json::from_value::<ActionVerb>(json!({"action": "launch_missiles"})).is_err());
+        assert!(
+            serde_json::from_value::<ActionVerb>(json!({"action": "launch_missiles"})).is_err()
+        );
     }
 
     #[test]

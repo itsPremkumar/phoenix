@@ -30,7 +30,6 @@ impl CapabilityState {
     pub fn from_error(error: &ComputerError) -> Self {
         match error {
             ComputerError::NotConfigured => Self::NotConfigured,
-            ComputerError::NotInstalled { .. } | ComputerError::Spawn { .. } => Self::NotInstalled,
             ComputerError::Tool { code, .. } => match code {
                 ToolErrorCode::PermissionRequired => Self::PermissionDenied,
                 ToolErrorCode::Unsupported | ToolErrorCode::DisplayUnavailable => {
@@ -38,6 +37,8 @@ impl CapabilityState {
                 }
                 _ => Self::NotInstalled,
             },
+            // A missing binary, a failed spawn or an unusable process all mean
+            // the capability is not installed on this host.
             _ => Self::NotInstalled,
         }
     }

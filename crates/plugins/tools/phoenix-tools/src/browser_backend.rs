@@ -151,7 +151,7 @@ pub fn engine_program(engine: &str) -> Result<PathBuf, BrowserError> {
 /// single source of binary names.
 fn engine_candidates(engine: &str) -> Vec<String> {
     let mut candidates = vec![engine.to_owned()];
-    for binary in crate::browser::CHROMIUM_BINARIES {
+    for binary in phoenix_browser::CHROMIUM_BINARIES {
         if *binary != engine && binary.contains(engine) {
             candidates.push((*binary).to_owned());
         }

@@ -602,10 +602,20 @@ mod tests {
             drivers.submit_target("mcp.github.com.create_issue").await,
             Some(("github.com".into(), "create_issue".into()))
         );
-        // A dot-free id is attributed exactly as before.
+        // A dot-free server keeps its exact name.
+        let plain = McpTaskDriverRegistry::new();
+        plain
+            .register(
+                "alpha",
+                Arc::new(ProbeDriver {
+                    submit_tool: Some("probe".into()),
+                }),
+            )
+            .await
+            .unwrap();
         assert_eq!(
-            drivers.submit_target("mcp.github.create_issue").await,
-            Some(("github".into(), "create_issue".into()))
+            plain.submit_target("mcp.alpha.probe").await,
+            Some(("alpha".into(), "probe".into()))
         );
         // The longest server owns the name even when its submit tool differs.
         assert_eq!(drivers.submit_target("mcp.github.com.comment").await, None);

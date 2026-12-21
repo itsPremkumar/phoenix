@@ -106,10 +106,7 @@ pub enum ComputerError {
         message: String,
     },
     #[error("policy refused the request ({rule}): {reason}")]
-    PolicyDenied {
-        rule: &'static str,
-        reason: String,
-    },
+    PolicyDenied { rule: &'static str, reason: String },
     #[error("policy refused to read or write the password field at element {element}")]
     PasswordField { element: u64 },
     #[error("the action rate limit of {limit} actions per second was exceeded")]
@@ -207,10 +204,16 @@ mod tests {
             reason: "not allowlisted".into(),
         };
         assert_eq!(denied.code(), "policy_denied");
-        assert_eq!(denied.policy_rule(), Some(crate::policy::RULE_APP_ALLOWLIST));
+        assert_eq!(
+            denied.policy_rule(),
+            Some(crate::policy::RULE_APP_ALLOWLIST)
+        );
 
         let password = ComputerError::PasswordField { element: 3 };
-        assert_eq!(password.policy_rule(), Some(crate::policy::RULE_PASSWORD_FIELD));
+        assert_eq!(
+            password.policy_rule(),
+            Some(crate::policy::RULE_PASSWORD_FIELD)
+        );
         assert_eq!(password.code(), "password_field");
 
         let rate = ComputerError::RateLimited { limit: 10 };

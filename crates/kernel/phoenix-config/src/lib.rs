@@ -5208,18 +5208,13 @@ const fn default_computer_confirm_policy() -> ComputerConfirmPolicy {
 
 /// Which backend drives the browser. `chrome_cdp` keeps the built-in CDP
 /// client; the external backends are opt-in and never replace it silently.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum BrowserBackendSetting {
+    #[default]
     ChromeCdp,
     AgentBrowser,
     Obscura,
-}
-
-impl Default for BrowserBackendSetting {
-    fn default() -> Self {
-        Self::ChromeCdp
-    }
 }
 
 impl BrowserBackendSetting {

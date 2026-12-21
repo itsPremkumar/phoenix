@@ -105,10 +105,12 @@ pub fn process_executable_path(pid: u32) -> Option<std::path::PathBuf> {
     let Ok(buffer_len) = u32::try_from(buffer.len()) else {
         return None;
     };
-    // SAFETY: `buffer` is a live PATH_MAX array and `pid` is converted to the C `pid_t`;
+    let Ok(pid) = checked_pid(pid) else {
+        return None;
+    };
+    // SAFETY: `buffer` is a live PATH_MAX array and `pid` is the checked C `pid_t`;
     // `proc_pidpath` writes at most `buffer_len` bytes into it.
-    let written =
-        unsafe { libc::proc_pidpath(pid as libc::pid_t, buffer.as_mut_ptr().cast(), buffer_len) };
+    let written = unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer_len) };
     if written <= 0 {
         return None;
     }
@@ -223,6 +225,25 @@ pub fn ignore_sigint_for_suspend() -> anyhow::Result<()> {
 #[cfg(not(unix))]
 pub fn restore_default_sigint() -> anyhow::Result<()> {
     anyhow::bail!("suspend to background requires a POSIX process group")
+}
+
+/// Converts a `u32` pid to a C process id type, preserving the conversion error.
+///
+/// A pid wider than the target type must never be `as`-cast: the wrap turns it
+/// negative and could address a different process or process group.
+///
+/// # Errors
+///
+/// Returns the target type's conversion error when `pid` does not fit.
+// `libc::pid_t` exists only on unix, so the helper is generic instead of naming
+// it, and is compiled for tests on every platform. Its production caller is the
+// Darwin executable-path lookup.
+#[cfg(any(test, target_vendor = "apple"))]
+fn checked_pid<T>(pid: u32) -> Result<T, T::Error>
+where
+    T: TryFrom<u32>,
+{
+    T::try_from(pid)
 }
 
 #[cfg(unix)]
@@ -763,5 +784,18 @@ mod windows_child_tests {
             !is_process_alive(pid).expect("liveness probe after reaping"),
             "a reaped child must not read as alive"
         );
+    }
+}
+
+#[cfg(test)]
+mod pid_conversion_tests {
+    use super::*;
+
+    #[test]
+    fn checked_pid_accepts_a_normal_pid_and_rejects_a_wrapping_one() {
+        assert_eq!(checked_pid::<i32>(4242), Ok(4242));
+        // `u32::MAX` must be an error, never a negative pid that could address
+        // a different process or process group.
+        assert!(checked_pid::<i32>(u32::MAX).is_err());
     }
 }

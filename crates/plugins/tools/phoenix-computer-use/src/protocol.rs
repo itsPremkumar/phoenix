@@ -6,9 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ComputerError, ToolErrorCode};
-use crate::policy::{
-    ActionVerb, ComputerAction, MouseButton, ScrollDirection, Target,
-};
+use crate::policy::{ActionVerb, ComputerAction, MouseButton, ScrollDirection, Target};
 
 /// One request line written to the driver's stdin.
 #[derive(Debug, Clone, PartialEq, Serialize)]

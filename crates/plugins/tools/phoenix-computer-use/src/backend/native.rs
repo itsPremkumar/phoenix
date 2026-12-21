@@ -8,9 +8,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::backend::{
-    ActionResult, CapabilityState, DesktopBackend, DoctorReport, Observation,
-};
+use crate::backend::{ActionResult, CapabilityState, DesktopBackend, DoctorReport, Observation};
 use crate::error::ComputerError;
 use crate::policy::{ActionPolicy, ComputerAction, Target};
 use crate::protocol::{Request, RequestAction, Response};
@@ -46,7 +44,11 @@ impl Drop for NativeSession {
 }
 
 impl NativeSession {
-    fn request(&mut self, action: RequestAction, limits: &Limits) -> Result<Response, ComputerError> {
+    fn request(
+        &mut self,
+        action: RequestAction,
+        limits: &Limits,
+    ) -> Result<Response, ComputerError> {
         if self.closed {
             return Err(ComputerError::SessionClosed);
         }
@@ -144,7 +146,11 @@ impl NativeBackend {
     ///
     /// Returns [`ComputerError::NotInstalled`] when `binary` is not a file and
     /// [`ComputerError::Spawn`] when the process cannot be started.
-    pub fn spawn(binary: &Path, policy: &ActionPolicy, limits: &Limits) -> Result<Self, ComputerError> {
+    pub fn spawn(
+        binary: &Path,
+        policy: &ActionPolicy,
+        limits: &Limits,
+    ) -> Result<Self, ComputerError> {
         if !binary.is_file() {
             return Err(ComputerError::NotInstalled {
                 binary: binary.display().to_string(),
@@ -207,15 +213,22 @@ impl DesktopBackend for NativeBackend {
 
     fn observe(&self, target: &Target) -> Result<Observation, ComputerError> {
         self.policy.check_observe(target)?;
-        let state = self.request(RequestAction::observe(target))?.into_result()?;
+        let state = self
+            .request(RequestAction::observe(target))?
+            .into_result()?;
         let secure = secure_elements(state.tree.as_deref().unwrap_or_default());
         let (screenshot_response, screenshot_note) = if target.include_screenshot {
-            let response = self.request(RequestAction::screenshot(target))?.into_result()?;
+            let response = self
+                .request(RequestAction::screenshot(target))?
+                .into_result()?;
             (Some(response), None)
         } else {
             (None, None)
         };
-        self.lock().secure = secure.clone();
+        {
+            let mut session = self.lock();
+            session.secure.clone_from(&secure);
+        }
         let tree = bound_tree(
             state.tree.as_deref().unwrap_or_default(),
             self.limits.max_tree_nodes,
@@ -254,10 +267,11 @@ impl DesktopBackend for NativeBackend {
 
     fn act(&self, action: &ComputerAction) -> Result<ActionResult, ComputerError> {
         let secure = self.lock().secure.clone();
-        self.policy
-            .check_action(action, &secure, Instant::now())?;
+        self.policy.check_action(action, &secure, Instant::now())?;
         let verb = action.verb.name();
-        let response = self.request(RequestAction::from_action(action))?.into_result()?;
+        let response = self
+            .request(RequestAction::from_action(action))?
+            .into_result()?;
         let tree = response.tree.map(|tree| {
             bound_tree(
                 &tree,
@@ -277,6 +291,7 @@ impl DesktopBackend for NativeBackend {
 }
 
 /// Why one protocol line could not be produced.
+#[derive(Debug)]
 enum LineError {
     Io(std::io::Error),
     TooLarge,
@@ -457,7 +472,12 @@ mod tests {
     #[test]
     fn a_hung_child_is_killed_at_the_deadline_and_the_session_closes() {
         let child = match Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30"])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 30",
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -477,7 +497,10 @@ mod tests {
             started.elapsed() < Duration::from_secs(10),
             "the deadline must return promptly, not after the child's sleep"
         );
-        assert!(backend.lock().closed, "the session is closed after a timeout");
+        assert!(
+            backend.lock().closed,
+            "the session is closed after a timeout"
+        );
         assert!(matches!(
             backend.doctor(),
             Err(ComputerError::SessionClosed)
@@ -508,12 +531,8 @@ mod tests {
             println!("UNRUN: computer-use 0.3.2 is not installed on this host");
             return;
         };
-        let backend = NativeBackend::spawn(
-            &binary,
-            &ActionPolicy::default(),
-            &Limits::default(),
-        )
-        .unwrap();
+        let backend =
+            NativeBackend::spawn(&binary, &ActionPolicy::default(), &Limits::default()).unwrap();
         let started = Instant::now();
         drop(backend);
         // Drop kills and waits for the child, so a prompt return means the

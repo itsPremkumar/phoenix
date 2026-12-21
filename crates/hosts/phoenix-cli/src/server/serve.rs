@@ -1788,13 +1788,15 @@ async fn run_startup(
         ));
     }
     tracing::info!("startup checkpoint 2: automation service built");
-    let automation_worker = automation_plugin_enabled.then(|| {
+    let automation_worker = if automation_plugin_enabled {
         spawn_automation_scheduler(
             automation_service.as_ref().clone(),
             config.automations.tick_seconds,
             cancellation.clone(),
         )
-    });
+    } else {
+        None
+    };
     tracing::info!(
         enabled = automation_plugin_enabled,
         "startup checkpoint 3: automation scheduler initialization completed"

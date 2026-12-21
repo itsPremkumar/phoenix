@@ -8,3 +8,6 @@ publish = false
 [dependencies]
 phoenix-provider-contracts = { path = "../phoenix-provider-contracts" }
 phoenix-provider-formats = { path = "../phoenix-provider-formats" }
+
+[lints]
+workspace = true

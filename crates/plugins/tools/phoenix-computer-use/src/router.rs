@@ -30,7 +30,6 @@ impl std::fmt::Debug for ComputerUseRouterState {
 }
 
 /// Build the plugin router for one backend.
-#[must_use]
 pub fn create_router(backend: Arc<dyn DesktopBackend>) -> Router {
     Router::new()
         .route("/doctor", get(doctor_handler))
@@ -54,12 +53,14 @@ async fn doctor_handler(State(state): State<ComputerUseRouterState>) -> Response
     let backend = Arc::clone(&state.backend);
     match run_blocking(move || backend.doctor()).await {
         Ok(report) => match serde_json::to_value(&report) {
-            Ok(report) => (StatusCode::OK, Json(json!({"ok": true, "doctor": report}))).into_response(),
-            Err(error) => error_response(ComputerError::Protocol {
+            Ok(report) => {
+                (StatusCode::OK, Json(json!({"ok": true, "doctor": report}))).into_response()
+            }
+            Err(error) => error_response(&ComputerError::Protocol {
                 reason: error.to_string(),
             }),
         },
-        Err(error) => error_response(error),
+        Err(error) => error_response(&error),
     }
 }
 
@@ -75,14 +76,16 @@ async fn observe_handler(
     let backend = Arc::clone(&state.backend);
     match run_blocking(move || backend.observe(&target)).await {
         Ok(observation) => match serde_json::to_value(&observation) {
-            Ok(observation) => {
-                (StatusCode::OK, Json(json!({"ok": true, "observation": observation}))).into_response()
-            }
-            Err(error) => error_response(ComputerError::Protocol {
+            Ok(observation) => (
+                StatusCode::OK,
+                Json(json!({"ok": true, "observation": observation})),
+            )
+                .into_response(),
+            Err(error) => error_response(&ComputerError::Protocol {
                 reason: error.to_string(),
             }),
         },
-        Err(error) => error_response(error),
+        Err(error) => error_response(&error),
     }
 }
 
@@ -93,7 +96,7 @@ async fn act_handler(
     let action: ComputerAction = match serde_json::from_value(body) {
         Ok(action) => action,
         Err(error) => {
-            return error_response(ComputerError::InvalidArguments {
+            return error_response(&ComputerError::InvalidArguments {
                 reason: error.to_string(),
             })
         }
@@ -101,12 +104,14 @@ async fn act_handler(
     let backend = Arc::clone(&state.backend);
     match run_blocking(move || backend.act(&action)).await {
         Ok(result) => match serde_json::to_value(&result) {
-            Ok(result) => (StatusCode::OK, Json(json!({"ok": true, "result": result}))).into_response(),
-            Err(error) => error_response(ComputerError::Protocol {
+            Ok(result) => {
+                (StatusCode::OK, Json(json!({"ok": true, "result": result}))).into_response()
+            }
+            Err(error) => error_response(&ComputerError::Protocol {
                 reason: error.to_string(),
             }),
         },
-        Err(error) => error_response(error),
+        Err(error) => error_response(&error),
     }
 }
 
@@ -124,8 +129,8 @@ where
     }
 }
 
-fn error_response(error: ComputerError) -> Response {
-    let status = status_for(&error);
+fn error_response(error: &ComputerError) -> Response {
+    let status = status_for(error);
     (
         status,
         Json(json!({
@@ -192,7 +197,9 @@ mod tests {
             .unwrap();
         let response = router.oneshot(request).await.unwrap();
         let status = response.status();
-        let bytes = to_bytes(response.into_body(), 4 * 1024 * 1024).await.unwrap();
+        let bytes = to_bytes(response.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap();
         let body: Value = if bytes.is_empty() {
             Value::Null
         } else {
