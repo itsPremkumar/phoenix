@@ -81,13 +81,10 @@ import {
 import {
   attentionOf,
   inboxSections,
-  matchesInboxFilter,
   matchesScope,
   resolveUnread,
-  INBOX_FILTERS,
-  INBOX_SCOPES,
+  INBOX_CHIPS,
   type AttentionKind,
-  type InboxFilter,
   type InboxItem,
   type InboxScope,
 } from "./inbox";
@@ -118,7 +115,6 @@ export interface RoomListInput {
   scope: InboxScope;
   search: string;
   roomSearch: string;
-  setFilter: (next: Filter) => void;
   setSearch: (value: string) => void;
   /** Whether live polling is on; the 10s refresh follows the window when it is. */
   live: boolean;
@@ -138,7 +134,6 @@ export function useRoomList({
   scope,
   search,
   roomSearch,
-  setFilter,
   setSearch,
   live,
   setListSheetOpen,
@@ -153,30 +148,6 @@ export function useRoomList({
     loadMembers,
   } = presence;
   const { activityByRoom, loadActivity } = activity;
-
-/**
- * The legacy `Filter` value each inbox chip means.
- *
- * The inbox's five chips are a lens over the workspace's existing filter
- * vocabulary - A2A is the `direct` mailbox, and A→U is already `a2u` - so no
- * rule is stated twice.
- */
-const INBOX_TO_FILTER: Record<InboxFilter, Filter> = {
-  "needs-you": "needs-you",
-  unread: "unread",
-  a2a: "direct",
-  a2u: "a2u",
-  all: "all",
-};
-
-/** The inbox chip matching a legacy filter, when one does. */
-const FILTER_TO_INBOX: Partial<Record<Filter, InboxFilter>> = {
-  "needs-you": "needs-you",
-  unread: "unread",
-  direct: "a2a",
-  a2u: "a2u",
-  all: "all",
-};
 
 /** One organized row: the attention model's fields plus its conversation. */
 interface InboxRow extends InboxItem {
@@ -819,101 +790,38 @@ interface InboxRow extends InboxItem {
    * What each chip would show under the current search — measured, not guessed.
    * `all` counts every row the search leaves, so it also reads as the denominator.
    */
-  const chipCounts = useMemo(() => {
-    const counts = {} as Record<Filter, number>;
-    for (const f of [
-      "all",
-      "unread",
-      "groups",
-      "direct",
-      "a2u",
-      "decisions",
-      "blockers",
-    ] as Filter[]) {
-      counts[f] = allConvs.filter((c) => matchesFilter(c, f, query)).length;
-    }
-    return counts;
-    // `matchesFilter` closes over roomMsgs/dms, which are allConvs' own deps.
-  }, [allConvs, query, matchesFilter]);
-
   /**
-   * What each chip of the top filter bar would show.
+   * What each chip of the one filter line would show.
    *
-   * The two rows compose, so each chip is counted with the OTHER row's
-   * current choice applied: a Where chip counts rows the active Focus
-   * leaves, a Focus chip counts rows the active Where leaves. That is what
-   * pressing it would actually show - the separate `chipCounts` /
-   * `scopeCounts` maps above each assume the other dimension is unset.
+   * The two facets compose, so each chip is counted with the OTHER facet's
+   * current choice applied: a scope chip counts rows the active focus leaves,
+   * a focus chip counts rows the active scope leaves. One memo over the one
+   * chip registry - the four overlapping count maps it replaces (two of them
+   * identical) let a chip and the list disagree.
    */
   const filterBarCounts = useMemo(() => {
-    const where = {} as Record<InboxScope, number>;
-    for (const s of INBOX_SCOPES) {
-      where[s] = allConvs.filter(
-        (c) => matchesScope(inboxItem(c), s) && matchesFilter(c, filter, query),
-      ).length;
-    }
-    const focus = {} as Record<Filter, number>;
-    for (const f of [
-      "all",
-      "unread",
-      "needs-you",
-      // The A2A chip's key is the workspace's wire word for the direct
-      // mailbox; the copy is "A2A" (see FILTER_LABELS).
-      "direct",
-      "a2u",
-      "decisions",
-      "blockers",
-    ] as Filter[]) {
-      focus[f] = allConvs.filter(
-        (c) => matchesFilter(c, f, query) && matchesScope(inboxItem(c), scope),
-      ).length;
-    }
-    return { where, focus };
-  }, [
-    allConvs, 
-    filter, 
-    scope, 
-    query, matchesFilter, inboxItem
-  ]);
-
-  /** What each scope chip would show under the active filter and search. */
-  const scopeCounts = useMemo(() => {
-    const counts = {} as Record<InboxScope, number>;
-    for (const s of INBOX_SCOPES) {
-      counts[s] = allConvs.filter(
-        (c) => matchesScope(inboxItem(c), s) && matchesFilter(c, filter, query),
-      ).length;
+    // A Map, not a record indexed with `?? 0`: a chip whose count was never
+    // measured must read as unknown, never as a measured zero.
+    const counts = new Map<string, number>();
+    for (const chip of INBOX_CHIPS) {
+      if (chip.facet === "scope" && chip.shared) {
+        // Pressing All clears both facets, so its number is the whole
+        // search-matched set - the denominator, not one row's slice.
+        counts.set(chip.id, allConvs.filter((c) => matchesQuery(c, query)).length);
+        continue;
+      }
+      counts.set(
+        chip.id,
+        allConvs.filter((c) => {
+          const row = inboxItem(c);
+          return chip.facet === "scope"
+            ? matchesScope(row, chip.id) && matchesFilter(c, filter, query)
+            : matchesScope(row, scope) && matchesFilter(c, chip.id, query);
+        }).length,
+      );
     }
     return counts;
-  }, [
-    allConvs, 
-    filter, 
-    query, matchesFilter, inboxItem
-  ]);
-
-  /** What each filter chip would show under the active scope and search. */
-  const inboxFilterCounts = useMemo(() => {
-    const counts = {} as Record<InboxFilter, number>;
-    for (const f of INBOX_FILTERS) {
-      counts[f] = allConvs.filter((c) => {
-        const row = inboxItem(c);
-        return (
-          matchesScope(row, scope) &&
-          matchesInboxFilter(row, f, OPERATOR) &&
-          matchesQuery(c, query)
-        );
-      }).length;
-    }
-    return counts;
-  }, [
-    allConvs, 
-    scope, 
-    query, matchesQuery, inboxItem
-  ]);
-
-  /** The inbox chip matching the active legacy filter, when one does. */
-  const inboxFilter = FILTER_TO_INBOX[filter] ?? null;
-  const setInboxFilter = (next: InboxFilter) => setFilter(INBOX_TO_FILTER[next]);
+  }, [allConvs, filter, scope, query, matchesFilter, matchesQuery, inboxItem]);
 
   const roomMsgList: ChatMsg[] = useMemo(
     () =>
@@ -1739,12 +1647,7 @@ interface InboxRow extends InboxItem {
     scopedConvs,
     inboxBuckets,
     unreadByRoom,
-    chipCounts,
     filterBarCounts,
-    scopeCounts,
-    inboxFilterCounts,
-    inboxFilter,
-    setInboxFilter,
     roomMsgList,
     activeMsgs,
     activeTitle,

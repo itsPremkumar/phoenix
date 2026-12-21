@@ -220,7 +220,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     scope,
     search,
     roomSearch,
-    setFilter,
     setSearch,
     live,
     setListSheetOpen,

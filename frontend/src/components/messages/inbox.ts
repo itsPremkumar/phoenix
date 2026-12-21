@@ -33,27 +33,13 @@ export type InboxScope =
 /** The five filters of the inbox; exactly one is active. */
 export type InboxFilter = "needs-you" | "unread" | "a2a" | "a2u" | "all";
 
-export const INBOX_SCOPES: readonly InboxScope[] = [
-  "all",
-  "groups",
-  "direct",
-  "projects",
-  "companies",
-  "archived",
-];
-
-export const INBOX_FILTERS: readonly InboxFilter[] = [
-  "needs-you",
-  "unread",
-  "a2a",
-  "a2u",
-  "all",
-];
-
 export const SCOPE_LABELS: Record<InboxScope, string> = {
   all: "All",
   groups: "Groups",
-  direct: "Direct",
+  // The whole direct mailbox, agent↔agent and agent→you alike. A2A is the
+  // workspace's own name for it, so the scope chip and the focus vocabulary
+  // do not spell the same mailbox two different ways.
+  direct: "A2A",
   projects: "Projects",
   companies: "Companies",
   archived: "Archived",
@@ -75,6 +61,67 @@ export const FILTER_LABELS: Record<Filter, string> = {
   blockers: "Blockers",
   "needs-you": "Needs you",
 };
+
+/* ---------------- one chip registry ---------------- */
+
+/**
+ * One chip of the inbox's single filter line.
+ *
+ * `shared` marks the one **All**: it is rendered once and resets both facets,
+ * where the old two-row bar carried an All in each row. A scope chip and a
+ * focus chip are independent selections (at most one of each), so the line
+ * still expresses every combination the two rows did.
+ */
+export type InboxChip =
+  | { id: InboxScope; facet: "scope"; shared?: boolean }
+  | { id: Filter; facet: "focus" };
+
+/**
+ * Every chip, in reading order.
+ *
+ * This is the only hand-written chip list: the filter bar renders it, the
+ * counts are keyed by it, and `INBOX_SCOPES` derives from it. A chip added
+ * here appears in all three, so a chip cannot exist in the UI but be missing
+ * from the counts (or the reverse).
+ */
+export const INBOX_CHIPS: readonly InboxChip[] = [
+  { id: "all", facet: "scope", shared: true },
+  { id: "groups", facet: "scope" },
+  { id: "direct", facet: "scope" },
+  { id: "projects", facet: "scope" },
+  { id: "companies", facet: "scope" },
+  { id: "archived", facet: "scope" },
+  { id: "needs-you", facet: "focus" },
+  { id: "unread", facet: "focus" },
+  { id: "a2u", facet: "focus" },
+  { id: "decisions", facet: "focus" },
+  { id: "blockers", facet: "focus" },
+];
+
+/** The scope chips, in registry order (the six scopes, exactly one active). */
+export const INBOX_SCOPES: readonly InboxScope[] = INBOX_CHIPS.flatMap((chip) =>
+  chip.facet === "scope" ? [chip.id] : [],
+);
+
+/** The chip's operator-facing copy, from the one label table per facet. */
+export function chipLabel(chip: InboxChip): string {
+  return chip.facet === "scope" ? SCOPE_LABELS[chip.id] : FILTER_LABELS[chip.id];
+}
+
+/**
+ * The `matchesInboxFilter` vocabulary, in reading order.
+ *
+ * This is the predicate's value list, not the chip row: A2A is the `direct`
+ * scope on the row now, so the row is `INBOX_CHIPS`. The five values stay the
+ * type's own enumeration for the pure matching tests.
+ */
+export const INBOX_FILTERS: readonly InboxFilter[] = [
+  "needs-you",
+  "unread",
+  "a2a",
+  "a2u",
+  "all",
+];
 
 /* ---------------- one attention model ---------------- */
 
@@ -550,7 +597,7 @@ export interface InboxEmptyState {
   hint: string;
   actionLabel: string;
   nextScope: InboxScope;
-  nextFilter: InboxFilter;
+  nextFilter: Filter;
 }
 
 /**
@@ -558,11 +605,13 @@ export interface InboxEmptyState {
  *
  * It names the scope and filter that produced the emptiness and offers the
  * next move - never "No chats yet", which is a claim about the inbox, not
- * about the lens.
+ * about the lens. The filter is the active `Filter` itself: the old
+ * `InboxFilter` bridge existed only to translate between two spellings of the
+ * same values.
  */
 export function inboxEmptyState(
   scope: InboxScope,
-  filter: InboxFilter,
+  filter: Filter,
 ): InboxEmptyState {
   const scopeLabel = SCOPE_LABELS[scope];
   switch (filter) {
@@ -582,7 +631,7 @@ export function inboxEmptyState(
         nextScope: scope,
         nextFilter: "all",
       };
-    case "a2a":
+    case "direct":
       return {
         title: `No direct threads in ${scopeLabel}.`,
         hint: "A2A is every direct thread - agent to agent and agent to you alike.",
@@ -596,7 +645,7 @@ export function inboxEmptyState(
         hint: "A→U counts only mail an agent addressed to you by name; a message with no reported recipient is not counted.",
         actionLabel: "Show all direct threads",
         nextScope: scope,
-        nextFilter: "a2a",
+        nextFilter: "direct",
       };
     case "all":
       if (scope === "all") {
@@ -613,6 +662,15 @@ export function inboxEmptyState(
         hint: "This scope is empty right now; the other scopes are unaffected.",
         actionLabel: "Show all scopes",
         nextScope: "all",
+        nextFilter: "all",
+      };
+    default:
+      // groups / decisions / blockers: a real lens with no rows under it.
+      return {
+        title: `No conversations match ${FILTER_LABELS[filter]} in ${scopeLabel}.`,
+        hint: "This lens is empty right now; the other chips are unaffected.",
+        actionLabel: "Show all",
+        nextScope: scope,
         nextFilter: "all",
       };
   }

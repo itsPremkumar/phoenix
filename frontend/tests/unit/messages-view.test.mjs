@@ -341,9 +341,11 @@ test("the chips and the list count with the same predicate", () => {
     section,
     /const matchesFilter = useCallback\(\(c: Conv, f: Filter, q: string\): boolean =>/,
   );
+  // One count memo: each chip counts what IT would show with the other
+  // facet's choice applied, through the same predicate the list renders with.
   assert.match(
     section,
-    /allConvs\.filter\(\(c\) => matchesFilter\(c, f, query\)\)\.length/,
+    /counts\.set\(\s*chip\.id,\s*allConvs\.filter\(\(c\) => \{[\s\S]{0,400}matchesFilter\(c, filter, query\)[\s\S]{0,200}matchesFilter\(c, chip\.id, query\)/,
     "each chip must count what IT would show, not what is on screen",
   );
   assert.match(
@@ -416,9 +418,11 @@ test("the A→U chip narrows the direct mailbox by recipient, not by sender", ()
   );
   // The chip must count with the same predicate the list renders with, which is
   // why it is in `matchesFilter` and not a private `convs.filter` beside it.
-  const chipList =
-    section.match(/\[\s*"all",\s*"unread",\s*"groups",\s*"direct",\s*"a2u",[\s\S]{0,80}\] as Filter\[\]/);
-  assert.ok(chipList, "the chip row must offer a2u next to direct");
+  assert.match(
+    section,
+    /\{ id: "direct", facet: "scope" \}[\s\S]{0,600}\{ id: "a2u", facet: "focus" \}/,
+    "the chip line must offer a2u beside A2A",
+  );
 });
 
 test("the direct header repeats the chip the operator pressed", () => {
@@ -434,28 +438,26 @@ test("an empty A→U list explains that an unreported recipient is not counted",
   assert.match(section, /no\s+reported\s+recipient\s+is\s+not\s+counted/);
 });
 
-test("the top filter bar offers every filter, in two labelled composing rows", () => {
-  // Where = the six scopes, Focus = the six lenses. Every chip is visible
-  // (no More panel), carries its measured count from `filterBarCounts`
-  // (which applies the other row's active choice), and both rows default to
-  // All. The list column keeps no second filter control.
-  const bar = section.match(/data-messages-filter-bar[\s\S]*?<\/div>\s*\);\s*\}/)?.[0] ?? "";
+test("the top filter bar is one line fed by one chip registry", () => {
+  // One All, the scope chips, a separator, the focus chips. Every chip is
+  // visible (no More panel), carries its measured count from the one flat
+  // `filterBarCounts` (which applies the other facet's active choice).
+  const bar =
+    section.match(/data-messages-filter-bar[\s\S]*?aria-hidden="true"[\s\S]*?<\/fieldset>/)?.[0] ?? "";
   assert.ok(bar, "expected the MessagesFilterBar component");
-  assert.match(bar, /INBOX_SCOPES\.map/);
-  assert.match(bar, /FOCUS\.map/);
-  // The focus vocabulary, complete and in order. A2A (the `direct` key) sits
-  // beside A→U: the pair names the two directions of the same mailbox.
-  const focusBlock = section.match(/const FOCUS: readonly Filter\[\] = \[([\s\S]*?)\];/)?.[1] ?? "";
-  assert.deepEqual(
-    [...focusBlock.matchAll(/"([a-z0-9-]+)"/g)].map((m) => m[1]),
-    ["all", "unread", "needs-you", "direct", "a2u", "decisions", "blockers"],
-  );
-  assert.match(bar, /filterBarCounts\.where\[s\]/);
-  assert.match(bar, /filterBarCounts\.focus\[f\]/);
-  assert.match(bar, /active=\{scope === s\}/);
-  assert.match(bar, /active=\{filter === f\}/);
-  assert.match(bar, /label="Where"/);
-  assert.match(bar, /label="Focus"/);
+  assert.match(bar, /SCOPE_CHIPS\.map/);
+  assert.match(bar, /FOCUS_CHIPS\.map/);
+  assert.match(section, /const SCOPE_CHIPS[^=]*= INBOX_CHIPS\.filter/);
+  assert.match(section, /const FOCUS_CHIPS[^=]*= INBOX_CHIPS\.filter/);
+  // The one All is shared by both facets and resets them.
+  const registry = section.match(/export const INBOX_CHIPS[^=]*= \[([\s\S]*?)\];/)?.[1] ?? "";
+  assert.equal((registry.match(/id: "all"/g) || []).length, 1, "All is declared once");
+  assert.equal((registry.match(/shared: true/g) || []).length, 1, "and it is the shared chip");
+  assert.doesNotMatch(section, /label="Where"/);
+  assert.doesNotMatch(section, /label="Focus"/);
+  assert.doesNotMatch(section, /ChipRow/, "the two-row layout is gone");
+  assert.match(bar, /filterBarCounts\.get\(chip\.id\)/);
+  assert.match(bar, /aria-hidden="true"/, "the facets are separated on the same line");
   // Mounted once, at the top, through the page header's tabs slot.
   assert.match(section, /tabs=\{<MessagesFilterBar model=\{model\} \/>\}/);
   // The old preset row + More disclosure are gone from the list column.

@@ -108,7 +108,6 @@ export function ConversationList({
     groupProjectsNote,
     groupsTab,
     inboxBuckets,
-    inboxFilter,
     listIsSheet,
     listSheetOpen,
     load,
@@ -140,7 +139,6 @@ export function ConversationList({
     setError,
     setFilter,
     setGroupsTab,
-    setInboxFilter,
     setListSheetOpen,
     setMergingRoom,
     setNewDm,
@@ -916,7 +914,7 @@ export function ConversationList({
                  have none" and "you are looking at none") are opposite, so
                  this is a separate state, and each filter names itself. */
               <div className="p-3">
-                {search || inboxFilter === null ? (
+                {search ? (
                   <EmptyState
                     title="Nothing matches this filter"
                     hint={`${allConvs.length} conversation${allConvs.length === 1 ? " is" : "s are"} hidden — this is the filter and search, not an empty inbox.`}
@@ -934,7 +932,7 @@ export function ConversationList({
                   />
                 ) : (
                   (() => {
-                    const state = inboxEmptyState(scope, inboxFilter ?? "all");
+                    const state = inboxEmptyState(scope, filter);
                     return (
                       <EmptyState
                         title={state.title}
@@ -944,7 +942,7 @@ export function ConversationList({
                             variant="ghost"
                             onClick={() => {
                               setScope(state.nextScope);
-                              setInboxFilter(state.nextFilter);
+                              setFilter(state.nextFilter);
                             }}
                           >
                             {state.actionLabel}

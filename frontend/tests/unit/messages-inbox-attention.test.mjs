@@ -79,6 +79,8 @@ const {
   withoutGroupRows,
   INBOX_SCOPES,
   INBOX_FILTERS,
+  INBOX_CHIPS,
+  chipLabel,
   ATTENTION_ORDER,
 } = compile(INBOX, { "@/lib/messages-view": view });
 
@@ -228,6 +230,29 @@ test("the chip vocabulary is the six scopes and the five filters, in order", () 
   ]);
 });
 
+test("the chip registry declares every chip once and exactly one shared All", () => {
+  const ids = INBOX_CHIPS.map((chip) => chip.id);
+  assert.equal(new Set(ids).size, ids.length, "no chip is declared twice");
+  // The one All is shared by both facets: the two-row bar used to carry two.
+  const shared = INBOX_CHIPS.filter((chip) => chip.shared);
+  assert.deepEqual(
+    shared.map((chip) => chip.id),
+    ["all"],
+    "exactly one chip resets both facets",
+  );
+  assert.equal(shared[0].facet, "scope");
+  // The scope segment IS the scope list, in the same order.
+  assert.deepEqual(
+    INBOX_CHIPS.filter((chip) => chip.facet === "scope").map((chip) => chip.id),
+    [...INBOX_SCOPES],
+  );
+  // Every chip has copy and is either a scope or a focus - never neither.
+  for (const chip of INBOX_CHIPS) {
+    assert.ok(chip.facet === "scope" || chip.facet === "focus");
+    assert.ok(chipLabel(chip).length > 0, `${chip.id} has no label`);
+  }
+});
+
 /* -- 2. one attention model, in priority order ---------------------------- */
 
 test("attention order is approval > input > failure > running > unread", () => {
@@ -352,8 +377,8 @@ test("an empty filter names its scope and offers the next action", () => {
   // which lens produced the emptiness.
   const cases = [
     ["all", "unread", /No unread conversations in All/],
-    ["direct", "a2u", /No agent mail addressed to you in Direct/],
-    ["groups", "a2a", /No direct threads in Groups/],
+    ["direct", "a2u", /No agent mail addressed to you in A2A/],
+    ["groups", "direct", /No direct threads in Groups/],
     ["projects", "needs-you", /Nothing needs you in Projects/],
     ["companies", "all", /No conversations in Companies/],
   ];
@@ -367,7 +392,7 @@ test("an empty filter names its scope and offers the next action", () => {
   const unread = inboxEmptyState("all", "unread");
   assert.equal(unread.nextFilter, "all");
   const a2u = inboxEmptyState("all", "a2u");
-  assert.equal(a2u.nextFilter, "a2a");
+  assert.equal(a2u.nextFilter, "direct");
   const emptyArchive = inboxEmptyState("archived", "all");
   assert.equal(emptyArchive.nextScope, "all");
   // "No chats yet" stays the honest empty-inbox state, not a filter state.
