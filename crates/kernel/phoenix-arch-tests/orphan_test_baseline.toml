@@ -31,7 +31,6 @@ orphans = [
 "tests/crates/phoenix-api/threads.rs",
 "tests/crates/phoenix-api/tool_permissions.rs",
 "tests/crates/phoenix-api/workflows_and_projects.rs",
-"tests/crates/phoenix-api/workforce.rs",
 "tests/crates/phoenix-cognition/cognition.rs",
 "tests/crates/phoenix-cognition/cognition_phase2.rs",
 "tests/crates/phoenix-cognition/schema_cognition.rs",

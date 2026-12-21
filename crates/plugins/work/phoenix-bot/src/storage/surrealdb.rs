@@ -2,10 +2,11 @@ use async_trait::async_trait;
 use chrono::Utc;
 use std::sync::Arc;
 
+use super::projection::stored_string_list;
 use super::repository::{BotProfileRepository, SETTINGS_CONFLICT_PREFIX};
 use crate::domain::*;
 use crate::domain::HEARTBEAT_STALE_SECONDS;
-use crate::presets::{get_role_preset, RolePreset};
+use crate::presets::get_role_preset;
 
 pub struct SurrealBotStore {
     core_repo: Arc<dyn phoenix_storage_surrealdb::BotRepository>,
@@ -50,25 +51,16 @@ impl SurrealBotStore {
         self
     }
 
+    /// Project a stored bot row onto the plugin's profile contract.
+    ///
+    /// The declared lists are exactly what the row stores: the role preset is
+    /// advice for the UI (`bot_json`'s `suggested_*` keys), never a value to
+    /// mix into a declaration. An editor baselined on a preset would save it
+    /// back into the profile (H4-3).
     pub fn to_domain_bot(row: phoenix_storage_surrealdb::BotRow) -> BotProfile {
-        let preset: &RolePreset = get_role_preset(&row.role);
-        let raw_caps: Vec<String> = serde_json::from_str(&row.capabilities).unwrap_or_default();
-        let raw_tools: Vec<String> = serde_json::from_str(&row.toolsets).unwrap_or_default();
-        let raw_skills: Vec<String> = serde_json::from_str(&row.skills).unwrap_or_default();
-
-        let capabilities = if raw_caps.is_empty() {
-            preset.capabilities.iter().map(|s| s.to_string()).collect()
-        } else {
-            raw_caps
-        };
-
-        let toolsets = crate::presets::effective_toolsets(&raw_tools, preset);
-
-        let skills = if raw_skills.is_empty() {
-            preset.skills.iter().map(|s| s.to_string()).collect()
-        } else {
-            raw_skills
-        };
+        let capabilities = stored_string_list("capabilities", &row.capabilities);
+        let toolsets = stored_string_list("toolsets", &row.toolsets);
+        let skills = stored_string_list("skills", &row.skills);
 
         let state = BotState::parse(row.state.as_str()).unwrap_or(BotState::Active);
         let paused = row.paused_at.as_deref().is_some();
@@ -1281,5 +1273,131 @@ mod health_tests {
         let overview = health_overview_from_rows(rows(1), Some(1), 4, true, Utc::now());
         assert!(overview.kill_switch);
         assert!(!overview.truncated);
+    }
+}
+
+#[cfg(test)]
+mod declaration_tests {
+    use super::*;
+    use crate::storage::projection::bot_json;
+    use serde_json::json;
+
+    /// A stored row whose declared lists are exactly the given JSON text.
+    fn stored_row(
+        role: &str,
+        capabilities: &str,
+        toolsets: &str,
+        skills: &str,
+    ) -> phoenix_storage_surrealdb::BotRow {
+        phoenix_storage_surrealdb::BotRow {
+            id: "bot_bare".to_string(),
+            name: "bare".to_string(),
+            display_name: None,
+            role: role.to_string(),
+            state: "active".to_string(),
+            model: None,
+            soul: None,
+            department: String::new(),
+            capabilities: capabilities.to_string(),
+            toolsets: toolsets.to_string(),
+            skills: skills.to_string(),
+            budget: None,
+            max_concurrency: 1,
+            paused_reason: None,
+            paused_at: None,
+            last_heartbeat_at: None,
+            heartbeat_task_id: None,
+            heartbeat_details: None,
+            version: 1,
+            metadata: None,
+            created_at: Utc::now().to_rfc3339(),
+            updated_at: None,
+            archived_at: None,
+        }
+    }
+
+    #[test]
+    fn an_empty_stored_declaration_projects_empty() {
+        let row = stored_row("general", "[]", "[]", "[]");
+
+        let profile = SurrealBotStore::to_domain_bot(row.clone());
+        assert!(
+            profile.capabilities.is_empty(),
+            "a stored empty capability list is not the role preset: {:?}",
+            profile.capabilities
+        );
+        assert!(
+            profile.skills.is_empty(),
+            "a stored empty skill list is not the role preset: {:?}",
+            profile.skills
+        );
+        assert!(
+            profile.toolsets.is_empty(),
+            "no work toolset is appended to a declaration: {:?}",
+            profile.toolsets
+        );
+
+        let projected = bot_json(&row);
+        assert_eq!(projected["capabilities"], json!([]));
+        assert_eq!(projected["skills"], json!([]));
+        assert_eq!(projected["toolsets"], json!([]));
+    }
+
+    #[test]
+    fn a_declaration_is_projected_verbatim() {
+        let row = stored_row(
+            "coder",
+            r#"["research"]"#,
+            r#"["filesystem"]"#,
+            r#"["deep_research"]"#,
+        );
+
+        let profile = SurrealBotStore::to_domain_bot(row.clone());
+        assert_eq!(profile.capabilities, vec!["research".to_string()]);
+        assert_eq!(
+            profile.toolsets,
+            vec!["filesystem".to_string()],
+            "the shared work surface is not part of a declaration"
+        );
+        assert_eq!(profile.skills, vec!["deep_research".to_string()]);
+
+        let projected = bot_json(&row);
+        assert_eq!(projected["capabilities"], json!(["research"]));
+        assert_eq!(projected["toolsets"], json!(["filesystem"]));
+        assert_eq!(projected["skills"], json!(["deep_research"]));
+    }
+
+    #[test]
+    fn the_role_preset_is_a_suggestion_never_a_declaration() {
+        let row = stored_row("coder", "[]", "[]", "[]");
+        let projected = bot_json(&row);
+        assert_eq!(projected["capabilities"], json!([]));
+        let suggested = projected["suggested_capabilities"].as_array();
+        assert!(
+            suggested.is_some_and(|values| values.iter().any(|value| value == "code_generation")),
+            "the role preset is still offered, under its own key: {}",
+            projected["suggested_capabilities"]
+        );
+    }
+
+    #[test]
+    fn saving_the_projected_declaration_does_not_gain_preset_entries() {
+        // The capability editor baselines on the projected declared set and
+        // its save writes exactly that set back (PUT /capabilities).
+        let mut row = stored_row("coder", "[]", "[]", "[]");
+        let projected = bot_json(&row);
+        row.capabilities = projected["capabilities"].to_string();
+        row.toolsets = projected["toolsets"].to_string();
+        row.skills = projected["skills"].to_string();
+
+        let reloaded = SurrealBotStore::to_domain_bot(row.clone());
+        assert_eq!(
+            reloaded.capabilities,
+            Vec::<String>::new(),
+            "a save of the projected declaration must not gain preset entries"
+        );
+        assert!(reloaded.toolsets.is_empty());
+        assert!(reloaded.skills.is_empty());
+        assert_eq!(bot_json(&row)["capabilities"], json!([]));
     }
 }

@@ -1,0 +1,20 @@
+{
+  "_comment": "Backend catalog for phoenix-browser. Operator settings (binary paths, engine allowlist, timeouts, snapshot caps) live in phoenix.toml and BrowserConfig; this file only names the backends and the engines each can drive.",
+  "backends": {
+    "chrome_cdp": {
+      "engines": ["chrome", "chromium", "edge", "brave"],
+      "cdp": true,
+      "external_cli": false
+    },
+    "agent_browser": {
+      "engines": ["chrome", "obscura", "lightpanda"],
+      "cdp": false,
+      "external_cli": true
+    },
+    "obscura": {
+      "engines": ["obscura"],
+      "cdp": true,
+      "external_cli": true
+    }
+  }
+}

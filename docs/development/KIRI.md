@@ -120,6 +120,9 @@ For both providers in one place, use `powershell/runtime/share-frontend.ps1`
   (`CLOUDFLARED_PATH` or `-CloudflaredPath`); it never downloads binaries.
 - `-DurationSeconds` stops automatically instead of waiting for `Ctrl+C`.
 
+For private sharing with people you choose (full agent control, tailnet only),
+see [DELEGATED_ACCESS.md](DELEGATED_ACCESS.md).
+
 
 Manual equivalent:
 

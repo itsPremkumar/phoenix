@@ -214,3 +214,19 @@ Same tree policy as the entry above (`fd7f4137` + local lane diffs; HEAD moved t
 | Next-wave frontend | `node --test` on 5 subagent/swarm unit files | exit 0; 49 passed / 0 failed |
 
 Notes: several outer PowerShell pipelines report exit 1 because cargo's "Blocking waiting for file lock" stderr line becomes a NativeCommandError record in PowerShell 5.1; every row above quotes the test runner's own result line instead. Clippy `-D warnings` remains RED on pre-existing debt (11 `too_many_arguments` in `phoenix-storage-facade`; ~70 ratchet warnings in `phoenix-api-company-workforce`), not introduced by this scope. BLOCKED: the DB-backed workforce integration test; render-level proof for the Team Ops/Subagents UI; an SWM-2 route-level RBAC test. Docs updated: `docs/architecture/MULTI_AGENT.md` ("Subagent and swarm pool rules").
+
+### 2026-12-21 addendum - the blocked items above were later resolved
+
+| Gate | Command | Result |
+|---|---|---|
+| Combined integration (final) | `Run-IsolatedDbTests.ps1` -> `cargo test -p phoenix-api --test subagent_swarm_batch_harness --test swarm_supervisor_integration -j 1` | harness 1 passed / 0 failed (78.64s); supervisor 10 passed / 0 failed (139.51s) - SWM-1 included |
+| SWM-2 route-level RBAC | `Run-IsolatedDbTests.ps1` -> `cargo test -p phoenix-api --test delegation_backend_rbac -j 1` | 1 passed / 0 failed - viewer 403, owner 200 with real AuthService bearer sessions |
+| LIF4-4 read-no-spawn | `Run-IsolatedDbTests.ps1` -> `cargo test -p phoenix-api --test batch_reads_do_not_spawn -j 1` | 1 passed / 0 failed - a queued batch's pending item stays pending across the three read routes |
+| Team Ops render proof | `bun run test:vitest tests/render/teamops-render.test.tsx` | exit 0; 7 passed - UX6-5/7/15, UX4-10/11 at the render layer |
+| TRU4 blackboard render proof | `bun run test:vitest tests/render/teamops-blackboard-render.test.tsx` | exit 0; 4 passed - TRU4-2/TRU4-4 |
+| Subagent liveness UI | `node --test tests/unit/subagents-liveness-mapper.test.mjs`; `bunx vitest run tests/render/swarm-run-board-gap.test.tsx` | 6 passed / 0 failed; 2 passed / 0 failed |
+| Host unit suite (final) | `cargo test -p phoenix-api-company-workforce --lib -j 1` | 67 passed / 0 failed |
+| Schema suite | `cargo test -p phoenix-storage-schema --lib -j 1` | 45 passed / 0 failed (0122 wired; stale pins repaired) |
+| Batch repository | `Run-IsolatedDbTests.ps1` -> `cargo test -p phoenix-storage-work-repos --lib batch_repository -j 1` | 8 passed / 0 failed (cancelled counter + LIF3-14 pins) |
+
+Also: `/api/swarms` no longer fans out per row (PERF-8 pin `a_swarm_page_reads_each_shared_goal_once` 1 passed); the duplicate subagent-id guard answers Conflict; migration 0122 adds the batch `cancelled` counter; `workforce.rs` and `company_workforce.rs` Clippy findings were reduced to zero in the owned files (ratchet lints fixed at the cause, no suppressions). Still BLOCKED: the DB-backed `tests/crates/phoenix-api/workforce.rs` target, and rendered proof for controls that have no mountable component.

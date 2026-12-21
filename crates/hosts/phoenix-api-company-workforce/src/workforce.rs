@@ -877,11 +877,26 @@ async fn resolve_bot_id_for_owner(
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "bot not found"))
 }
 
-pub(crate) async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow, Response> {
-    if let Ok(Some(bot)) = state.bots().get_bot(bot_id).await {
-        return Ok(bot);
+/// Resolve a bot reference to its row: the id lookup first, then the name.
+///
+/// The two reads stay generic so their order and error handling are pinned by
+/// a unit test; [`bot_or_404`] binds them to the real repository.
+async fn resolve_bot_row<F, N>(by_id: F, by_name: N) -> phoenix_core::Result<Option<BotRow>>
+where
+    F: std::future::Future<Output = phoenix_core::Result<Option<BotRow>>>,
+    N: std::future::Future<Output = phoenix_core::Result<Option<BotRow>>>,
+{
+    match by_id.await {
+        Ok(Some(bot)) => return Ok(Some(bot)),
+        Ok(None) => {}
+        Err(error) => return Err(error),
     }
-    match state.bots().get_bot_by_name(bot_id).await {
+    by_name.await
+}
+
+pub(crate) async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow, Response> {
+    let bots = state.bots();
+    match resolve_bot_row(bots.get_bot(bot_id), bots.get_bot_by_name(bot_id)).await {
         Ok(Some(bot)) => Ok(bot),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "bot not found")),
         Err(error) => Err(phoenix_error(error)),
@@ -1070,7 +1085,7 @@ async fn create_bot(
         capabilities: input.capabilities.clone(),
         toolsets: input.toolsets.clone(),
         skills: input.skills.clone(),
-        budget: input.budget.clone(),
+        budget: input.budget,
         max_concurrency: input.max_concurrency,
         metadata: input.metadata.clone(),
     };
@@ -1281,7 +1296,7 @@ async fn list_workers(state: ScopedAppState, Query(query): Query<WorkerListQuery
             })
         });
         let liveness = match heartbeat {
-            Some(age) if age >= 0 && age <= 90_000 => "online",
+            Some(age) if (0..=90_000).contains(&age) => "online",
             Some(_) => "stale",
             None => "unknown",
         };
@@ -1791,6 +1806,21 @@ struct DmRequest {
     payload: Option<Value>,
 }
 
+/// Refuses a DM a bot addresses to itself.
+///
+/// The inbox list and the unread count exclude messages whose sender is the
+/// bot itself, so a self-DM would be stored but could never appear. Refusing
+/// the write keeps the 201 contract honest: success means the message can be
+/// seen.
+fn self_dm_refusal(sender: &BotRow, recipient_id: &str) -> Option<String> {
+    (sender.id == recipient_id).then(|| {
+        format!(
+            "bot `{}` cannot send a DM to itself: its inbox and unread count exclude its own messages",
+            sender.name
+        )
+    })
+}
+
 async fn send_dm(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
@@ -1804,6 +1834,9 @@ async fn send_dm(
         Ok(reference) => reference,
         Err(response) => return response,
     };
+    if let Some(reason) = self_dm_refusal(&sender, &recipient) {
+        return api_error(StatusCode::BAD_REQUEST, reason);
+    }
     match state
         .agent_messages()
         .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
@@ -1868,18 +1901,54 @@ async fn bot_inbox(
     .into_response()
 }
 
+/// Which inbox action a per-message route applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InboxAction {
+    Read,
+    Ack,
+}
+
+/// Applies one inbox action for an already-resolved bot.
+///
+/// Message rows are stored under the bot's durable record id (`bot:<id>`), so
+/// this is the one place read and ack choose the owner id - never the raw path
+/// handle the caller used.
+async fn update_inbox_message(
+    messages: &dyn phoenix_storage_surrealdb::AgentMessageRepository,
+    bot: &BotRow,
+    message_id: &str,
+    action: InboxAction,
+) -> phoenix_core::Result<AgentMessageRow> {
+    match action {
+        InboxAction::Read => messages.mark_agent_message_read(message_id, &bot.id).await,
+        InboxAction::Ack => messages.ack_agent_message(message_id, &bot.id).await,
+    }
+}
+
+/// Resolves the path handle exactly like the inbox list, then updates the
+/// message for the durable id it names. An unknown bot is a 404 before any
+/// message is touched.
+async fn inbox_message_action(
+    state: &AppState,
+    bot_id: &str,
+    message_id: &str,
+    action: InboxAction,
+) -> Response {
+    let bot = match bot_or_404(state, bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    match update_inbox_message(state.agent_messages().as_ref(), &bot, message_id, action).await {
+        Ok(row) => Json(json!({"data": message_json(&row)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
 async fn read_message(
     State(state): State<AppState>,
     Path((bot_id, message_id)): Path<(String, String)>,
 ) -> Response {
-    match state
-        .agent_messages()
-        .mark_agent_message_read(&message_id, &bot_id)
-        .await
-    {
-        Ok(row) => Json(json!({"data": message_json(&row)})).into_response(),
-        Err(error) => phoenix_error(error),
-    }
+    inbox_message_action(&state, &bot_id, &message_id, InboxAction::Read).await
 }
 
 /// Default page size for the two per-bot memory lists.
@@ -2028,22 +2097,18 @@ async fn bot_memory(
 
     let items = match memory.list_all(&target.key, limit).await {
         Ok(items) => items,
-        Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
-        }
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     // The count is measured, not inferred from the page: a COUNT failure is
     // an error, never a zero or a page size dressed up as a total.
     let item_count = match memory.count(&target.key).await {
         Ok(count) => count,
-        Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
-        }
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let repository = memory.repository();
     let facts = match live_facts(&repository, &target.key, fact_limit).await {
         Ok(facts) => facts,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let item_data: Vec<Value> = items
         .iter()
@@ -2113,9 +2178,7 @@ async fn clear_bot_memory(
         .for_owner(&crate::memory_owner_for_principal(&principal));
     let tiers = match memory.clear_scope(&target.key).await {
         Ok(tiers) => tiers,
-        Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
-        }
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let cleared: usize = tiers.iter().map(|(_, count)| count).sum();
     Json(json!({
@@ -2135,14 +2198,7 @@ async fn ack_message(
     State(state): State<AppState>,
     Path((bot_id, message_id)): Path<(String, String)>,
 ) -> Response {
-    match state
-        .agent_messages()
-        .ack_agent_message(&message_id, &bot_id)
-        .await
-    {
-        Ok(row) => Json(json!({"data": message_json(&row)})).into_response(),
-        Err(error) => phoenix_error(error),
-    }
+    inbox_message_action(&state, &bot_id, &message_id, InboxAction::Ack).await
 }
 
 #[derive(Deserialize)]
@@ -2419,7 +2475,7 @@ async fn create_alpha_swarm(
                         }
                         Ok(None) => api_error(
                             StatusCode::INTERNAL_SERVER_ERROR,
-                            &format!("the admission record binds swarm `{swarm_id}`, which no longer exists; create without the key to recover"),
+                            format!("the admission record binds swarm `{swarm_id}`, which no longer exists; create without the key to recover"),
                         ),
                         Err(error) => phoenix_error(error),
                     };
@@ -2552,7 +2608,7 @@ async fn create_alpha_swarm(
         );
     }
     let effective_concurrency = if max_concurrency == 0 {
-        task_specs.len().min(16).max(1) as u32
+        task_specs.len().clamp(1, 16) as u32
     } else {
         max_concurrency.min(task_specs.len().max(1) as u32)
     };
@@ -2704,9 +2760,7 @@ async fn create_alpha_swarm(
         tracing::error!(goal_id = %goal_id, %error, "Alpha-compatible swarm task-plan persistence failed; planning goal retained for recovery");
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!(
-                "swarm plan could not be persisted; recover or remove planning goal {goal_id}"
-            ),
+            format!("swarm plan could not be persisted; recover or remove planning goal {goal_id}"),
         );
     }
     let members = if supplied_members.is_empty() {
@@ -2734,7 +2788,7 @@ async fn create_alpha_swarm(
             tracing::error!(goal_id = %goal_id, %error, "Alpha-compatible swarm creation failed after task-plan persistence");
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("swarm registration failed after task graph persistence for goal {goal_id}; preserve and recover that goal before retrying ({})", error.public_message()),
+                format!("swarm registration failed after task graph persistence for goal {goal_id}; preserve and recover that goal before retrying ({})", error.public_message()),
             );
         }
     };
@@ -2859,13 +2913,11 @@ fn alpha_swarm_budget(mut value: Value) -> Result<(SwarmBudget, AlphaReplanLimit
             "unsupported Phoenix swarm budget field `{unknown}`"
         ));
     }
-    for (alpha, phoenix) in [("max_tokens", "max_total_tokens")] {
-        if let Some(limit) = object.remove(alpha) {
-            if object.contains_key(phoenix) {
-                return Err(format!("provide only one of `{alpha}` and `{phoenix}`"));
-            }
-            object.insert(phoenix.to_owned(), limit);
+    if let Some(limit) = object.remove("max_tokens") {
+        if object.contains_key("max_total_tokens") {
+            return Err("provide only one of `max_tokens` and `max_total_tokens`".to_owned());
         }
+        object.insert("max_total_tokens".to_owned(), limit);
     }
     if let Some(limit) = object.remove("max_wall_seconds") {
         if object.contains_key("max_wall_clock_secs") {
@@ -2946,16 +2998,13 @@ async fn lint_findings(
     phoenix_orchestrator::projection::lint_plan(&plan, workspace.as_deref())
 }
 
-async fn export_bot_template(
-    State(state): State<AppState>,
-    axum::extract::Path(bot_id): axum::extract::Path<String>,
-) -> Response {
-    let bot = match state.bots().get_bot(&bot_id).await {
-        Ok(Some(bot)) => bot,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-        Err(error) => return phoenix_error(error),
-    };
-    let template = serde_json::json!({
+/// The portable profile an export publishes.
+///
+/// Import reads this shape back, so a field added here without a matching
+/// read - or the reverse - breaks the round trip. `budget` and `metadata`
+/// stay the stored JSON text exactly as the row keeps them.
+fn bot_template_json(bot: &BotRow) -> Value {
+    json!({
         "name": bot.name,
         "display_name": bot.display_name,
         "role": bot.role,
@@ -2965,8 +3014,21 @@ async fn export_bot_template(
         "toolsets": bot.toolsets,
         "skills": bot.skills,
         "budget": bot.budget,
+        "max_concurrency": bot.max_concurrency,
         "metadata": bot.metadata,
-    });
+    })
+}
+
+async fn export_bot_template(
+    State(state): State<AppState>,
+    axum::extract::Path(bot_id): axum::extract::Path<String>,
+) -> Response {
+    let bot = match state.bots().get_bot(&bot_id).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+        Err(error) => return phoenix_error(error),
+    };
+    let template = bot_template_json(&bot);
     let report = phoenix_security::ScanReport::new(phoenix_security::scan_json(&template));
     if !report.clean {
         return Json(json!({
@@ -2976,6 +3038,49 @@ async fn export_bot_template(
         .into_response();
     }
     Json(json!({"exported": true, "template": template})).into_response()
+}
+
+/// The creation fields a template carries back into a new bot.
+#[derive(Debug, PartialEq)]
+struct TemplateBotFields {
+    budget: Option<Budget>,
+    max_concurrency: u32,
+}
+
+/// Reads the budget and concurrency a template declares.
+///
+/// Export writes the stored budget as JSON text (the row column is a string)
+/// and the concurrency as a number. Import used to hardcode `None`/1 while
+/// still answering `imported: true`, so an exported bot came back budgetless
+/// and single-threaded. Both budget spellings are accepted: the stored text
+/// and a plain object from a hand-written template.
+fn template_bot_fields(template: &Value) -> Result<TemplateBotFields, String> {
+    let budget = match template.get("budget") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(raw)) => {
+            let decoded: Value = serde_json::from_str(raw)
+                .map_err(|error| format!("template budget is not valid JSON: {error}"))?;
+            Some(
+                serde_json::from_value::<Budget>(decoded)
+                    .map_err(|error| format!("template budget is invalid: {error}"))?,
+            )
+        }
+        Some(value) => Some(
+            serde_json::from_value::<Budget>(value.clone())
+                .map_err(|error| format!("template budget is invalid: {error}"))?,
+        ),
+    };
+    let max_concurrency = match template.get("max_concurrency") {
+        None | Some(Value::Null) => 1,
+        Some(value) => value
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| "template max_concurrency must be an integer".to_owned())?,
+    };
+    Ok(TemplateBotFields {
+        budget,
+        max_concurrency,
+    })
 }
 
 async fn import_bot_template(
@@ -3013,6 +3118,13 @@ async fn import_bot_template(
             .map(str::to_string)
     };
     let role = text("role").unwrap_or_else(|| "general".to_string());
+    let TemplateBotFields {
+        budget,
+        max_concurrency,
+    } = match template_bot_fields(&template) {
+        Ok(fields) => fields,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, &error),
+    };
     match state
         .store
         .create_bot(phoenix_storage_surrealdb::BotSpec {
@@ -3025,8 +3137,8 @@ async fn import_bot_template(
             capabilities: &list("capabilities"),
             toolsets: &list("toolsets"),
             skills: &list("skills"),
-            budget: None,
-            max_concurrency: 1,
+            budget,
+            max_concurrency,
             metadata: template.get("metadata"),
             actor: ACTOR,
         })
@@ -3484,9 +3596,7 @@ async fn record_swarm_task_checkpoint(
             Ok(false) => {
                 return crate::api_error(
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    &format!(
-                        "checkpoint artifact {index} has no matching SurrealDB lineage record"
-                    ),
+                    format!("checkpoint artifact {index} has no matching SurrealDB lineage record"),
                 );
             }
             Err(error) => return phoenix_error(error),
@@ -3882,7 +3992,7 @@ async fn propose_swarm_plan(
     }
     let encoded = match serde_json::to_string(&body.plan) {
         Ok(value) => value,
-        Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, error.to_string()),
     };
     if !body.plan.is_object() || encoded.len() > 128 * 1024 {
         return api_error(
@@ -4717,6 +4827,216 @@ mod tests {
             page_goal_ids(&rows),
             vec!["goal-1", "goal-2"],
             "a goal shared by two swarms must be read once for the page, not once per row"
+        );
+    }
+
+    /// A message repository that echoes what it was addressed with, so a
+    /// read/ack test can see the owner id the route actually passed.
+    struct AddressedInboxProbe;
+
+    fn unused_probe() -> phoenix_core::PhoenixError {
+        phoenix_core::PhoenixError::Unavailable("not used by the addressing probe".into())
+    }
+
+    #[async_trait::async_trait]
+    impl phoenix_storage_surrealdb::AgentMessageRepository for AddressedInboxProbe {
+        fn scoped_to(
+            &self,
+            _owner_id: &str,
+        ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository> {
+            std::sync::Arc::new(Self)
+        }
+
+        async fn send_agent_message(
+            &self,
+            _draft: phoenix_storage_surrealdb::AgentMessageDraft<'_>,
+        ) -> phoenix_core::Result<AgentMessageRow> {
+            Err(unused_probe())
+        }
+
+        async fn list_agent_messages(
+            &self,
+            _swarm_id: Option<&str>,
+            _to_bot: Option<&str>,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<AgentMessageRow>> {
+            Err(unused_probe())
+        }
+
+        async fn bot_inbox(
+            &self,
+            _bot_id: &str,
+            _unread_only: bool,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<AgentMessageRow>> {
+            Err(unused_probe())
+        }
+
+        async fn mark_agent_message_read(
+            &self,
+            message_id: &str,
+            bot_id: &str,
+        ) -> phoenix_core::Result<AgentMessageRow> {
+            Ok(inbox_message(&format!("read {message_id} for {bot_id}")))
+        }
+
+        async fn ack_agent_message(
+            &self,
+            message_id: &str,
+            bot_id: &str,
+        ) -> phoenix_core::Result<AgentMessageRow> {
+            Ok(inbox_message(&format!("ack {message_id} for {bot_id}")))
+        }
+
+        async fn insert_owner_message(
+            &self,
+            _message: &AgentMessageRow,
+        ) -> phoenix_core::Result<AgentMessageRow> {
+            Err(unused_probe())
+        }
+
+        async fn list_owner_messages(
+            &self,
+            _group_id: Option<&str>,
+            _participant: Option<&str>,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<AgentMessageRow>> {
+            Err(unused_probe())
+        }
+
+        async fn get_owner_message(
+            &self,
+            _message_id: &str,
+        ) -> phoenix_core::Result<Option<AgentMessageRow>> {
+            Err(unused_probe())
+        }
+
+        async fn replace_owner_message(
+            &self,
+            _message: &AgentMessageRow,
+        ) -> phoenix_core::Result<bool> {
+            Err(unused_probe())
+        }
+
+        async fn delete_owner_message(&self, _message_id: &str) -> phoenix_core::Result<bool> {
+            Err(unused_probe())
+        }
+    }
+
+    /// H3-4: read/ack used the raw path handle as the owner, but rows are
+    /// stored as `bot:<id>` - a by-name path never matched. Resolution must
+    /// follow the inbox list's id-then-name order and the repository must
+    /// always receive the durable id.
+    #[tokio::test]
+    async fn a_by_name_inbox_read_and_ack_address_the_durable_id() {
+        let resolved = resolve_bot_row(
+            std::future::ready(Ok(None)),
+            std::future::ready(Ok(Some(bot_row("bot-1", "Alpha", None, None)))),
+        )
+        .await;
+        assert_eq!(
+            resolved
+                .map(|bot| bot.map(|bot| bot.id))
+                .map_err(|error| error.to_string()),
+            Ok(Some("bot-1".to_owned())),
+            "a by-name handle must resolve to the durable record id"
+        );
+        let preferred = resolve_bot_row(
+            std::future::ready(Ok(Some(bot_row("bot-id", "Alpha", None, None)))),
+            std::future::ready(Ok(Some(bot_row("bot-name", "Alpha", None, None)))),
+        )
+        .await;
+        assert_eq!(
+            preferred
+                .map(|bot| bot.map(|bot| bot.id))
+                .map_err(|error| error.to_string()),
+            Ok(Some("bot-id".to_owned())),
+            "the id lookup wins over the name lookup"
+        );
+        let failed = resolve_bot_row(
+            std::future::ready(Err(phoenix_core::PhoenixError::Storage("down".into()))),
+            std::future::ready(Ok(Some(bot_row("bot-name", "Alpha", None, None)))),
+        )
+        .await;
+        assert!(
+            failed.is_err(),
+            "an id lookup failure must not fall back to the name lookup"
+        );
+        let bot = bot_row("bot-1", "Alpha", None, None);
+        let probe = AddressedInboxProbe;
+        let read = update_inbox_message(&probe, &bot, "msg-1", InboxAction::Read).await;
+        assert_eq!(
+            read.map(|row| row.content).map_err(|error| error.to_string()),
+            Ok("read msg-1 for bot-1".to_owned()),
+            "read must address the durable id, never the path handle"
+        );
+        let ack = update_inbox_message(&probe, &bot, "msg-1", InboxAction::Ack).await;
+        assert_eq!(
+            ack.map(|row| row.content).map_err(|error| error.to_string()),
+            Ok("ack msg-1 for bot-1".to_owned()),
+            "ack must address the durable id, never the path handle"
+        );
+    }
+
+    /// H3-9: export emitted the budget while import hardcoded `None`/1 and
+    /// still answered `imported: true`. A template must round-trip what it
+    /// carries, and malformed values must be refused, never dropped.
+    #[test]
+    fn an_exported_template_round_trips_its_budget_and_concurrency() {
+        let mut bot = bot_row("bot-1", "Alpha", None, None);
+        bot.budget = Some(r#"{"max_total_tokens":1000,"max_steps":5}"#.to_owned());
+        bot.max_concurrency = 3;
+        let template = bot_template_json(&bot);
+        assert_eq!(
+            template_bot_fields(&template),
+            Ok(TemplateBotFields {
+                budget: Some(Budget {
+                    max_total_tokens: Some(1000),
+                    max_steps: Some(5),
+                    ..Budget::default()
+                }),
+                max_concurrency: 3,
+            }),
+            "an exported template must import the budget and concurrency it carries"
+        );
+        assert_eq!(
+            template_bot_fields(&json!({"name": "Beta", "budget": {"max_steps": 2}})),
+            Ok(TemplateBotFields {
+                budget: Some(Budget {
+                    max_steps: Some(2),
+                    ..Budget::default()
+                }),
+                max_concurrency: 1,
+            }),
+            "a hand-written object budget imports, and an absent concurrency keeps the default of one"
+        );
+        assert!(
+            template_bot_fields(&json!({"name": "Beta", "max_concurrency": "many"})).is_err(),
+            "a non-numeric concurrency is refused, not dropped"
+        );
+        assert!(
+            template_bot_fields(&json!({"name": "Beta", "budget": "{not json"})).is_err(),
+            "an unparsable budget is refused, not dropped"
+        );
+    }
+
+    /// H3-10: the inbox and unread count exclude messages from the bot
+    /// itself, so a self-DM could be stored (201) and never seen. The write
+    /// is refused instead of pretending the message can appear.
+    #[test]
+    fn a_self_dm_is_refused_because_the_inbox_excludes_its_own_messages() {
+        let bot = bot_row("bot-1", "Alpha", None, None);
+        let refusal = self_dm_refusal(&bot, "bot-1");
+        assert!(refusal.is_some(), "a bot must not DM itself");
+        assert!(
+            refusal
+                .as_deref()
+                .is_some_and(|reason| reason.contains("Alpha")),
+            "the refusal names the bot it refuses"
+        );
+        assert!(
+            self_dm_refusal(&bot, "bot-2").is_none(),
+            "a DM to another bot is still allowed"
         );
     }
 }

@@ -189,5 +189,14 @@ speech_local = false
 # i32 (CPU threads for local speech inference)
 speech_threads = 2
 
+# Local-first OCR (phoenix-multimodal). Off by default: it needs
+# operator-supplied model files. Models are resolved from ocr_models_dir.
+# bool
+ocr_local = false
+# String (directory containing det.onnx and rec.onnx)
+# ocr_models_dir = "C:/models/ocr"
+# i32 (CPU threads for local OCR inference)
+ocr_threads = 2
+
 # String
 tui_theme = "default"

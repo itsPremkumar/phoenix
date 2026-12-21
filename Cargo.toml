@@ -158,6 +158,7 @@ members = [
     "crates/plugins/tools/phoenix-filesystem",
     "crates/plugins/tools/phoenix-bash",
     "crates/plugins/tools/phoenix-computer",
+    "crates/plugins/tools/phoenix-computer-use",
     "crates/plugins/tools/phoenix-multimodal",
     "crates/plugins/work/phoenix-kanban",
     "crates/plugins/work/phoenix-projects",
@@ -439,6 +440,7 @@ phoenix-company-workspace = { path = "crates/plugins/work/phoenix-company-worksp
 phoenix-filesystem = { path = "crates/plugins/tools/phoenix-filesystem" }
 phoenix-bash = { path = "crates/plugins/tools/phoenix-bash" }
 phoenix-computer = { path = "crates/plugins/tools/phoenix-computer" }
+phoenix-computer-use = { path = "crates/plugins/tools/phoenix-computer-use" }
 phoenix-multimodal = { path = "crates/plugins/tools/phoenix-multimodal" }
 phoenix-kanban = { path = "crates/plugins/work/phoenix-kanban" }
 phoenix-projects = { path = "crates/plugins/work/phoenix-projects" }
@@ -484,6 +486,16 @@ serde_json = "1"
 # library is acquired reproducibly via SHERPA_ONNX_ARCHIVE_DIR (see
 # powershell/speech/Get-SherpaNativeLib.ps1), never downloaded by a runtime path.
 sherpa-onnx = "=2.0.4"
+# Local OCR inference. RULING (2026-12-20, ONNX Runtime coexistence gate):
+# `oar-ocr` 0.12.0 could not link next to `sherpa-onnx-sys` on Windows x64 --
+# ort's prebuilt ONNX Runtime is MD_DynamicRelease while sherpa's statically
+# linked copy is MT_StaticRelease, so rust-lld fails the RuntimeLibrary
+# failifmismatch. The plan's fallback is `ocrs` (pure Rust on the `rten`
+# runtime, no C runtime). Model files are operator-supplied and resolved from
+# `tools.ocr_models_dir`; nothing is downloaded at runtime.
+ocrs = "=0.14.0"
+rten = "0.28"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 softbuffer = "0.4"
 subtle = "2.6"
 sha1 = "0.11"

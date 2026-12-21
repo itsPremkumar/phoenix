@@ -1,26 +1,47 @@
+//! Bot projections for API consumers.
+//!
+//! The declared surface - `capabilities`, `toolsets`, `skills` - is the stored
+//! profile verbatim, so an empty declaration stays empty. The role preset is
+//! advice, never a declaration: it is only reported under the separate
+//! `suggested_*` keys. A UI must render those as suggestions and must never
+//! baseline an editor or a save on them (H4-3).
+
 use serde_json::{json, Value};
 
 use crate::presets::get_role_preset;
 
+/// Read one stored string list exactly as the row holds it.
+///
+/// The store wrote these lists, so an unreadable value is a data defect worth
+/// naming - never a reason to substitute the role preset. It is projected as
+/// empty and the field is logged so the defect stays diagnosable.
+pub(crate) fn stored_string_list(field: &str, raw: &str) -> Vec<String> {
+    if raw.trim().is_empty() {
+        return Vec::new();
+    }
+    match serde_json::from_str(raw) {
+        Ok(values) => values,
+        Err(error) => {
+            tracing::warn!(
+                field,
+                %error,
+                "a stored bot list is unreadable; projecting it as empty"
+            );
+            Vec::new()
+        }
+    }
+}
+
 pub fn bot_json(row: &phoenix_storage_surrealdb::BotRow) -> Value {
-    let capabilities: Value = serde_json::from_str(&row.capabilities).unwrap_or_else(|_| json!([]));
-    let skills: Value = serde_json::from_str(&row.skills).unwrap_or_else(|_| json!([]));
+    let capabilities = stored_string_list("capabilities", &row.capabilities);
+    let toolsets = stored_string_list("toolsets", &row.toolsets);
+    let skills = stored_string_list("skills", &row.skills);
 
     let preset = get_role_preset(&row.role);
-    let capabilities = if capabilities.as_array().map_or(true, |a| a.is_empty()) {
-        serde_json::to_value(preset.capabilities).unwrap_or_default()
-    } else {
-        capabilities
-    };
-    let toolsets = {
-        let raw: Vec<String> = serde_json::from_str(&row.toolsets).unwrap_or_default();
-        serde_json::to_value(crate::presets::effective_toolsets(&raw, preset)).unwrap_or_default()
-    };
-    let skills = if skills.as_array().map_or(true, |a| a.is_empty()) {
-        serde_json::to_value(preset.skills).unwrap_or_default()
-    } else {
-        skills
-    };
+    // The preset's toolsets plus the shared work surface: what the role would
+    // offer a bot that declared nothing. Advisory only - never saved as a
+    // declaration.
+    let suggested_toolsets = crate::presets::effective_toolsets(&[], preset);
 
     let metadata: Value = row
         .metadata
@@ -49,6 +70,9 @@ pub fn bot_json(row: &phoenix_storage_surrealdb::BotRow) -> Value {
         "capabilities": capabilities,
         "toolsets": toolsets,
         "skills": skills,
+        "suggested_capabilities": preset.capabilities,
+        "suggested_toolsets": suggested_toolsets,
+        "suggested_skills": preset.skills,
         "budget": budget,
         "max_concurrency": row.max_concurrency,
         "paused": row.paused_reason.is_some(),

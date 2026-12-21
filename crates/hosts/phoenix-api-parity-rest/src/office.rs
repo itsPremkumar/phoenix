@@ -688,6 +688,65 @@ mod kanban_contract_tests {
     }
 }
 
+#[cfg(test)]
+mod multimodal_ocr_contract_tests {
+    use super::{ocr_capability_row, vision_ocr_row};
+    use phoenix_tools::ocr::LocalOcrSettings;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
+
+    fn complete_model_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "phoenix-ocr-contract-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("create model dir");
+        for name in ["det.onnx", "rec.onnx"] {
+            std::fs::write(dir.join(name), b"model").expect("write model");
+        }
+        dir
+    }
+
+    #[test]
+    fn a_configured_local_engine_is_the_ocr_capability_row() {
+        let dir = complete_model_dir();
+        let settings = LocalOcrSettings::new(true, Some(&dir.display().to_string()), 2);
+
+        let row = ocr_capability_row(&settings, false);
+        assert_eq!(row["engine"], "ocrs");
+        assert_eq!(row["tier"], "T0");
+        assert_eq!(row["status"], "available");
+
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn local_ocr_without_models_is_not_configured_and_names_the_dir() {
+        let settings = LocalOcrSettings::new(true, None, 2);
+        let row = ocr_capability_row(&settings, false);
+        assert_eq!(row["engine"], "ocrs");
+        assert_eq!(row["status"], "not_configured");
+        let detail = row["detail"].as_str().expect("detail is a string");
+        assert!(detail.contains("ocr_models_dir"), "{detail}");
+    }
+
+    #[test]
+    fn the_vision_row_is_untouched_when_local_ocr_is_off() {
+        let settings = LocalOcrSettings::new(false, None, 2);
+        let row = ocr_capability_row(&settings, true);
+        assert_eq!(row, vision_ocr_row(true));
+        assert_eq!(row["engine"], "phoenix_vision_model");
+        assert_eq!(row["tier"], "T1");
+        assert_eq!(row["status"], "available");
+        assert_eq!(
+            ocr_capability_row(&settings, false)["status"],
+            "not_configured"
+        );
+    }
+}
+
 fn valid_http_endpoint(endpoint: Option<&str>) -> bool {
     endpoint.is_some_and(|endpoint| {
         url::Url::parse(endpoint.trim())
@@ -705,6 +764,56 @@ fn configured_stt(state: &AppState) -> bool {
 
 fn configured_ocr(state: &AppState) -> bool {
     state.config.tools.vision && vision_model_id(state).is_some()
+}
+
+fn local_ocr_settings(state: &AppState) -> phoenix_tools::ocr::LocalOcrSettings {
+    phoenix_tools::ocr::LocalOcrSettings::new(
+        state.config.tools.ocr_local,
+        state.config.tools.ocr_models_dir.as_deref(),
+        state.config.tools.ocr_threads,
+    )
+}
+
+/// The OCR capability row: the local engine when `tools.ocr_local` is on,
+/// otherwise the existing vision-model row unchanged.
+fn ocr_capability_row(
+    settings: &phoenix_tools::ocr::LocalOcrSettings,
+    vision_configured: bool,
+) -> Value {
+    if !settings.enabled {
+        return vision_ocr_row(vision_configured);
+    }
+    match settings.resolve() {
+        Ok(Some(files)) => phoenix_tools::ocr::local_capability_row(
+            true,
+            &format!(
+                "The local OCR engine is configured; models resolve from {}. Inference runs on this machine and provider reachability is not probed.",
+                files.directory().display()
+            ),
+        ),
+        Ok(None) => vision_ocr_row(vision_configured),
+        Err(error) => phoenix_tools::ocr::local_capability_row(
+            false,
+            &format!("Local OCR is enabled but its models are not available: {error}"),
+        ),
+    }
+}
+
+fn vision_ocr_row(vision_configured: bool) -> Value {
+    json!({
+        "kind": "ocr",
+        "capability": "ocr",
+        "tier": "T1",
+        "engine": "phoenix_vision_model",
+        "status": if vision_configured { "available" } else { "not_configured" },
+        "requests": true,
+        "executor": if vision_configured { "configured_vision_model" } else { "unconfigured" },
+        "detail": if vision_configured {
+            "Image text extraction uses the configured vision model; provider reachability is not probed."
+        } else {
+            "Enable tools.vision and configure tools.vision_model to enable image text extraction."
+        },
+    })
 }
 
 fn vision_model_id(state: &AppState) -> Option<&str> {
@@ -876,21 +985,7 @@ async fn multimodal_capabilities(State(state): State<AppState>, principal: Princ
     }
     let tts_configured = configured_tts(&state);
     let stt_configured = configured_stt(&state);
-    let ocr_configured = configured_ocr(&state);
-    let ocr = json!({
-        "kind": "ocr",
-        "capability": "ocr",
-        "tier": "T1",
-        "engine": "phoenix_vision_model",
-        "status": if ocr_configured { "available" } else { "not_configured" },
-        "requests": true,
-        "executor": if ocr_configured { "configured_vision_model" } else { "unconfigured" },
-        "detail": if ocr_configured {
-            "Image text extraction uses the configured vision model; provider reachability is not probed."
-        } else {
-            "Enable tools.vision and configure tools.vision_model to enable image text extraction."
-        },
-    });
+    let ocr = ocr_capability_row(&local_ocr_settings(&state), configured_ocr(&state));
     let stt = json!({
         "kind": "stt",
         "capability": "stt",
@@ -1044,6 +1139,57 @@ async fn queue_ocr(
     };
     let mut attempts: Vec<Value> = Vec::new();
 
+    // Local-first: the in-process engine runs before tesseract/vision and its
+    // failure is a recorded row, never a silent fallback.
+    let settings = local_ocr_settings(&state);
+    if settings.enabled {
+        match run_local_ocr(&settings, &bytes).await {
+            Ok(lines) if !lines.is_empty() => {
+                let text = lines
+                    .iter()
+                    .map(|line| line.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                attempts.push(json!({
+                    "tier": phoenix_tools::ocr::LOCAL_TIER,
+                    "engine": phoenix_tools::ocr::LOCAL_ENGINE,
+                    "error": "",
+                    "detail": "served by the local OCR engine",
+                    "retryable": null,
+                }));
+                if let Err(response) = finish_multimodal_execution(
+                    &state,
+                    &principal,
+                    &execution,
+                    "succeeded",
+                    json!({
+                        "engine": phoenix_tools::ocr::LOCAL_ENGINE,
+                        "text_characters": text.chars().count(),
+                    }),
+                )
+                .await
+                {
+                    return response;
+                }
+                return local_ocr_response(&execution.record_id, &text, attempts);
+            }
+            Ok(_) => attempts.push(json!({
+                "tier": phoenix_tools::ocr::LOCAL_TIER,
+                "engine": phoenix_tools::ocr::LOCAL_ENGINE,
+                "error": "EngineError",
+                "detail": "the local OCR engine returned no text",
+                "retryable": false,
+            })),
+            Err(error) => attempts.push(json!({
+                "tier": phoenix_tools::ocr::LOCAL_TIER,
+                "engine": phoenix_tools::ocr::LOCAL_ENGINE,
+                "error": "EngineError",
+                "detail": error.to_string(),
+                "retryable": false,
+            })),
+        }
+    }
+
     if configured_ocr(&state) {
         let Some(model) = vision_model_id(&state) else {
             return multimodal_unavailable("ocr", "no vision model is configured");
@@ -1097,6 +1243,52 @@ async fn queue_ocr(
         }));
         ocr_local_tier(&state, &principal, &execution, &bytes, attempts).await
     }
+}
+
+/// Run the shared local engine on the blocking pool.
+async fn run_local_ocr(
+    settings: &phoenix_tools::ocr::LocalOcrSettings,
+    bytes: &[u8],
+) -> Result<Vec<phoenix_tools::ocr::OcrLine>, phoenix_tools::ocr::OcrError> {
+    let files = settings
+        .resolve()?
+        .ok_or_else(|| phoenix_tools::ocr::OcrError::NotConfigured {
+            detail: "local OCR is disabled".to_string(),
+        })?;
+    let engine = phoenix_tools::ocr::shared_engine(&files, settings.threads)?;
+    let image = bytes.to_vec();
+    match tokio::task::spawn_blocking(move || engine.recognize(&image)).await {
+        Ok(result) => result,
+        Err(error) => Err(phoenix_tools::ocr::OcrError::Inference {
+            reason: format!("the local OCR worker did not run: {error}"),
+        }),
+    }
+}
+
+fn local_ocr_response(request_id: &str, text: &str, attempts: Vec<Value>) -> Response {
+    let body = json!({
+        "ok": true,
+        "request_id": request_id,
+        "text": text,
+        "engine": phoenix_tools::ocr::LOCAL_ENGINE,
+        "tier": phoenix_tools::ocr::LOCAL_TIER,
+        "attempts": attempts,
+        "note": "Text extraction used the local OCR engine.",
+    });
+    (
+        [
+            (
+                HeaderName::from_static("x-alpha-engine"),
+                HeaderValue::from_static(phoenix_tools::ocr::LOCAL_ENGINE),
+            ),
+            (
+                HeaderName::from_static("x-alpha-tier"),
+                HeaderValue::from_static(phoenix_tools::ocr::LOCAL_TIER),
+            ),
+        ],
+        Json(body),
+    )
+        .into_response()
 }
 
 async fn ocr_local_tier(

@@ -167,7 +167,11 @@ impl ConstraintValidator {
         }
     }
 
-    fn check_security_policy(&self, text: &str) -> ConstraintResult {
+    /// Content policy shared by every evolution target: the artifact must not
+    /// carry a forbidden phrase or try to grant itself a capability. Public so
+    /// the skill-evolution safety gate runs this exact rule set instead of a
+    /// copy of the phrase lists.
+    pub fn check_security_policy(&self, text: &str) -> ConstraintResult {
         let haystack = text.to_lowercase();
         for phrase in FORBIDDEN_PHRASES {
             if haystack.contains(phrase) {

@@ -17,25 +17,97 @@ import { Notice, Row, TagList } from "./detail-primitives";
 
 type ScopeState = DetailState<CapabilityScope> | { state: "loading" };
 
+/** How a save's answer may be read: each arm is a different claim. */
+export type SaveReading =
+  | { kind: "changed"; line: string }
+  | { kind: "stored"; grant: string[] }
+  | { kind: "mismatch"; requested: string[]; stored: string[] }
+  | { kind: "unconfirmed" };
+
+/**
+ * Read a save answer without inventing a confirmation.
+ *
+ * `changed` is the server's own change record (rendered verbatim). Otherwise
+ * the only confirmation the route gives is the stored grant it echoes back
+ * (`capabilities` on the PUT summary): a matching grant confirms the save, a
+ * different one is a warning, and an absent one confirms nothing.
+ */
+export function readSaveAnswer(answer: CapabilityScope, requested: string[]): SaveReading {
+  const line = capabilityChangeLine(answer);
+  if (line) return { kind: "changed", line };
+  if (answer.requested === null) return { kind: "unconfirmed" };
+  if (sameSet(answer.requested, requested)) return { kind: "stored", grant: answer.requested };
+  return { kind: "mismatch", requested, stored: answer.requested };
+}
+
+/**
+ * The one place a save's answer becomes words.
+ *
+ * "Saved." appears ONLY for a server field: the change record, or the stored
+ * grant the route echoed back. An accepted-but-unconfirmed answer says so
+ * instead, and a stored grant that differs from the request is a warning.
+ */
+export function SaveAnswerNotice({ answer, requested }: { answer: CapabilityScope; requested: string[] }) {
+  const reading = readSaveAnswer(answer, requested);
+  if (reading.kind === "changed") {
+    return (
+      <Notice tone={answer.change?.epoch_moved ? "good" : "neutral"}>
+        <span className="font-medium">Saved.</span> {reading.line}
+        {answer.change?.note ? ` - ${answer.change.note}` : ""}
+      </Notice>
+    );
+  }
+  if (reading.kind === "stored") {
+    return (
+      <Notice tone="good">
+        <span className="font-medium">Saved.</span> The Gateway stored:{" "}
+        <span className="font-mono">{reading.grant.length ? reading.grant.join(", ") : "none"}</span>.
+      </Notice>
+    );
+  }
+  if (reading.kind === "mismatch") {
+    return (
+      <Notice tone="warn">
+        <span className="font-medium">The Gateway stored a different grant than requested.</span> Requested:{" "}
+        <span className="font-mono">{reading.requested.join(", ") || "none"}</span>; stored:{" "}
+        <span className="font-mono">{reading.stored.join(", ") || "none"}</span>.
+      </Notice>
+    );
+  }
+  return (
+    <Notice tone="warn">
+      <span className="font-medium">The save answer did not report the stored grant.</span> Re-read this section to
+      confirm what the Gateway kept.
+    </Notice>
+  );
+}
+
 /**
  * The capability scoping panel on the bot detail page.
  *
- * One write path: `PUT /api/bots/{name}/capabilities`. The grant's manager is
- * the server (`registry.rescope_bot`), and it is strict on purpose — an
- * over-ceiling request is REFUSED with every violation and nothing is written.
- * This panel makes that legible instead of smoothing it over:
+ * The Gateway owns the grant. In this build `GET /api/bots/{name}/capabilities`
+ * answers the profile's declared surface (`requested_capabilities`, a `declared`
+ * block, the catalog) and measures no live ceiling: `effective_capabilities` is
+ * null and `effect` is "not_measured". The one write, `PUT`, is a plain
+ * bot-profile patch: it stores `capabilities` (and optional toolsets/skills) and
+ * answers `{bot_id, capabilities, toolsets, skills}` - no ceiling check, no
+ * violation list, no epoch or change record.
  *
- *  - picks above the ceiling are marked before the save and refused after it;
- *  - a refusal renders the server's own message and the violation list;
- *  - a save renders the server's change record — including the honest "epoch
- *    unchanged" answer for a grant-only edit, because `capabilities` is not an
- *    epoch input (the fingerprint covers the run-shaping surface; pinned by
- *    `test_bots_selfservice`).
+ * This panel therefore claims only what that route can produce:
+ *
+ *  - a ceiling is shown only when the Gateway reports one, and the
+ *    "refused with violations" promise is never made without it;
+ *  - epoch / version / re-scope rows are omitted when absent instead of
+ *    standing as a permanent "not reported";
+ *  - "Saved." comes from a server field (the change record or the stored grant
+ *    echoed back), never from the mere absence of an error;
+ *  - a failed save is not called a refusal: only a structured 422 is one,
+ *    because any other failure leaves the write's outcome unknown.
  *
  * The declared surface (toolsets / skills / MCP / memory / model) is shown
  * beside the grant with its own enforcement sentence, because those fields are
- * NOT written here and a panel that implied otherwise would be lying at the
- * exact place an operator looks to scope a bot.
+ * NOT written by this route and a panel that implied otherwise would be lying
+ * at the exact place an operator looks to scope a bot.
  */
 export function CapabilityScopePanel({
   name,
@@ -50,8 +122,14 @@ export function CapabilityScopePanel({
   const [draft, setDraft] = useState<string[] | null>(null);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
-  const [refusal, setRefusal] = useState<{ message: string; violations: string[] } | null>(null);
+  const [failure, setFailure] = useState<{
+    kind: "refused" | "unconfirmed";
+    message: string;
+    violations: string[];
+  } | null>(null);
   const [lastSave, setLastSave] = useState<CapabilityScope | null>(null);
+  const [lastRequest, setLastRequest] = useState<string[] | null>(null);
+  const [reloadError, setReloadError] = useState<string | null>(null);
 
   if (state.state === "error") {
     return (
@@ -73,42 +151,55 @@ export function CapabilityScopePanel({
   const baseline = scope.requested ?? scope.effective ?? [];
   const selected = draft ?? baseline;
   const dirty = !sameSet(selected, baseline);
+  const authorityFactsReported =
+    scope.ceiling !== null || scope.epoch !== null || scope.version !== null;
 
   const toggle = (capability: string) => {
-    // Editing starts a new intent: the previous save's record and a refusal
+    // Editing starts a new intent: the previous save's record and a failure
     // that described the PREVIOUS draft no longer describe this one.
     setLastSave(null);
-    setRefusal(null);
+    setLastRequest(null);
+    setFailure(null);
+    setReloadError(null);
     setDraft(selected.includes(capability) ? selected.filter((c) => c !== capability) : [...selected, capability]);
   };
 
   const save = async () => {
     if (saving || !dirty) return;
+    const requested = selected;
     setSaving(true);
-    setRefusal(null);
+    setFailure(null);
+    setReloadError(null);
+    let saved: CapabilityScope | null = null;
     try {
-      const saved = await rescopeBotCapabilities(name, selected, reason);
-      setLastSave(saved);
-      setDraft(null);
-      setReason("");
-      await onSaved();
+      saved = await rescopeBotCapabilities(name, requested, reason);
     } catch (err) {
       if (err instanceof CapabilityRefusalError) {
-        setRefusal({ message: err.message, violations: err.violations });
+        setFailure({ kind: "refused", message: err.message, violations: err.violations });
       } else {
-        setRefusal({ message: errMsg(err), violations: [] });
+        // A transport or server failure is not a refusal: the request may
+        // have been applied before the error was observed.
+        setFailure({ kind: "unconfirmed", message: errMsg(err), violations: [] });
       }
     } finally {
       setSaving(false);
+    }
+    if (saved === null) return;
+    setLastSave(saved);
+    setLastRequest(requested);
+    setDraft(null);
+    setReason("");
+    try {
+      await onSaved();
+    } catch (err) {
+      setReloadError(errMsg(err));
     }
   };
 
   return (
     <div className="space-y-3" data-panel="capability-scope">
       <div>
-        <p className="mb-1.5 text-xs text-muted-foreground">
-          Effective grant <span className="opacity-70">(profile ∩ live ceiling)</span>
-        </p>
+        <p className="mb-1.5 text-xs text-muted-foreground">Effective grant</p>
         {scope.effective === null ? (
           <p className="text-sm text-muted-foreground italic">The Gateway sent no grant — which is not an empty one.</p>
         ) : (
@@ -132,15 +223,24 @@ export function CapabilityScopePanel({
         </Notice>
       )}
 
-      <div>
-        <Row
-          label="Ceiling"
-          value={scope.ceiling?.max_capability_rank != null ? `rank ≤ ${scope.ceiling.max_capability_rank}` : null}
-        />
-        <Row label="Ceiling source" value={scope.ceiling?.source} />
-        <Row label="Epoch" value={scope.epoch} />
-        <Row label="Version" value={scope.version != null ? String(scope.version) : null} />
-      </div>
+      {authorityFactsReported ? (
+        <div>
+          {scope.ceiling && (
+            <Row
+              label="Ceiling"
+              value={scope.ceiling.max_capability_rank != null ? `rank ≤ ${scope.ceiling.max_capability_rank}` : null}
+            />
+          )}
+          {scope.ceiling?.source && <Row label="Ceiling source" value={scope.ceiling.source} />}
+          {scope.epoch !== null && <Row label="Epoch" value={scope.epoch} />}
+          {scope.version !== null && <Row label="Version" value={String(scope.version)} />}
+        </div>
+      ) : (
+        <p className="text-xs italic text-muted-foreground">
+          This Gateway reported no ceiling, epoch or version for the grant, so none is shown here. The save below is
+          a plain bot-profile patch.
+        </p>
+      )}
 
       {scope.last_rescope && (
         <p className="text-xs text-muted-foreground">
@@ -155,8 +255,9 @@ export function CapabilityScopePanel({
       <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
         <p className="text-xs font-medium">Re-scope the grant</p>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          Every pick is checked against the ceiling and the creator&apos;s grant. An over-ceiling request is refused
-          with its violations — never trimmed.
+          {scope.ceiling
+            ? "Each pick is marked against the reported ceiling. The Gateway's answer decides the save - a refusal is shown with whatever violations it returns."
+            : "The Gateway reported no live ceiling for this grant, so picks cannot be pre-checked here and no refusal is claimed. Saving writes the grant to the bot profile."}
         </p>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {scope.known.length === 0 && (
@@ -175,12 +276,12 @@ export function CapabilityScopePanel({
                 disabled={saving || locked}
                 title={
                   standing === "above"
-                    ? `rank ${entry.rank} is above the ceiling (max ${scope.ceiling?.max_capability_rank ?? "?"}) — the save would be refused`
+                    ? `rank ${entry.rank} is above the reported ceiling (max ${scope.ceiling?.max_capability_rank ?? "?"}) - the Gateway decides whether to admit it`
                     : standing === "unknown"
-                      ? "The server reported no ceiling or no rank, so the save is the check"
+                      ? "No ceiling or rank was reported, so this pick cannot be pre-checked."
                       : undefined
                 }
-                    className={`rounded-md border px-1.5 py-0.5 text-xs font-mono transition-colors ${
+                className={`rounded-md border px-1.5 py-0.5 text-xs font-mono transition-colors ${
                   checked
                     ? "border-agent-status-online/40 bg-agent-status-online/10 text-agent-status-online"
                     : locked
@@ -217,32 +318,38 @@ export function CapabilityScopePanel({
         </div>
       </div>
 
-      {refusal && (
+      {failure && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3" role="alert">
           <p className="flex items-center gap-1.5 text-xs font-medium text-destructive">
-            <AlertTriangle className="size-3.5" /> The grant was refused. Nothing was written.
+            <AlertTriangle className="size-3.5" />{" "}
+            {failure.kind === "refused"
+              ? "The grant was refused. Nothing was written."
+              : "The save did not complete cleanly. The write may or may not have been applied."}
           </p>
-          {refusal.message && <p className="mt-1 text-xs text-muted-foreground">{refusal.message}</p>}
-          {refusal.violations.length > 0 ? (
+          {failure.message && <p className="mt-1 text-xs text-muted-foreground">{failure.message}</p>}
+          {failure.violations.length > 0 ? (
             <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
-              {refusal.violations.map((violation) => (
+              {failure.violations.map((violation) => (
                 <li key={violation} className="font-mono">
                   {violation}
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : failure.kind === "refused" ? (
             <p className="mt-1 text-xs text-muted-foreground">
               The Gateway returned no violation list; its message above is the whole answer.
             </p>
+          ) : (
+            <p className="mt-1 text-xs text-muted-foreground">Re-read this section before retrying.</p>
           )}
         </div>
       )}
 
-      {lastSave && capabilityChangeLine(lastSave) && (
-        <Notice tone={lastSave.change?.epoch_moved ? "good" : "neutral"}>
-          <span className="font-medium">Saved.</span> {capabilityChangeLine(lastSave)}
-          {lastSave.change?.note ? ` — ${lastSave.change.note}` : ""}
+      {lastSave && lastRequest && <SaveAnswerNotice answer={lastSave} requested={lastRequest} />}
+
+      {reloadError && (
+        <Notice tone="warn">
+          <span className="font-medium">The page could not be re-read after the save.</span> {reloadError}
         </Notice>
       )}
 

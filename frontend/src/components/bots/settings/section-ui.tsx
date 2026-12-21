@@ -106,6 +106,13 @@ export function TextAreaField(props: {
  *
  * `value === undefined` is not `false`: the Gateway may simply not have sent
  * the field, and a checkbox cannot say that.
+ *
+ * The absent option is shown but disabled. The settings PUT carries the
+ * changed-fields object and `changedSettingFields` drops an undefined value, so
+ * choosing "not reported" would send nothing and the stored value would come
+ * back on reload. The server stores the whole section object, so a null field
+ * would also erase every sibling field - there is no safe per-field clear on
+ * this wire, and the control must not pretend there is one.
  */
 export function TriToggle(props: {
   label: string;
@@ -122,7 +129,9 @@ export function TriToggle(props: {
           props.onChange(event.target.value === "" ? undefined : event.target.value === "on")
         }
       >
-        <option value="">not reported</option>
+        <option value="" disabled>
+          not reported
+        </option>
         <option value="on">On</option>
         <option value="off">Off</option>
       </select>

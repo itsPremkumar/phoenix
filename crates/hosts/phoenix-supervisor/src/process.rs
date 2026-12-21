@@ -152,28 +152,27 @@ pub fn exit_signal_of(_status: &std::process::ExitStatus) -> Option<i32> {
 }
 
 #[cfg(unix)]
-fn signal_pid(pid: u32, signal: libc::c_int) -> std::io::Result<()> {
-    let pid = libc::pid_t::try_from(pid).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("{pid} is not a valid process id"),
-        )
-    })?;
-    // SAFETY: `pid` is a positive `pid_t` converted from a `u32` process id (the
-    // conversion above rejects values that would wrap into a process-group id), and
-    // `kill` has no memory-safety preconditions; the result is checked below.
-    let result = unsafe { libc::kill(pid, signal) };
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
+fn checked_pid(pid: u32) -> std::io::Result<rustix::process::Pid> {
+    i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{pid} is not a valid process id"),
+            )
+        })
+}
+
+#[cfg(unix)]
+fn signal_pid(pid: u32, signal: rustix::process::Signal) -> std::io::Result<()> {
+    rustix::process::kill_process(checked_pid(pid)?, signal).map_err(std::io::Error::from)
 }
 
 pub fn terminate_pid(pid: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        signal_pid(pid, libc::SIGTERM)
+        signal_pid(pid, rustix::process::Signal::TERM)
     }
     #[cfg(windows)]
     {
@@ -204,7 +203,7 @@ pub fn terminate_pid(pid: u32) -> std::io::Result<()> {
 pub fn force_kill_pid(pid: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        signal_pid(pid, libc::SIGKILL)
+        signal_pid(pid, rustix::process::Signal::KILL)
     }
     #[cfg(windows)]
     {
@@ -270,7 +269,10 @@ mod tests {
         let mut child = spawn_sleeper();
         terminate_pid(child.id()).expect("send SIGTERM");
         let status = child.wait().expect("wait for the child");
-        assert_eq!(exit_signal_of(&status), Some(libc::SIGTERM));
+        assert_eq!(
+            exit_signal_of(&status),
+            Some(rustix::process::Signal::TERM.as_raw())
+        );
     }
 
     #[test]
@@ -278,7 +280,10 @@ mod tests {
         let mut child = spawn_sleeper();
         force_kill_pid(child.id()).expect("send SIGKILL");
         let status = child.wait().expect("wait for the child");
-        assert_eq!(exit_signal_of(&status), Some(libc::SIGKILL));
+        assert_eq!(
+            exit_signal_of(&status),
+            Some(rustix::process::Signal::KILL.as_raw())
+        );
     }
 
     #[test]
@@ -286,7 +291,10 @@ mod tests {
         let mut child = spawn_sleeper();
         request_stop(child.id()).expect("request stop");
         let status = child.wait().expect("wait for the child");
-        assert_eq!(exit_signal_of(&status), Some(libc::SIGTERM));
+        assert_eq!(
+            exit_signal_of(&status),
+            Some(rustix::process::Signal::TERM.as_raw())
+        );
     }
 
     #[test]

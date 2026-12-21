@@ -533,8 +533,9 @@ test("the project list describes the loaded conversation view accurately", () =>
   assert.match(region, /row\.conversationCount === null/, "an unreported count stays unknown");
   assert.match(region, /Conversations not reported\./);
 
-  // The filtered-view case must say the count belongs to this project and
-  // distinguish it from this bot's empty view.
+  // The filtered-view case must say which set the number counts: the threads
+  // loaded WITH THIS BOT, never the project's whole history (the badge and the
+  // list are both derived from ChatView's bot-filtered thread set).
   assert.match(
     region,
     /row\.conversationCount > 0 \? \(/,
@@ -542,12 +543,12 @@ test("the project list describes the loaded conversation view accurately", () =>
   );
   assert.match(
     region,
-    /in this project, none with/,
-    "and that branch must name the agent",
+    /loaded with \{currentBotDisplayName\}/,
+    "and that branch must name the agent the count belongs to",
   );
   assert.match(region, /\{currentBotDisplayName\}/, "the agent must be named, as the standalone copy does");
 
-  assert.match(region, /No loaded conversations for this project\./);
+  assert.match(region, /No conversations loaded with/);
 });
 
 test("the workspace top bar renders no location breadcrumb", () => {

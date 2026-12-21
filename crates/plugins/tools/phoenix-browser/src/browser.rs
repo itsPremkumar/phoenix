@@ -684,7 +684,7 @@ impl Browser {
     pub fn press(&mut self, key: &str) -> Result<bool, String> {
         let key = key.trim();
         let Some((key, code, key_code)) = key_for(key) else {
-            return Err(format!("`{key}` is not a key Phoenix can press").into());
+            return Err(format!("`{key}` is not a key Phoenix can press"));
         };
         self.socket.call(
             "Input.dispatchKeyEvent",

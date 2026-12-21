@@ -413,6 +413,11 @@ fn capabilities_report(state: &AppState, stt: bool, tts: bool) -> Value {
         .min(policy.sample_rate as usize * 2 * 60);
     let wake_configured = endpoint_is_http(policy.wake_word_endpoint.as_deref());
     let local_stt = endpoint_is_http(policy.stt_local_endpoint.as_deref());
+    let ocr_row = ocr_capability_row(&phoenix_tools::ocr::LocalOcrSettings::new(
+        state.config.tools.ocr_local,
+        state.config.tools.ocr_models_dir.as_deref(),
+        state.config.tools.ocr_threads,
+    ));
     let stt_row = json!({"kind":"stt","capability":"stt","tier":"T1","engine":"phoenix_openai_compatible","status":if stt {"available"} else {"not_configured"},"requests":true,"executor":if stt {"configured_endpoint"} else {"unconfigured"},"detail":format!("fallback chain: T1 configured endpoint → T2 keyless (none ship for speech) → T3 local gateway ({}).", if local_stt {"configured"} else {"unconfigured"})});
     let tts_row = json!({"kind":"tts","capability":"tts","tier":"T1","engine":"phoenix_openai_compatible","status":if tts {"available"} else {"not_configured"},"requests":true,"executor":if tts {"configured_endpoint"} else {"unconfigured"}});
     let wake_row = json!({"kind":"wake_word","capability":"wake_word","tier":"T3","engine":if wake_configured {"remote_scorer"} else {"unconfigured"},"status":if wake_configured {"available"} else {"not_configured"},"requests":wake_configured,"executor":if wake_configured {"configured_scorer_endpoint"} else {"unconfigured"},"threshold":policy.wake_word_threshold,"window_frames":policy.wake_word_window_frames,"detail":if wake_configured {"Wake frames are scored by the configured scorer endpoint; a wake hands the retained window to the speech fallback chain exactly once."} else {"No wake-word scorer endpoint is configured. Set tools.realtime_voice.wake_word_endpoint to host one (openWakeWord, Porcupine behind a small service)."}});
@@ -420,14 +425,39 @@ fn capabilities_report(state: &AppState, stt: bool, tts: bool) -> Value {
     json!({
         "type": "capabilities",
         "data": {
-            "rows": [stt_row, tts_row, wake_row, voice.clone()],
+            "rows": [stt_row, tts_row, wake_row, ocr_row.clone(), voice.clone()],
             "stt": stt_row,
             "tts": tts_row,
             "wake_word": wake_row,
+            "ocr": ocr_row,
             "voice": voice,
             "note": "Phoenix reports configured providers without making an outbound probe."
         }
     })
+}
+
+/// The OCR capability row for the local engine, from typed `tools.*` settings.
+fn ocr_capability_row(settings: &phoenix_tools::ocr::LocalOcrSettings) -> Value {
+    if !settings.enabled {
+        return phoenix_tools::ocr::local_capability_row(
+            false,
+            "Local OCR is off; set tools.ocr_local=true and tools.ocr_models_dir to enable it.",
+        );
+    }
+    match settings.resolve() {
+        Ok(Some(files)) => phoenix_tools::ocr::local_capability_row(
+            true,
+            &format!(
+                "The local OCR engine is configured; models resolve from {}. Inference runs on this machine.",
+                files.directory().display()
+            ),
+        ),
+        Ok(None) => phoenix_tools::ocr::local_capability_row(false, "Local OCR is off."),
+        Err(error) => phoenix_tools::ocr::local_capability_row(
+            false,
+            &format!("Local OCR is enabled but its models are not available: {error}"),
+        ),
+    }
 }
 
 fn endpoint_is_http(endpoint: Option<&str>) -> bool {
@@ -666,5 +696,23 @@ mod tests {
         assert!(pcm_wav(16_000, &[]).is_err());
         assert!(pcm_wav(16_000, &[1]).is_err());
         assert!(decode_pcm("not base64", 128).is_err());
+    }
+
+    #[test]
+    fn the_ocr_capability_row_reports_the_local_engine_honestly() {
+        use phoenix_tools::ocr::LocalOcrSettings;
+
+        let off = ocr_capability_row(&LocalOcrSettings::new(false, None, 2));
+        assert_eq!(off["engine"], "ocrs");
+        assert_eq!(off["tier"], "T0");
+        assert_eq!(off["status"], "not_configured");
+
+        let missing_models = ocr_capability_row(&LocalOcrSettings::new(true, None, 2));
+        assert_eq!(missing_models["engine"], "ocrs");
+        assert_eq!(missing_models["status"], "not_configured");
+        let detail = missing_models["detail"]
+            .as_str()
+            .expect("detail is a string");
+        assert!(detail.contains("ocr_models_dir"), "{detail}");
     }
 }

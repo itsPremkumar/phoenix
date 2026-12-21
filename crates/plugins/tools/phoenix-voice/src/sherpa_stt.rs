@@ -8,10 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use sherpa_onnx::{
-    OfflineRecognizer, OfflineRecognizerConfig, OnlineRecognizer, OnlineRecognizerConfig,
-    OnlineStream, Wave,
-};
+use sherpa_onnx::{OnlineRecognizer, OnlineRecognizerConfig, OnlineStream, Wave};
 
 use crate::sherpa_models::SttModelFiles;
 use crate::{SttConfig, Transcriber, VoiceError, MAX_AUDIO_BYTES};
@@ -37,33 +34,33 @@ pub(crate) fn ensure_stt_request(config: &SttConfig) -> Result<(), VoiceError> {
     Ok(())
 }
 
-fn apply_model_files(
-    model: &mut sherpa_onnx::OfflineModelConfig,
-    files: &SttModelFiles,
-    threads: i32,
-) {
-    model.transducer.encoder = Some(files.encoder.display().to_string());
-    model.transducer.decoder = Some(files.decoder.display().to_string());
-    model.transducer.joiner = Some(files.joiner.display().to_string());
-    model.tokens = Some(files.tokens.display().to_string());
-    model.num_threads = threads;
+/// The streaming Zipformer model is the one Phoenix installs, so both the file
+/// and the socket path drive an `OnlineRecognizer`; feeding a whole file is
+/// just a stream with `input_finished()` at the end.
+fn online_config(files: &SttModelFiles, threads: i32) -> OnlineRecognizerConfig {
+    let mut config = OnlineRecognizerConfig::default();
+    config.model_config.transducer.encoder = Some(files.encoder.display().to_string());
+    config.model_config.transducer.decoder = Some(files.decoder.display().to_string());
+    config.model_config.transducer.joiner = Some(files.joiner.display().to_string());
+    config.model_config.tokens = Some(files.tokens.display().to_string());
+    config.model_config.num_threads = threads;
+    config.enable_endpoint = true;
+    config.decoding_method = Some("greedy_search".into());
+    config
 }
 
-/// Offline recognizer behind the [`Transcriber`] trait.
+/// File-in/text-out recognizer behind the [`Transcriber`] trait.
 pub struct SherpaTranscriber {
-    recognizer: OfflineRecognizer,
+    recognizer: OnlineRecognizer,
 }
 
 impl SherpaTranscriber {
-    /// Build the offline recognizer from resolved model files.
+    /// Build the recognizer from resolved model files.
     pub fn new(files: &SttModelFiles, threads: i32) -> Result<Self, VoiceError> {
-        let mut config = OfflineRecognizerConfig::default();
-        apply_model_files(&mut config.model_config, files, threads);
-        let recognizer = OfflineRecognizer::create(&config).ok_or_else(|| {
-            VoiceError::EngineInit {
-                engine: ENGINE.into(),
-                reason: "sherpa-onnx refused the offline recognizer configuration".into(),
-            }
+        let config = online_config(files, threads);
+        let recognizer = OnlineRecognizer::create(&config).ok_or_else(|| VoiceError::EngineInit {
+            engine: ENGINE.into(),
+            reason: "sherpa-onnx refused the recognizer configuration".into(),
         })?;
         Ok(Self { recognizer })
     }
@@ -95,13 +92,16 @@ impl Transcriber for SherpaTranscriber {
         })?;
         let stream = self.recognizer.create_stream();
         stream.accept_waveform(wave.sample_rate(), wave.samples());
-        self.recognizer.decode(&stream);
-        stream
-            .get_result()
+        stream.input_finished();
+        while self.recognizer.is_ready(&stream) {
+            self.recognizer.decode(&stream);
+        }
+        self.recognizer
+            .get_result(&stream)
             .map(|result| result.text.trim().to_string())
             .ok_or_else(|| VoiceError::Engine {
                 engine: ENGINE.into(),
-                reason: "the offline recognizer returned no result".into(),
+                reason: "the recognizer returned no result for the audio".into(),
             })
     }
 }
@@ -114,19 +114,10 @@ pub struct SherpaStreamingRecognizer {
 impl SherpaStreamingRecognizer {
     /// Build the streaming recognizer from resolved model files.
     pub fn new(files: &SttModelFiles, threads: i32) -> Result<Self, VoiceError> {
-        let mut config = OnlineRecognizerConfig::default();
-        config.model_config.transducer.encoder = Some(files.encoder.display().to_string());
-        config.model_config.transducer.decoder = Some(files.decoder.display().to_string());
-        config.model_config.transducer.joiner = Some(files.joiner.display().to_string());
-        config.model_config.tokens = Some(files.tokens.display().to_string());
-        config.model_config.num_threads = threads;
-        config.enable_endpoint = true;
-        config.decoding_method = Some("greedy_search".into());
-        let recognizer = OnlineRecognizer::create(&config).ok_or_else(|| {
-            VoiceError::EngineInit {
-                engine: ENGINE.into(),
-                reason: "sherpa-onnx refused the streaming recognizer configuration".into(),
-            }
+        let config = online_config(files, threads);
+        let recognizer = OnlineRecognizer::create(&config).ok_or_else(|| VoiceError::EngineInit {
+            engine: ENGINE.into(),
+            reason: "sherpa-onnx refused the streaming recognizer configuration".into(),
         })?;
         Ok(Self {
             recognizer: Arc::new(recognizer),

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use windows_sys::Win32::Foundation::{
-    LocalFree, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+    LocalFree, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, WAIT_FAILED,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, GetNamedSecurityInfoW, SetNamedSecurityInfoW, SE_FILE_OBJECT,
@@ -615,6 +615,29 @@ fn make_inheritable(handle: HANDLE) {
     }
 }
 
+/// Decides the sandboxed child's exit code from the results of resuming,
+/// waiting for and reaping it.
+///
+/// `resume` carries `ResumeThread`'s previous suspend count or its error, and
+/// `wait` and `exit_code` run only after a successful resume, so a failed
+/// resume can never reach the infinite wait. Every failure becomes an explicit
+/// backend error instead of a hang or a fabricated exit code.
+fn sandbox_exit_outcome(
+    resume: Result<u32, u32>,
+    wait: impl FnOnce() -> Result<(), u32>,
+    exit_code: impl FnOnce() -> Result<u32, u32>,
+) -> Result<u32, SandboxError> {
+    let _previous_suspend_count = resume.map_err(|error| {
+        SandboxError::Backend(format!("ResumeThread failed with error {error}"))
+    })?;
+    wait().map_err(|error| {
+        SandboxError::Backend(format!("WaitForSingleObject failed with error {error}"))
+    })?;
+    exit_code().map_err(|error| {
+        SandboxError::Backend(format!("GetExitCodeProcess failed with error {error}"))
+    })
+}
+
 fn spawn_restricted_inner(
     command: &[String],
     sids: &[OwnedSid],
@@ -776,7 +799,14 @@ fn spawn_restricted_inner(
     }
     // SAFETY: `thread` owns the live primary-thread handle returned by
     // `CreateProcessAsUserW`.
-    unsafe { ResumeThread(thread.as_raw_handle()) };
+    let resumed = unsafe { ResumeThread(thread.as_raw_handle()) };
+    // `ResumeThread` returns the thread's previous suspend count, or `u32::MAX`
+    // on failure; read the error before any other Win32 call overwrites it.
+    let resume = if resumed == u32::MAX {
+        Err(last_error())
+    } else {
+        Ok(resumed)
+    };
     drop(thread);
 
     // The child owns its inherited copy of the write end; closing ours lets the
@@ -793,13 +823,30 @@ fn spawn_restricted_inner(
         })
     });
 
-    // SAFETY: `process` owns the live process handle returned by
-    // `CreateProcessAsUserW`; `INFINITE` is a plain timeout value.
-    unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
-    let mut exit_code: u32 = 0;
-    // SAFETY: `process` owns a live process handle and `exit_code` is a writable
-    // out-parameter.
-    unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut exit_code) };
+    let exit_code = sandbox_exit_outcome(
+        resume,
+        || {
+            // SAFETY: `process` owns the live process handle returned by
+            // `CreateProcessAsUserW`; `INFINITE` is a plain timeout value.
+            let waited = unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
+            if waited == WAIT_FAILED {
+                Err(last_error())
+            } else {
+                Ok(())
+            }
+        },
+        || {
+            let mut exit_code: u32 = 0;
+            // SAFETY: `process` owns a live process handle and `exit_code` is a
+            // writable out-parameter.
+            let queried = unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut exit_code) };
+            if queried == 0 {
+                Err(last_error())
+            } else {
+                Ok(exit_code)
+            }
+        },
+    )?;
     let stdout = match reader {
         Some(handle) => match handle.join() {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
@@ -1100,6 +1147,60 @@ fn random_sid_string() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_exit_outcome_reports_a_failed_resume_without_waiting() {
+        let mut waited = false;
+        let outcome = sandbox_exit_outcome(
+            Err(6),
+            || {
+                waited = true;
+                Ok(())
+            },
+            || Ok(0),
+        );
+        let error = outcome.expect_err("a failed resume must be an error");
+        assert!(
+            error.to_string().contains("ResumeThread failed"),
+            "unexpected error: {error}"
+        );
+        assert!(!waited, "a failed resume must not reach the wait");
+    }
+
+    #[test]
+    fn sandbox_exit_outcome_reports_a_failed_wait_without_querying() {
+        let mut queried = false;
+        let outcome = sandbox_exit_outcome(
+            Ok(1),
+            || Err(6),
+            || {
+                queried = true;
+                Ok(0)
+            },
+        );
+        let error = outcome.expect_err("a failed wait must be an error");
+        assert!(
+            error.to_string().contains("WaitForSingleObject failed"),
+            "unexpected error: {error}"
+        );
+        assert!(!queried, "a failed wait must not query the exit code");
+    }
+
+    #[test]
+    fn sandbox_exit_outcome_never_reports_a_failed_query_as_zero() {
+        let outcome = sandbox_exit_outcome(Ok(1), || Ok(()), || Err(6));
+        let error = outcome.expect_err("a failed exit-code query must be an error");
+        assert!(
+            error.to_string().contains("GetExitCodeProcess failed"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn sandbox_exit_outcome_returns_the_real_exit_code() {
+        let outcome = sandbox_exit_outcome(Ok(1), || Ok(()), || Ok(7));
+        assert_eq!(outcome.ok(), Some(7));
+    }
 
     #[test]
     fn quoting_matches_msvc_rules() {

@@ -10197,6 +10197,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_server_prefix_grant_never_exposes_or_dispatches_a_dotted_servers_tools() {
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            mcp_servers: vec![mcp_server("github"), mcp_server("github.com")],
+            ..Default::default()
+        })
+        .unwrap();
+        registry.specs.push(mcp_probe_spec("mcp.github.probe"));
+        registry
+            .specs
+            .push(mcp_probe_spec("mcp.github.com.probe"));
+
+        let bound =
+            registry.with_mcp_grants(phoenix_mcp::grants::McpGrants::from_servers(["github"]));
+        let exposed: BTreeSet<String> = bound.specs().into_iter().map(|spec| spec.name).collect();
+        assert!(exposed.contains("mcp.github.probe"), "{exposed:?}");
+        assert!(
+            !exposed.contains("mcp.github.com.probe"),
+            "granting `github` must not expose `github.com`'s tools: {exposed:?}"
+        );
+
+        let refusal = bound
+            .call_mcp_tool_response_untracked("mcp.github.com.probe", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(refusal.contains("not granted to this bot"), "{refusal}");
+        assert!(refusal.contains("github.com"), "{refusal}");
+    }
+
+    #[tokio::test]
+    async fn a_bot_granted_a_dotted_server_sees_exactly_its_tools() {
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            mcp_servers: vec![mcp_server("github"), mcp_server("github.com")],
+            ..Default::default()
+        })
+        .unwrap();
+        registry.specs.push(mcp_probe_spec("mcp.github.probe"));
+        registry
+            .specs
+            .push(mcp_probe_spec("mcp.github.com.probe"));
+
+        let bound = registry
+            .with_mcp_grants(phoenix_mcp::grants::McpGrants::from_servers(["github.com"]));
+        let exposed: BTreeSet<String> = bound.specs().into_iter().map(|spec| spec.name).collect();
+        assert!(exposed.contains("mcp.github.com.probe"), "{exposed:?}");
+        assert!(
+            !exposed.contains("mcp.github.probe"),
+            "granting `github.com` must not expose `github`'s tools: {exposed:?}"
+        );
+
+        // The granted dotted server is attributed whole: dispatch reaches the
+        // real registry (unconfigured in this test) instead of the prefix.
+        let routed = bound
+            .call_mcp_tool_response_untracked("mcp.github.com.probe", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(routed.contains("not configured"), "{routed}");
+        assert!(routed.contains("github.com"), "{routed}");
+
+        let refusal = bound
+            .call_mcp_tool_response_untracked("mcp.github.probe", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(refusal.contains("not granted to this bot"), "{refusal}");
+    }
+
+    #[tokio::test]
     async fn registering_mcp_tools_never_starts_an_ungranted_server() {
         let mut bound = ToolRegistry::plugin_host(&ToolPolicyConfig {
             mcp_servers: vec![mcp_server("alpha"), mcp_server("beta")],

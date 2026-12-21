@@ -391,9 +391,12 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     const row = railRowFor(rows ?? [], project.id);
     return {
       ...row,
-      // The rail's already-loaded thread set is the count source. This lets
-      // collapsed projects render an honest count without fetching crew data.
-      conversationCount: loadedConversationCounts.get(project.id) ?? 0,
+      // The rail's already-loaded thread set is the count source, and that set
+      // is already scoped to the selected bot - so this is "loaded with this
+      // bot", NOT the project's whole history. A project missing from the map
+      // stays `null`: `0` would claim the project holds no conversations,
+      // which a possibly-paginated list cannot prove.
+      conversationCount: loadedConversationCounts.get(project.id) ?? null,
       conversationError: null,
     };
   });
@@ -932,8 +935,8 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                             }`}
                             title={
                               count !== null
-                                ? `${count} loaded conversations in this project`
-                                : "Conversation count unknown"
+                                ? `${pluralCount(count, "conversation")} loaded with ${currentBotDisplayName}`
+                                : "No conversation count was loaded for this project"
                             }
                           >
                             {count !== null ? count : "—"}
@@ -1115,25 +1118,15 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                             ) : (
                               <span className="block px-2 py-1 text-[11px] text-muted-foreground italic">
                                 {row.conversationCount === null ? (
-                                  // The count read did not answer, so nothing is
-                                  // known about this project - not even whether the
-                                  // agent has conversations here.
+                                  // No count was loaded, so nothing is known about
+                                  // this project's conversations - not even zero.
                                   "Conversations not reported."
                                 ) : row.conversationCount > 0 ? (
-                                  // THE FIX. This row's list is built from the
-                                  // BOT-FILTERED thread set, while the badge counts
-                                  // the whole project. A project with three
-                                  // conversations and none of them this agent's
-                                  // used to read "No conversations in this project
-                                  // yet" - which is false, and contradicted the
-                                  // badge two inches above it. Say what is actually
-                                  // true: the project has some, this agent has none.
-                                  <>
-                                    {row.conversationCount} in this project, none
-                                    with {currentBotDisplayName} yet.
-                                  </>
+                                  // The count is the bot-scoped loaded set, never
+                                  // the project's total: name the bot it counts.
+                                  <>{pluralCount(row.conversationCount, "conversation")} loaded with {currentBotDisplayName}.</>
                                 ) : (
-                                  "No loaded conversations for this project."
+                                  `No conversations loaded with ${currentBotDisplayName} for this project.`
                                 )}
                               </span>
                             )

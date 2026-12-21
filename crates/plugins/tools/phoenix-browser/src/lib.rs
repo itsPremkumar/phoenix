@@ -8,17 +8,24 @@ use tokio_tungstenite::tungstenite::Message;
 
 use futures_util::{SinkExt, StreamExt};
 
+pub mod agent_browser;
 pub mod browser;
 pub mod engine;
+pub mod obscura;
 pub mod plugin;
 pub mod router;
 pub mod session;
 pub mod setup;
 
+pub use agent_browser::{AgentBrowserSession, BrowserAction, SnapshotNode};
+pub use engine::{
+    backend_status, capability_report_json, resolve_backend, select_engine, BackendCapability,
+    BackendStatus, BrowserBackend, BrowserCatalog, CdpDiscovery, Engine, LaunchSpec,
+    LaunchedEngine, ObscuraVariant, ResolvedBackend, SetupError,
+};
+pub use obscura::{DumpMode, ObscuraAdapter, ObscuraMode};
 pub use plugin::BrowserPlugin;
-
-pub use engine::{CdpDiscovery, Engine, LaunchSpec, LaunchedEngine, ObscuraVariant, SetupError};
-pub use session::{BrowserSession, PageHandle};
+pub use session::{BackendSelection, BrowserSession, PageHandle};
 pub use setup::{
     fetch_release, select_asset, CfTChannel, CfTDownload, CfTManifest, Release, ReleaseAsset,
     CHROME_FOR_TESTING_MANIFEST, LIGHTPANDA_DEFAULT_VERSION, LIGHTPANDA_REPO,
@@ -30,6 +37,19 @@ pub const DEFAULT_DEBUG_PORT: u16 = 9222;
 pub const MAX_SCREENSHOT_BYTES: usize = 32 * 1024 * 1024;
 
 pub const DEFAULT_COMMAND_TIMEOUT_MS: u64 = 30_000;
+
+/// Engine names allowed per call when the operator has not configured an
+/// allowlist. Only the built-in CDP engine is trusted by default.
+pub const DEFAULT_ENGINE_ALLOWLIST: &[&str] = &["chrome"];
+
+/// Default idle lifetime of an external backend session, in seconds.
+pub const DEFAULT_IDLE_TIMEOUT_S: u64 = 300;
+
+/// Default maximum accessibility-tree depth kept from a snapshot.
+pub const DEFAULT_SNAPSHOT_MAX_DEPTH: u32 = 8;
+
+/// Default maximum accessibility-tree nodes kept from a snapshot.
+pub const DEFAULT_SNAPSHOT_MAX_NODES: u32 = 500;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BrowserError {
@@ -47,6 +67,27 @@ pub enum BrowserError {
     TooLarge,
     #[error("the browser could not be started: {0}")]
     Launch(String),
+    #[error("the {backend} browser backend is not installed: `{binary}` was not found")]
+    BackendUnavailable { backend: String, binary: String },
+    #[error("the {backend} browser backend is misconfigured: {reason}")]
+    BackendMisconfigured { backend: String, reason: String },
+    #[error("the engine `{engine}` is not allowed; allowed engines: {allowed:?}")]
+    EngineNotAllowed {
+        engine: String,
+        allowed: Vec<String>,
+    },
+    #[error("the `{binary}` backend process could not be started: {reason}")]
+    ProcessStart { binary: String, reason: String },
+    #[error("the `{command}` backend command timed out after {timeout_ms} ms")]
+    BackendTimeout { command: String, timeout_ms: u64 },
+    #[error("the `{command}` backend command failed with status {status}: {stderr}")]
+    ProcessFailed {
+        command: String,
+        status: String,
+        stderr: String,
+    },
+    #[error("reading the backend's output failed: {reason}")]
+    ProcessOutput { reason: String },
 }
 
 pub const CHROMIUM_BINARIES: &[&str] = &[
@@ -83,6 +124,35 @@ pub struct BrowserConfig {
     pub debug_port: u16,
     pub command_timeout_ms: u64,
     pub allowed_hosts: Vec<String>,
+    /// Which backend drives the browser: the built-in CDP client, the
+    /// external `agent-browser` CLI, or the external `obscura` engine.
+    #[serde(default)]
+    pub backend: BrowserBackend,
+    /// Engine names the agent may select per call. Empty refuses every
+    /// explicit engine instead of silently falling back to a default.
+    #[serde(default = "default_engine_allowlist")]
+    pub engine_allowlist: Vec<String>,
+    /// Path or PATH name of the `agent-browser` binary. Unset means the
+    /// backend is detected on PATH by its default name.
+    #[serde(default)]
+    pub agent_browser_binary: Option<String>,
+    /// Path or PATH name of the `obscura` binary. Unset means the backend is
+    /// detected on PATH by its default name.
+    #[serde(default)]
+    pub obscura_binary: Option<String>,
+    /// How long an idle external backend session may live before it is
+    /// closed. Zero disables the idle timeout.
+    #[serde(default = "default_idle_timeout_s")]
+    pub idle_timeout_s: u64,
+    /// Maximum accessibility-tree depth kept from a snapshot.
+    #[serde(default = "default_snapshot_max_depth")]
+    pub snapshot_max_depth: u32,
+    /// Maximum accessibility-tree nodes kept from a snapshot.
+    #[serde(default = "default_snapshot_max_nodes")]
+    pub snapshot_max_nodes: u32,
+    /// Whether the external engine may reach loopback/private addresses.
+    #[serde(default)]
+    pub allow_private_network: bool,
 }
 
 fn default_obscura_version() -> String {
@@ -101,6 +171,25 @@ fn default_allow_download() -> bool {
     true
 }
 
+fn default_engine_allowlist() -> Vec<String> {
+    DEFAULT_ENGINE_ALLOWLIST
+        .iter()
+        .map(|engine| (*engine).to_owned())
+        .collect()
+}
+
+fn default_idle_timeout_s() -> u64 {
+    DEFAULT_IDLE_TIMEOUT_S
+}
+
+fn default_snapshot_max_depth() -> u32 {
+    DEFAULT_SNAPSHOT_MAX_DEPTH
+}
+
+fn default_snapshot_max_nodes() -> u32 {
+    DEFAULT_SNAPSHOT_MAX_NODES
+}
+
 impl Default for BrowserConfig {
     fn default() -> Self {
         Self {
@@ -117,7 +206,27 @@ impl Default for BrowserConfig {
             debug_port: DEFAULT_DEBUG_PORT,
             command_timeout_ms: DEFAULT_COMMAND_TIMEOUT_MS,
             allowed_hosts: Vec::new(),
+            backend: BrowserBackend::default(),
+            engine_allowlist: default_engine_allowlist(),
+            agent_browser_binary: None,
+            obscura_binary: None,
+            idle_timeout_s: DEFAULT_IDLE_TIMEOUT_S,
+            snapshot_max_depth: DEFAULT_SNAPSHOT_MAX_DEPTH,
+            snapshot_max_nodes: DEFAULT_SNAPSHOT_MAX_NODES,
+            allow_private_network: false,
         }
+    }
+}
+
+impl BrowserConfig {
+    /// The bounded deadline for a single external-backend command.
+    pub fn backend_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.command_timeout_ms.clamp(1_000, 600_000))
+    }
+
+    /// The idle timeout, or `None` when idle expiry is disabled.
+    pub fn idle_timeout(&self) -> Option<std::time::Duration> {
+        (self.idle_timeout_s > 0).then(|| std::time::Duration::from_secs(self.idle_timeout_s))
     }
 }
 
@@ -166,7 +275,7 @@ impl BrowserConfig {
     }
 }
 
-fn which(program: &str) -> Option<PathBuf> {
+pub(crate) fn which(program: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for directory in std::env::split_paths(&path) {
         let candidate = directory.join(program);
@@ -516,8 +625,10 @@ mod tests {
 
     #[test]
     fn the_allowed_host_list_is_honoured() {
-        let mut config = BrowserConfig::default();
-        config.allowed_hosts = vec!["example.com".into(), "*.internal".into()];
+        let config = BrowserConfig {
+            allowed_hosts: vec!["example.com".into(), "*.internal".into()],
+            ..BrowserConfig::default()
+        };
         assert!(config.allows_host("example.com"));
         assert!(config.allows_host("api.internal"));
         assert!(!config.allows_host("other.com"));
@@ -536,5 +647,95 @@ mod tests {
         assert!(config.headless);
         assert!(config.command_timeout_ms > 0);
         assert_eq!(config.debug_port, DEFAULT_DEBUG_PORT);
+    }
+
+    #[test]
+    fn browser_backend_defaults_to_chrome_and_parses_overrides() {
+        let defaults = BrowserConfig::default();
+        assert_eq!(defaults.backend, BrowserBackend::ChromeCdp);
+        assert_eq!(defaults.engine_allowlist, vec!["chrome".to_owned()]);
+        assert_eq!(defaults.agent_browser_binary, None);
+        assert_eq!(defaults.obscura_binary, None);
+        assert_eq!(defaults.idle_timeout_s, DEFAULT_IDLE_TIMEOUT_S);
+        assert_eq!(defaults.snapshot_max_depth, DEFAULT_SNAPSHOT_MAX_DEPTH);
+        assert_eq!(defaults.snapshot_max_nodes, DEFAULT_SNAPSHOT_MAX_NODES);
+        assert!(!defaults.allow_private_network);
+
+        let parsed: BrowserConfig = serde_json::from_value(json!({
+            "binary": "",
+            "headless": true,
+            "debug_port": 9333,
+            "command_timeout_ms": 5000,
+            "allowed_hosts": [],
+            "backend": "agent_browser",
+            "engine_allowlist": ["chrome", "obscura"],
+            "agent_browser_binary": "C:/tools/agent-browser.exe",
+            "obscura_binary": "obscura",
+            "idle_timeout_s": 60,
+            "snapshot_max_depth": 4,
+            "snapshot_max_nodes": 120,
+            "allow_private_network": true
+        }))
+        .expect("the backend settings parse from plugin settings");
+        assert_eq!(parsed.backend, BrowserBackend::AgentBrowser);
+        assert_eq!(parsed.engine_allowlist, vec!["chrome", "obscura"]);
+        assert_eq!(
+            parsed.agent_browser_binary.as_deref(),
+            Some("C:/tools/agent-browser.exe")
+        );
+        assert_eq!(parsed.obscura_binary.as_deref(), Some("obscura"));
+        assert_eq!(parsed.idle_timeout_s, 60);
+        assert_eq!(parsed.snapshot_max_depth, 4);
+        assert_eq!(parsed.snapshot_max_nodes, 120);
+        assert!(parsed.allow_private_network);
+    }
+
+    #[test]
+    fn every_backend_name_round_trips_through_serde() {
+        for (backend, name) in [
+            (BrowserBackend::ChromeCdp, "chrome_cdp"),
+            (BrowserBackend::AgentBrowser, "agent_browser"),
+            (BrowserBackend::Obscura, "obscura"),
+        ] {
+            let encoded = serde_json::to_value(backend).expect("serialize");
+            assert_eq!(encoded, json!(name));
+            assert_eq!(BrowserBackend::parse(name), Some(backend));
+            let decoded: BrowserBackend = serde_json::from_value(json!(name)).expect("parse");
+            assert_eq!(decoded, backend);
+        }
+        assert_eq!(BrowserBackend::parse("firefox"), None);
+    }
+
+    #[test]
+    fn the_backend_timeout_is_clamped_and_never_zero() {
+        let zero = BrowserConfig {
+            command_timeout_ms: 0,
+            ..BrowserConfig::default()
+        };
+        assert_eq!(zero.backend_timeout().as_millis(), 1_000);
+        let ten_seconds = BrowserConfig {
+            command_timeout_ms: 10_000,
+            ..BrowserConfig::default()
+        };
+        assert_eq!(ten_seconds.backend_timeout().as_millis(), 10_000);
+        let huge = BrowserConfig {
+            command_timeout_ms: u64::MAX,
+            ..BrowserConfig::default()
+        };
+        assert_eq!(huge.backend_timeout().as_millis(), 600_000);
+    }
+
+    #[test]
+    fn the_idle_timeout_can_be_disabled() {
+        let config = BrowserConfig::default();
+        assert_eq!(
+            config.idle_timeout(),
+            Some(std::time::Duration::from_secs(300))
+        );
+        let disabled = BrowserConfig {
+            idle_timeout_s: 0,
+            ..BrowserConfig::default()
+        };
+        assert_eq!(disabled.idle_timeout(), None);
     }
 }

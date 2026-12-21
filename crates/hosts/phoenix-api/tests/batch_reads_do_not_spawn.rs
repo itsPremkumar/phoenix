@@ -12,9 +12,7 @@ use std::time::Duration;
 use axum::http::{header, StatusCode};
 use axum::Router;
 use phoenix_core::ThreadId;
-use phoenix_storage_surrealdb::{
-    CapabilityLedger, ConversationRepository, SurrealRepositories, LOCAL_OWNER_SCOPE,
-};
+use phoenix_storage_surrealdb::{SurrealRepositories, LOCAL_OWNER_SCOPE};
 use serde_json::{json, Value};
 
 mod support {

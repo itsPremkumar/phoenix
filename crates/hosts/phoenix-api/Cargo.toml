@@ -202,6 +202,10 @@ path = "../../../tests/crates/phoenix-api/surreal_thread_run_inspection.rs"
 name = "surreal_workflows"
 path = "../../../tests/crates/phoenix-api/surreal_workflows.rs"
 
+[[test]]
+name = "workforce"
+path = "../../../tests/crates/phoenix-api/workforce.rs"
+
 
 
 

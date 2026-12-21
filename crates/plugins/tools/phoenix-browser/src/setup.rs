@@ -169,7 +169,13 @@ pub async fn ensure_obscura(
         ))
     }
     #[cfg(not(feature = "download"))]
-    Err(SetupError::NotInstalled { expected: binary })
+    {
+        tracing::debug!(
+            variant = ?variant,
+            "obscura downloads are disabled; only an installed binary can be used"
+        );
+        Err(SetupError::NotInstalled { expected: binary })
+    }
 }
 
 #[cfg(feature = "download")]

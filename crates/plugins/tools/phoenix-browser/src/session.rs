@@ -6,10 +6,53 @@ use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-use crate::engine::{launch, CdpDiscovery, Engine, LaunchSpec};
+use crate::engine::{launch, BrowserBackend, CdpDiscovery, Engine, LaunchSpec};
+use crate::obscura::ObscuraMode;
 use crate::{BrowserConfig, BrowserError, PageInfo, MAX_SCREENSHOT_BYTES};
 
 type WsStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// The concrete backend a configuration selects. Resolution is fallible, so an
+/// unavailable backend is reported instead of silently replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackendSelection {
+    ChromeCdp,
+    AgentBrowser {
+        binary: std::path::PathBuf,
+    },
+    Obscura {
+        binary: std::path::PathBuf,
+        mode: ObscuraMode,
+    },
+}
+
+impl BackendSelection {
+    pub fn from_config(config: &BrowserConfig) -> Result<Self, BrowserError> {
+        match config.backend {
+            BrowserBackend::ChromeCdp => Ok(Self::ChromeCdp),
+            BrowserBackend::AgentBrowser => Ok(Self::AgentBrowser {
+                binary: crate::engine::require_backend(config, BrowserBackend::AgentBrowser)?,
+            }),
+            BrowserBackend::Obscura => {
+                crate::obscura::validate_port(config.debug_port)?;
+                Ok(Self::Obscura {
+                    binary: crate::engine::require_backend(config, BrowserBackend::Obscura)?,
+                    mode: ObscuraMode::ServeCdp {
+                        port: config.debug_port,
+                    },
+                })
+            }
+        }
+    }
+
+    pub const fn backend(&self) -> BrowserBackend {
+        match self {
+            Self::ChromeCdp => BrowserBackend::ChromeCdp,
+            Self::AgentBrowser { .. } => BrowserBackend::AgentBrowser,
+            Self::Obscura { .. } => BrowserBackend::Obscura,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageHandle {
@@ -28,6 +71,12 @@ pub struct BrowserSession {
 
 impl BrowserSession {
     pub async fn launch(config: BrowserConfig) -> Result<Self, BrowserError> {
+        if config.backend != BrowserBackend::ChromeCdp {
+            return Err(BrowserError::BackendMisconfigured {
+                backend: config.backend.as_str().to_owned(),
+                reason: "BrowserSession speaks CDP only; use the agent-browser or obscura adapter for this backend".to_owned(),
+            });
+        }
         let spec = LaunchSpec {
             engine: config.engine,
             obscura_version: config.obscura_version.clone(),
@@ -37,7 +86,7 @@ impl BrowserSession {
             remote_endpoint: config.remote_endpoint.clone(),
             install_dir: config.install_dir.clone(),
             allow_download: config.allow_download,
-            allow_private_network: false,
+            allow_private_network: config.allow_private_network,
         };
         let launched = launch(&spec, config.debug_port, config.headless).await?;
         let ws_url = match &launched.discovery {
@@ -418,5 +467,67 @@ mod tests {
             "x"
         );
         assert_eq!(extract_value_string(&json!({})), "");
+    }
+
+    #[test]
+    fn backend_selection_resolves_each_configured_backend() {
+        let default = BackendSelection::from_config(&BrowserConfig::default())
+            .expect("the default selection resolves");
+        assert_eq!(default, BackendSelection::ChromeCdp);
+        assert_eq!(default.backend(), BrowserBackend::ChromeCdp);
+
+        let file = tempfile::NamedTempFile::new().expect("temp file");
+        let agent = BrowserConfig {
+            backend: BrowserBackend::AgentBrowser,
+            agent_browser_binary: Some(file.path().display().to_string()),
+            ..BrowserConfig::default()
+        };
+        let selection = BackendSelection::from_config(&agent).expect("agent-browser resolves");
+        assert!(matches!(selection, BackendSelection::AgentBrowser { .. }));
+        assert_eq!(selection.backend(), BrowserBackend::AgentBrowser);
+
+        let obscura = BrowserConfig {
+            backend: BrowserBackend::Obscura,
+            obscura_binary: Some(file.path().display().to_string()),
+            debug_port: 9333,
+            ..BrowserConfig::default()
+        };
+        let selection = BackendSelection::from_config(&obscura).expect("obscura resolves");
+        assert_eq!(
+            selection,
+            BackendSelection::Obscura {
+                binary: file.path().to_path_buf(),
+                mode: ObscuraMode::ServeCdp { port: 9333 },
+            }
+        );
+    }
+
+    #[test]
+    fn an_unresolved_backend_is_a_typed_error() {
+        let config = BrowserConfig {
+            backend: BrowserBackend::AgentBrowser,
+            agent_browser_binary: Some("phoenix-missing-agent-browser-xyz".into()),
+            ..BrowserConfig::default()
+        };
+        let error = BackendSelection::from_config(&config).expect_err("must not fall back");
+        assert!(matches!(error, BrowserError::BackendUnavailable { .. }));
+    }
+
+    #[test]
+    fn an_external_backend_never_launches_the_cdp_session() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let config = BrowserConfig {
+            backend: BrowserBackend::AgentBrowser,
+            ..BrowserConfig::default()
+        };
+        let result = runtime.block_on(BrowserSession::launch(config));
+        let error = match result {
+            Ok(_) => panic!("no silent CDP fallback"),
+            Err(error) => error,
+        };
+        assert!(matches!(error, BrowserError::BackendMisconfigured { .. }));
     }
 }

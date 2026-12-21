@@ -16,6 +16,8 @@ const LOGS = source("components/bots/settings/BotLogsPanel.tsx");
 const SCREEN = source("components/bots/BotScreenPanel.tsx");
 const DETAIL = source("components/bots/BotDetailView.tsx");
 const CAPS = source("components/bots/CapabilityScopePanel.tsx");
+const UI = source("components/bots/settings/section-ui.tsx");
+const EDITOR = source("components/bots/settings/section-editor.ts");
 
 // `chat-shell.ts` has relative imports, so it is loaded through the shared
 // loader with linking stubs; the presence helpers under test never reach them.
@@ -76,6 +78,19 @@ test("H4-8 unrecorded presence is labelled unrecorded and draws no dot", () => {
   assert.equal(presence.presenceLabel("idle"), "Idle");
   assert.notEqual(presence.presenceDotClass("recent"), "");
   assert.notEqual(presence.presenceDotClass("idle"), "");
+});
+
+/* H4-9 ── never offer a "not reported" choice the PUT body cannot carry ── */
+test("H4-9 the not-reported choice is not offered when it cannot be saved", () => {
+  // The PUT body is the changed-fields object, and changedSettingFields drops
+  // an undefined value: picking "not reported" would send nothing and the
+  // stored value would return on reload. The server stores a whole section
+  // object, so sending a null field would also wipe its siblings - there is no
+  // safe per-field clear on this wire.
+  assert.match(EDITOR, /if \(value === undefined\) continue;/);
+  // So the control may DISPLAY the absent state but must not OFFER it.
+  assert.match(UI, /<option value="" disabled>/);
+  assert.doesNotMatch(UI, /<option value="">/);
 });
 
 /* H4-11 ── a pick button must expose its checked state to assistive tech ─ */

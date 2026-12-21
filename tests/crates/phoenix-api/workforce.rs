@@ -1,15 +1,22 @@
 //! End-to-end tests for the workforce surface.
+//!
+//! These tests run against an isolated database of the external SurrealDB test
+//! service (normally through `powershell/tests/Run-IsolatedDbTests.ps1`). There
+//! is no embedded engine: without the test service endpoint the tests fail
+//! instead of falling back to a local datastore.
 
 use axum::body::{to_bytes, Body};
 use axum::http::{header, StatusCode};
 use http::Request;
 use phoenix_config::Config;
 use phoenix_models::build_router;
-use phoenix_storage::Store;
+use phoenix_storage_surrealdb::{Store, SurrealRepositories, LOCAL_OWNER_SCOPE};
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
-use tempfile::tempdir;
 use tower::ServiceExt;
+
+/// The browser origin the tests trust for cookie-authenticated mutations.
+const ORIGIN: &str = "http://127.0.0.1:3033";
 
 struct Client {
     app: axum::Router,
@@ -17,12 +24,25 @@ struct Client {
 }
 
 impl Client {
-    async fn new() -> (Self, Store, tempfile::TempDir) {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+    async fn new() -> (Self, Store) {
+        let surreal = phoenix_storage_surrealdb::SurrealConfig::isolated_for_tests()
+            .expect("the isolated external SurrealDB test store is configured");
+        assert!(
+            matches!(
+                surreal.endpoint,
+                phoenix_storage_surrealdb::config::SurrealEndpoint::Remote { .. }
+            ),
+            "the workforce tests run only against the external SurrealDB service"
+        );
+        let repositories = SurrealRepositories::open(&surreal, LOCAL_OWNER_SCOPE)
+            .await
+            .expect("open the isolated external database");
+        let store = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
         let mut config = Config::default();
         config.auth.enabled = true;
         config.auth.secure_cookies = false;
+        // Cookie-authenticated mutations require a trusted browser Origin.
+        config.server.cors_origins = vec![ORIGIN.into()];
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let app = phoenix_api::router(store.clone(), config, models, tools);
@@ -67,7 +87,7 @@ impl Client {
             .next()
             .unwrap()
             .to_string();
-        (Self { app, cookie }, store, directory)
+        (Self { app, cookie }, store)
     }
 
     async fn send(&self, request: Request<Body>) -> axum::response::Response {
@@ -76,6 +96,9 @@ impl Client {
             header::COOKIE,
             header::HeaderValue::from_str(&self.cookie).unwrap(),
         );
+        parts
+            .headers
+            .insert(header::ORIGIN, header::HeaderValue::from_static(ORIGIN));
         self.app
             .clone()
             .oneshot(Request::from_parts(parts, body))
@@ -136,7 +159,7 @@ async fn create_bot(client: &Client, name: &str) -> String {
 
 #[tokio::test]
 async fn declared_capabilities_narrow_and_never_grant() {
-    let (client, _store, _dir) = Client::new().await;
+    let (client, _store) = Client::new().await;
     let bot_id = create_bot(&client, "alpha").await;
 
     let set = client
@@ -159,7 +182,7 @@ async fn declared_capabilities_narrow_and_never_grant() {
 
 #[tokio::test]
 async fn a_model_configuration_is_stored_and_previewed() {
-    let (client, _store, _dir) = Client::new().await;
+    let (client, _store) = Client::new().await;
     let bot_id = create_bot(&client, "alpha").await;
 
     let set = client
@@ -197,7 +220,7 @@ async fn a_model_configuration_is_stored_and_previewed() {
 
 #[tokio::test]
 async fn a_routine_is_created_and_removed() {
-    let (client, _store, _dir) = Client::new().await;
+    let (client, _store) = Client::new().await;
     let bot_id = create_bot(&client, "alpha").await;
 
     let created = client
@@ -223,7 +246,7 @@ async fn a_routine_is_created_and_removed() {
 
 #[tokio::test]
 async fn the_organisation_chart_groups_bots_by_department() {
-    let (client, _store, _dir) = Client::new().await;
+    let (client, _store) = Client::new().await;
     create_bot(&client, "alpha").await;
     create_bot(&client, "beta").await;
 
@@ -242,7 +265,7 @@ async fn the_organisation_chart_groups_bots_by_department() {
 
 #[tokio::test]
 async fn a_bot_can_be_cloned_and_the_clone_is_independent() {
-    let (client, _store, _dir) = Client::new().await;
+    let (client, _store) = Client::new().await;
     let bot_id = create_bot(&client, "alpha").await;
 
     let cloned = client
@@ -259,7 +282,7 @@ async fn a_bot_can_be_cloned_and_the_clone_is_independent() {
 
 #[tokio::test]
 async fn an_escalation_pauses_the_bot() {
-    let (client, _store, _dir) = Client::new().await;
+    let (client, _store) = Client::new().await;
     let bot_id = create_bot(&client, "alpha").await;
 
     let escalated = client
@@ -280,7 +303,7 @@ async fn an_escalation_pauses_the_bot() {
 
 #[tokio::test]
 async fn the_subagent_control_plane_spawns_and_completes_a_subagent() {
-    let (client, _store, _dir) = Client::new().await;
+    let (client, _store) = Client::new().await;
 
     let spawned = client
         .post(
@@ -321,7 +344,7 @@ async fn the_subagent_control_plane_spawns_and_completes_a_subagent() {
 
 #[tokio::test]
 async fn promoting_a_subagent_changes_the_role_only() {
-    let (client, _store, _dir) = Client::new().await;
+    let (client, _store) = Client::new().await;
     client
         .post(
             "/api/subagents/control/spawn",
@@ -345,7 +368,7 @@ async fn promoting_a_subagent_changes_the_role_only() {
 
 #[tokio::test]
 async fn planning_a_subagent_does_not_spawn_one() {
-    let (client, _store, _dir) = Client::new().await;
+    let (client, _store) = Client::new().await;
     let planned = client
         .post("/api/subagents/plan", json!({"count": 4}))
         .await;

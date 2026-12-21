@@ -48,6 +48,9 @@ export interface CapabilitiesReport {
   note: string;
 }
 
+/** The `ocr` row of the capability report; `engine` is e.g. `oar_ocr`, `tesseract`, `rapidocr`. */
+export type OcrCapabilityRow = CapabilityRow;
+
 /** One hop of the T1→T2→T3 chain, exactly as the backend recorded it. */
 export interface AttemptRow {
   tier: string;

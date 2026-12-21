@@ -5258,6 +5258,15 @@ pub struct ToolsConfig {
     pub vision_model: Option<String>,
     #[serde(default)]
     pub ocr_tesseract_binary: Option<String>,
+    /// Local-first OCR: run the OCR engine inside phoenix-multimodal.
+    #[serde(default)]
+    pub ocr_local: bool,
+    /// Directory holding the operator-supplied OCR models.
+    #[serde(default)]
+    pub ocr_models_dir: Option<String>,
+    /// CPU threads for local OCR inference.
+    #[serde(default = "default_ocr_threads")]
+    pub ocr_threads: i32,
     #[serde(default)]
     pub tts: bool,
     #[serde(default)]
@@ -5575,6 +5584,9 @@ impl Default for ToolsConfig {
             vision: false,
             vision_model: None,
             ocr_tesseract_binary: None,
+            ocr_local: false,
+            ocr_models_dir: None,
+            ocr_threads: default_ocr_threads(),
             tts: false,
             tts_endpoint: None,
             tts_model: default_tts_model(),
@@ -7167,6 +7179,10 @@ fn default_speech_threads() -> i32 {
     crate::defaults::configured("defaults.speech_threads", 2)
 }
 
+fn default_ocr_threads() -> i32 {
+    crate::defaults::configured("defaults.ocr_threads", 2)
+}
+
 fn default_web_search_backend() -> String {
     crate::defaults::configured("defaults.web_search_backend", "duckduckgo".into())
 }
@@ -7209,6 +7225,63 @@ mod tests {
             ..ProviderConfig::default()
         });
         config
+    }
+
+    #[test]
+    fn local_ocr_defaults_are_off_and_parsed_from_toml() {
+        let defaults = ToolsConfig::default();
+        assert!(!defaults.ocr_local);
+        assert_eq!(defaults.ocr_models_dir, None);
+        assert_eq!(defaults.ocr_threads, 2);
+
+        let parsed: ToolsConfig = toml::from_str(
+            "ocr_local = true\nocr_models_dir = \"C:/models/ocr\"\nocr_threads = 2\n",
+        )
+        .expect("parse");
+        assert!(parsed.ocr_local);
+        assert_eq!(parsed.ocr_models_dir.as_deref(), Some("C:/models/ocr"));
+        assert_eq!(parsed.ocr_threads, 2);
+    }
+
+    #[test]
+    fn browser_backend_defaults_to_chrome_and_parses_overrides() {
+        let defaults = ToolsConfig::default();
+        assert_eq!(defaults.browser_backend, BrowserBackendSetting::ChromeCdp);
+        assert_eq!(defaults.browser_engine_allowlist, vec!["chrome".to_owned()]);
+        assert_eq!(defaults.browser_agent_browser_binary, None);
+        assert_eq!(defaults.browser_obscura_binary, None);
+        assert_eq!(defaults.browser_idle_timeout_s, 300);
+        assert_eq!(defaults.browser_snapshot_max_depth, 8);
+        assert_eq!(defaults.browser_snapshot_max_nodes, 500);
+        assert!(!defaults.browser_allow_private_network);
+
+        let parsed: ToolsConfig = toml::from_str(
+            "browser_backend = \"agent_browser\"\n\
+             browser_engine_allowlist = [\"chrome\", \"obscura\"]\n\
+             browser_agent_browser_binary = \"C:/tools/agent-browser.exe\"\n\
+             browser_obscura_binary = \"obscura\"\n\
+             browser_idle_timeout_s = 60\n\
+             browser_snapshot_max_depth = 4\n\
+             browser_snapshot_max_nodes = 120\n\
+             browser_allow_private_network = true\n",
+        )
+        .expect("parse");
+        assert_eq!(parsed.browser_backend, BrowserBackendSetting::AgentBrowser);
+        assert_eq!(
+            parsed.browser_engine_allowlist,
+            vec!["chrome".to_owned(), "obscura".to_owned()]
+        );
+        assert_eq!(
+            parsed.browser_agent_browser_binary.as_deref(),
+            Some("C:/tools/agent-browser.exe")
+        );
+        assert_eq!(parsed.browser_obscura_binary.as_deref(), Some("obscura"));
+        assert_eq!(parsed.browser_idle_timeout_s, 60);
+        assert_eq!(parsed.browser_snapshot_max_depth, 4);
+        assert_eq!(parsed.browser_snapshot_max_nodes, 120);
+        assert!(parsed.browser_allow_private_network);
+
+        assert!(toml::from_str::<ToolsConfig>("browser_backend = \"firefox\"").is_err());
     }
 
     #[test]

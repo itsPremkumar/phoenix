@@ -69,3 +69,54 @@ remaining feature matrix are still open.
 |---|---|---|---|---|
 | 2026-12-19 | `cargo test -p phoenix-config --test model_validation_perf -j 1 -- --nocapture`; `C:\phx-t`; default features; unoptimized test profile; source baseline from `3737abc5e3ec044588c85ddbe83cea90e31c68d5` | Pure `Config::validate()` call on 9,049 models with one unique alias each; 15 samples per run. Config carried an unused `ws://127.0.0.1:8000` value only to satisfy validation; no connection was opened. Host: AMD Ryzen 7 5800H, Windows 11 Home build 22631, 6,139,972 KiB visible memory. | Two baseline medians: 552,604 µs and 535,607 µs. Each run had one 5.1–5.3 s scheduling outlier; remaining samples ranged 532–603 ms. | Both commands exited 0; each selected 1 test, with 1 passed, 0 failed, 0 ignored. |
 | 2026-12-19 | Same command, target, workload and host; optimized `phoenix-config/src/lib.rs` working-tree source | Same two 15-sample runs | Optimized medians: 541,842 µs and 569,828 µs. The first was 1.95% below its baseline; the adjacent run was 6.39% above its baseline. Each also had one multi-second outlier. | Both commands exited 0; each selected 1 test, with 1 passed, 0 failed, 0 ignored. These results do not establish a reliable speedup; the change is not counted as a performance win. |
+
+### Local OCR model install (OAR-OCR, no inference)
+
+| Date | Command / profile | Workload | Observed | Result |
+|---|---|---|---|---|
+| 2026-12-20 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\powershell\ocr\Install-OcrModels.ps1`; Windows PowerShell; source revision `632af22d2784fe9c513ca5c10a48784e4267426c` plus the uncommitted install script | First install of the pinned PP-OCRv6 Tiny detector, PP-OCRv5 English mobile recognizer and English dictionary from GitHub release assets; every SHA-256 checked against the value recorded in the script | Downloaded 9,658,020 bytes into `%LOCALAPPDATA%\phoenix\models\ocr`: `det.onnx` 1,780,590 B, `rec.onnx` 7,876,014 B, `dict.txt` 1,416 B. No repository writes. | Exit 0; stdout was only the root path. |
+| 2026-12-20 | Same command and install | Immediate re-run (cache check) | Printed `cached det.onnx`, `cached rec.onnx`, `cached dict.txt`; no download; file timestamps unchanged; stdout was only the root path. | Exit 0. |
+| 2026-12-20 | Same command; `PHOENIX_OCR_MODELS_DIR` pointed at a temp copy with a corrupted `det.onnx` | Checksum-mismatch handling | Replaced `det.onnx` from the verified `.downloads` copy without network access; restored hash `193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8`. | Exit 0. |
+
+These are install and integrity checks, not inference benchmarks. The performance
+targets for the local OCR engine (model load < 1 s; < 300 ms per 1000×1000 px page
+on 4 CPU threads) remain unmeasured here because they require the Rust engine and
+the gated `real_ocr` integration test; they are to be recorded when that test runs
+with these models.
+
+### Browser engines (agent-browser + Obscura install and smoke)
+
+| Date | Command / profile | Workload | Observed | Result |
+|---|---|---|---|---|
+| 2026-12-20 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\powershell\browser\Install-AgentBrowser.ps1`; Windows PowerShell; source revision `632af22d2784fe9c513ca5c10a48784e4267426c` plus the uncommitted install scripts | First install of the pinned agent-browser `0.45.1` Windows x64 asset from its GitHub release; SHA-256 and size checked against the values recorded in the script | Downloaded 25,354,752 bytes; installed `%LOCALAPPDATA%\phoenix\browser\agent-browser\agent-browser.exe`. `agent-browser --version` printed `agent-browser 0.45.1` (exit 0). | Exit 0; stdout was only the binary path. |
+| 2026-12-20 | Same command and install | Immediate re-run (cache check) | Printed `cached agent-browser 0.45.1`; no download; stdout was only the binary path. | Exit 0. |
+| 2026-12-20 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\powershell\browser\Install-Obscura.ps1`; same revision and scripts | First install of the pinned Obscura `0.2.9` Windows x64 render-enabled archive from its GitHub release; SHA-256 and size checked against the values recorded in the script | Downloaded 72,908,826 bytes and extracted 154,053,336 bytes: `obscura.exe` 80,203,776 B, `obscura-worker.exe` 73,622,528 B, `vcruntime140.dll` 176,488 B, `vcruntime140_1.dll` 50,544 B, plus the 64-byte install marker. `obscura --version` printed `obscura 0.2.9` (exit 0). | Exit 0; stdout was only the binary path. |
+| 2026-12-20 | Same command and install | Immediate re-run (cache check) | Printed `cached obscura 0.2.9`; no download or extraction; stdout was only the binary path. | Exit 0. |
+| 2026-12-20 | `obscura fetch --allow-private-network --dump text http://127.0.0.1:8765/index.html`; local Python HTTP fixture; `OBSCURA_ALLOW_PRIVATE_NETWORK` not set (flag used) | Standalone engine smoke: fetch a local two-page fixture | Output contained `Hello smoke` and `next`; page loaded from the local fixture. | Exit 0. |
+| 2026-12-20 | `agent-browser --engine obscura --executable-path <obscura.exe> --session install-smoke3 --idle-timeout 60s open http://127.0.0.1:8765/index.html`, then `snapshot -i`, `click '@e2'`, `get url`, `close`; `NO_PROXY` cleared; `OBSCURA_ALLOW_PRIVATE_NETWORK=1` | Driver + engine e2e on the same local fixture: open, snapshot, click a link, assert the URL changed | Snapshot showed `heading "Hello smoke" [ref=e1]` and `link "next" [ref=e2]`; after the click `get url` printed `http://127.0.0.1:8765/next.html`; browser closed. All five commands exit 0. | Passed functionally. Latency and memory per engine were not instrumented and remain unmeasured. |
+
+These are install, integrity and functional-smoke results only. The project-published
+Obscura speed/memory comparisons against headless Chrome, and any Phoenix latency or
+peak-RSS figure per engine, are not measured here. The `chrome_cdp` path was not re-run
+in this slice. No inference or benchmark claim should be attached to this section.
+
+### Computer use (`computer-use` CLI install and doctor)
+
+| Date | Command / profile | Workload | Observed | Result |
+|---|---|---|---|---|
+| 2026-12-20 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\powershell\computer\Install-ComputerUse.ps1`; Windows PowerShell; source revision `632af22d2784fe9c513ca5c10a48784e4267426c` plus the uncommitted install script | First install of the pinned `computer-use` `0.3.2` Windows x64 archive from its GitHub release; SHA-256 and size checked against the values recorded in the script (the digest is the release's `computer-use-windows-x64.zip.sha256` and `SHA256SUMS` value) | Downloaded 1,700,674 bytes; extracted `%LOCALAPPDATA%\phoenix\computer-use\0.3.2\computer-use.exe` (4,423,168 B, binary SHA-256 `6a9c92901e524f931563501ed946a45f683018c7c35af0b6aa7727672beedbaf`) plus the install marker. `computer-use --version` printed `computer-use 0.3.2` (exit 0). | Exit 0; stdout was only the binary path. |
+| 2026-12-20 | Same command and install | Immediate re-run (cache check) | Printed `cached computer-use 0.3.2`; no download; binary timestamp unchanged; no temporary directory left behind. | Exit 0; stdout was only the binary path. |
+| 2026-12-20 | `Install-ComputerUse.ps1` with `PHOENIX_COMPUTER_USE_INSTALL_ROOT` pointing at a scratch directory | Install-root override | Installed `0.3.2\computer-use.exe` under the override root; the scratch directory was removed afterwards. | Exit 0. |
+| 2026-12-20 | `Install-ComputerUse.ps1` with `PROCESSOR_ARCHITECTURE=ARM64` in a child process | Non-Windows-x64 refusal | `computer-use 0.3.2 is pinned only for Windows x64; this host is Win32NT ARM64.` | Exit 1; no download, no writes. |
+| 2026-12-20 | `computer-use doctor` | Permission and capability report on this Windows host | `ok: true`, `permissions_ok: true`, `accessibility: true`, `missing: []`, `uiaccess: false`, `integrity: null` (the token-integrity probe returned `0x8007007A`, which the tool documents as best-effort and not a required grant). Full JSON below. | Exit 0. |
+
+Full `doctor` stdout (verbatim, 2026-12-20):
+
+```json
+{"accessibility":true,"atspi_bus":null,"bundle_id":null,"fix":[],"fixes":[],"identity":{"bundle_id":null,"bundled":false,"path":"\\\\?\\C:\\Users\\PREM KUMAR\\AppData\\Local\\phoenix\\computer-use\\0.3.2\\computer-use.exe","responsible":null,"signature":null,"team_id":null},"input_monitor":null,"input_monitoring":null,"integrity":null,"missing":[],"note":"TokenIntegrityLevel size: The data area passed to a system call is too small. (0x8007007A); P12b: window capture is windows-capture with an xcap crop fallback; doctor does not probe the screen; uiaccess and integrity are best-effort and are not required grants","ok":true,"permissions_ok":true,"portal":null,"post_events":null,"screen_capture":null,"screen_recording":null,"session":null,"text":"permissions_ok: yes\nmissing: none\naccessibility: yes\nscreen_recording: null\npost_events: null\ninput_monitoring: null\ninput_monitor: null\nbinary: \\\\?\\C:\\Users\\PREM KUMAR\\AppData\\Local\\phoenix\\computer-use\\0.3.2\\computer-use.exe\nbundle_id: null\nbundled: no\nsignature: null\nuiaccess: no\nTokenIntegrityLevel size: The data area passed to a system call is too small. (0x8007007A); P12b: window capture is windows-capture with an xcap crop fallback; doctor does not probe the screen; uiaccess and integrity are best-effort and are not required grants","uiaccess":false}
+```
+
+These are install, integrity and doctor results only. Per-action latency, peak
+memory and a scripted desktop scenario (open an app, act, verify) are
+**unmeasured** in this slice; no performance claim should be attached to this
+section.

@@ -1120,9 +1120,11 @@ fn model_config_row(
     params: String,
     updated_at: String,
 ) -> BotModelConfigRow {
-    let [_canonical, legacy] = model_config_keys(bot_id, bot_name);
+    // Save under the same key the read prefers (the canonical id): a save
+    // under the legacy name would be shadowed by an older id-keyed row.
+    let [canonical, _legacy] = model_config_keys(bot_id, bot_name);
     BotModelConfigRow {
-        bot_name: legacy.to_owned(),
+        bot_name: canonical.to_owned(),
         model: primary_model,
         provider: None,
         params,
@@ -1333,16 +1335,28 @@ async fn preview_bot_model_config(
 }
 
 /// The routine list a read route answers with.
+///
+/// A failed read keeps its own message as a server error: answering an empty
+/// list would claim the bot simply has no routines.
 fn routine_read_answer(
-    _bot: &str,
+    bot: &str,
     result: phoenix_core::Result<Vec<BotRoutineRow>>,
 ) -> Result<Vec<BotRoutineRow>, Response> {
-    Ok(result.unwrap_or_default())
+    result.map_err(|error| {
+        api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!(
+                "could not read routines for `{bot}`: {}",
+                error.public_message()
+            ),
+        )
+    })
 }
 
-/// The routine-store key for one resolved bot.
+/// The routine-store key for one resolved bot: its canonical id, so an
+/// id-addressed and a name-addressed route resolve to the same key.
 fn routine_owner(bot: &BotRow) -> &str {
-    &bot.name
+    &bot.id
 }
 
 async fn bot_routines(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {

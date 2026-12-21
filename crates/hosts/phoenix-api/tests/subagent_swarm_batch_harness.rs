@@ -122,8 +122,13 @@ async fn two_bots_one_swarm_one_batch_round_trip_against_the_isolated_store() {
         })),
     )
     .await;
-    assert_eq!(created_batch.status(), StatusCode::CREATED);
+    let created_batch_status = created_batch.status();
     let created_batch = json(created_batch).await;
+    assert_eq!(
+        created_batch_status,
+        StatusCode::CREATED,
+        "creating the batch: {created_batch}"
+    );
     let batch_id = created_batch["data"]["id"]
         .as_str()
         .expect("the batch response carries data.id")

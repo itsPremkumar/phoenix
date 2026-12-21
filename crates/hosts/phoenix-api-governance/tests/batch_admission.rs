@@ -186,21 +186,21 @@ async fn request(
 async fn create_bot(store: &Store, name: &str, delegation: Option<Value>) -> String {
     let metadata = delegation.map(|policy| json!({"delegation": policy}));
     let bot = store
-        .create_bot(
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
             name,
-            None,
-            "general",
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            &[],
-            None,
-            1,
-            metadata.as_ref(),
-            "operator",
-        )
+            display_name: None,
+            role: "general",
+            soul: None,
+            model: None,
+            department: None,
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: metadata.as_ref(),
+            actor: "operator",
+        })
         .await
         .expect("the bot is created");
     bot.id

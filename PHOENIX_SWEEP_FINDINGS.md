@@ -1141,3 +1141,7 @@ Update 2026-12-20 (subagents/swarms consolidation, later wave):
 - `task.assigned_bot` ON DELETE UNSET -> kept by design: REJECT/THROW would let a foreign owner's row block this owner's bot deletion, CASCADE would delete another owner's tasks, IGNORE would leave a stale dispatch; UNSET only clears an assignment that is already invalid.
 - Team Ops UI rows UX6-5, UX6-7, UX6-15, UX4-10, UX4-11 and TRU4-2/TRU4-4 now have render-level evidence (`teamops-render` 7 passed, `teamops-blackboard-render` 4 passed).
 - Subagent liveness (`stalled` + heartbeat age) and the swarm stream `gap`/`error` frames are now rendered in the UI: mapper pins 6 passed, render pins 2 passed.
+
+Update 2026-12-21:
+- SWM-2 -> closed: route-level RBAC pin passes (`delegation_backend_rbac`: viewer 403, owner 200, real AuthService bearer sessions) - `gated` was lifted.
+- LIF4-4 -> closed: runtime pin passes (`batch_reads_do_not_spawn`: GET batch/items/results leaves the pending item pending with attempt 0 and no run) - no longer source-verified only.

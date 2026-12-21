@@ -342,16 +342,19 @@ tested on `linux/gnu`.
 - `6` `mallopt(M_ARENA_MAX, 8)`.
 - `16` `malloc_trim(0)`.
 
-### phoenix-supervisor - 2 operations (2 literal blocks)
+### phoenix-supervisor - 1 operation (1 literal block)
 
-`crates/hosts/phoenix-supervisor/src/process.rs`. Both documented and wrapped.
+`crates/hosts/phoenix-supervisor/src/process.rs`. Documented and wrapped.
 
-- `165` `kill(pid, signal)`.
-- `234` `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid)`.
+- `233` `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid)`.
 
-The supervisor tests are `#[cfg(all(test, unix))]` except for a Windows test of
-the `GenerateConsoleCtrlEvent` error mapping (`request_stop(u32::MAX)`); the
-successful CTRL_BREAK delivery to a live console process group is untested.
+Amended 2026-12-21 (U3): the snapshot's other operation, `165`
+`kill(pid, signal)`, no longer exists - POSIX signalling now goes through
+`rustix::process::kill_process` (rustix 1.1.6), a safe wrapper over the same
+`kill` syscall. The supervisor tests are `#[cfg(all(test, unix))]` except for a
+Windows test of the `GenerateConsoleCtrlEvent` error mapping
+(`request_stop(u32::MAX)`); the successful CTRL_BREAK delivery to a live console
+process group is untested.
 
 ### phoenix-tui-palette - 1 operation (1 literal block)
 
@@ -385,6 +388,12 @@ No `unsafe` remains.
 | phoenix-supervisor | 2 | 2 | yes | yes | yes |
 | phoenix-tui-palette | 1 | 1 | yes | yes | yes |
 | **Total** | **85** | **109** | **85/85 (100%)** | **84/85 (98.8%)** | see notes |
+
+Amended 2026-12-21 (U3): the `phoenix-supervisor` row is superseded - the crate
+now has 1 operation (1 literal block) after `kill` moved to
+`rustix::process::kill_process`. The table (and the section 4 justification row
+for the crate) keeps the 2026-12-10 snapshot values, and the aggregate totals
+were not recomputed.
 
 Exactly one operation (the bubblewrap binary entry point) has no safe API, so
 the wrapper column is 84/85. Test-only operations are `n/a` and are treated as
