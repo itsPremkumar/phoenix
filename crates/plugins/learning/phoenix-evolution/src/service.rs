@@ -547,12 +547,15 @@ impl EvolutionService {
                 chosen.state.as_str()
             )));
         }
-        self.require_promotable(&experiment, chosen)?;
+        // Conflict checks come first: a caller that read a stale baseline or
+        // digest must get the re-read signal, not a gate verdict about the
+        // content it no longer matches.
         let versions = self.registry.versions(&experiment.target).await?;
         let baseline = live_version(&versions);
         require_expected_baseline(expected_version, baseline)?;
         let digest = candidate_digest(chosen);
         require_expected_digest(expected_digest, &digest)?;
+        self.require_promotable(&experiment, chosen)?;
         self.registry
             .commit_decision(EvolutionCommitSpec {
                 decision: EvolutionDecisionSpec {
@@ -1250,6 +1253,117 @@ mod tests {
             registry.candidates("exp-no-baseline").await.unwrap()[0].state,
             CandidateState::Approved
         );
+    }
+
+    #[tokio::test]
+    async fn approving_a_candidate_without_a_baseline_is_refused() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "approve-no-baseline");
+        registry
+            .create_experiment("exp-approve-no-baseline", &target, "{}", None, None)
+            .await
+            .unwrap();
+        let mut candidate = Candidate::proposed(
+            "cand-approve-no-baseline",
+            "exp-approve-no-baseline",
+            0,
+            TargetKind::Prompt,
+            "approve-no-baseline",
+            "the candidate body",
+        );
+        candidate.composite = Some(0.9);
+        registry.store_candidate(&candidate).await.unwrap();
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+
+        let error = service
+            .approve(
+                "exp-approve-no-baseline",
+                Some("cand-approve-no-baseline"),
+                &actor(),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(error, EvolutionError::PolicyViolation(_)),
+            "{error}"
+        );
+        assert!(
+            error.to_string().contains("exp-approve-no-baseline"),
+            "{error}"
+        );
+        assert!(registry
+            .decisions("exp-approve-no-baseline")
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            registry
+                .candidates("exp-approve-no-baseline")
+                .await
+                .unwrap()[0]
+                .state,
+            CandidateState::Proposed
+        );
+    }
+
+    #[tokio::test]
+    async fn an_approval_with_a_stale_baseline_is_refused_before_the_gate() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "approve-stale-first");
+        registry
+            .create_experiment("exp-stale-first", &target, "{}", None, None)
+            .await
+            .unwrap();
+        registry
+            .push_version("ver-1", &target, "one", None, None)
+            .await
+            .unwrap();
+        let mut candidate = Candidate::proposed(
+            "cand-stale-first",
+            "exp-stale-first",
+            0,
+            TargetKind::Prompt,
+            "approve-stale-first",
+            "the candidate body",
+        );
+        candidate.composite = Some(0.9);
+        registry.store_candidate(&candidate).await.unwrap();
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+
+        // The experiment has no baseline score, so the gate would refuse with a
+        // PolicyViolation; the stale version must win because the caller's view
+        // is outdated and the answer is to re-read, not to judge the content.
+        let error = service
+            .approve(
+                "exp-stale-first",
+                Some("cand-stale-first"),
+                &actor(),
+                None,
+                Some(0),
+                None,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(
+                error,
+                EvolutionError::StaleBaseline {
+                    expected: 0,
+                    actual: 1
+                }
+            ),
+            "{error}"
+        );
+        assert!(registry
+            .decisions("exp-stale-first")
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]

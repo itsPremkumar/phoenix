@@ -224,6 +224,11 @@ impl EvolutionRegistry {
         };
         let engine = Arc::new(repos.engine);
 
+        // `record_id` is the only identity every read matches on. Rows written
+        // before that field existed are intentionally unreadable rather than
+        // guessed at from the SurrealDB record id: no backfill is performed
+        // here, and a future migration must add `record_id` in one pass before
+        // any legacy row can be read again.
         engine
             .query_with::<serde_json::Value>(
                 "DEFINE TABLE IF NOT EXISTS evolution_runs SCHEMAFULL;

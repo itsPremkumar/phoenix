@@ -14,4 +14,6 @@ pub use pipeline::{
 };
 pub use promotion::{approve_candidate, promote_candidate, rollback_promotion, PromotionError};
 pub use registry::{CandidateRecord, EvolutionRegistry, RunRecord};
-pub use safety::{resolve_skill_file, validate_skill_candidate, SkillConstraints};
+pub use safety::{
+    resolve_skill_file, validate_skill_baseline, validate_skill_candidate, SkillConstraints,
+};

@@ -212,12 +212,12 @@ fn replace_with_backup(
     match std::fs::read_to_string(&displaced) {
         Ok(contents) if contents == old => {}
         Ok(_) => {
-            let _ = std::fs::rename(&displaced, target);
+            restore_displaced(&displaced, target);
             let _ = std::fs::remove_file(temp);
             return Err(PromotionError::Stale);
         }
         Err(error) => {
-            let _ = std::fs::rename(&displaced, target);
+            restore_displaced(&displaced, target);
             let _ = std::fs::remove_file(temp);
             return Err(error.into());
         }
@@ -228,10 +228,26 @@ fn replace_with_backup(
             Ok(())
         }
         Err(error) => {
-            let _ = std::fs::rename(displaced, target);
+            restore_displaced(&displaced, target);
             let _ = std::fs::remove_file(temp);
             Err(error.into())
         }
+    }
+}
+
+/// Puts the displaced live file back after a failed swap.
+///
+/// A failed rollback is logged, never silent: the skill file would be missing
+/// while the registry still points at it, so the caller's error alone would
+/// misstate the on-disk state.
+fn restore_displaced(displaced: &Path, target: &Path) {
+    if let Err(error) = std::fs::rename(displaced, target) {
+        tracing::warn!(
+            displaced = %displaced.display(),
+            target = %target.display(),
+            %error,
+            "could not restore the original skill file after a failed promotion; the live skill may be missing"
+        );
     }
 }
 
@@ -441,5 +457,60 @@ mod tests {
             fs::read_to_string(&fixture.file).unwrap(),
             "operator edit\n"
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_registry_mark_restores_the_previous_content() {
+        let fixture = fixture().await;
+        let (run, candidate_id) = run_and_candidate(&fixture).await;
+        fixture
+            .registry
+            .finish_run(
+                &run,
+                "candidate_ready",
+                &accepted_report(&candidate_id, 0.20),
+            )
+            .await
+            .unwrap();
+        approve_candidate(&fixture.registry, &candidate_id)
+            .await
+            .unwrap();
+        let approved = fixture.registry.candidate(&candidate_id).await.unwrap();
+
+        // Reproduce the post-swap state: the live file holds the candidate,
+        // and the mark fails because the candidate row does not exist.
+        replace_with_backup(
+            &fixture.root,
+            &fixture.file,
+            &candidate_id,
+            "demo",
+            BASELINE,
+            CANDIDATE,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&fixture.file).unwrap(), CANDIDATE);
+        let missing = CandidateRecord {
+            id: "missing-candidate".into(),
+            ..approved
+        };
+
+        let error = mark_promoted_after_swap(
+            &fixture.registry,
+            &fixture.root,
+            &fixture.file,
+            &missing,
+            BASELINE,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            matches!(
+                error,
+                PromotionError::Registry(RegistryError::CandidateNotFound(_))
+            ),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&fixture.file).unwrap(), BASELINE);
     }
 }

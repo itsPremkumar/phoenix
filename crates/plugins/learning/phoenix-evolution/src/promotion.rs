@@ -236,6 +236,22 @@ mod tests {
     }
 
     #[test]
+    fn a_non_finite_stored_candidate_score_never_approves_a_candidate() {
+        let gate = PromotionGate::new(EvolutionConfig::default());
+        // A stored row can carry a NaN composite; the service feeds it to the
+        // gate through `Candidate::score`, so this is the reachable branch.
+        let mut candidate = candidate();
+        candidate.composite = Some(f64::NAN);
+        let decision = gate.evaluate(&candidate, 0.5, candidate.score());
+        assert!(!decision.approved);
+        assert!(
+            decision.reason.contains("candidate score"),
+            "{}",
+            decision.reason
+        );
+    }
+
+    #[test]
     fn an_improving_candidate_still_needs_approval_by_default() {
         let gate = PromotionGate::new(EvolutionConfig::default());
         let decision = gate.evaluate(&candidate(), 0.5, 0.8);
