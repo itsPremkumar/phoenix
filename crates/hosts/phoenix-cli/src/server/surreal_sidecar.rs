@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use std::process::Command;
 
 use phoenix_config::Config;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, Command as TokioCommand};
 
@@ -225,6 +226,59 @@ async fn reclaim_stale_marker(path: &Path) -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
+/// Upper bound on one readiness exchange with the managed server.
+const READY_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+/// The readiness answer is a tiny JSON body; never buffer more than this.
+const READY_PROBE_MAX_BYTES: usize = 1024;
+
+/// Whether a raw HTTP response says the server finished startup.
+///
+/// `/ready` is the official readiness contract: `/status` is liveness and
+/// `/health` only storage reachability, while `/ready` stays 503 until the
+/// deferred startup work completes. Only a 200 counts here.
+fn ready_response_is_ok(response: &[u8]) -> bool {
+    let Some(line) = response.split(|byte| *byte == b'\n').next() else {
+        return false;
+    };
+    let Ok(line) = std::str::from_utf8(line) else {
+        return false;
+    };
+    let mut parts = line.split_ascii_whitespace();
+    parts
+        .next()
+        .is_some_and(|protocol| protocol.starts_with("HTTP/"))
+        && parts.next() == Some("200")
+}
+
+/// Ask the listening server whether startup finished.
+///
+/// The TCP accept only proves the socket is open: on a fresh or recovering
+/// datastore the server may still be replaying its write-ahead log or running
+/// startup datastore operations, and `/ready` answers 503 until that is done.
+async fn probe_ready(stream: &mut TcpStream, address: SocketAddr) -> bool {
+    let request = format!("GET /ready HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(request.as_bytes()).await.is_err() {
+        return false;
+    }
+    let mut response = Vec::with_capacity(READY_PROBE_MAX_BYTES);
+    let mut buffer = [0u8; 512];
+    loop {
+        match tokio::time::timeout(READY_PROBE_TIMEOUT, stream.read(&mut buffer)).await {
+            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+            Ok(Ok(read)) => {
+                let Some(chunk) = buffer.get(..read) else {
+                    break;
+                };
+                response.extend_from_slice(chunk);
+                if ready_response_is_ok(&response) || response.len() >= READY_PROBE_MAX_BYTES {
+                    break;
+                }
+            }
+        }
+    }
+    ready_response_is_ok(&response)
+}
+
 pub async fn start(
     config: &mut Config,
     cancellation: &tokio_util::sync::CancellationToken,
@@ -348,12 +402,17 @@ pub async fn start(
             return Err(format!("SurrealDB exited before it became ready ({status}); check that its data directory is not already open by another Phoenix process").into());
         }
         match tokio::time::timeout(Duration::from_millis(200), TcpStream::connect(address)).await {
-            Ok(Ok(_stream)) => {
-                tracing::debug!(
-                    sidecar_listen_ms = readiness_started.elapsed().as_millis() as u64,
-                    "managed SurrealDB listener became reachable"
-                );
-                break;
+            Ok(Ok(mut stream)) => {
+                // An accepted socket only proves the listener is open. While
+                // the datastore is still opening (WAL replay, startup
+                // operations) `/ready` answers 503, so keep waiting for it.
+                if probe_ready(&mut stream, address).await {
+                    tracing::debug!(
+                        sidecar_listen_ms = readiness_started.elapsed().as_millis() as u64,
+                        "managed SurrealDB is ready"
+                    );
+                    break;
+                }
             }
             Ok(Err(_)) | Err(_) => {}
         }
@@ -829,6 +888,53 @@ mod tests {
         assert!(marker.is_file(), "another sidecar's marker must survive");
         remove_pid_marker_async(&marker, 42).await;
         assert!(!marker.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn readiness_requires_an_http_200_status_line() {
+        assert!(ready_response_is_ok(
+            b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"
+        ));
+        assert!(
+            !ready_response_is_ok(b"HTTP/1.1 503 Service Unavailable\r\n\r\n"),
+            "a listening server that has not finished startup is not ready"
+        );
+        assert!(!ready_response_is_ok(b"HTTP/1.1 404 Not Found\r\n\r\n"));
+        assert!(!ready_response_is_ok(b""));
+        assert!(!ready_response_is_ok(b"not-http"));
+    }
+
+    #[tokio::test]
+    async fn readiness_probe_keeps_waiting_until_ready_answers_200(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = TcpListener::bind((phoenix_config::ports::host(), 0)).await?;
+        let address = listener.local_addr()?;
+        let server = tokio::spawn(async move {
+            for status in ["503 Service Unavailable", "200 OK"] {
+                let (mut socket, _) = listener.accept().await?;
+                let mut buffer = [0u8; 256];
+                let _ = socket.read(&mut buffer).await?;
+                let response =
+                    format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+                socket.write_all(response.as_bytes()).await?;
+            }
+            Ok::<(), std::io::Error>(())
+        });
+
+        let mut first = TcpStream::connect(address).await?;
+        assert!(
+            !probe_ready(&mut first, address).await,
+            "a 503 readiness answer must keep the startup loop waiting"
+        );
+        let mut second = TcpStream::connect(address).await?;
+        assert!(
+            probe_ready(&mut second, address).await,
+            "a 200 readiness answer means the datastore finished opening"
+        );
+        server.await??;
         Ok(())
     }
 }

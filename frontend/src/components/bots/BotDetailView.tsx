@@ -58,17 +58,9 @@ import {
   workspaceViewUrl,
   type WorkspaceView,
 } from "@/lib/workspace-view";
-import { PluginsPanel } from "./settings/PluginsPanel";
-import { BotEvolutionPanel } from "./BotEvolutionPanel";
-import { BotLearningTab } from "./BotLearningTab";
-import { BotScreenPanel } from "./BotScreenPanel";
-import { BotAccessTab } from "./BotAccessTab";
-import { BotMemoryTab } from "./BotMemoryTab";
-import { BotSkillsTab } from "./BotSkillsTab";
 import { loadBotDetail } from "./bot-detail-loader";
 import { Btn, Modal } from "@/components/ui";
 import { followVisibility } from "@/lib/visibility";
-import { BotSubagentPresetControl } from "@/components/chat-shell/BotSubagentPresetControl";
 import {
   CountRow,
   GroupHeading,
@@ -136,6 +128,44 @@ const ToolsSkillsPanel = dynamic(
 const BotDetailPanel = dynamic(
   () =>
     import("@/components/chat-shell/BotDetailPanel").then((m) => ({ default: m.BotDetailPanel })),
+  { loading: () => null },
+);
+// The remaining tab bodies are independent panels too: each renders only its
+// own tab's read, so none has to ride in the page chunk. Same components, same
+// props - only the code that renders them arrives with the tab it renders.
+const BotLearningTab = dynamic(
+  () => import("./BotLearningTab").then((m) => ({ default: m.BotLearningTab })),
+  { loading: () => null },
+);
+const BotMemoryTab = dynamic(
+  () => import("./BotMemoryTab").then((m) => ({ default: m.BotMemoryTab })),
+  { loading: () => null },
+);
+const BotSkillsTab = dynamic(
+  () => import("./BotSkillsTab").then((m) => ({ default: m.BotSkillsTab })),
+  { loading: () => null },
+);
+const BotAccessTab = dynamic(
+  () => import("./BotAccessTab").then((m) => ({ default: m.BotAccessTab })),
+  { loading: () => null },
+);
+const BotEvolutionPanel = dynamic(
+  () => import("./BotEvolutionPanel").then((m) => ({ default: m.BotEvolutionPanel })),
+  { loading: () => null },
+);
+const PluginsPanel = dynamic(
+  () => import("./settings/PluginsPanel").then((m) => ({ default: m.PluginsPanel })),
+  { loading: () => null },
+);
+const BotScreenPanel = dynamic(
+  () => import("./BotScreenPanel").then((m) => ({ default: m.BotScreenPanel })),
+  { loading: () => null },
+);
+const BotSubagentPresetControl = dynamic(
+  () =>
+    import("@/components/chat-shell/BotSubagentPresetControl").then((m) => ({
+      default: m.BotSubagentPresetControl,
+    })),
   { loading: () => null },
 );
 

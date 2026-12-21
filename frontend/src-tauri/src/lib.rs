@@ -6,7 +6,8 @@
 //! expected version and endpoint, and it never stops an adopted gateway. If
 //! nothing is running, the shell starts the bundled `phoenix` sidecar
 //! (`phoenix serve`) hidden in the background, owns that process, and waits for
-//! readiness before showing the window. A system tray icon keeps Phoenix
+//! readiness on that background thread so the window and tray are available
+//! immediately. A system tray icon keeps Phoenix
 //! reachable: left-click toggles the window, the tray menu offers Open, Start
 //! at Login, Restart Engine, and Quit, and closing the window hides it to the
 //! tray.
@@ -42,7 +43,7 @@ const FRONTEND_DIR_ENV: &str = "PHOENIX_FRONTEND_DIR";
 const SURREAL_INSTALLER_ENV: &str = "PHOENIX_SURREAL_INSTALLER";
 const BACKEND_STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
 const BACKEND_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-const READINESS_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const READINESS_POLL_INTERVAL: Duration = Duration::from_millis(150);
 
 #[cfg(target_os = "windows")]
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -660,7 +661,8 @@ fn terminate_tree(child: &mut Child) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ensure_desktop_config_file, stop_backend, ExitAction, ManagedGateway, ShutdownOutcome,
+        ensure_desktop_config_file, log_level, stop_backend, ExitAction, ManagedGateway,
+        ShutdownOutcome,
     };
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
@@ -703,6 +705,12 @@ mod tests {
     fn the_exit_policy_follows_ownership() {
         assert_eq!(ManagedGateway::Adopted.exit_action(), ExitAction::Preserve);
         assert_eq!(ManagedGateway::None.exit_action(), ExitAction::Preserve);
+    }
+
+    #[test]
+    fn development_builds_log_debug_while_release_builds_log_warnings() {
+        assert_eq!(log_level(true), log::LevelFilter::Debug);
+        assert_eq!(log_level(false), log::LevelFilter::Warn);
     }
 
     #[test]
@@ -786,6 +794,16 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+/// Log verbosity for the desktop shell: full diagnostics in development
+/// builds, warnings only in release builds where log processing is expensive.
+fn log_level(debug_build: bool) -> log::LevelFilter {
+    if debug_build {
+        log::LevelFilter::Debug
+    } else {
+        log::LevelFilter::Warn
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let sidecar: Arc<Mutex<ManagedGateway>> = Arc::new(Mutex::new(ManagedGateway::None));
@@ -794,14 +812,9 @@ pub fn run() {
     tauri::Builder::default()
         .manage(SidecarState(sidecar.clone()))
         .setup(move |app| {
-            let log_level = if cfg!(debug_assertions) {
-                log::LevelFilter::Debug
-            } else {
-                log::LevelFilter::Info
-            };
             app.handle().plugin(
                 tauri_plugin_log::Builder::new()
-                    .level(log_level)
+                    .level(log_level(cfg!(debug_assertions)))
                     .max_file_size(5 * 1024 * 1024)
                     .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
                     .targets([tauri_plugin_log::Target::new(
@@ -812,12 +825,18 @@ pub fn run() {
                     .build(),
             )?;
 
-            if !spawn_backend(app.handle(), &sidecar_for_setup) {
-                eprintln!(
-                    "phoenix desktop: the runtime did not come up on {}",
-                    runtime_url()
-                );
-            }
+            // Start (or adopt) the gateway without blocking the tray and
+            // window handlers; the shared state keeps ownership and shutdown
+            // semantics identical to a synchronous start.
+            let startup_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if !spawn_backend(&startup_handle, &sidecar_for_setup) {
+                    eprintln!(
+                        "phoenix desktop: the runtime did not come up on {}",
+                        runtime_url()
+                    );
+                }
+            });
 
             let show = MenuItem::with_id(app, "show", "Open Phoenix", true, None::<&str>)?;
             let autostart = CheckMenuItem::with_id(

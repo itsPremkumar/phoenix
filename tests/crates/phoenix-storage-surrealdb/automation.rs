@@ -1,9 +1,8 @@
 use chrono::{Duration, Utc};
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     AutomationClaim, AutomationClaimRequest, AutomationRepository, AutomationRow,
-    AutomationRunCompletion, AutomationRunRow,
+    AutomationRunCompletion, AutomationRunRow, SurrealAutomationRepository, SurrealEngine,
 };
-use phoenix_storage_surrealdb::{SurrealAutomationRepository, SurrealEngine};
 
 fn job(id: &str, next_run_at: Option<String>) -> AutomationRow {
     let now = Utc::now().to_rfc3339();

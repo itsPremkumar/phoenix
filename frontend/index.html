@@ -5,12 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#09090b" />
     <title>Phoenix</title>
+    <!-- The boot splash is painted from this document so the window is never
+         blank while the entry bundle downloads. It is plain markup and CSS:
+         no script, no external asset. React clears #root on mount, so the
+         splash disappears with the first render. Colours mirror the dark
+         theme tokens in src/styles/globals.css (background 224 25% 6%,
+         muted-foreground 215 20% 65%, primary 217 91% 60%). -->
+    <style>
+      .boot-splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #0b0e13; color: #f8fafc; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+      .boot-splash-mark { box-sizing: border-box; width: 34px; height: 34px; border-radius: 9999px; border: 2px solid rgba(148, 163, 184, 0.25); border-top-color: #3b82f6; animation: boot-splash-spin 0.9s linear infinite; }
+      .boot-splash-name { font-size: 15px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+      .boot-splash-hint { font-size: 12px; color: #94a3b8; }
+      @keyframes boot-splash-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .boot-splash-mark { animation: none; } }
+    </style>
     <!-- The manifest link is injected by vite-plugin-pwa (the manifest is
          generated from the VitePWA config); declaring it here too emitted a
          duplicate tag in every built document. -->
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot-splash" role="status" aria-live="polite">
+        <span class="boot-splash-mark" aria-hidden="true"></span>
+        <span class="boot-splash-name">Phoenix</span>
+        <span class="boot-splash-hint">Starting your workspace&hellip;</span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
