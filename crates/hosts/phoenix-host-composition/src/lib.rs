@@ -1817,8 +1817,14 @@ where
 ///
 /// Returns whether the control plugin was composed: it then owns
 /// `computer_observe`/`computer_act`, so the legacy computer family must not
-/// be mounted alongside it. An operator disable in `[plugins]` keeps the
-/// desktop plugins out even when `[tools] computer_control` is enabled.
+/// be mounted alongside it. An operator disable of the control plugin in
+/// `[plugins]` keeps the desktop plugins out even when `[tools]
+/// computer_control` is enabled.
+///
+/// The native HUD is composed only when `[tools] computer_hud_enabled` is on.
+/// It is a process-wide winit singleton, so a host without an interactive
+/// desktop leaves it off and the control session keeps its fail-closed
+/// `NoReviewHud`.
 #[cfg(feature = "desktop")]
 fn compose_desktop_plugins(
     config: &Config,
@@ -1838,6 +1844,21 @@ fn compose_desktop_plugins(
         plugin_config,
         phoenix_desktop_native::DesktopNativePlugin::new(),
     )?;
+    // The HUD is mounted only when the operator keeps it on. The control
+    // session resolves it optionally, so an unmounted HUD means the
+    // fail-closed `NoReviewHud` instead of a failed control activation.
+    let hud_composed = config.tools.computer_hud_enabled;
+    if hud_composed {
+        add_builtin_plugin(
+            plugins,
+            plugin_config,
+            phoenix_desktop_hud::DesktopHudPlugin::new(),
+        )?;
+        plugin_config
+            .entry(phoenix_desktop_hud::PLUGIN_ID.to_string())
+            .or_default()
+            .order = 1;
+    }
     add_builtin_plugin(
         plugins,
         plugin_config,
@@ -1849,6 +1870,11 @@ fn compose_desktop_plugins(
     activation
         .accessible_services
         .insert(phoenix_desktop_native::DRIVER_SERVICE.to_string());
+    if hud_composed {
+        activation
+            .accessible_services
+            .insert(phoenix_desktop_hud::HUD_SERVICE.to_string());
+    }
     // The storage runtime's owner-scoped desktop repository is registered by
     // the host (see `register_desktop_repository_service`); the control
     // activation may resolve it but treats it as optional.
@@ -1858,10 +1884,11 @@ fn compose_desktop_plugins(
             .to_string(),
     );
     activation.settings = desktop_control_settings(&config.tools);
-    // The driver registers its service before the control session activates.
-    // Equal order values sort by plugin id, and `phoenix.desktop.control`
-    // sorts before `phoenix.desktop.native`.
-    activation.order = 1;
+    // Explicit activation order: the native driver keeps the default 0, the
+    // HUD is 1 and the control session is 2, so both services control
+    // resolves are registered before it activates. Equal order values would
+    // sort by plugin id, which puts control before the HUD.
+    activation.order = 2;
     Ok(true)
 }
 
@@ -2722,6 +2749,77 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn the_hud_is_composed_before_control_and_granted_to_it(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut config = phoenix_config::Config::default();
+        config.tools.computer_control = true;
+        assert!(
+            config.tools.computer_hud_enabled,
+            "the HUD is enabled by default"
+        );
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        let mut activations = std::collections::BTreeMap::new();
+
+        let composed = compose_desktop_plugins(&config, &mut plugins, &mut activations)?;
+
+        assert!(composed);
+        assert!(plugins.contains(phoenix_desktop_hud::PLUGIN_ID));
+        let native = activations
+            .get(phoenix_desktop_native::PLUGIN_ID)
+            .ok_or("the native activation is present")?;
+        let hud = activations
+            .get(phoenix_desktop_hud::PLUGIN_ID)
+            .ok_or("the HUD activation is present")?;
+        let control = activations
+            .get(phoenix_desktop_control::PLUGIN_ID)
+            .ok_or("the control activation is present")?;
+        assert!(hud.enabled && control.enabled);
+        assert!(
+            hud.order > native.order,
+            "the driver must activate before the HUD"
+        );
+        assert!(
+            control.order > hud.order,
+            "the HUD must activate before the control session resolves it"
+        );
+        assert!(
+            control
+                .accessible_services
+                .contains(phoenix_desktop_hud::HUD_SERVICE),
+            "control may resolve the mounted HUD service"
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn the_hud_is_not_composed_or_granted_when_disabled() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut config = phoenix_config::Config::default();
+        config.tools.computer_control = true;
+        config.tools.computer_hud_enabled = false;
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        let mut activations = std::collections::BTreeMap::new();
+
+        let composed = compose_desktop_plugins(&config, &mut plugins, &mut activations)?;
+
+        assert!(composed, "desktop control is still composed");
+        assert!(!plugins.contains(phoenix_desktop_hud::PLUGIN_ID));
+        assert!(!activations.contains_key(phoenix_desktop_hud::PLUGIN_ID));
+        let control = activations
+            .get(phoenix_desktop_control::PLUGIN_ID)
+            .ok_or("the control activation is present")?;
+        assert!(
+            !control
+                .accessible_services
+                .contains(phoenix_desktop_hud::HUD_SERVICE),
+            "an unmounted HUD is not granted to control"
+        );
+        Ok(())
+    }
+
     /// Composition tests only need a desktop repository to register; every
     /// operation reports that it is unused instead of fabricating records.
     #[cfg(feature = "desktop")]
@@ -2928,6 +3026,10 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let mut config = phoenix_config::Config::default();
         config.tools.computer_control = true;
+        // The native overlay is a process-wide winit singleton; this test
+        // mounts the control session, so it keeps the HUD unmounted and the
+        // session on its fail-closed NoReviewHud.
+        config.tools.computer_hud_enabled = false;
         let mut plugins = phoenix_plugins::PluginSet::new();
         let mut activations = std::collections::BTreeMap::new();
         assert!(compose_desktop_plugins(
@@ -2957,6 +3059,9 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let mut config = phoenix_config::Config::default();
         config.tools.computer_control = true;
+        // The native overlay is a process-wide winit singleton; this test
+        // exercises the dispatch seam, not the HUD window.
+        config.tools.computer_hud_enabled = false;
         let mut plugins = phoenix_plugins::PluginSet::new();
         let mut activations = std::collections::BTreeMap::new();
         assert!(compose_desktop_plugins(
@@ -3020,6 +3125,9 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let mut config = phoenix_config::Config::default();
         config.tools.computer_control = true;
+        // The native overlay is a process-wide winit singleton; this test
+        // exercises the MCP adapter, not the HUD window.
+        config.tools.computer_hud_enabled = false;
         let (host, composed) = mounted_desktop_host(&config).await?;
         assert!(composed);
 
@@ -3073,6 +3181,9 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let mut config = phoenix_config::Config::default();
         config.tools.computer_control = true;
+        // The native overlay is a process-wide winit singleton; this test
+        // exercises the MCP adapter lifecycle, not the HUD window.
+        config.tools.computer_hud_enabled = false;
         let (host, composed) = mounted_desktop_host(&config).await?;
         assert!(composed);
 

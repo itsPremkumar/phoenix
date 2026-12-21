@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use phoenix_agent::{AgentRunner, TaskIdentity};
-use phoenix_core::{AgentId, Budget, GoalId, PhoenixError, Result, TaskId, ThreadId};
+use phoenix_agent::AgentRunner;
+use phoenix_core::{Budget, GoalId, PhoenixError, Result, TaskId, ThreadId};
 use phoenix_storage_surrealdb::{MessageRow, Store, TaskClaim};
 use serde_json::Value;
 use tokio::task::JoinSet;
@@ -381,25 +381,12 @@ impl AgentTaskExecutor {
                 .budget
                 .as_deref()
                 .and_then(|raw| serde_json::from_str::<Budget>(raw).ok());
-            let identity = TaskIdentity {
-                agent_id: bot.id.parse::<AgentId>().map_err(
-                    |error: phoenix_core::ids::IdParseError| {
-                        PhoenixError::Invalid(error.to_string())
-                    },
-                )?,
-                name: bot.name.clone(),
-                display_name: bot.display_name.clone(),
-                soul: base_runner.bot_profile_soul(&bot)?,
-                toolsets: serde_json::from_str(&bot.toolsets)
-                    .unwrap_or_else(|_| vec!["<invalid-toolsets>".into()]),
-                allowed_subagents: None,
-                allowed_skills: None,
-                temperature: None,
-                max_output_tokens: None,
-                reasoning_effort: None,
-                thinking_enabled: None,
-            };
-            base_runner.specialize(Some(identity), bot.model.clone(), budget)
+            // The bot's full plan (identity, toolsets, MCP grants, sandbox and
+            // memory scope) comes from the one authoritative specialization;
+            // only the routed model and the task budget are layered on top.
+            base_runner
+                .specialize_for_bot(&bot)?
+                .specialize(None, bot.model.clone(), budget)
         } else {
             base_runner
         };

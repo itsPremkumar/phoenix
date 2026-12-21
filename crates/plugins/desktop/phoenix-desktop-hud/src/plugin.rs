@@ -3,10 +3,11 @@
 //! Activation opens the platform HUD - the native
 //! [`HudSurface`](crate::surface::HudSurface) window on Windows, the
 //! documented [`UnsupportedHud`](crate::surface::UnsupportedHud) elsewhere -
-//! wraps it in a
-//! [`HudService`] and registers that under [`HUD_SERVICE`]. The control
-//! session resolves the HUD through the plugin context with
-//! [`HUD_SERVICE_KEY`] instead of linking this crate.
+//! wraps it in the shared
+//! [`HudService`](phoenix_desktop_types::hud_service::HudService) and
+//! registers that under [`HUD_SERVICE`]. The control session resolves the HUD
+//! through the plugin context with its own service key instead of linking
+//! this crate.
 //!
 //! # The HUD is a process-wide singleton
 //!
@@ -28,22 +29,18 @@
 //! overlay to the scene's own bounds.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use phoenix_desktop_types::error::OverlayError;
 use phoenix_desktop_types::geometry::Rect;
-#[cfg(not(windows))]
-use phoenix_desktop_types::hud::Hud;
 use phoenix_plugin_sdk::{
     PhoenixPlugin, PluginCategory, PluginContext, PluginError, PluginManifest,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::service::{HudService, HUD_SERVICE, HUD_SERVICE_KEY};
-#[cfg(not(windows))]
-use crate::surface::UnsupportedHud;
+use crate::service::{PlatformHud, HUD_SERVICE, HUD_SERVICE_KEY};
 
 /// Plugin id of the desktop HUD.
 ///
@@ -200,18 +197,19 @@ static SURFACE_LIVE: AtomicBool = AtomicBool::new(false);
 /// One activated HUD, kept for the plugin lifetime.
 #[derive(Debug)]
 struct ActiveHud {
-    /// Registered service handle; owns the surface through the HUD and its
-    /// liveness probe.
-    service: Arc<HudService>,
-    /// Process-wide claim; dropped last, after the service handle.
+    /// Opened platform HUD: the registered service handle and its liveness
+    /// probe, which owns the surface through the HUD.
+    platform: PlatformHud,
+    /// Process-wide claim; dropped last, after the platform handle.
     _claim: SurfaceClaim,
 }
 
 /// The desktop HUD plugin.
 ///
-/// Activation registers a [`HudService`] under [`HUD_SERVICE`]; deactivation
-/// drops it. One plugin instance holds at most one activated HUD, and one
-/// process holds at most one HUD surface.
+/// Activation registers a
+/// [`HudService`](phoenix_desktop_types::hud_service::HudService) under
+/// [`HUD_SERVICE`]; deactivation drops it. One plugin instance holds at most
+/// one activated HUD, and one process holds at most one HUD surface.
 #[derive(Debug, Default)]
 pub struct DesktopHudPlugin {
     /// Activated HUD, present from a successful activation to deactivation.
@@ -247,12 +245,12 @@ impl DesktopHudPlugin {
             return Err(HudPluginError::AlreadyActivated);
         }
         let claim = SurfaceClaim::acquire()?;
-        let service = Arc::new(open_platform_hud(settings.bounds).map_err(HudPluginError::Open)?);
+        let platform = PlatformHud::open(settings.bounds).map_err(HudPluginError::Open)?;
         context
-            .register_service_key(&HUD_SERVICE_KEY, Arc::clone(&service))
+            .register_service_key(&HUD_SERVICE_KEY, platform.service())
             .map_err(HudPluginError::Register)?;
         *state = Some(ActiveHud {
-            service,
+            platform,
             _claim: claim,
         });
         drop(state);
@@ -292,7 +290,7 @@ impl PhoenixPlugin for DesktopHudPlugin {
         let Some(active) = state.as_ref() else {
             return Err(HudPluginError::NotActivated.to_string());
         };
-        if active.service.is_healthy() {
+        if active.platform.is_healthy() {
             Ok(())
         } else {
             Err(HudPluginError::SurfaceStopped.to_string())
@@ -304,31 +302,6 @@ impl PhoenixPlugin for DesktopHudPlugin {
         tracing::info!(plugin = PLUGIN_ID, released, "desktop HUD service released");
         Ok(())
     }
-}
-
-/// Open the platform HUD: the native window on Windows, the documented
-/// unsupported placeholder elsewhere.
-///
-/// # Errors
-///
-/// Returns [`OverlayError`] when the platform cannot create the overlay
-/// window; the unsupported placeholder never fails.
-#[cfg(windows)]
-fn open_platform_hud(bounds: Rect) -> Result<HudService, OverlayError> {
-    HudService::open(bounds)
-}
-
-/// Open the platform HUD: the native window on Windows, the documented
-/// unsupported placeholder elsewhere.
-///
-/// # Errors
-///
-/// Returns [`OverlayError`] when the platform cannot create the overlay
-/// window; the unsupported placeholder never fails.
-#[cfg(not(windows))]
-fn open_platform_hud(_bounds: Rect) -> Result<HudService, OverlayError> {
-    let hud: Arc<dyn Hud> = Arc::new(UnsupportedHud::new());
-    Ok(HudService::new(hud))
 }
 
 #[cfg(test)]

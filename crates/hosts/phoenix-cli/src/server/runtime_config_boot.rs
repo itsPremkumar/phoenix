@@ -199,8 +199,12 @@ impl RuntimeConfigBoot {
         targets: WatchTargets,
     ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
         let layers = boot_layers(&config);
-        let targets = targets.resolved();
-        let base = targets
+        // Availability is decided on the injected targets, exactly as before:
+        // a caller-provided absent set is not second-guessed into the
+        // locator's real files. Resolution only repairs what is actually
+        // watched.
+        let resolved_targets = targets.resolved();
+        let base = resolved_targets
             .models
             .parent()
             .unwrap_or_else(|| Path::new("."))
@@ -231,14 +235,14 @@ impl RuntimeConfigBoot {
         // The admin reload hook re-reads the same resolved targets the
         // watcher polls: unresolved paths would make it fail in exactly the
         // deployments the watcher repairs through the model-config locator.
-        let reload_targets = targets.clone();
+        let reload_targets = resolved_targets.clone();
         // Seed the watcher with the signature of the files the boot snapshot
         // was built from: unchanged files are not parsed and validated a
         // second time at startup. A changed file no longer matches this
         // signature, so its reload still fires.
         let baseline = model_config
             .as_ref()
-            .and_then(|snapshot| seeded_signature(&targets, snapshot));
+            .and_then(|snapshot| seeded_signature(&resolved_targets, snapshot));
 
         let watcher = match unavailable_targets(&targets) {
             Some(reason) => {
@@ -256,7 +260,7 @@ impl RuntimeConfigBoot {
                 None
             }
             None => Some(spawn_watcher_with_baseline(
-                targets,
+                resolved_targets,
                 layers.clone(),
                 Arc::clone(&coordinator),
                 shutdown.clone(),

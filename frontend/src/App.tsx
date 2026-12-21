@@ -1,9 +1,15 @@
 import { lazy, Suspense } from "react";
 import { Navigate, Routes, Route, useParams, useSearchParams } from "react-router-dom";
 
-import ChatView from "@/components/ChatView";
 import { parseRunInspectorHash } from "@/lib/runs-inspector-picker";
 import { isWorkspaceView, workspaceViewUrl } from "@/lib/workspace-view";
+
+// The chat shell is the largest part of the app (sidebar, composer, inspector
+// and their static helper modules). Loading it lazily means the sign-in and
+// session-check screens painted by BrowserSessionGate do not download it: the
+// chunk is fetched only after the backend confirms this browser is signed in
+// and the home route renders.
+const ChatView = lazy(() => import("@/components/ChatView"));
 
 // The bot detail page is a distinct route; loading it only when `/bots/:name`
 // is opened keeps its settings/editor tree out of the chat shell's chunk.
@@ -22,6 +28,23 @@ const DesignSystemView = lazy(() =>
   })),
 );
 
+/**
+ * The chat shell's Suspense fallback.
+ *
+ * It mirrors the app background and type scale so the switch from the boot
+ * splash to React does not flash white while the chat chunk is fetched.
+ */
+function ChatShellFallback() {
+  return (
+    <div
+      role="status"
+      className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground"
+    >
+      Loading workspace&hellip;
+    </div>
+  );
+}
+
 function Home() {
   const [searchParams] = useSearchParams();
   const candidate = searchParams.get("view");
@@ -33,11 +56,13 @@ function Home() {
   const threadId = linked?.threadId ?? searchParams.get("thread");
   const initialView = runId ? "run-inspector" : isWorkspaceView(candidate) ? candidate : "chat";
   return (
-    <ChatView
-      initialView={initialView}
-      initialRunId={runId}
-      initialThreadId={threadId}
-    />
+    <Suspense fallback={<ChatShellFallback />}>
+      <ChatView
+        initialView={initialView}
+        initialRunId={runId}
+        initialThreadId={threadId}
+      />
+    </Suspense>
   );
 }
 

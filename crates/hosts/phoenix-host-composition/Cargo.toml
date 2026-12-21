@@ -25,6 +25,7 @@ desktop = [
     "phoenix-tools/desktop",
     "dep:phoenix-api-kernel",
     "dep:phoenix-desktop-control",
+    "dep:phoenix-desktop-hud",
     "dep:phoenix-desktop-native",
     "dep:phoenix-desktop-types",
     "phoenix-mcp/computer-controller",
@@ -49,6 +50,7 @@ phoenix-link.workspace = true
 phoenix-config.workspace = true
 phoenix-mcp = { workspace = true, optional = true }
 phoenix-desktop-control = { workspace = true, optional = true }
+phoenix-desktop-hud = { workspace = true, optional = true }
 phoenix-desktop-native = { workspace = true, optional = true }
 phoenix-desktop-types = { workspace = true, optional = true }
 

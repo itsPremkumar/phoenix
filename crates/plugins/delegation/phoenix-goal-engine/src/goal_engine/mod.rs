@@ -17,7 +17,7 @@ use phoenix_storage_surrealdb::{
 };
 
 use capability::CapabilityManifest;
-use phoenix_agent::AgentRunner;
+use phoenix_agent::{AgentRunner, AgentTurnRequest, RunnerProfile};
 use phoenix_storage_surrealdb::autopilot::{stage_is_terminal, AutopilotGoalRow};
 use supervise::{GoalObservation, SupervisionAction, SupervisionPolicy, TaskObservation};
 
@@ -400,15 +400,32 @@ impl GoalEngine {
         })
     }
 
-    async fn run_turn(&self, title: &str, prompt: &str, with_tools: bool) -> Result<String> {
+    async fn run_turn(
+        &self,
+        title: &str,
+        prompt: &str,
+        with_tools: bool,
+        owner_id: &str,
+    ) -> Result<String> {
         let thread_id = ThreadId::new();
         self.conversations
             .create_thread(thread_id, Some(title), None)
             .await?;
+        // Autopilot turns are background work owned by the goal's owner: the
+        // envelope sets `Origin::Automation` and the owner's memory scope
+        // instead of running as the operator under `Origin::LoopRun`.
+        let request = AgentTurnRequest {
+            thread_id,
+            content: prompt.to_string(),
+            owner_id: Some(owner_id.to_string()),
+            profile: RunnerProfile::BackgroundWorker,
+            ..AgentTurnRequest::default()
+        };
+        let agent = self.agent.apply_turn_envelope(&request).await?;
         let answer = if with_tools {
-            self.agent.execute_turn(thread_id, prompt).await?
+            agent.execute_turn(thread_id, prompt).await?
         } else {
-            let planner = self.agent.without_tools()?;
+            let planner = agent.without_tools()?;
             planner.execute_turn(thread_id, prompt).await?
         };
         Ok(intake::extract_text(&answer.parts))
@@ -427,7 +444,7 @@ impl GoalEngine {
             .autopilot_set_stage(&row.goal_id, "recon", Some("recon turn started"), None)
             .await?;
         match self
-            .run_turn("Autopilot recon", &prompt, true)
+            .run_turn("Autopilot recon", &prompt, true, &row.owner_id)
             .await
             .and_then(|text| {
                 intake::parse_brief(&text).map_err(|defect| {
@@ -467,7 +484,7 @@ impl GoalEngine {
         let prompt =
             intake::plan_prompt(&goal.title, goal.description.as_deref(), &brief, &manifest);
         match self
-            .run_turn("Autopilot planning", &prompt, false)
+            .run_turn("Autopilot planning", &prompt, false, &row.owner_id)
             .await
             .and_then(|text| {
                 let plan = intake::parse_plan(&text).map_err(|defect| {

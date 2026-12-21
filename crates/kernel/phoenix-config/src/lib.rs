@@ -5244,6 +5244,23 @@ const fn default_computer_max_actions_per_second() -> u32 {
     10
 }
 
+/// The browser engine the tool drives. `chrome_cdp` talks to a Chrome-family
+/// browser over the DevTools protocol; `agent_browser` and `obscura` are the
+/// optional external engines, enabled only when their binary is configured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserBackendSetting {
+    ChromeCdp,
+    AgentBrowser,
+    Obscura,
+}
+
+impl Default for BrowserBackendSetting {
+    fn default() -> Self {
+        Self::ChromeCdp
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolsConfig {

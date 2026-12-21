@@ -4020,8 +4020,12 @@ mod tests {
         let engine = SurrealEngine::open_isolated()
             .await
             .expect("the isolated engine opens and applies every migration");
+        let tables = engine
+            .table_names()
+            .await
+            .expect("the table catalog is readable");
         let pending_before = engine
-            .pending_data_backfills()
+            .pending_data_backfills(&tables)
             .await
             .expect("the ledger is readable")
             .len();

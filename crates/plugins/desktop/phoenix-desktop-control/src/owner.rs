@@ -101,6 +101,8 @@ pub(crate) struct Shared {
     stop: StopSignal,
     /// Physical-takeover signal.
     pause: Signal,
+    /// Sticky flag: the system input listener was lost.
+    listener_lost: AtomicBool,
     /// Pointer deadband that counts as physical takeover.
     takeover_deadband_px: i32,
 }
@@ -118,8 +120,22 @@ impl Shared {
             issued: Mutex::new(None),
             stop: StopSignal::default(),
             pause: Signal::default(),
+            listener_lost: AtomicBool::new(false),
             takeover_deadband_px,
         }
+    }
+
+    /// Mark the input listener as lost for the rest of the session.
+    ///
+    /// The flag is sticky and never cleared: only restarting the desktop
+    /// session can establish a healthy listener again.
+    pub(crate) fn mark_listener_lost(&self) {
+        self.listener_lost.store(true, Ordering::SeqCst);
+    }
+
+    /// True once the input listener was lost.
+    pub(crate) fn listener_lost(&self) -> bool {
+        self.listener_lost.load(Ordering::SeqCst)
     }
 
     /// Snapshot the current status.
@@ -192,6 +208,8 @@ pub(crate) struct IssuedElement {
     pub(crate) label: String,
     /// Title of the window the element belongs to.
     pub(crate) window: String,
+    /// Bounds of that window at issue time.
+    pub(crate) window_bounds: Rect,
 }
 
 /// The element identities one `computer_observe` sentinel was issued with.
@@ -235,8 +253,12 @@ impl ElementBinding {
     ///
     /// The index is not compared: a reordered tree still holds the same
     /// element under another index, and execution addresses the bound window.
+    /// The window is compared by title and bounds, so a same-title window at
+    /// another position is refused; the focus flag is not part of the identity
+    /// because it changes without the window moving.
     pub(crate) fn still_matches(&self, window: &WindowInfo, element: &ObservedElement) -> bool {
         self.window.title == window.title
+            && self.window.bounds == window.bounds
             && self.role == element.role
             && self.label == element.label
     }
@@ -557,7 +579,9 @@ impl ControlHandle {
     /// # Errors
     ///
     /// Returns [`ControlError::InvalidRequest`] when the session is not
-    /// [`SessionState::Paused`].
+    /// [`SessionState::Paused`], or when the input listener was lost: a
+    /// session without a healthy listener cannot be resumed and must be
+    /// restarted.
     pub async fn resume(&self) -> Result<(), ControlError> {
         let (reply, receiver) = oneshot::channel();
         self.commands
@@ -636,6 +660,15 @@ impl ControlHandle {
     /// Pause the session after physical takeover or listener loss.
     pub(crate) fn pause(&self) {
         self.shared.pause.request();
+    }
+
+    /// Mark the input listener lost and pause the session.
+    ///
+    /// The loss is sticky: a later [`Self::resume`] is refused until the
+    /// desktop session is restarted.
+    pub(crate) fn listener_lost(&self) {
+        self.shared.mark_listener_lost();
+        self.pause();
     }
 }
 
@@ -1004,19 +1037,16 @@ impl Session {
             .await;
             return;
         }
-        let label = match self.safety_label(&action, binding.as_ref()) {
-            Ok(label) => label,
+        let label = action_label(&action);
+        let window = match self.policy_window(&action, binding.as_ref(), &baseline) {
+            Ok(window) => window,
             Err(error) => {
                 self.refuse_action(&error.to_string(), &baseline, &action, started)
                     .await;
                 return;
             }
         };
-        let window = baseline
-            .active_window
-            .as_ref()
-            .map(|window| window.title.as_str());
-        match self.policy.gate(&label, window) {
+        match self.policy.gate(&label, window.as_deref()) {
             Ok(true) => self.propose(action, baseline, started, binding).await,
             Ok(false) => {
                 let end = self
@@ -1285,12 +1315,21 @@ impl Session {
     }
 
     /// Resume a paused session.
+    ///
+    /// Refused while the input listener is marked lost: without a healthy
+    /// listener a resumed session would accept actions it cannot watch for
+    /// physical takeover.
     async fn resume(&mut self) -> Result<(), ControlError> {
         let state = self.shared.status().state;
         if state != SessionState::Paused {
             return Err(ControlError::InvalidRequest(format!(
                 "cannot resume while the session is {state:?}"
             )));
+        }
+        if self.shared.listener_lost() {
+            return Err(ControlError::InvalidRequest(
+                "the desktop input listener was lost; the desktop session must be restarted".into(),
+            ));
         }
         self.shared.transition(SessionState::Active)?;
         self.records.status(SessionState::Active).await;
@@ -1399,20 +1438,28 @@ impl Session {
         })
     }
 
-    /// Safety label for an action, naming the element's window when the
-    /// target is an accessibility element.
-    fn safety_label(
+    /// The window title the safety gate checks for `action`.
+    ///
+    /// An element action is governed by the window it addresses - the carried
+    /// binding when it names the action's index, otherwise the index resolved
+    /// in the current accessibility tree - so the allowlist follows the window
+    /// the action actually reaches. Every other action is governed by the
+    /// focused window of `observation`.
+    pub(crate) fn policy_window(
         &self,
         action: &Action,
         binding: Option<&ElementBinding>,
-    ) -> Result<String, ControlError> {
-        let base = action_label(action);
+        observation: &Observation,
+    ) -> Result<Option<String>, ControlError> {
         match element_target(action) {
             Some(index) => {
                 let window = self.bound_window(index, binding)?;
-                Ok(format!("{base} on window `{}`", window.title))
+                Ok(Some(window.title))
             }
-            None => Ok(base),
+            None => Ok(observation
+                .active_window
+                .as_ref()
+                .map(|window| window.title.clone())),
         }
     }
 
@@ -1700,13 +1747,15 @@ mod tests {
     use phoenix_desktop_types::{
         Action, Capabilities, CaptureRequest, ControlError, DesktopError, Driver, Envelope, Hud,
         HudEvent, HudScene, InputSignal, MonitorInfo, MouseButton, NormPoint, Observation,
-        ObservationId, OverlayError, OverlayShape, PointerState, Primitive, Rect, SafetyPolicy,
-        SessionState, WindowInfo,
+        ObservationId, ObservedElement, OverlayError, OverlayShape, PointerState, Primitive, Rect,
+        SafetyPolicy, SessionState, Target, WindowInfo,
     };
     use tokio::sync::mpsc;
 
-    use super::{command_baseline, lock, Owner, StopSignal, COMMAND_QUEUE_CAPACITY};
-    use crate::support::{self, point, settle};
+    use super::{
+        command_baseline, lock, ElementBinding, Owner, StopSignal, COMMAND_QUEUE_CAPACITY,
+    };
+    use crate::support::{self, point, settle, ScriptedAccessibility};
     use crate::{MAX_ANNOTATION_SHAPES, MAX_ANNOTATION_TEXT_CHARS};
 
     /// Driver wrapper that fails one scripted primitive once and records
@@ -1831,6 +1880,14 @@ mod tests {
         Envelope {
             observation_id: ObservationId(observation_id),
             revision: 0,
+        }
+    }
+
+    fn window(title: &str, bounds: Rect) -> WindowInfo {
+        WindowInfo {
+            title: title.into(),
+            bounds,
+            focused: false,
         }
     }
 
@@ -2138,6 +2195,321 @@ mod tests {
             .iter()
             .any(|scene| scene.context.status_text.contains("changed")));
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn allowed_windows_govern_the_element_target_over_the_focused_window(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let driver = Arc::new(FakeDriver::new());
+        driver.set_active_window(Some(WindowInfo {
+            focused: true,
+            ..window(
+                "Terminal",
+                Rect {
+                    x: 1200,
+                    y: 0,
+                    width: 700,
+                    height: 600,
+                },
+            )
+        }));
+        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
+            "Editor",
+            Rect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
+        )]));
+        let policy = SafetyPolicy {
+            allowed_windows: vec!["Editor".into()],
+            ..SafetyPolicy::default()
+        };
+        let hud = Arc::new(FakeHud::new());
+        let (handle, _task) = Owner::new(driver.clone(), hud.clone(), policy)
+            .with_accessibility(accessibility)
+            .spawn();
+
+        let observation = handle.capture().await?;
+        handle.submit(
+            envelope(observation.id.0),
+            Action::Click {
+                target: Target::Element(0),
+                button: MouseButton::Left,
+                count: 1,
+            },
+        )?;
+        settle().await;
+        assert!(
+            !driver.performed().is_empty(),
+            "the element action reaches Editor, which the allowlist names"
+        );
+
+        let before = driver.performed().len();
+        let observation = handle.capture().await?;
+        handle.submit(
+            envelope(observation.id.0),
+            Action::Move {
+                to: point(0.5, 0.5),
+            },
+        )?;
+        settle().await;
+        assert_eq!(
+            driver.performed().len(),
+            before,
+            "the point action is governed by the focused Terminal, which is denied"
+        );
+        assert!(hud
+            .presented()
+            .iter()
+            .any(|scene| scene.context.status_text.contains("allowed window list")));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn allowed_windows_govern_the_focused_window_for_point_actions(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let driver = Arc::new(FakeDriver::new());
+        driver.set_active_window(Some(WindowInfo {
+            focused: true,
+            ..window(
+                "Terminal",
+                Rect {
+                    x: 1200,
+                    y: 0,
+                    width: 700,
+                    height: 600,
+                },
+            )
+        }));
+        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
+            "Editor",
+            Rect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
+        )]));
+        let policy = SafetyPolicy {
+            allowed_windows: vec!["Terminal".into()],
+            ..SafetyPolicy::default()
+        };
+        let hud = Arc::new(FakeHud::new());
+        let (handle, _task) = Owner::new(driver.clone(), hud.clone(), policy)
+            .with_accessibility(accessibility)
+            .spawn();
+
+        let observation = handle.capture().await?;
+        handle.submit(
+            envelope(observation.id.0),
+            Action::Click {
+                target: Target::Element(0),
+                button: MouseButton::Left,
+                count: 1,
+            },
+        )?;
+        settle().await;
+        assert_eq!(
+            driver.performed(),
+            Vec::new(),
+            "the element action reaches Editor, which the allowlist does not name"
+        );
+        assert!(hud
+            .presented()
+            .iter()
+            .any(|scene| scene.context.status_text.contains("Editor")));
+
+        let observation = handle.capture().await?;
+        handle.submit(
+            envelope(observation.id.0),
+            Action::Move {
+                to: point(0.5, 0.5),
+            },
+        )?;
+        settle().await;
+        assert_eq!(
+            driver.performed(),
+            vec![Primitive::PointerMove { x: 960, y: 540 }],
+            "the point action is governed by the focused Terminal, which is allowed"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_bound_element_is_gated_by_its_binding_window(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let driver = Arc::new(FakeDriver::new());
+        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
+            "Terminal",
+            Rect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
+        )]));
+        let policy = SafetyPolicy {
+            allowed_windows: vec!["Editor".into()],
+            ..SafetyPolicy::default()
+        };
+        let hud = Arc::new(FakeHud::new());
+        let (handle, _task) = Owner::new(driver.clone(), hud.clone(), policy)
+            .with_accessibility(accessibility)
+            .spawn();
+
+        let observation = handle.capture().await?;
+        handle.submit_bound(
+            envelope(observation.id.0),
+            Action::Click {
+                target: Target::Element(0),
+                button: MouseButton::Left,
+                count: 1,
+            },
+            ElementBinding::new(
+                0,
+                window(
+                    "Editor",
+                    Rect {
+                        x: 100,
+                        y: 100,
+                        width: 400,
+                        height: 300,
+                    },
+                ),
+                "window".into(),
+                "Editor".into(),
+            ),
+        )?;
+        settle().await;
+        assert_eq!(
+            driver.performed(),
+            Vec::new(),
+            "the bound identity is gone from the fresh tree"
+        );
+        let scenes = hud.presented();
+        assert!(scenes
+            .iter()
+            .any(|scene| scene.context.status_text.contains("replaced")));
+        assert!(
+            !scenes
+                .iter()
+                .any(|scene| scene.context.status_text.contains("allowed window list")),
+            "the gate follows the binding window, not the resolved or focused one"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_paste_named_window_does_not_classify_a_click_as_paste(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let driver = Arc::new(FakeDriver::new());
+        driver.set_active_window(Some(WindowInfo {
+            focused: true,
+            ..window(
+                "Paste",
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 800,
+                    height: 600,
+                },
+            )
+        }));
+        let hud = Arc::new(FakeHud::new());
+        let policy = SafetyPolicy {
+            allow_paste: false,
+            ..SafetyPolicy::default()
+        };
+        let (handle, _task) = support::spawn(driver.clone(), hud.clone(), policy);
+
+        let observation = handle.capture().await?;
+        handle.submit(
+            envelope(observation.id.0),
+            Action::Click {
+                target: point(0.5, 0.5),
+                button: MouseButton::Left,
+                count: 1,
+            },
+        )?;
+        settle().await;
+        assert_eq!(
+            driver.performed().len(),
+            3,
+            "a click on a window titled `Paste` is not itself a paste"
+        );
+
+        let observation = handle.capture().await?;
+        handle.submit(
+            envelope(observation.id.0),
+            Action::Type {
+                text: "paste".into(),
+            },
+        )?;
+        settle().await;
+        assert_eq!(
+            driver.performed().len(),
+            3,
+            "an action that really is a paste stays denied"
+        );
+        assert!(hud
+            .presented()
+            .iter()
+            .any(|scene| scene.context.status_text.contains("paste")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_binding_refuses_a_same_title_window_at_another_position() {
+        let bound = WindowInfo {
+            title: "Editor".into(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
+            focused: true,
+        };
+        let element = ObservedElement {
+            index: 0,
+            role: "window".into(),
+            label: "Editor".into(),
+            actionable: true,
+        };
+        let binding = ElementBinding::new(
+            0,
+            bound.clone(),
+            element.role.clone(),
+            element.label.clone(),
+        );
+        assert!(
+            binding.still_matches(&bound, &element),
+            "an unchanged identity matches"
+        );
+
+        let moved = WindowInfo {
+            bounds: Rect {
+                x: 50,
+                y: 0,
+                ..bound.bounds
+            },
+            ..bound.clone()
+        };
+        assert!(
+            !binding.still_matches(&moved, &element),
+            "a same-title window at another position is another target"
+        );
+
+        let refocused = WindowInfo {
+            focused: false,
+            ..bound
+        };
+        assert!(
+            binding.still_matches(&refocused, &element),
+            "the focus flag is not part of the identity"
+        );
     }
 
     #[tokio::test(start_paused = true)]
