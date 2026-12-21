@@ -5205,6 +5205,34 @@ impl ComputerBackend {
 const fn default_computer_confirm_policy() -> ComputerConfirmPolicy {
     ComputerConfirmPolicy::Destructive
 }
+
+/// Which backend drives the browser. `chrome_cdp` keeps the built-in CDP
+/// client; the external backends are opt-in and never replace it silently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserBackendSetting {
+    ChromeCdp,
+    AgentBrowser,
+    Obscura,
+}
+
+impl Default for BrowserBackendSetting {
+    fn default() -> Self {
+        Self::ChromeCdp
+    }
+}
+
+impl BrowserBackendSetting {
+    /// The wire name written in configuration files and diagnostics.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ChromeCdp => "chrome_cdp",
+            Self::AgentBrowser => "agent_browser",
+            Self::Obscura => "obscura",
+        }
+    }
+}
+
 const fn default_computer_capture_fps() -> u32 {
     30
 }
@@ -5350,6 +5378,35 @@ pub struct ToolsConfig {
     pub browser_timeout_ms: u64,
     #[serde(default)]
     pub browser_allow_private_urls: bool,
+    /// Which backend drives the browser: the built-in CDP client (default),
+    /// the external `agent-browser` driver, or the external `obscura` engine.
+    #[serde(default = "default_browser_backend")]
+    pub browser_backend: BrowserBackendSetting,
+    /// Engine names the agent may request per browser call. Empty refuses
+    /// every explicit engine instead of silently falling back to a default.
+    #[serde(default = "default_browser_engine_allowlist")]
+    pub browser_engine_allowlist: Vec<String>,
+    /// Path or PATH name of the `agent-browser` binary. Unset detects the
+    /// backend on PATH by its default name.
+    #[serde(default)]
+    pub browser_agent_browser_binary: Option<String>,
+    /// Path or PATH name of the `obscura` binary. Unset detects the backend on
+    /// PATH by its default name.
+    #[serde(default)]
+    pub browser_obscura_binary: Option<String>,
+    /// How long an idle external browser backend session may live, in seconds.
+    /// Zero disables the idle timeout.
+    #[serde(default = "default_browser_idle_timeout_s")]
+    pub browser_idle_timeout_s: u64,
+    /// Maximum accessibility-tree depth kept from a browser snapshot.
+    #[serde(default = "default_browser_snapshot_max_depth")]
+    pub browser_snapshot_max_depth: u32,
+    /// Maximum accessibility-tree nodes kept from a browser snapshot.
+    #[serde(default = "default_browser_snapshot_max_nodes")]
+    pub browser_snapshot_max_nodes: u32,
+    /// Whether the browser backend may reach loopback/private addresses.
+    #[serde(default)]
+    pub browser_allow_private_network: bool,
     #[serde(default)]
     pub computer_control: bool,
     #[serde(default)]
@@ -5627,6 +5684,14 @@ impl Default for ToolsConfig {
             browser_headless: default_browser_headless(),
             browser_timeout_ms: default_browser_timeout_ms(),
             browser_allow_private_urls: false,
+            browser_backend: default_browser_backend(),
+            browser_engine_allowlist: default_browser_engine_allowlist(),
+            browser_agent_browser_binary: None,
+            browser_obscura_binary: None,
+            browser_idle_timeout_s: default_browser_idle_timeout_s(),
+            browser_snapshot_max_depth: default_browser_snapshot_max_depth(),
+            browser_snapshot_max_nodes: default_browser_snapshot_max_nodes(),
+            browser_allow_private_network: false,
             computer_control: false,
             computer_allow_paste: false,
             computer_allowed_windows: Vec::new(),
@@ -7161,6 +7226,32 @@ fn default_browser_headless() -> bool {
 
 fn default_browser_timeout_ms() -> u64 {
     crate::defaults::configured("defaults.browser_timeout_ms", 30_000)
+}
+
+fn default_browser_backend() -> BrowserBackendSetting {
+    crate::defaults::configured(
+        "defaults.browser_backend",
+        BrowserBackendSetting::ChromeCdp,
+    )
+}
+
+fn default_browser_engine_allowlist() -> Vec<String> {
+    crate::defaults::configured(
+        "defaults.browser_engine_allowlist",
+        vec!["chrome".to_string()],
+    )
+}
+
+fn default_browser_idle_timeout_s() -> u64 {
+    crate::defaults::configured("defaults.browser_idle_timeout_s", 300)
+}
+
+fn default_browser_snapshot_max_depth() -> u32 {
+    crate::defaults::configured("defaults.browser_snapshot_max_depth", 8)
+}
+
+fn default_browser_snapshot_max_nodes() -> u32 {
+    crate::defaults::configured("defaults.browser_snapshot_max_nodes", 500)
 }
 
 fn default_tts_model() -> String {

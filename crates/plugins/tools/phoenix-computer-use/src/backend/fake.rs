@@ -10,7 +10,7 @@ use crate::backend::{
 use crate::error::ComputerError;
 use crate::policy::{ActionPolicy, ComputerAction, Target};
 use crate::protocol::DisplayInfo;
-use crate::session::{BoundedText, Limits, Screenshot};
+use crate::session::{bound_screenshot, bound_tree, Limits};
 
 /// The scripted desktop one [`FakeBackend`] serves.
 #[derive(Debug, Clone)]
@@ -129,7 +129,27 @@ impl DesktopBackend for FakeBackend {
     }
 
     fn observe(&self, target: &Target) -> Result<Observation, ComputerError> {
+        let state = self.lock();
+        if state.closed {
+            return Err(ComputerError::SessionClosed);
+        }
         self.policy.check_observe(target)?;
+        let tree = bound_tree(
+            &self.desktop.tree,
+            self.limits.max_tree_nodes,
+            self.limits.max_tree_depth,
+        );
+        let (screenshot, screenshot_note) = if target.include_screenshot {
+            bound_screenshot(
+                self.desktop.screenshot_base64.as_deref(),
+                self.desktop.screenshot_width,
+                self.desktop.screenshot_height,
+                self.desktop.capture_source.as_deref(),
+                self.limits.max_screenshot_bytes,
+            )
+        } else {
+            (None, None)
+        };
         Ok(Observation {
             app: target.app.clone(),
             window: target.window.clone(),
@@ -137,20 +157,9 @@ impl DesktopBackend for FakeBackend {
             frontmost_window: self.desktop.frontmost_window.clone(),
             platform: Some(self.desktop.platform.clone()),
             source: Some("fake".into()),
-            tree: BoundedText::new(self.desktop.tree.clone()),
-            screenshot: self
-                .desktop
-                .screenshot_base64
-                .as_deref()
-                .map(|data| Screenshot {
-                    png_base64: data.to_owned(),
-                    encoded_bytes: data.len(),
-                    decoded_bytes: 0,
-                    width: self.desktop.screenshot_width,
-                    height: self.desktop.screenshot_height,
-                    capture_source: self.desktop.capture_source.clone(),
-                }),
-            screenshot_note: None,
+            tree,
+            screenshot,
+            screenshot_note,
             secure_elements: self.desktop.secure_elements.clone(),
             displays: self.desktop.displays.clone(),
             pid: None,
@@ -161,8 +170,17 @@ impl DesktopBackend for FakeBackend {
 
     fn act(&self, action: &ComputerAction) -> Result<ActionResult, ComputerError> {
         let mut state = self.lock();
+        if state.closed {
+            return Err(ComputerError::SessionClosed);
+        }
         self.policy
             .check_action(action, &self.desktop.secure_elements, state.now)?;
+        if self.desktop.action_delay > self.limits.per_action_deadline {
+            state.closed = true;
+            return Err(ComputerError::Timeout {
+                deadline_ms: self.limits.deadline_ms(),
+            });
+        }
         state.now += Duration::from_millis(1);
         state.recorded.push(action.verb.name().to_owned());
         Ok(ActionResult {

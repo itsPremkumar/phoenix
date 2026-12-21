@@ -171,6 +171,19 @@ browser_headless = true
 # u64
 browser_timeout_ms = 30000
 
+# Browser backends. The default keeps the built-in Chrome/Edge CDP client;
+# agent-browser and Obscura are opt-in external binaries.
+# String (chrome_cdp | agent_browser | obscura)
+browser_backend = "chrome_cdp"
+# Array<String> (engine names a per-call browser `engine` argument may request)
+browser_engine_allowlist = ["chrome"]
+# u64 (idle lifetime of an external browser backend session; 0 disables)
+browser_idle_timeout_s = 300
+# u32 (accessibility snapshot depth cap)
+browser_snapshot_max_depth = 8
+# u32 (accessibility snapshot node cap)
+browser_snapshot_max_nodes = 500
+
 # String
 tts_model = "tts-1"
 

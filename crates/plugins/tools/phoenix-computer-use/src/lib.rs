@@ -29,6 +29,7 @@ pub use backend::{
     ActionResult, CapabilityState, DesktopBackend, DoctorReport, Observation, UnavailableBackend,
 };
 pub use error::{ComputerError, ToolErrorCode};
+pub use plugin::ComputerUsePlugin;
 pub use policy::{ActionPolicy, ActionVerb, ComputerAction, Target};
 pub use protocol::DisplayInfo;
 pub use session::{BoundedText, Limits, Screenshot};

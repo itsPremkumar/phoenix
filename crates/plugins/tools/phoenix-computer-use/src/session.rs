@@ -149,9 +149,10 @@ pub fn bound_tree(tree: &str, max_nodes: usize, max_depth: usize) -> BoundedText
     }
     let truncated = dropped > 0;
     if truncated {
-        text.push_str(&format!(
+        let marker = format!(
             "\n[tree truncated: {dropped} nodes omitted (limits: {max_nodes} nodes, depth {max_depth})]\n"
-        ));
+        );
+        text = format!("{text}{marker}");
     }
     BoundedText {
         text,

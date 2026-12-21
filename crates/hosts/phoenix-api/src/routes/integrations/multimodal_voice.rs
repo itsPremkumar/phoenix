@@ -418,6 +418,9 @@ fn capabilities_report(state: &AppState, stt: bool, tts: bool) -> Value {
         state.config.tools.ocr_models_dir.as_deref(),
         state.config.tools.ocr_threads,
     ));
+    let browser_row = browser_capability_row(&phoenix_tools::browser_backend::settings_from_tools(
+        &state.config.tools,
+    ));
     let stt_row = json!({"kind":"stt","capability":"stt","tier":"T1","engine":"phoenix_openai_compatible","status":if stt {"available"} else {"not_configured"},"requests":true,"executor":if stt {"configured_endpoint"} else {"unconfigured"},"detail":format!("fallback chain: T1 configured endpoint → T2 keyless (none ship for speech) → T3 local gateway ({}).", if local_stt {"configured"} else {"unconfigured"})});
     let tts_row = json!({"kind":"tts","capability":"tts","tier":"T1","engine":"phoenix_openai_compatible","status":if tts {"available"} else {"not_configured"},"requests":true,"executor":if tts {"configured_endpoint"} else {"unconfigured"}});
     let wake_row = json!({"kind":"wake_word","capability":"wake_word","tier":"T3","engine":if wake_configured {"remote_scorer"} else {"unconfigured"},"status":if wake_configured {"available"} else {"not_configured"},"requests":wake_configured,"executor":if wake_configured {"configured_scorer_endpoint"} else {"unconfigured"},"threshold":policy.wake_word_threshold,"window_frames":policy.wake_word_window_frames,"detail":if wake_configured {"Wake frames are scored by the configured scorer endpoint; a wake hands the retained window to the speech fallback chain exactly once."} else {"No wake-word scorer endpoint is configured. Set tools.realtime_voice.wake_word_endpoint to host one (openWakeWord, Porcupine behind a small service)."}});
@@ -425,11 +428,12 @@ fn capabilities_report(state: &AppState, stt: bool, tts: bool) -> Value {
     json!({
         "type": "capabilities",
         "data": {
-            "rows": [stt_row, tts_row, wake_row, ocr_row.clone(), voice.clone()],
+            "rows": [stt_row, tts_row, wake_row, ocr_row.clone(), browser_row.clone(), voice.clone()],
             "stt": stt_row,
             "tts": tts_row,
             "wake_word": wake_row,
             "ocr": ocr_row,
+            "browser": browser_row,
             "voice": voice,
             "note": "Phoenix reports configured providers without making an outbound probe."
         }
@@ -458,6 +462,67 @@ fn ocr_capability_row(settings: &phoenix_tools::ocr::LocalOcrSettings) -> Value 
             &format!("Local OCR is enabled but its models are not available: {error}"),
         ),
     }
+}
+
+/// The browser capability row: every backend with its honest availability,
+/// taken from the browser plugin's own capability report.
+fn browser_capability_row(config: &phoenix_tools::BrowserConfig) -> Value {
+    let report = match phoenix_tools::capability_report_json(config) {
+        Ok(report) => report,
+        Err(error) => {
+            return json!({
+                "kind": "browser",
+                "capability": "browser",
+                "tier": "T1",
+                "engine": config.backend.as_str(),
+                "status": "not_configured",
+                "requests": false,
+                "executor": "unconfigured",
+                "backends": [],
+                "detail": format!("The browser backend catalog could not be read: {error}"),
+            });
+        }
+    };
+    let backends = report["backends"].as_array().cloned().unwrap_or_default();
+    let default = backends
+        .iter()
+        .find(|entry| entry["default"].as_bool() == Some(true));
+    let status = default
+        .and_then(|entry| entry["state"].as_str())
+        .unwrap_or("not_configured");
+    let detail = match default {
+        Some(entry) if status == "available" => format!(
+            "The default `{}` backend is available at {}.",
+            config.backend.as_str(),
+            entry["path"].as_str().unwrap_or("an unrecorded path")
+        ),
+        Some(entry) if status == "not_installed" => format!(
+            "The default `{}` backend is not installed: `{}` was not found. Install it or point its tools.browser_*_binary setting at it.",
+            config.backend.as_str(),
+            entry["binary"].as_str().unwrap_or("its binary")
+        ),
+        Some(entry) => format!(
+            "The default `{}` backend is not configured: {}.",
+            config.backend.as_str(),
+            entry["reason"].as_str().unwrap_or("no reason was reported")
+        ),
+        None => "No browser backend was reported.".to_owned(),
+    };
+    json!({
+        "kind": "browser",
+        "capability": "browser",
+        "tier": "T1",
+        "engine": config.backend.as_str(),
+        "status": status,
+        "requests": status == "available",
+        "executor": if status == "available" { "configured_backend" } else { "unconfigured" },
+        "default_backend": report["default_backend"],
+        "engine_allowlist": report["engine_allowlist"],
+        "snapshot_limits": report["snapshot_limits"],
+        "idle_timeout_s": report["idle_timeout_s"],
+        "backends": backends,
+        "detail": detail,
+    })
 }
 
 fn endpoint_is_http(endpoint: Option<&str>) -> bool {
@@ -714,5 +779,54 @@ mod tests {
             .as_str()
             .expect("detail is a string");
         assert!(detail.contains("ocr_models_dir"), "{detail}");
+    }
+
+    #[test]
+    fn the_browser_capability_row_reports_each_backend_honestly() {
+        let file = tempfile::NamedTempFile::new().expect("temp file");
+        let available = phoenix_tools::BrowserConfig {
+            binary: file.path().display().to_string(),
+            ..phoenix_tools::BrowserConfig::default()
+        };
+        let row = browser_capability_row(&available);
+        assert_eq!(row["kind"], "browser");
+        assert_eq!(row["engine"], "chrome_cdp");
+        assert_eq!(row["status"], "available");
+        assert_eq!(row["requests"], true);
+        let backends = row["backends"].as_array().expect("backend rows");
+        assert_eq!(backends.len(), 3);
+        for entry in backends {
+            let state = entry["state"].as_str().expect("state");
+            assert!(
+                ["available", "not_installed", "not_configured"].contains(&state),
+                "unexpected state {state}"
+            );
+        }
+
+        let missing = phoenix_tools::BrowserConfig {
+            backend: phoenix_tools::BrowserBackend::AgentBrowser,
+            agent_browser_binary: Some("phoenix-missing-agent-browser-xyz".into()),
+            ..phoenix_tools::BrowserConfig::default()
+        };
+        let row = browser_capability_row(&missing);
+        assert_eq!(row["engine"], "agent_browser");
+        assert_eq!(row["status"], "not_installed");
+        assert_eq!(row["requests"], false);
+        let detail = row["detail"].as_str().expect("detail is a string");
+        assert!(
+            detail.contains("phoenix-missing-agent-browser-xyz"),
+            "{detail}"
+        );
+
+        let misconfigured = phoenix_tools::BrowserConfig {
+            backend: phoenix_tools::BrowserBackend::Obscura,
+            obscura_binary: Some("C:/definitely/missing/obscura.exe".into()),
+            ..phoenix_tools::BrowserConfig::default()
+        };
+        let row = browser_capability_row(&misconfigured);
+        assert_eq!(row["engine"], "obscura");
+        assert_eq!(row["status"], "not_configured");
+        let detail = row["detail"].as_str().expect("detail is a string");
+        assert!(detail.contains("not a file"), "{detail}");
     }
 }

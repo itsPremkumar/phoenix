@@ -25,6 +25,12 @@ struct Client {
 
 impl Client {
     async fn new() -> (Self, Store) {
+        Self::open(Config::default()).await
+    }
+
+    /// Opens the app on the isolated external store with `config`, auth on and
+    /// the trusted test origin, and logs in the owner.
+    async fn open(mut config: Config) -> (Self, Store) {
         let surreal = phoenix_storage_surrealdb::SurrealConfig::isolated_for_tests()
             .expect("the isolated external SurrealDB test store is configured");
         assert!(
@@ -38,7 +44,6 @@ impl Client {
             .await
             .expect("open the isolated external database");
         let store = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
-        let mut config = Config::default();
         config.auth.enabled = true;
         config.auth.secure_cookies = false;
         // Cookie-authenticated mutations require a trusted browser Origin.
@@ -158,7 +163,7 @@ async fn create_bot(client: &Client, name: &str) -> String {
 }
 
 #[tokio::test]
-async fn declared_capabilities_narrow_and_never_grant() {
+async fn a_declared_capability_is_requested_and_never_granted() {
     let (client, _store) = Client::new().await;
     let bot_id = create_bot(&client, "alpha").await;
 
@@ -174,48 +179,90 @@ async fn declared_capabilities_narrow_and_never_grant() {
         .get(&format!("/api/bots/{bot_id}/capabilities"))
         .await;
     let body = body_json(read).await;
-    assert_eq!(body["capabilities"], json!(["read"]));
+    // Canonical source: company_workforce.rs::bot_capabilities ->
+    // phoenix-bot bot_service.rs::get_capabilities. Nothing measures a grant in
+    // this build, so the measured grant stays empty and the declaration is
+    // echoed only as the request.
+    assert_eq!(body["capabilities"], json!([]));
+    assert_eq!(body["requested_capabilities"], json!(["read"]));
     assert_eq!(body["toolsets"], json!(["filesystem"]));
-    // A declared capability narrows; it never grants.
-    assert_eq!(body["effect"], json!("narrow"));
+    assert_eq!(body["effective_capabilities"], Value::Null);
+    // The effect names the honest state: no live ceiling was read.
+    assert_eq!(body["effect"], json!("not_measured"));
 }
 
 #[tokio::test]
 async fn a_model_configuration_is_stored_and_previewed() {
-    let (client, _store) = Client::new().await;
+    let mut config = Config::default();
+    // The model-config routes validate every reference against the configured
+    // catalogue, so the harness config declares the model this test saves.
+    config.models.push(phoenix_config::ModelConfig {
+        id: "fast-model".into(),
+        provider: "smoke".into(),
+        model: "fast-model".into(),
+        display_name: "Fast model".into(),
+        ..Default::default()
+    });
+    let (client, _store) = Client::open(config).await;
     let bot_id = create_bot(&client, "alpha").await;
 
     let set = client
         .put(
             &format!("/api/bots/{bot_id}/model-config"),
-            json!({"model": "fast-model", "provider": "smoke", "params": {"temperature": 0.2}}),
+            json!({"config": {"primary": "fast-model", "sampling": {"temperature": 0.2}}}),
         )
         .await;
+    // Canonical source: company_workforce.rs::set_bot_model_config stores the
+    // `config` block and answers the resolved envelope (200 only when the
+    // catalogue validates it).
     assert_eq!(set.status(), StatusCode::OK);
     let body = body_json(set).await;
-    assert_eq!(body["model"], json!("fast-model"));
-    assert_eq!(body["params"]["temperature"], json!(0.2));
+    assert_eq!(body["config"]["primary"], json!("fast-model"));
+    assert_eq!(body["valid"], json!(true));
+    assert_eq!(body["resolved"]["plan"]["primary"], json!("fast-model"));
+    assert_eq!(
+        body["resolved"]["plan"]["primary_source"],
+        json!("bot.model_config")
+    );
+    assert_eq!(
+        body["resolved"]["plan"]["sampling"]["temperature"],
+        json!(0.2)
+    );
 
     let read = client
         .get(&format!("/api/bots/{bot_id}/model-config"))
         .await;
     assert_eq!(read.status(), StatusCode::OK);
+    let body = body_json(read).await;
+    // Canonical source: company_workforce.rs::bot_model_config reads the
+    // stored block back under the bot id.
+    assert_eq!(body["config"]["primary"], json!("fast-model"));
+    assert_eq!(
+        body["resolved"]["plan"]["sampling"]["temperature"],
+        json!(0.2)
+    );
 
     // The preview reports which models the configuration knows about.
     let preview = client
         .post(
             &format!("/api/bots/{bot_id}/model-config/preview"),
-            json!({"model": "fast-model"}),
+            json!({"config": {"primary": "fast-model"}}),
         )
         .await;
     assert_eq!(preview.status(), StatusCode::OK);
     let body = body_json(preview).await;
-    assert_eq!(body["known"], json!(false));
+    // Canonical source: company_workforce.rs::preview_bot_model_config
+    // reports the configured catalogue instead of a fabricated one.
+    assert_eq!(body["known_models"], json!(["fast-model"]));
+    assert_eq!(body["valid"], json!(true));
 
     let cleared = client
         .delete(&format!("/api/bots/{bot_id}/model-config"))
         .await;
-    assert_eq!(cleared.status(), StatusCode::NO_CONTENT);
+    // Canonical source: company_workforce.rs::clear_bot_model_config answers
+    // the cleared report, not an empty 204.
+    assert_eq!(cleared.status(), StatusCode::OK);
+    assert_eq!(body_json(cleared).await["cleared"], json!(true));
 }
 
 #[tokio::test]
@@ -241,7 +288,14 @@ async fn a_routine_is_created_and_removed() {
     let removed = client
         .delete(&format!("/api/bots/{bot_id}/routines/cut-a-release"))
         .await;
-    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    // Canonical source: company_workforce.rs::delete_bot_routine ->
+    // routine_deletion_json. A routine has no scheduler task in this build, so
+    // the route answers a JSON report instead of an empty 204.
+    assert_eq!(removed.status(), StatusCode::OK);
+    let body = body_json(removed).await;
+    assert_eq!(body["routine"], json!("cut-a-release"));
+    assert_eq!(body["removed"], json!(true));
+    assert_eq!(body["task_deletion"], json!("no_task_recorded"));
 }
 
 #[tokio::test]

@@ -10,6 +10,7 @@ use crate::protocol::Identity;
 use crate::session::{BoundedText, Screenshot};
 
 pub mod fake;
+pub mod native;
 
 /// The named state of a platform capability.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

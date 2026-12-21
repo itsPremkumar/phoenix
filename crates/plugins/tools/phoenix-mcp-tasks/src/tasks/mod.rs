@@ -7,6 +7,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
+pub mod attribution;
 pub mod service;
 
 /// Minimal abstraction over the MCP registry used by [`OrdinaryMcpTaskDriver`].
@@ -266,6 +267,22 @@ impl McpTaskDriverRegistry {
         names.sort();
         names
     }
+
+    /// The registered server and submit tool that own `tool_name`, if any.
+    ///
+    /// Server ids may contain dots, so the name is attributed to the longest
+    /// registered id (see [`attribution::attribute_server`]) and only that
+    /// server's submit tool may match. A name owned by no registered server is
+    /// not a durable task tool.
+    pub(crate) async fn submit_target(&self, tool_name: &str) -> Option<(String, String)> {
+        let names = self.names().await;
+        let (server, _) =
+            attribution::attribute_server(tool_name, names.iter().map(String::as_str))?;
+        let driver = self.get(server).await?;
+        let submit_tool = driver.submit_tool_name()?;
+        (format!("mcp.{server}.{submit_tool}") == tool_name)
+            .then(|| (server.to_string(), submit_tool))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -523,5 +540,75 @@ impl McpTaskDriver for OrdinaryMcpTaskDriver {
             .map_err(|error| format!("MCP cancellation response is invalid: {error}"))?;
         Self::require_task_id(&status.task_id, &task.remote_task_id)?;
         Self::snapshot(status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        McpTaskDriver, McpTaskDriverRegistry, McpTaskReference, McpTaskSnapshot,
+        McpTaskSubmission, McpTaskSubmitRequest,
+    };
+    use async_trait::async_trait;
+    use std::sync::Arc;
+
+    /// A driver that only announces its submit tool; it never reaches a server.
+    struct ProbeDriver {
+        submit_tool: Option<String>,
+    }
+
+    #[async_trait]
+    impl McpTaskDriver for ProbeDriver {
+        async fn submit(&self, _request: &McpTaskSubmitRequest) -> Result<McpTaskSubmission, String> {
+            Err("the probe driver never submits".into())
+        }
+
+        async fn get_status(&self, _task: &McpTaskReference) -> Result<McpTaskSnapshot, String> {
+            Err("the probe driver has no remote task".into())
+        }
+
+        async fn cancel(&self, _task: &McpTaskReference) -> Result<McpTaskSnapshot, String> {
+            Err("the probe driver has no remote task".into())
+        }
+
+        fn submit_tool_name(&self) -> Option<String> {
+            self.submit_tool.clone()
+        }
+    }
+
+    async fn probe_registry() -> McpTaskDriverRegistry {
+        let drivers = McpTaskDriverRegistry::new();
+        let github = ProbeDriver {
+            submit_tool: Some("com.create_issue".into()),
+        };
+        let github_com = ProbeDriver {
+            submit_tool: Some("create_issue".into()),
+        };
+        drivers.register("github", Arc::new(github)).await.unwrap();
+        drivers
+            .register("github.com", Arc::new(github_com))
+            .await
+            .unwrap();
+        drivers
+    }
+
+    #[tokio::test]
+    async fn a_dotted_server_id_is_attributed_whole_for_task_submission() {
+        let drivers = probe_registry().await;
+
+        // Both drivers' flattened names would match `mcp.github.com.create_issue`;
+        // the longest server id owns it instead of the first registered prefix.
+        assert_eq!(
+            drivers.submit_target("mcp.github.com.create_issue").await,
+            Some(("github.com".into(), "create_issue".into()))
+        );
+        // A dot-free id is attributed exactly as before.
+        assert_eq!(
+            drivers.submit_target("mcp.github.create_issue").await,
+            Some(("github".into(), "create_issue".into()))
+        );
+        // The longest server owns the name even when its submit tool differs.
+        assert_eq!(drivers.submit_target("mcp.github.com.comment").await, None);
+        assert_eq!(drivers.submit_target("shell_exec").await, None);
     }
 }

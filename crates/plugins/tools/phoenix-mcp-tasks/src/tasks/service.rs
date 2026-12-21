@@ -280,38 +280,28 @@ impl McpTaskService {
         call_id: Option<&str>,
         arguments: Value,
     ) -> Result<Option<McpTaskRow>, String> {
-        for server_name in self.drivers.names().await {
-            let Some(driver) = self.drivers.get(&server_name).await else {
-                continue;
-            };
-            let Some(submit_tool) = driver.submit_tool_name() else {
-                continue;
-            };
-            let full_name = format!("mcp.{server_name}.{submit_tool}");
-            if full_name != tool_name {
-                continue;
-            }
-            let Some(owner_id) = owner_id else {
-                return Err("durable MCP task submission requires an authenticated owner".into());
-            };
-            let Some(thread_id) = thread_id else {
-                return Err("durable MCP task submission requires a conversation thread".into());
-            };
-            let task = self
-                .submit(McpTaskSubmitRequest {
-                    user_id: owner_id.to_string(),
-                    thread_id: thread_id.to_string(),
-                    run_id: run_id.map(str::to_string),
-                    tool_call_id: call_id.map(str::to_string),
-                    server_name: server_name.clone(),
-                    task_name: submit_tool,
-                    arguments,
-                    driver_data: Value::Object(Default::default()),
-                })
-                .await?;
-            return Ok(Some(task));
-        }
-        Ok(None)
+        let Some((server_name, submit_tool)) = self.drivers.submit_target(tool_name).await else {
+            return Ok(None);
+        };
+        let Some(owner_id) = owner_id else {
+            return Err("durable MCP task submission requires an authenticated owner".into());
+        };
+        let Some(thread_id) = thread_id else {
+            return Err("durable MCP task submission requires a conversation thread".into());
+        };
+        let task = self
+            .submit(McpTaskSubmitRequest {
+                user_id: owner_id.to_string(),
+                thread_id: thread_id.to_string(),
+                run_id: run_id.map(str::to_string),
+                tool_call_id: call_id.map(str::to_string),
+                server_name,
+                task_name: submit_tool,
+                arguments,
+                driver_data: Value::Object(Default::default()),
+            })
+            .await?;
+        Ok(Some(task))
     }
 
     async fn compensate_untracked(

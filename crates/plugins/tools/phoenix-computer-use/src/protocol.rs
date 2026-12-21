@@ -310,7 +310,7 @@ pub struct ErrorPayload {
 }
 
 /// One display as the driver reports it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct DisplayInfo {
     #[serde(default)]
     pub id: u64,
@@ -331,7 +331,7 @@ pub struct DisplayInfo {
 }
 
 /// The signing identity the driver reports from `doctor`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Identity {
     #[serde(default)]
     pub path: Option<String>,

@@ -10,6 +10,7 @@ pub use phoenix_multimodal::audio;
 #[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::wake_word;
 pub mod capability;
+pub mod browser_backend;
 pub mod builtins;
 pub use phoenix_graph_engine::codeintel::code_exec;
 #[cfg(feature = "tree-sitter")]
@@ -211,6 +212,10 @@ pub struct ToolPolicyConfig {
     pub browser_headless: Option<bool>,
     pub browser_timeout_ms: u64,
     pub browser_allow_private_urls: bool,
+    /// Browser backend settings (backend, engine allowlist, external binary
+    /// locations, idle timeout, snapshot caps and private-network policy).
+    /// Built from `[tools]` by the host; the plugin defaults apply when unset.
+    pub browser_backend: phoenix_browser::BrowserConfig,
     pub computer_control: bool,
     pub computer_allow_paste: bool,
     pub computer_allowed_windows: Vec<String>,
@@ -620,7 +625,15 @@ fn opt_in_web_specs(config: &ToolPolicyConfig) -> Vec<ToolSpec> {
 fn opt_in_web_and_browser_specs(config: &ToolPolicyConfig) -> Vec<ToolSpec> {
     let mut specs = opt_in_web_specs(config);
     if config.browser_enabled {
-        specs.extend(browser::specs());
+        // `engine` is advertised only because `execute_browser` validates it
+        // through the allowlist and the active backend before using it.
+        specs.extend(browser::specs().into_iter().map(|spec| {
+            if spec.name == browser::CLOSE_TOOL {
+                spec
+            } else {
+                browser_backend::with_engine_argument(spec)
+            }
+        }));
     }
     specs
 }
@@ -978,6 +991,7 @@ pub struct ToolRegistry {
         >,
     >,
     browser_config: browser::BrowserConfig,
+    browser_backend: phoenix_browser::BrowserConfig,
     #[cfg(feature = "computer")]
     computer_policy: computer::ControlPolicy,
     #[cfg(feature = "computer")]
@@ -1354,6 +1368,7 @@ impl ToolRegistry {
                 std::collections::HashMap::new(),
             )),
             browser_config: browser_config(config),
+            browser_backend: config.browser_backend.clone(),
             #[cfg(feature = "computer")]
             computer_policy: computer::ControlPolicy {
                 enabled: config.computer_control,
@@ -1826,6 +1841,7 @@ impl ToolRegistry {
                 std::collections::HashMap::new(),
             )),
             browser_config: browser_config(config),
+            browser_backend: config.browser_backend.clone(),
             #[cfg(feature = "computer")]
             computer_policy: computer::ControlPolicy {
                 enabled: config.computer_control,
@@ -3812,7 +3828,14 @@ impl ToolRegistry {
             None
         };
 
-        let config = self.browser_config.clone();
+        let config = match browser_backend::executor_config(
+            &self.browser_backend,
+            &self.browser_config,
+            object.get("engine").and_then(Value::as_str),
+        ) {
+            Ok(config) => config,
+            Err(error) => return ToolOutput::error(error.to_string()),
+        };
         let session = self.browser.clone();
         let scoped_sessions = self.browser_sessions.clone();
         let session_key = context.owner_id.map(|owner| {
@@ -8039,6 +8062,116 @@ mod tests {
                 "browser tool `{tool}` must be absent when [tools] browser = false"
             );
         }
+    }
+
+    #[test]
+    fn browser_specs_advertise_engine_except_close() {
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            browser_enabled: true,
+            ..Default::default()
+        })
+        .expect("browser registry builds");
+        let specs = registry.specs();
+        let navigate = specs
+            .iter()
+            .find(|spec| spec.name == browser::NAVIGATE_TOOL)
+            .expect("navigate is advertised");
+        assert_eq!(
+            navigate.input_schema["properties"]["engine"]["type"],
+            "string"
+        );
+        let close = specs
+            .iter()
+            .find(|spec| spec.name == browser::CLOSE_TOOL)
+            .expect("close is advertised");
+        assert!(
+            close.input_schema["properties"].get("engine").is_none(),
+            "close needs no engine: {}",
+            close.input_schema
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unlisted_browser_engine_is_refused_before_the_browser_launches() {
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            browser_enabled: true,
+            browser_backend: phoenix_browser::BrowserConfig {
+                engine_allowlist: vec!["chrome".into()],
+                ..phoenix_browser::BrowserConfig::default()
+            },
+            ..Default::default()
+        })
+        .expect("browser registry builds");
+
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "engine-call",
+                browser::NAVIGATE_TOOL,
+                json!({"url": "https://example.com", "engine": "obscura"}),
+            ))
+            .await;
+
+        let output = outcome.output();
+        assert!(output.is_error, "{}", output.content);
+        assert!(output.content.contains("not allowed"), "{}", output.content);
+        assert!(output.content.contains("obscura"), "{}", output.content);
+    }
+
+    #[tokio::test]
+    async fn a_browser_engine_the_active_backend_cannot_drive_is_refused() {
+        // `obscura` is in the allowlist but the default chrome_cdp backend
+        // drives Chromium-family engines only.
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            browser_enabled: true,
+            browser_backend: phoenix_browser::BrowserConfig {
+                engine_allowlist: vec!["obscura".into()],
+                ..phoenix_browser::BrowserConfig::default()
+            },
+            ..Default::default()
+        })
+        .expect("browser registry builds");
+
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "engine-call",
+                browser::NAVIGATE_TOOL,
+                json!({"url": "https://example.com", "engine": "obscura"}),
+            ))
+            .await;
+
+        let output = outcome.output();
+        assert!(output.is_error, "{}", output.content);
+        assert!(output.content.contains("obscura"), "{}", output.content);
+    }
+
+    #[tokio::test]
+    async fn a_non_cdp_browser_backend_is_refused_instead_of_falling_back() {
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            browser_enabled: true,
+            browser_backend: phoenix_browser::BrowserConfig {
+                backend: phoenix_browser::BrowserBackend::AgentBrowser,
+                agent_browser_binary: Some("phoenix-missing-agent-browser-xyz".into()),
+                ..phoenix_browser::BrowserConfig::default()
+            },
+            ..Default::default()
+        })
+        .expect("browser registry builds");
+
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "backend-call",
+                browser::NAVIGATE_TOOL,
+                json!({"url": "https://example.com"}),
+            ))
+            .await;
+
+        let output = outcome.output();
+        assert!(output.is_error, "{}", output.content);
+        assert!(
+            output.content.contains("not wired into this executor"),
+            "{}",
+            output.content
+        );
     }
 
     #[test]

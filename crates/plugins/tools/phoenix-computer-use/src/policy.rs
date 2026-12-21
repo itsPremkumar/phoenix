@@ -311,8 +311,15 @@ impl ComputerAction {
 }
 
 /// Allowlist, password-field and rate-limit policy for one session.
-#[derive(Debug)]
+///
+/// Cloning shares the same rolling rate window.
+#[derive(Debug, Clone)]
 pub struct ActionPolicy {
+    inner: std::sync::Arc<PolicyInner>,
+}
+
+#[derive(Debug)]
+struct PolicyInner {
     allowlist: Vec<String>,
     rate_limit: u32,
     hits: Mutex<VecDeque<Instant>>,
@@ -327,9 +334,11 @@ impl ActionPolicy {
             .filter(|app| !app.is_empty())
             .collect();
         Self {
-            allowlist,
-            rate_limit,
-            hits: Mutex::new(VecDeque::new()),
+            inner: std::sync::Arc::new(PolicyInner {
+                allowlist,
+                rate_limit,
+                hits: Mutex::new(VecDeque::new()),
+            }),
         }
     }
 
@@ -340,12 +349,12 @@ impl ActionPolicy {
 
     #[must_use]
     pub fn allowlist(&self) -> &[String] {
-        &self.allowlist
+        &self.inner.allowlist
     }
 
     #[must_use]
     pub fn rate_limit(&self) -> u32 {
-        self.rate_limit
+        self.inner.rate_limit
     }
 
     /// Whether `app` matches an allowlist entry.
@@ -359,7 +368,7 @@ impl ActionPolicy {
             return false;
         }
         let file_name = Path::new(app).file_name().and_then(std::ffi::OsStr::to_str);
-        self.allowlist.iter().any(|allowed| {
+        self.inner.allowlist.iter().any(|allowed| {
             app.eq_ignore_ascii_case(allowed)
                 || file_name.is_some_and(|name| name.eq_ignore_ascii_case(allowed))
         })
@@ -369,8 +378,19 @@ impl ActionPolicy {
     ///
     /// Returns [`ComputerError::PolicyDenied`] with rule
     /// [`RULE_APP_ALLOWLIST`] when the app is not allowlisted.
-    pub fn check_app(&self, _app: &str) -> Result<(), ComputerError> {
-        Ok(())
+    pub fn check_app(&self, app: &str) -> Result<(), ComputerError> {
+        if self.allows_app(app) {
+            return Ok(());
+        }
+        let reason = if self.inner.allowlist.is_empty() {
+            format!("no app allowlist is configured, so `{app}` is denied")
+        } else {
+            format!("`{app}` is not in the allowlist {:?}", self.inner.allowlist)
+        };
+        Err(ComputerError::PolicyDenied {
+            rule: RULE_APP_ALLOWLIST,
+            reason,
+        })
     }
 
     /// # Errors
@@ -390,11 +410,22 @@ impl ActionPolicy {
     pub fn check_action(
         &self,
         action: &ComputerAction,
-        _secure: &BTreeSet<u64>,
+        secure: &BTreeSet<u64>,
         now: Instant,
     ) -> Result<(), ComputerError> {
         action.validate()?;
         self.check_app(&action.target.app)?;
+        if let Some(element) = action.verb.element() {
+            let reads_or_writes = matches!(
+                action.verb,
+                ActionVerb::SetValue { .. }
+                    | ActionVerb::Type { .. }
+                    | ActionVerb::InvokeAction { .. }
+            );
+            if reads_or_writes && secure.contains(&element) {
+                return Err(ComputerError::PasswordField { element });
+            }
+        }
         self.check_rate(now)
     }
 
@@ -404,8 +435,16 @@ impl ActionPolicy {
     ///
     /// Returns [`ComputerError::RateLimited`] when the window already holds
     /// `action_rate_limit` actions.
-    pub fn check_rate(&self, _now: Instant) -> Result<(), ComputerError> {
-        let _hits = lock(&self.hits);
+    pub fn check_rate(&self, now: Instant) -> Result<(), ComputerError> {
+        let mut hits = lock(&self.inner.hits);
+        hits.retain(|hit| now.saturating_duration_since(*hit) < RATE_WINDOW);
+        let limit = usize::try_from(self.inner.rate_limit).unwrap_or(usize::MAX);
+        if hits.len() >= limit {
+            return Err(ComputerError::RateLimited {
+                limit: self.inner.rate_limit,
+            });
+        }
+        hits.push_back(now);
         Ok(())
     }
 }
