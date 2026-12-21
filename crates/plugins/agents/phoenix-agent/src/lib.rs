@@ -2455,6 +2455,10 @@ impl AgentRunner {
             }
             std::sync::Arc::make_mut(&mut child.config).agent.reasoning_effort = Some(effort.to_string());
         }
+        // The child's memory is its own scope, exactly as `specialize_for_bot`
+        // establishes for a directly dispatched bot. The delegation fork above
+        // must not leave the child reading and writing the parent's memory.
+        child.scoped_memory_scope = Some(plan.memory_scope.scope_key(&bot.id));
         child.delegation_depth = self.delegation_depth.saturating_add(1);
         child.delegated_child = true;
         child.budget_observers.push(parent_budget);
