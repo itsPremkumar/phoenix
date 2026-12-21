@@ -33,6 +33,7 @@ pub struct EventStream {
 }
 
 impl EventStream {
+    #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
             events: Mutex::new(VecDeque::new()),
@@ -57,12 +58,10 @@ impl EventStream {
         let events = self.lock();
         let oldest = events
             .front()
-            .map(|event| event.cursor)
-            .unwrap_or_else(EventCursor::start);
+            .map_or_else(EventCursor::start, |event| event.cursor);
         let newest = events
             .back()
-            .map(|event| event.cursor)
-            .unwrap_or_else(EventCursor::start);
+            .map_or_else(EventCursor::start, |event| event.cursor);
 
         let wanted = after.next();
         if wanted <= newest && wanted < oldest {
@@ -100,7 +99,7 @@ impl EventStream {
     fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<RuntimeEvent>> {
         self.events
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -114,11 +113,11 @@ pub enum EventOutcome {
     Rebase { from: EventCursor, reason: String },
 }
 
+#[must_use]
 pub fn access(consumer: &StreamConsumer, event: &RuntimeEvent) -> AccessDecision {
     let owner = event_owner(event);
     match (owner, consumer.owner_id.as_deref()) {
-        (None, _) => AccessDecision::Allow,
-        (Some(_), None) => AccessDecision::Allow,
+        (None, _) | (Some(_), None) => AccessDecision::Allow,
         (Some(event_owner), Some(consumer_owner)) => {
             if event_owner == consumer_owner {
                 AccessDecision::Allow
@@ -135,6 +134,7 @@ fn event_owner(event: &RuntimeEvent) -> Option<&str> {
     event.owner_id.as_deref()
 }
 
+#[must_use]
 pub fn redact_for_stream(event: &RuntimeEvent) -> RuntimeEvent {
     const MAX_STREAM_SUMMARY: usize = 512;
     let mut redacted = event.clone();
@@ -189,7 +189,7 @@ mod tests {
                 assert_eq!(events.len(), 2);
                 assert_eq!(cursor, EventCursor::of(2));
             }
-            other => panic!("expected events, got {other:?}"),
+            EventOutcome::Rebase { .. } => panic!("expected events, got a rebase"),
         }
     }
 
@@ -218,8 +218,8 @@ mod tests {
         };
         let outcome = stream.receive(&consumer, EventCursor::start(), 10);
         match outcome {
-            EventOutcome::Events { events, .. } => assert!(events.is_empty()),
-            other => panic!("expected events, got {other:?}"),
+            EventOutcome::Events { events, .. } => assert_eq!(events.len(), 0),
+            EventOutcome::Rebase { .. } => panic!("expected events, got a rebase"),
         }
     }
 
@@ -234,10 +234,10 @@ mod tests {
         let outcome = stream.receive(&consumer, EventCursor::start(), 10);
         match outcome {
             EventOutcome::Events { events, cursor, .. } => {
-                assert!(events.is_empty());
+                assert_eq!(events.len(), 0);
                 assert_eq!(cursor, EventCursor::of(1));
             }
-            other => panic!("expected events, got {other:?}"),
+            EventOutcome::Rebase { .. } => panic!("expected events, got a rebase"),
         }
     }
 
@@ -255,7 +255,7 @@ mod tests {
                 assert!(events[0].summary.len() < 2_000);
                 assert!(events[0].summary.contains("truncated"));
             }
-            other => panic!("expected events, got {other:?}"),
+            EventOutcome::Rebase { .. } => panic!("expected events, got a rebase"),
         }
     }
 
@@ -272,7 +272,7 @@ mod tests {
         let outcome = stream.receive(&consumer, EventCursor::of(3), 1);
         match outcome {
             EventOutcome::Events { lag, .. } => assert_eq!(lag, 1),
-            other => panic!("expected events, got {other:?}"),
+            EventOutcome::Rebase { .. } => panic!("expected events, got a rebase"),
         }
     }
 }

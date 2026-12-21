@@ -69,6 +69,7 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     BuiltinSlashCommand { name: "quit", description: "Quit Phoenix", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false },
 ];
 
+#[derive(Debug)]
 pub struct SlashCommandRegistry {
     commands: &'static [BuiltinSlashCommand],
     by_name: HashMap<&'static str, &'static BuiltinSlashCommand>,
@@ -181,14 +182,14 @@ pub fn find_slash_command_suggestion<'a>(input: &str, candidates: &[&'a str]) ->
     let mut closest: Option<(&str, usize)> = None;
     for &candidate in candidates {
         let distance = slash_command_edit_distance(input, candidate);
-        if closest.is_none() || distance < closest.unwrap().1 {
+        if closest.is_none_or(|(_, best)| distance < best) {
             closest = Some((candidate, distance));
         }
     }
     let threshold = if input.len() <= 3 {
         1
     } else {
-        std::cmp::max(2, input.len() / 3)
+        std::cmp::max(2, input.len().div_euclid(3))
     };
     match closest {
         Some((candidate, distance)) if distance <= threshold => Some(candidate),
@@ -197,19 +198,28 @@ pub fn find_slash_command_suggestion<'a>(input: &str, candidates: &[&'a str]) ->
 }
 
 fn slash_command_edit_distance(left: &str, right: &str) -> usize {
-    let left: Vec<char> = left.chars().collect();
     let right: Vec<char> = right.chars().collect();
     let mut previous: Vec<usize> = (0..=right.len()).collect();
     let mut current = vec![0usize; right.len() + 1];
-    for i in 1..=left.len() {
-        current[0] = i;
-        for j in 1..=right.len() {
-            let substitution = previous[j - 1] + usize::from(left[i - 1] != right[j - 1]);
-            current[j] = (previous[j] + 1).min(current[j - 1] + 1).min(substitution);
+    for (i, left_char) in left.chars().enumerate() {
+        let mut left_cell = i + 1;
+        if let Some(first) = current.first_mut() {
+            *first = left_cell;
+        }
+        for (j, right_char) in right.iter().enumerate() {
+            let (Some(&diagonal), Some(&above)) = (previous.get(j), previous.get(j + 1)) else {
+                break;
+            };
+            let substitution = diagonal + usize::from(left_char != *right_char);
+            let value = (above + 1).min(left_cell + 1).min(substitution);
+            if let Some(slot) = current.get_mut(j + 1) {
+                *slot = value;
+                left_cell = value;
+            }
         }
         std::mem::swap(&mut previous, &mut current);
     }
-    previous[right.len()]
+    previous.last().copied().unwrap_or_default()
 }
 
 #[cfg(test)]

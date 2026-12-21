@@ -9,6 +9,7 @@ pub struct Locale {
 }
 
 impl Locale {
+    #[must_use]
     pub fn parse(tag: &str) -> Option<Self> {
         let tag = tag.trim().replace('_', "-");
         let mut parts = tag.split('-');
@@ -22,10 +23,12 @@ impl Locale {
         Some(Self { tag, language })
     }
 
+    #[must_use]
     pub fn tag(&self) -> &str {
         &self.tag
     }
 
+    #[must_use]
     pub fn language(&self) -> &str {
         &self.language
     }
@@ -44,6 +47,7 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    #[must_use]
     pub fn new(locale: Locale) -> Self {
         Self {
             locale,
@@ -60,6 +64,7 @@ impl Catalog {
         })
     }
 
+    #[must_use]
     pub fn locale(&self) -> &Locale {
         &self.locale
     }
@@ -72,14 +77,17 @@ impl Catalog {
         self.messages.get(key).map(String::as_str)
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.messages.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.messages.is_empty()
     }
 
+    #[must_use]
     pub fn builtin(locale: Locale) -> Option<Self> {
         let strings: &[(&str, &str)] = match locale.language() {
             "en" => ENGLISH,
@@ -112,6 +120,7 @@ impl Default for Translator {
 }
 
 impl Translator {
+    #[must_use]
     pub fn english() -> Self {
         let english = Locale::parse(DEFAULT_LOCALE).expect("`en` is a valid locale");
         let fallback = Catalog::builtin(english.clone()).expect("English is built in");
@@ -121,6 +130,7 @@ impl Translator {
         }
     }
 
+    #[must_use]
     pub fn for_locale(locale: &Locale) -> Self {
         let mut translator = Self::english();
         if let Some(catalog) = Catalog::builtin(locale.clone()) {
@@ -129,15 +139,18 @@ impl Translator {
         translator
     }
 
+    #[must_use]
     pub fn with_catalog(mut self, catalog: Catalog) -> Self {
         self.active = catalog;
         self
     }
 
+    #[must_use]
     pub fn locale(&self) -> &Locale {
         self.active.locale()
     }
 
+    #[must_use]
     pub fn translate(&self, key: &str) -> String {
         self.active
             .get(key)
@@ -146,12 +159,14 @@ impl Translator {
             .to_string()
     }
 
+    #[must_use]
     pub fn format(&self, key: &str, values: &[(&str, &str)]) -> String {
         let template = self.translate(key);
         interpolate(&template, values)
     }
 }
 
+#[must_use]
 pub fn interpolate(template: &str, values: &[(&str, &str)]) -> String {
     let mut rendered = template.to_string();
     for (name, value) in values {
@@ -160,6 +175,7 @@ pub fn interpolate(template: &str, values: &[(&str, &str)]) -> String {
     rendered
 }
 
+#[must_use]
 pub fn detect_locale() -> Option<Locale> {
     for variable in ["PHOENIX_LANG", "LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(value) = std::env::var(variable) {
@@ -172,6 +188,7 @@ pub fn detect_locale() -> Option<Locale> {
     None
 }
 
+#[must_use]
 pub fn translator_from_env() -> Translator {
     detect_locale()
         .map(|locale| Translator::for_locale(&locale))

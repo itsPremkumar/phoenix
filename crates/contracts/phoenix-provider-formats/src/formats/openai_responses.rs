@@ -490,7 +490,7 @@ fn add_message_items(input_items: &mut Vec<Value>, messages: &[Message], support
                             "annotations": []
                         }));
                     } else if document_media_type_is_supported(&document.mime_type) {
-                        let mut converted = convert_document(document, &DocumentFormat::OpenAi);
+                        let mut converted = convert_document(document, DocumentFormat::OpenAi);
                         let mut file = converted["file"].take();
                         file["type"] = json!("input_file");
                         text_items.push(file);

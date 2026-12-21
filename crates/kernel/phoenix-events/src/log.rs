@@ -9,18 +9,24 @@ use serde::{Deserialize, Serialize};
 pub struct EventCursor(u64);
 
 impl EventCursor {
+    #[must_use]
     pub fn start() -> Self {
         Self(0)
     }
 
+    #[must_use]
     pub fn of(sequence: u64) -> Self {
         Self(sequence)
     }
 
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn sequence(&self) -> u64 {
         self.0
     }
 
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn next(&self) -> Self {
         Self(self.0 + 1)
     }
@@ -77,6 +83,7 @@ pub enum FailureCategory {
 }
 
 impl FailureCategory {
+    #[must_use]
     pub fn classify(message: &str) -> Self {
         let lowered = message.to_ascii_lowercase();
         if lowered.contains("timeout") || lowered.contains("timed out") {
@@ -131,6 +138,12 @@ pub enum EventLogError {
 pub trait EventSink: Send + Sync {
     fn append(&self, kind: RuntimeEventKind, summary: &str, occurred_at: &str) -> EventCursor;
 
+    /// Replays the events recorded after `cursor`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ReplayGap`] when the requested events were already evicted
+    /// from the retained window.
     fn read_after(&self, cursor: EventCursor, limit: usize)
         -> Result<Vec<RuntimeEvent>, ReplayGap>;
 
@@ -147,6 +160,7 @@ pub struct DurableEventLog {
 }
 
 impl DurableEventLog {
+    #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
             events: Mutex::new(VecDeque::new()),
@@ -170,7 +184,7 @@ impl DurableEventLog {
     fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<RuntimeEvent>> {
         self.events
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -200,12 +214,10 @@ impl EventSink for DurableEventLog {
         let events = self.lock();
         let oldest = events
             .front()
-            .map(|event| event.cursor)
-            .unwrap_or_else(EventCursor::start);
+            .map_or_else(EventCursor::start, |event| event.cursor);
         let newest = events
             .back()
-            .map(|event| event.cursor)
-            .unwrap_or_else(EventCursor::start);
+            .map_or_else(EventCursor::start, |event| event.cursor);
         let wanted = cursor.next();
         if wanted <= newest && wanted < oldest {
             return Err(ReplayGap {
@@ -225,15 +237,13 @@ impl EventSink for DurableEventLog {
     fn oldest(&self) -> EventCursor {
         self.lock()
             .front()
-            .map(|event| event.cursor)
-            .unwrap_or_else(EventCursor::start)
+            .map_or_else(EventCursor::start, |event| event.cursor)
     }
 
     fn newest(&self) -> EventCursor {
         self.lock()
             .back()
-            .map(|event| event.cursor)
-            .unwrap_or_else(EventCursor::start)
+            .map_or_else(EventCursor::start, |event| event.cursor)
     }
 }
 
@@ -259,8 +269,7 @@ pub fn redact(summary: &str) -> String {
             let value_start = search_from + index + marker.len();
             let value_end = output[value_start..]
                 .find(char::is_whitespace)
-                .map(|offset| value_start + offset)
-                .unwrap_or(output.len());
+                .map_or(output.len(), |offset| value_start + offset);
             if value_end == value_start {
                 search_from = value_start;
                 continue;
@@ -326,7 +335,7 @@ mod tests {
             );
         }
         let events = log.read_after(EventCursor::of(8), 10).unwrap();
-        assert!(events.is_empty());
+        assert_eq!(events.len(), 0);
     }
 
     #[test]

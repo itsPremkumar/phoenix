@@ -121,6 +121,11 @@ pub fn theme_json(name: &str) -> Option<Cow<'static, str>> {
 /// This crate does not depend on `tracing`, so the diagnostic that would have
 /// been a warning is surfaced as a [`ThemeError`] instead. [`theme_json`]
 /// swallows it and falls back to the embedded copy.
+///
+/// # Errors
+///
+/// Returns a [`ThemeError`] when the theme file exists but cannot be read or
+/// parsed.
 pub fn try_theme_json(name: &str) -> Result<Option<Cow<'static, str>>, ThemeError> {
     try_theme_json_from_dir(name, theme_dir().as_deref())
 }
@@ -135,6 +140,11 @@ pub fn theme_json_from_dir(name: &str, dir: Option<&Path>) -> Option<Cow<'static
 }
 
 /// [`try_theme_json`] with an explicit directory instead of the environment.
+///
+/// # Errors
+///
+/// Returns a [`ThemeError`] when the theme file exists but cannot be read or
+/// parsed.
 pub fn try_theme_json_from_dir(
     name: &str,
     dir: Option<&Path>,
@@ -187,7 +197,7 @@ mod tests {
 
     impl Drop for TempDir {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 

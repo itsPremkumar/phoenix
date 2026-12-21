@@ -718,8 +718,8 @@ mod tests {
         };
     }
 
-    fn run_verify(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
-        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages.clone()));
+    fn run_verify(messages: &[Message]) -> (Vec<Message>, Vec<String>) {
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages.to_vec()));
 
         let (_fixed, issues_with_fixed) = fix_conversation(&fixed);
         assert_eq!(
@@ -727,7 +727,7 @@ mod tests {
             0,
             "Fixed conversation should have no issues, but found: {:?}\n\n{}",
             issues_with_fixed,
-            debug_conversation_fix(&messages, fixed.messages(), &issues)
+            debug_conversation_fix(messages, fixed.messages(), &issues)
         );
         (fixed.messages().clone(), issues)
     }
@@ -800,7 +800,7 @@ mod tests {
                 .with_text("User with bad tool request"),
         ];
 
-        let (fixed, issues) = run_verify(messages);
+        let (fixed, issues) = run_verify(&messages);
 
         assert_eq!(fixed.len(), 3);
 
@@ -900,7 +900,7 @@ mod tests {
             ),
         ];
 
-        let (fixed, issues) = run_verify(messages);
+        let (fixed, issues) = run_verify(&messages);
 
         assert_eq!(fixed.len(), 1);
 
@@ -976,7 +976,7 @@ mod tests {
             Message::user().with_text("Thanks!"),
         ];
 
-        let (_fixed, issues) = run_verify(messages);
+        let (_fixed, issues) = run_verify(&messages);
         assert_eq!(issues, Vec::<String>::new());
     }
 
@@ -1000,7 +1000,7 @@ mod tests {
             Message::user().with_text("thanks"),
         ];
 
-        let (fixed, issues) = run_verify(messages);
+        let (fixed, issues) = run_verify(&messages);
 
         assert_eq!(fixed.len(), 3);
         assert_has_issues_unordered!(fixed, issues, "Merged text content");
@@ -1034,7 +1034,7 @@ mod tests {
             Message::user().with_text("thanks"),
         ];
 
-        let (fixed, issues) = run_verify(messages);
+        let (fixed, issues) = run_verify(&messages);
 
         assert_eq!(fixed.len(), 3);
         assert_has_issues_unordered!(fixed, issues, "Merged text content");
@@ -1204,7 +1204,7 @@ mod tests {
 
         let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages.clone()));
 
-        assert!(!issues.is_empty());
+        assert_ne!(issues.len(), 0);
         assert!(issues.iter().any(|i| i.contains("Merged consecutive")));
 
         let fixed_messages = fixed.messages();
@@ -1226,21 +1226,26 @@ mod tests {
             .map(Message::as_concat_text)
             .collect();
 
-        assert!(!visible_texts.is_empty());
+        assert_ne!(visible_texts.len(), 0);
 
         let mut found_note1 = false;
         let mut found_note2 = false;
 
         for msg in fixed_messages {
             let text = msg.as_concat_text();
-            if text == "Non-visible note 1" {
-                assert!(!found_note2 && !found_note1);
-                found_note1 = true;
-            } else if text == "Non-visible note 2" {
-                assert!(found_note1 && !found_note2);
-                found_note2 = true;
-            } else if text == "Non-visible note 3" {
-                assert!(found_note1 && found_note2);
+            match text.as_str() {
+                "Non-visible note 1" => {
+                    assert!(!found_note2 && !found_note1);
+                    found_note1 = true;
+                }
+                "Non-visible note 2" => {
+                    assert!(found_note1 && !found_note2);
+                    found_note2 = true;
+                }
+                "Non-visible note 3" => {
+                    assert!(found_note1 && found_note2);
+                }
+                _ => {}
             }
         }
     }

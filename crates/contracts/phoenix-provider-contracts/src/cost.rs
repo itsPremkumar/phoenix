@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(u64_as_f64(0), 0.0);
         assert_eq!(u64_as_f64(u64::from(u32::MAX) + 1), 4_294_967_296.0);
         assert_eq!(u64_as_f64((1 << 53) + 1), 9_007_199_254_740_992.0);
-        assert_eq!(u64_as_f64(u64::MAX), 18_446_744_073_709_551_616.0);
+        assert_eq!(u64_as_f64(u64::MAX), 2.0_f64.powi(64));
     }
 
     #[test]
@@ -587,16 +587,6 @@ mod tests {
     /// registry wrappers behavior-identical while they delegate here.
     #[test]
     fn wrapper_corpus_matches_the_canonical_cost_math() {
-        use crate::canonical::{Pricing, PricingTier};
-        use crate::conversation::token_usage::Usage;
-
-        struct Case {
-            name: &'static str,
-            rates: CostRates,
-            tokens: TokenCounts,
-            tier: Option<(u64, f64, f64, f64, f64)>,
-        }
-
         let corpus = [
             Case {
                 name: "chat",
@@ -659,52 +649,8 @@ mod tests {
             },
         ];
 
-        let legacy_ai_rate = |rate: f64, tokens: u64| (rate / 1_000_000.0) * u64_as_f64(tokens);
-
         for case in &corpus {
-            let input = CostInput::new(case.rates, case.tokens);
-
-            // 1. phoenix-ai-types::models::calculate_cost_values legacy math.
-            let breakdown = CostMath::breakdown(input, None);
-            assert_eq!(
-                breakdown.input.as_f64(),
-                legacy_ai_rate(case.rates.input, case.tokens.input),
-                "{} input",
-                case.name
-            );
-            assert_eq!(
-                breakdown.output.as_f64(),
-                legacy_ai_rate(case.rates.output, case.tokens.output),
-                "{} output",
-                case.name
-            );
-            assert_eq!(
-                breakdown.cache_read.as_f64(),
-                legacy_ai_rate(case.rates.cache_read, case.tokens.cache_read),
-                "{} cache read",
-                case.name
-            );
-            assert_eq!(
-                breakdown.cache_write.as_f64(),
-                legacy_ai_rate(case.rates.cache_write, case.tokens.cache_write),
-                "{} cache write",
-                case.name
-            );
-            assert_eq!(
-                breakdown.total.as_f64(),
-                breakdown.input.as_f64()
-                    + breakdown.output.as_f64()
-                    + breakdown.cache_read.as_f64()
-                    + breakdown.cache_write.as_f64(),
-                "{} total",
-                case.name
-            );
-            assert_eq!(
-                calculate_cost_values(case.rates, case.tokens, None),
-                breakdown,
-                "{} public wrapper",
-                case.name
-            );
+            check_legacy_ai_types(case);
 
             // 2. phoenix-core::cost::price_usage legacy math: cached input is
             //    split out of the input tokens and billed at the cache rate.
@@ -748,92 +694,153 @@ mod tests {
             );
             assert_eq!(legacy_registry, legacy_core, "{} registry price", case.name);
 
-            // 4. canonical Pricing::estimate_cost: tier resolution + summed
-            //    token/rate products, with cache tokens clamped to input.
-            let (input_price, output_price, cache_read_price, cache_write_price) = match case
-                .tier
-                .filter(|(threshold, ..)| case.tokens.input > *threshold)
-            {
-                Some((_, input, output, cache_read, cache_write)) => {
-                    (input, output, cache_read, cache_write)
-                }
-                None => (
-                    case.rates.input,
-                    case.rates.output,
-                    case.rates.cache_read,
-                    case.rates.cache_write,
-                ),
-            };
-            let pricing = Pricing {
-                input: Some(case.rates.input),
-                output: Some(case.rates.output),
-                cache_read: Some(case.rates.cache_read),
-                cache_write: Some(case.rates.cache_write),
-                tiers: case
-                    .tier
-                    .map(|(above, input, output, cache_read, cache_write)| {
-                        vec![PricingTier {
-                            above_input_tokens: above,
-                            input: Some(input),
-                            output: Some(output),
-                            cache_read: Some(cache_read),
-                            cache_write: Some(cache_write),
-                        }]
-                    })
-                    .unwrap_or_default(),
-            };
-            let usage = Usage::new(
-                Some(
-                    i32::try_from(case.tokens.input)
-                        .expect("corpus input token count fits i32"),
-                ),
-                Some(
-                    i32::try_from(case.tokens.output)
-                        .expect("corpus output token count fits i32"),
-                ),
-                None,
-            )
-            .with_cache_tokens(
-                Some(
-                    i32::try_from(case.tokens.cache_read)
-                        .expect("corpus cache-read token count fits i32"),
-                ),
-                Some(
-                    i32::try_from(case.tokens.cache_write)
-                        .expect("corpus cache-write token count fits i32"),
-                ),
-            );
-            let input_tokens = u64_as_f64(case.tokens.input);
-            let output_tokens = u64_as_f64(case.tokens.output);
-            let cache_read_tokens = u64_as_f64(case.tokens.cache_read);
-            let cache_write_tokens = u64_as_f64(case.tokens.cache_write);
-            let uncached_input_tokens =
-                (input_tokens - cache_read_tokens - cache_write_tokens).max(0.0);
-            let legacy_canonical = (uncached_input_tokens * input_price
-                + cache_read_tokens * cache_read_price
-                + cache_write_tokens * cache_write_price
-                + output_tokens * output_price)
-                / 1_000_000.0;
-            assert_eq!(
-                CostMath::estimate_total(CostInput::new(
-                    CostRates {
-                        input: input_price,
-                        output: output_price,
-                        cache_read: cache_read_price,
-                        cache_write: cache_write_price,
-                    },
-                    case.tokens,
-                )),
-                legacy_canonical,
-                "{} canonical estimate",
-                case.name
-            );
-            assert_eq!(
-                pricing.estimate_cost(&usage),
-                Some(legacy_canonical),
-                "{} canonical wrapper",
-                case.name
-            );
+            check_canonical_estimate(case);
         }
+    }
+
+    struct Case {
+        name: &'static str,
+        rates: CostRates,
+        tokens: TokenCounts,
+        tier: Option<(u64, f64, f64, f64, f64)>,
+    }
+
+    fn check_legacy_ai_types(case: &Case) {
+        let legacy_ai_rate = |rate: f64, tokens: u64| (rate / 1_000_000.0) * u64_as_f64(tokens);
+        let input = CostInput::new(case.rates, case.tokens);
+
+        // 1. phoenix-ai-types::models::calculate_cost_values legacy math.
+        let breakdown = CostMath::breakdown(input, None);
+        assert_eq!(
+            breakdown.input.as_f64(),
+            legacy_ai_rate(case.rates.input, case.tokens.input),
+            "{} input",
+            case.name
+        );
+        assert_eq!(
+            breakdown.output.as_f64(),
+            legacy_ai_rate(case.rates.output, case.tokens.output),
+            "{} output",
+            case.name
+        );
+        assert_eq!(
+            breakdown.cache_read.as_f64(),
+            legacy_ai_rate(case.rates.cache_read, case.tokens.cache_read),
+            "{} cache read",
+            case.name
+        );
+        assert_eq!(
+            breakdown.cache_write.as_f64(),
+            legacy_ai_rate(case.rates.cache_write, case.tokens.cache_write),
+            "{} cache write",
+            case.name
+        );
+        assert_eq!(
+            breakdown.total.as_f64(),
+            breakdown.input.as_f64()
+                + breakdown.output.as_f64()
+                + breakdown.cache_read.as_f64()
+                + breakdown.cache_write.as_f64(),
+            "{} total",
+            case.name
+        );
+        assert_eq!(
+            calculate_cost_values(case.rates, case.tokens, None),
+            breakdown,
+            "{} public wrapper",
+            case.name
+        );
+    }
+
+    fn check_canonical_estimate(case: &Case) {
+        use crate::canonical::{Pricing, PricingTier};
+        use crate::conversation::token_usage::Usage;
+
+        // 4. canonical Pricing::estimate_cost: tier resolution + summed
+        //    token/rate products, with cache tokens clamped to input.
+        let (input_price, output_price, cache_read_price, cache_write_price) = match case
+            .tier
+            .filter(|(threshold, ..)| case.tokens.input > *threshold)
+        {
+            Some((_, input, output, cache_read, cache_write)) => {
+                (input, output, cache_read, cache_write)
+            }
+            None => (
+                case.rates.input,
+                case.rates.output,
+                case.rates.cache_read,
+                case.rates.cache_write,
+            ),
+        };
+        let pricing = Pricing {
+            input: Some(case.rates.input),
+            output: Some(case.rates.output),
+            cache_read: Some(case.rates.cache_read),
+            cache_write: Some(case.rates.cache_write),
+            tiers: case
+                .tier
+                .map(|(above, input, output, cache_read, cache_write)| {
+                    vec![PricingTier {
+                        above_input_tokens: above,
+                        input: Some(input),
+                        output: Some(output),
+                        cache_read: Some(cache_read),
+                        cache_write: Some(cache_write),
+                    }]
+                })
+                .unwrap_or_default(),
+        };
+        let usage = Usage::new(
+            Some(
+                i32::try_from(case.tokens.input)
+                    .expect("corpus input token count fits i32"),
+            ),
+            Some(
+                i32::try_from(case.tokens.output)
+                    .expect("corpus output token count fits i32"),
+            ),
+            None,
+        )
+        .with_cache_tokens(
+            Some(
+                i32::try_from(case.tokens.cache_read)
+                    .expect("corpus cache-read token count fits i32"),
+            ),
+            Some(
+                i32::try_from(case.tokens.cache_write)
+                    .expect("corpus cache-write token count fits i32"),
+            ),
+        );
+        let input_tokens = u64_as_f64(case.tokens.input);
+        let output_tokens = u64_as_f64(case.tokens.output);
+        let cache_read_tokens = u64_as_f64(case.tokens.cache_read);
+        let cache_write_tokens = u64_as_f64(case.tokens.cache_write);
+        let uncached_input_tokens =
+            (input_tokens - cache_read_tokens - cache_write_tokens).max(0.0);
+        let legacy_canonical = (uncached_input_tokens * input_price
+            + cache_read_tokens * cache_read_price
+            + cache_write_tokens * cache_write_price
+            + output_tokens * output_price)
+            / 1_000_000.0;
+        assert_eq!(
+            CostMath::estimate_total(CostInput::new(
+                CostRates {
+                    input: input_price,
+                    output: output_price,
+                    cache_read: cache_read_price,
+                    cache_write: cache_write_price,
+                },
+                case.tokens,
+            )),
+            legacy_canonical,
+            "{} canonical estimate",
+            case.name
+        );
+        assert_eq!(
+            pricing.estimate_cost(&usage),
+            Some(legacy_canonical),
+            "{} canonical wrapper",
+            case.name
+        );
     }
 }

@@ -22,6 +22,7 @@ pub struct FilterOut {
     pub thinking: String,
 }
 
+#[derive(Debug)]
 pub struct ThinkFilter {
     buffer: String,
     inside_think: bool,

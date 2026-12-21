@@ -14,6 +14,7 @@ pub enum Role {
 }
 
 impl Role {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Role::System => "system",
@@ -48,6 +49,7 @@ impl ContentPart {
         ContentPart::Text { text: text.into() }
     }
 
+    #[must_use]
     pub fn as_text(&self) -> Option<&str> {
         match self {
             ContentPart::Text { text } => Some(text),
@@ -145,6 +147,7 @@ impl Message {
         }
     }
 
+    #[must_use]
     pub fn text(&self) -> String {
         let mut out = String::new();
         for part in &self.parts {
@@ -164,6 +167,7 @@ impl Message {
     /// something was already written: an empty leading part does not produce a
     /// separator. This mirrors that rule exactly while measuring, so callers
     /// that only need the size stop allocating a full copy per message.
+    #[must_use]
     pub fn text_len(&self) -> usize {
         let mut len = 0usize;
         for part in &self.parts {
@@ -177,12 +181,14 @@ impl Message {
         len
     }
 
+    #[must_use]
     pub fn has_images(&self) -> bool {
         self.parts
             .iter()
             .any(|p| matches!(p, ContentPart::Image { .. }))
     }
 
+    #[must_use]
     pub fn estimated_tokens(&self) -> u64 {
         // Char-based with ceiling division, matching the workspace estimator
         // (phoenix-agent-types::usage::estimate_tokens_ceil): byte len()

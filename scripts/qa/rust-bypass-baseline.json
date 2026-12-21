@@ -178,7 +178,7 @@
       "unsafeSites": [
         "if unsafe { libc::gmtime_r(&raw const start, &raw mut civil) }.is_null() {",
         "let written = unsafe {",
-        "unsafe { libc::proc_pidpath(pid as libc::pid_t, buffer.as_mut_ptr().cast(), buffer_len) };",
+        "let written = unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer_len) };",
         "if unsafe { libc::kill(pid, signal) } == 0 {",
         "if unsafe { libc::signal(libc::SIGINT, handler) } == libc::SIG_ERR {",
         "let status = unsafe {",
@@ -188,13 +188,17 @@
         "let ok = unsafe {",
         "let ok = unsafe {",
         "unsafe {",
-        "let handler = unsafe {"
+        "unsafe {",
+        "let handler = unsafe { action.assume_init().sa_sigaction };"
       ],
-      "suppressions": []
+      "suppressions": [
+        "clippy::as_conversions, reason = \"signal requires an integer handler; no safe fn-pointer conversion exists and transmute is forbidden\""
+      ]
     },
     "crates/contracts/phoenix-agent-types-platform/src/platform/terminal.rs": {
       "unsafeSites": [
-        "unsafe {",
+        "let result = unsafe { libc::tcgetattr(fd, attrs.as_mut_ptr()) };",
+        "Some(unsafe { attrs.assume_init() })",
         "unsafe { libc::tcsetattr(fd, libc::TCSANOW, std::ptr::from_ref(attrs)) == 0 }"
       ],
       "suppressions": []
@@ -220,7 +224,9 @@
     },
     "crates/contracts/phoenix-agent-types/src/ai/mod.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_field_names, reason = \"public wire type read across the workspace; the rename is tracked as a follow-up\""
+      ]
     },
     "crates/contracts/phoenix-agent-types/src/ai/routing.rs": {
       "unsafeSites": [],
@@ -292,7 +298,9 @@
     },
     "crates/contracts/phoenix-agent-types/src/daemon/worker.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::enum_variant_names, reason = \"public wire enum re-exported by the daemon contracts; the variant rename is tracked as a follow-up\""
+      ]
     },
     "crates/contracts/phoenix-agent-types/src/goal.rs": {
       "unsafeSites": [],
@@ -356,6 +364,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/contracts/phoenix-desktop-types/src/hud_service.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/contracts/phoenix-desktop-types/src/lib.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -402,7 +414,9 @@
     },
     "crates/contracts/phoenix-provider-contracts/src/base.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_excessive_bools, reason = \"Wire-format serde DTO for a provider config key; required, secret, oauth_flow, device_code_flow and primary are independent serialized facts, and enum grouping would change the JSON contract\""
+      ]
     },
     "crates/contracts/phoenix-provider-contracts/src/cache_semantics.rs": {
       "unsafeSites": [],
@@ -414,7 +428,9 @@
     },
     "crates/contracts/phoenix-provider-contracts/src/canonical/catalog.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_excessive_bools, reason = \"Wire-format catalog DTO mirroring the models.dev capability flags; each bool is an independent advertised capability, not a state machine\""
+      ]
     },
     "crates/contracts/phoenix-provider-contracts/src/canonical/model.rs": {
       "unsafeSites": [],
@@ -442,11 +458,15 @@
     },
     "crates/contracts/phoenix-provider-contracts/src/conversation/message.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_excessive_bools, reason = \"wire-format serde DTO; user-visible, agent-visible, limit-reached, steer and turn-context bools are independent serialized facts\""
+      ]
     },
     "crates/contracts/phoenix-provider-contracts/src/conversation/token_usage.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_field_names, reason = \"public wire type read across the workspace; the workspace-wide rename is tracked as a dedicated task\""
+      ]
     },
     "crates/contracts/phoenix-provider-contracts/src/conversation/tool_request.rs": {
       "unsafeSites": [],
@@ -578,7 +598,10 @@
     },
     "crates/contracts/phoenix-sdk-types/src/custom_requests.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_excessive_bools, reason = \"wire-format serde DTO for a provider config key; required, secret, oauth-flow, device-code-flow and primary are independent serialized facts and enum grouping would change the JSON contract\"",
+        "clippy::struct_excessive_bools, reason = \"wire-format serde DTO for the provider inventory; configured, available, acp, visible-in-setup, deprecated, supports-refresh, refreshing and stale are independent serialized facts and enum grouping would change the JSON contract\""
+      ]
     },
     "crates/contracts/phoenix-sdk-types/src/custom_requests/recipe.rs": {
       "unsafeSites": [],
@@ -1792,7 +1815,6 @@
     },
     "crates/hosts/phoenix-supervisor/src/process.rs": {
       "unsafeSites": [
-        "let result = unsafe { libc::kill(pid, signal) };",
         "let result = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) };"
       ],
       "suppressions": []
@@ -2738,9 +2760,9 @@
         "let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };",
         "if unsafe {",
         "if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) }",
-        "unsafe { ResumeThread(thread.as_raw_handle()) };",
-        "unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };",
-        "unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut exit_code) };",
+        "let resumed = unsafe { ResumeThread(thread.as_raw_handle()) };",
+        "let waited = unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };",
+        "let queried = unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut exit_code) };",
         "let status = unsafe {",
         "if unsafe {",
         "unsafe {",
@@ -4244,6 +4266,10 @@
       "suppressions": []
     },
     "crates/plugins/agents/phoenix-agent/src/roles.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/agents/phoenix-agent/src/run_lease.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -9251,6 +9277,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/tools/phoenix-browser/src/agent_browser.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/tools/phoenix-browser/src/browser.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -9260,6 +9290,10 @@
       "suppressions": []
     },
     "crates/plugins/tools/phoenix-browser/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-browser/src/obscura.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -9292,6 +9326,50 @@
       "suppressions": []
     },
     "crates/plugins/tools/phoenix-code-mode/src/scan.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-computer-use/src/backend/fake.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-computer-use/src/backend/mod.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-computer-use/src/backend/native.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-computer-use/src/error.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-computer-use/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-computer-use/src/plugin.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-computer-use/src/policy.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-computer-use/src/protocol.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-computer-use/src/router.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-computer-use/src/session.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-computer-use/src/tools.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -9372,6 +9450,10 @@
       "suppressions": []
     },
     "crates/plugins/tools/phoenix-mcp-tasks/src/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-mcp-tasks/src/tasks/attribution.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -9471,11 +9553,19 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/tools/phoenix-multimodal/src/ocr_models.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/tools/phoenix-multimodal/src/vision.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/tools/phoenix-multimodal/src/wake_word.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-multimodal/tests/real_ocr.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -9532,6 +9622,10 @@
       "suppressions": []
     },
     "crates/plugins/tools/phoenix-skills/src/workspace.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-tools/src/browser_backend.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -9652,6 +9746,10 @@
       "suppressions": []
     },
     "crates/plugins/tools/phoenix-voice/src/sherpa_vad.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/tools/phoenix-voice/tests/real_models.rs": {
       "unsafeSites": [],
       "suppressions": []
     },

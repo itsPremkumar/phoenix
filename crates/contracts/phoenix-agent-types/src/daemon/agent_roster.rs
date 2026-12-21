@@ -68,13 +68,13 @@ pub fn roster_agent_id(
     rlm_child_id: Option<&str>,
     parent_key: Option<&str>,
 ) -> String {
-    if runtime_kind == "subagent" {
-        if let Some(child_id) = rlm_child_id {
-            return match parent_key {
-                Some(key) if !key.is_empty() => format!("{key}#{child_id}"),
-                _ => child_id.to_string(),
-            };
-        }
+    if runtime_kind == "subagent"
+        && let Some(child_id) = rlm_child_id
+    {
+        return match parent_key {
+            Some(key) if !key.is_empty() => format!("{key}#{child_id}"),
+            _ => child_id.to_string(),
+        };
     }
     session_id.to_string()
 }
@@ -111,10 +111,11 @@ pub struct SessionActivityOptions {
 pub fn session_activity_detail(summary: &Value, options: &SessionActivityOptions) -> String {
     let str_field = |name: &str| summary.get(name).and_then(Value::as_str);
     let active = |name: &str| summary.get(name).and_then(Value::as_bool) == Some(true);
-    if let Some(worker_state) = str_field("workerState") {
-        if str_field("statusLabel").is_none() && worker_state != "ready" {
-            return worker_state.to_string();
-        }
+    if let Some(worker_state) = str_field("workerState")
+        && str_field("statusLabel").is_none()
+        && worker_state != "ready"
+    {
+        return worker_state.to_string();
     }
     if summary
         .get("isCompacting")

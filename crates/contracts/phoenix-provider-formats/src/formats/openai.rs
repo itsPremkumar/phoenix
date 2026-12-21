@@ -304,7 +304,7 @@ pub fn format_messages_with_options(
                                         has_non_text_content = true;
                                         content_array
                                             .push(json!({"type": "text", "text": text.text}));
-                                        content_array.push(convert_image(&image, image_format));
+                                        content_array.push(convert_image(&image, *image_format));
                                     } else {
                                         content_array
                                             .push(json!({"type": "text", "text": text.text}));
@@ -382,7 +382,7 @@ pub fn format_messages_with_options(
                                                 role: "user".to_string(),
                                                 content: Some(json!([convert_image(
                                                     &image.clone(),
-                                                    image_format
+                                                    *image_format
                                                 )])),
                                                 ..Default::default()
                                             });
@@ -434,7 +434,7 @@ pub fn format_messages_with_options(
                     if message.role == Role::User {
                         if options.supports_vision {
                             has_non_text_content = true;
-                            content_array.push(convert_image(image, image_format));
+                            content_array.push(convert_image(image, *image_format));
                         } else {
                             content_array.push(json!({
                                 "type": "text",
@@ -456,7 +456,7 @@ pub fn format_messages_with_options(
                         }));
                     } else if document_media_type_is_supported(&document.mime_type) {
                         has_non_text_content = true;
-                        content_array.push(convert_document(document, &DocumentFormat::OpenAi));
+                        content_array.push(convert_document(document, DocumentFormat::OpenAi));
                     } else {
                         content_array.push(json!({
                             "type": "text",

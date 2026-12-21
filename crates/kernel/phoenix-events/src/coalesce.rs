@@ -11,17 +11,21 @@ pub enum Edge {
 }
 
 impl Edge {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn is_flushable(&self) -> bool {
         matches!(self, Edge::Gate | Edge::Terminal)
     }
 }
 
+#[derive(Debug)]
 pub struct CoalescingSink<S: EventSink> {
     inner: S,
     pending: Mutex<BTreeMap<String, (RuntimeEventKind, String)>>,
 }
 
 impl<S: EventSink> CoalescingSink<S> {
+    #[must_use]
     pub fn new(inner: S) -> Self {
         Self {
             inner,
@@ -71,10 +75,11 @@ impl<S: EventSink> CoalescingSink<S> {
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, (RuntimeEventKind, String)>> {
         self.pending
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
+#[derive(Debug)]
 pub struct RecordingSink {
     events: Mutex<Vec<RuntimeEvent>>,
     sequence: std::sync::atomic::AtomicU64,
@@ -87,6 +92,7 @@ impl Default for RecordingSink {
 }
 
 impl RecordingSink {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             events: Mutex::new(Vec::new()),
@@ -97,14 +103,14 @@ impl RecordingSink {
     pub fn events(&self) -> Vec<RuntimeEvent> {
         self.events
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
     pub fn len(&self) -> usize {
         self.events
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len()
     }
 
@@ -123,7 +129,7 @@ impl EventSink for RecordingSink {
         let mut events = self
             .events
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         events.push(RuntimeEvent {
             cursor,
             kind,
@@ -150,15 +156,13 @@ impl EventSink for RecordingSink {
     fn oldest(&self) -> EventCursor {
         self.events()
             .first()
-            .map(|event| event.cursor)
-            .unwrap_or_else(EventCursor::start)
+            .map_or_else(EventCursor::start, |event| event.cursor)
     }
 
     fn newest(&self) -> EventCursor {
         self.events()
             .last()
-            .map(|event| event.cursor)
-            .unwrap_or_else(EventCursor::start)
+            .map_or_else(EventCursor::start, |event| event.cursor)
     }
 }
 

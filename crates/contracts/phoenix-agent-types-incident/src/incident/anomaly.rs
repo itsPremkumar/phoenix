@@ -6,10 +6,10 @@ use std::collections::HashMap;
 
 #[must_use]
 pub fn format_incident_duration(ms: i64) -> String {
-    let total_seconds = ((ms + 500) / 1000).max(1);
-    let seconds = total_seconds % 60;
-    let minutes = (total_seconds / 60) % 60;
-    let hours = total_seconds / 3600;
+    let total_seconds = (ms + 500).div_euclid(1000).max(1);
+    let seconds = total_seconds.rem_euclid(60);
+    let minutes = total_seconds.div_euclid(60) % 60;
+    let hours = total_seconds.div_euclid(3600);
     if hours > 0 {
         let minute_part = if minutes > 0 {
             format!("{minutes}m")
@@ -41,9 +41,13 @@ fn densest_window_run(items: &[IncidentEvent], window_ms: i64) -> (usize, usize)
     let mut best_start = 0;
     let mut best_count = 0;
     let mut start = 0;
-    for end in 0..items.len() {
-        while items[end].time_ms - items[start].time_ms > window_ms {
-            start += 1;
+    for (end, item) in items.iter().enumerate() {
+        while let Some(window_start) = items.get(start) {
+            if item.time_ms - window_start.time_ms > window_ms {
+                start += 1;
+            } else {
+                break;
+            }
         }
         let count = end - start + 1;
         if count > best_count {
@@ -81,11 +85,13 @@ pub fn compute_incident_anomalies(events: &[IncidentEvent]) -> Vec<IncidentEvent
             .collect();
         if timeouts.len() >= 2 {
             let (start, count) = densest_window_run(&timeouts, TIMEOUT_STALL_WINDOW_MS);
-            if count >= 2 {
-                let cluster = &timeouts[start..start + count];
-                let span = cluster[cluster.len() - 1].time_ms - cluster[0].time_ms;
+            if count >= 2
+                && let Some(cluster) = timeouts.get(start..start + count)
+                && let (Some(first), Some(last)) = (cluster.first(), cluster.last())
+            {
+                let span = last.time_ms - first.time_ms;
                 anomalies.push(anomaly(
-                    cluster[0].time_ms,
+                    first.time_ms,
                     IncidentSeverity::Error,
                     subject,
                     format!(
@@ -103,11 +109,13 @@ pub fn compute_incident_anomalies(events: &[IncidentEvent]) -> Vec<IncidentEvent
             .collect();
         if burst.len() >= ERROR_BURST_THRESHOLD {
             let (start, count) = densest_window_run(&burst, ERROR_BURST_WINDOW_MS);
-            if count >= ERROR_BURST_THRESHOLD {
-                let cluster = &burst[start..start + count];
-                let span = cluster[cluster.len() - 1].time_ms - cluster[0].time_ms;
+            if count >= ERROR_BURST_THRESHOLD
+                && let Some(cluster) = burst.get(start..start + count)
+                && let (Some(first), Some(last)) = (cluster.first(), cluster.last())
+            {
+                let span = last.time_ms - first.time_ms;
                 anomalies.push(anomaly(
-                    cluster[0].time_ms,
+                    first.time_ms,
                     max_severity(cluster),
                     subject,
                     format!(
@@ -120,10 +128,13 @@ pub fn compute_incident_anomalies(events: &[IncidentEvent]) -> Vec<IncidentEvent
         }
         if subject.starts_with("session ") {
             for window in group.windows(2) {
-                let gap = window[1].time_ms - window[0].time_ms;
+                let [previous, current] = window else {
+                    continue;
+                };
+                let gap = current.time_ms - previous.time_ms;
                 if gap >= STALL_GAP_MS {
                     anomalies.push(anomaly(
-                        window[0].time_ms,
+                        previous.time_ms,
                         IncidentSeverity::Warn,
                         subject,
                         format!(
@@ -176,8 +187,10 @@ pub fn latest_incident_stall_timeout_by_subject(events: &[IncidentEvent]) -> Has
         let mut timeouts = timeouts.clone();
         timeouts.sort_by_key(|incident| incident.time_ms);
         let (start, count) = densest_window_run(&timeouts, TIMEOUT_STALL_WINDOW_MS);
-        if count >= 2 {
-            latest_by_subject.insert(subject.clone(), timeouts[start + count - 1].time_ms);
+        if count >= 2
+            && let Some(last) = timeouts.get(start + count - 1)
+        {
+            latest_by_subject.insert(subject.clone(), last.time_ms);
         }
     }
     latest_by_subject

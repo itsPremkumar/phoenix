@@ -49,7 +49,9 @@ fn make_sane(attrs: &mut libc::termios) {
     attrs.c_lflag |=
         libc::ISIG | libc::ICANON | libc::ECHO | libc::ECHOE | libc::ECHOK | libc::IEXTEN;
     for (index, value) in SANE_CONTROL_CHARS {
-        attrs.c_cc[index] = value;
+        if let Some(control) = attrs.c_cc.get_mut(index) {
+            *control = value;
+        }
     }
 }
 
@@ -70,14 +72,13 @@ fn tty() -> Option<File> {
 fn read_attrs(fd: RawFd) -> Option<libc::termios> {
     let mut attrs = std::mem::MaybeUninit::<libc::termios>::uninit();
     // SAFETY: `fd` is a live descriptor borrowed by the caller and `attrs.as_mut_ptr()` is
-    // a valid out-parameter for one `termios`; `tcgetattr` initializes every field on
-    // success, and the value is only read after the success check.
-    unsafe {
-        if libc::tcgetattr(fd, attrs.as_mut_ptr()) != 0 {
-            return None;
-        }
-        Some(attrs.assume_init())
+    // a valid out-parameter for one `termios`; `tcgetattr` initializes every field on success.
+    let result = unsafe { libc::tcgetattr(fd, attrs.as_mut_ptr()) };
+    if result != 0 {
+        return None;
     }
+    // SAFETY: the successful `tcgetattr` call above initialized every field of `attrs`.
+    Some(unsafe { attrs.assume_init() })
 }
 
 #[cfg(unix)]
@@ -120,10 +121,10 @@ pub fn ensure_cooked_tty() -> TtyCooked {
     }
     make_sane(&mut attrs);
     if !write_attrs(fd, &attrs) {
-        let _ = io::Write::write_all(
+        drop(io::Write::write_all(
             &mut io::stderr(),
             b"Phoenix: a raw terminal could not be repaired.\n",
-        );
+        ));
         return TtyCooked::Unavailable;
     }
     TtyCooked::Repaired
@@ -194,7 +195,7 @@ mod tests {
 
     #[test]
     fn a_non_tty_descriptor_reports_no_termios_instead_of_failing_unsafely() {
-        let (reader, _writer) = std::io::pipe().expect("create an isolated pipe");
+        let (reader, _writer) = io::pipe().expect("create an isolated pipe");
         let fd = reader.as_raw_fd();
         assert!(read_attrs(fd).is_none());
         assert!(!write_attrs(fd, &attrs_with(0)));

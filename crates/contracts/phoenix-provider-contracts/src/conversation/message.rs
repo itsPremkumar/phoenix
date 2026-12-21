@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::fmt;
 use uuid::Uuid;
 
+#[derive(Debug)]
 pub enum ToolCallResult<T> {
     Success { value: T },
     Error { error: String },
@@ -806,6 +807,10 @@ pub type OperationNotes =
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire-format serde DTO; user-visible, agent-visible, limit-reached, steer and turn-context bools are independent serialized facts"
+)]
 pub struct MessageMetadata {
     pub user_visible: bool,
     pub agent_visible: bool,

@@ -36,17 +36,19 @@ impl TransportListener for tokio::net::UnixListener {
     fn accept(&self) -> AcceptFuture<'_> {
         Box::pin(async move {
             let (stream, _address) = self.accept().await?;
-            Ok(Box::new(stream) as Box<dyn TransportStream>)
+            let stream: Box<dyn TransportStream> = Box::new(stream);
+            Ok(stream)
         })
     }
 }
 
 #[cfg(unix)]
-const MAX_SUN_PATH: usize = std::mem::size_of::<libc::sockaddr_un>()
+const MAX_SUN_PATH: usize = size_of::<libc::sockaddr_un>()
     - std::mem::offset_of!(libc::sockaddr_un, sun_path)
     - 1;
 
 #[cfg(unix)]
+#[derive(Debug)]
 pub struct UnixSocketAddress {
     address: std::path::PathBuf,
     _dir: Option<std::fs::File>,
@@ -114,6 +116,10 @@ impl UnixSocketAddress {
 }
 
 #[cfg(unix)]
+/// # Errors
+///
+/// Returns an error when the socket address cannot be represented or the
+/// listener cannot be bound.
 pub async fn bind_transport(path: &Path) -> Result<Box<dyn TransportListener>> {
     let address = UnixSocketAddress::new(path)?;
     let listener = tokio::net::UnixListener::bind(address.effective())?;
@@ -121,6 +127,10 @@ pub async fn bind_transport(path: &Path) -> Result<Box<dyn TransportListener>> {
 }
 
 #[cfg(unix)]
+/// # Errors
+///
+/// Returns an error when the socket address cannot be represented or the
+/// connection fails.
 pub async fn connect_transport(path: &Path) -> Result<Box<dyn TransportStream>> {
     let address = UnixSocketAddress::new(path)?;
     let stream = tokio::net::UnixStream::connect(address.effective()).await?;
@@ -162,7 +172,8 @@ impl TransportListener for super::windows_pipe::NamedPipeListener {
     fn accept(&self) -> AcceptFuture<'_> {
         Box::pin(async move {
             let server = self.accept().await?;
-            Ok(Box::new(server) as Box<dyn TransportStream>)
+            let stream: Box<dyn TransportStream> = Box::new(server);
+            Ok(stream)
         })
     }
 }
@@ -228,6 +239,10 @@ fn fnv1a64(bytes: &str) -> u64 {
 }
 
 #[cfg(windows)]
+/// # Errors
+///
+/// Returns an error when the pipe name cannot be derived from `path` or the
+/// listener cannot be bound.
 pub async fn bind_transport(path: &Path) -> Result<Box<dyn TransportListener>> {
     let name = pipe_name(path)?;
     let listener = super::windows_pipe::NamedPipeListener::bind(&name)?;
@@ -235,6 +250,10 @@ pub async fn bind_transport(path: &Path) -> Result<Box<dyn TransportListener>> {
 }
 
 #[cfg(windows)]
+/// # Errors
+///
+/// Returns an error when the pipe name cannot be derived from `path` or the
+/// client cannot connect to the pipe.
 pub async fn connect_transport(path: &Path) -> Result<Box<dyn TransportStream>> {
     let name = pipe_name(path)?;
     let client = super::windows_pipe::connect(&name).await?;
@@ -244,7 +263,13 @@ pub async fn connect_transport(path: &Path) -> Result<Box<dyn TransportStream>> 
 pub trait BlockingTransportStream:
     std::fmt::Debug + std::io::Read + std::io::Write + Send + Sync
 {
+    /// # Errors
+    ///
+    /// Returns the OS error when the underlying stream cannot be duplicated.
     fn try_clone_box(&self) -> std::io::Result<Box<dyn BlockingTransportStream>>;
+    /// # Errors
+    ///
+    /// Returns the OS error when the read timeout cannot be applied.
     fn set_read_timeout(&self, timeout: std::time::Duration) -> std::io::Result<()>;
 }
 
@@ -260,6 +285,10 @@ impl BlockingTransportStream for std::os::unix::net::UnixStream {
 }
 
 #[cfg(unix)]
+/// # Errors
+///
+/// Returns an error when `path` is not a valid Unix socket address or the
+/// connection fails.
 pub fn connect_blocking(path: &Path) -> std::io::Result<Box<dyn BlockingTransportStream>> {
     let address = UnixSocketAddress::new(path).map_err(std::io::Error::other)?;
     let stream = std::os::unix::net::UnixStream::connect(address.effective())?;
@@ -267,6 +296,10 @@ pub fn connect_blocking(path: &Path) -> std::io::Result<Box<dyn BlockingTranspor
 }
 
 #[cfg(windows)]
+/// # Errors
+///
+/// Returns an error when the pipe name cannot be derived from `path` or the
+/// blocking client cannot connect.
 pub fn connect_blocking(path: &Path) -> std::io::Result<Box<dyn BlockingTransportStream>> {
     let name = pipe_name(path).map_err(std::io::Error::other)?;
     let client = super::windows_pipe::BlockingPipeClient::connect(&name)?;
@@ -279,34 +312,32 @@ mod tests {
     #[cfg(target_os = "linux")]
     use std::os::unix::fs::FileTypeExt;
 
-    fn dir_of_exact_len(tag: &str, target: usize) -> std::path::PathBuf {
+    fn dir_of_exact_len(tag: &str, target: usize) -> Option<std::path::PathBuf> {
         let tag = format!("pa-transport-sun-path-{tag}");
         let base = std::env::temp_dir().join(&tag);
         let base = if base.as_os_str().len() + 21 <= target {
             base
         } else {
-            std::path::Path::new("/tmp").join(&tag)
+            Path::new("/tmp").join(&tag)
         };
         let mut dir = base;
         while dir.as_os_str().len() + 22 <= target {
             dir = dir.join("d".repeat(20));
         }
-        let pad = target
-            .checked_sub(dir.as_os_str().len() + 1)
-            .expect("base must leave room for a file name");
+        let pad = target.checked_sub(dir.as_os_str().len() + 1)?;
         dir = dir.join("d".repeat(pad));
         assert_eq!(dir.as_os_str().len(), target);
-        std::fs::create_dir_all(&dir).expect("create deep dir");
-        dir
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(dir)
     }
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn over_limit_paths_bind_connect_and_land_in_place() {
         use tokio::io::AsyncReadExt;
-        let dir = dir_of_exact_len("roundtrip", 120);
+        let dir = dir_of_exact_len("roundtrip", 120).expect("deep dir for the roundtrip case");
         let socket = dir.join("worker-test.sock");
-        let _ = std::fs::remove_file(&socket);
+        drop(std::fs::remove_file(&socket));
         assert!(socket.as_os_str().len() > MAX_SUN_PATH);
 
         bind_transport(&socket)
@@ -336,19 +367,19 @@ mod tests {
         let mut buf = [0u8; 4];
         reader.read_exact(&mut buf).await.expect("client read");
         assert_eq!(&buf, b"ping");
-        let _ = std::fs::remove_file(&socket);
+        drop(std::fs::remove_file(&socket));
     }
 
     #[tokio::test]
     async fn paths_at_the_limit_bind_directly() {
-        let dir = dir_of_exact_len("boundary", 96);
+        let dir = dir_of_exact_len("boundary", 96).expect("deep dir for the boundary case");
         let name = "x".repeat(MAX_SUN_PATH - dir.as_os_str().len() - 1);
         let socket = dir.join(name);
         assert_eq!(socket.as_os_str().len(), MAX_SUN_PATH);
         bind_transport(&socket)
             .await
             .expect("bind at exactly the limit");
-        let _ = std::fs::remove_file(&socket);
+        drop(std::fs::remove_file(&socket));
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -369,7 +400,7 @@ mod tests {
 
     #[tokio::test]
     async fn over_limit_paths_without_a_short_name_error_clearly() {
-        let dir = dir_of_exact_len("toolong", 120);
+        let dir = dir_of_exact_len("toolong", 120).expect("deep dir for the too-long case");
         let socket = dir.join("n".repeat(120));
         assert!(socket.as_os_str().len() > MAX_SUN_PATH);
         let error = bind_transport(&socket)
@@ -377,7 +408,7 @@ mod tests {
             .err()
             .expect("no short address exists");
         assert!(error.to_string().contains("exceeds"), "{error}");
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 }
 
@@ -440,11 +471,11 @@ mod pipe_name_tests {
         let _lock = CWD_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _guard = CwdGuard::capture();
-        let first = tempfile_dir();
+        let _guard = CwdGuard::capture().expect("current dir");
+        let first = tempfile_dir().expect("create the cwd pin dir");
         std::env::set_current_dir(&first).expect("chdir first");
         let here = pipe_name(Path::new("daemon.sock")).expect("derives");
-        let second = tempfile_dir();
+        let second = tempfile_dir().expect("create the cwd pin dir");
         std::env::set_current_dir(&second).expect("chdir second");
         let elsewhere = pipe_name(Path::new("daemon.sock")).expect("derives");
         assert_ne!(
@@ -460,21 +491,21 @@ mod pipe_name_tests {
     struct CwdGuard(std::path::PathBuf);
 
     impl CwdGuard {
-        fn capture() -> Self {
-            Self(std::env::current_dir().expect("current dir"))
+        fn capture() -> Option<Self> {
+            Some(Self(std::env::current_dir().ok()?))
         }
     }
 
     impl Drop for CwdGuard {
         fn drop(&mut self) {
-            let _ = std::env::set_current_dir(&self.0);
+            drop(std::env::set_current_dir(&self.0));
         }
     }
 
-    fn tempfile_dir() -> std::path::PathBuf {
+    fn tempfile_dir() -> Option<std::path::PathBuf> {
         let dir = std::env::temp_dir().join(format!("pa-pipe-name-cwd-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).expect("create the cwd pin dir");
-        dir
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(dir)
     }
 
     fn uuid_like() -> u64 {

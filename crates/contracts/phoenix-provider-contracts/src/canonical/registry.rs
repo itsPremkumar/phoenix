@@ -65,6 +65,7 @@ fn v2_enabled() -> bool {
         .is_ok_and(|value| value.trim().eq_ignore_ascii_case("off"))
 }
 
+#[derive(Debug)]
 pub struct CanonicalModelRegistryGuard(RwLockReadGuard<'static, Result<CanonicalModelRegistry>>);
 
 impl Deref for CanonicalModelRegistryGuard {
@@ -363,6 +364,7 @@ pub fn load_cached_catalog(cache_dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
+#[derive(Debug)]
 pub struct RemoteCatalog {
     body: Vec<u8>,
     etag: Option<String>,

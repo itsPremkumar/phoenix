@@ -13,6 +13,11 @@ pub trait RunRepository: Send + Sync {
     /// settles a run whose executor is still alive. Backends without lease
     /// support report the operation as unavailable; recovery then keeps its
     /// pre-lease behavior for their runs.
+    ///
+    /// Callers must claim only after winning the run's transition into an
+    /// active state (or consuming its tool approval): a claim takes over any
+    /// previous lease, which is safe only because the run state machine
+    /// admits one executor at a time.
     async fn claim_run_lease(
         &self,
         _id: RunId,

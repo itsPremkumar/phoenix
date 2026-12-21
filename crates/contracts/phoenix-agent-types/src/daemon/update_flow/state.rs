@@ -144,7 +144,7 @@ mod tests {
     fn every_state_has_an_outgoing_or_terminal_role() {
         for state in ALL {
             if state.is_terminal() {
-                assert!(state.successors().is_empty());
+                assert_eq!(state.successors().len(), 0);
             } else {
                 assert!(
                     !state.successors().is_empty(),

@@ -537,82 +537,98 @@ fn resolved() -> &'static ResolvedConfig {
 // ---- Public accessors ----
 
 /// Pattern → human-readable kind pairs used by [`redact`] and `scan_text`.
+#[must_use]
 pub fn secret_patterns() -> &'static [(&'static str, &'static str)] {
     &resolved().secret_patterns
 }
 
 /// Private-data patterns (email addresses, card numbers) used by [`redact`].
+#[must_use]
 pub fn private_patterns() -> &'static [(&'static str, &'static str)] {
     &resolved().private_patterns
 }
 
 /// Union of all secret token prefixes across Phoenix.
+#[must_use]
 pub fn secret_prefixes() -> &'static [&'static str] {
     &resolved().secret_prefixes
 }
 
 /// Union of all sensitive JSON/TOML key hints across Phoenix.
+#[must_use]
 pub fn sensitive_key_hints() -> &'static [&'static str] {
     &resolved().sensitive_key_hints
 }
 
 /// Protected file names (from `phoenix-security`'s consequence analyzer).
+#[must_use]
 pub fn protected_names() -> &'static [&'static str] {
     &resolved().protected_names
 }
 
 /// Protected path fragments (from `phoenix-security`'s consequence analyzer).
+#[must_use]
 pub fn protected_fragments() -> &'static [&'static str] {
     &resolved().protected_fragments
 }
 
 /// Prefix → minimum suffix length table from brain-agent's sanitizer.
+#[must_use]
 pub fn key_prefix_min_lengths() -> &'static [(&'static str, usize)] {
     &resolved().key_prefix_min_lengths
 }
 
 /// Field names reported as secret-like by `phoenix-security::scan`.
+#[must_use]
 pub fn scan_secret_field_names() -> &'static [&'static str] {
     &resolved().scan_secret_field_names
 }
 
 /// Exact key names treated as sensitive by `phoenix-security::redact`.
+#[must_use]
 pub fn security_sensitive_keys() -> &'static [&'static str] {
     &resolved().security_sensitive_keys
 }
 
 /// Sensitive key hints used by `phoenix-sanitization::redact`.
+#[must_use]
 pub fn sanitization_sensitive_key_hints() -> &'static [&'static str] {
     &resolved().sanitization_sensitive_key_hints
 }
 
 /// Bare token prefixes used by `phoenix-sanitization::redact`.
+#[must_use]
 pub fn sanitization_secret_token_prefixes() -> &'static [&'static str] {
     &resolved().sanitization_secret_token_prefixes
 }
 
 /// Credential-shaped value prefixes used by `phoenix-sanitization::redact`.
+#[must_use]
 pub fn sanitization_credential_value_prefixes() -> &'static [&'static str] {
     &resolved().sanitization_credential_value_prefixes
 }
 
 /// Opaque token prefixes used by `phoenix-sanitization::redact`.
+#[must_use]
 pub fn sanitization_bare_opaque_token_prefixes() -> &'static [&'static str] {
     &resolved().sanitization_bare_opaque_token_prefixes
 }
 
 /// Sensitive keys used by brain-agent's sanitizer.
+#[must_use]
 pub fn brain_sensitive_keys() -> &'static [&'static str] {
     &resolved().brain_sensitive_keys
 }
 
 /// Command substrings whose following value is redacted by brain-agent.
+#[must_use]
 pub fn brain_command_sensitive_patterns() -> &'static [&'static str] {
     &resolved().brain_command_sensitive_patterns
 }
 
 // ---- Redaction entry point ----
 
+#[must_use]
 pub fn redact(text: &str) -> (String, Vec<String>) {
     let mut out = text.to_string();
     let mut kinds = Vec::new();

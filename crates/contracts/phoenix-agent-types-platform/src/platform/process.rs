@@ -6,7 +6,7 @@ pub fn process_start_id(pid: u32) -> Option<String> {
     }
     if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         let command_end = stat.rfind(')')?;
-        let start_time = stat[command_end + 2..].split(' ').nth(19)?;
+        let start_time = stat.get(command_end + 2..)?.split(' ').nth(19)?;
         if !start_time.is_empty() {
             return Some(format!("proc:{start_time}"));
         }
@@ -66,7 +66,7 @@ fn ps_process_start_id(pid: u32) -> Option<String> {
             std::ptr::null_mut(),
         )
     };
-    let lstart = String::from_utf8_lossy(&buffer[..written]);
+    let lstart = String::from_utf8_lossy(buffer.get(..written)?);
     (written > 0).then(|| format!("ps:{lstart}"))
 }
 
@@ -101,7 +101,10 @@ pub fn process_executable_path(pid: u32) -> Option<std::path::PathBuf> {
     if pid == 0 {
         return None;
     }
-    let mut buffer = [0u8; 4 * libc::PATH_MAX as usize];
+    let Ok(path_max) = usize::try_from(libc::PATH_MAX) else {
+        return None;
+    };
+    let mut buffer = vec![0u8; 4 * path_max];
     let Ok(buffer_len) = u32::try_from(buffer.len()) else {
         return None;
     };
@@ -151,12 +154,16 @@ pub fn process_executable_path(pid: u32) -> Option<std::path::PathBuf> {
     if written == 0 {
         return None;
     }
-    let end = buffer[..(size as usize).min(buffer.len())]
+    let size = usize::try_from(size).map_or(buffer.len(), |size| size.min(buffer.len()));
+    let end = buffer
         .iter()
+        .take(size)
         .position(|wide| *wide == 0)
-        .unwrap_or((size as usize).min(buffer.len()));
+        .unwrap_or(size);
+    // Invariant: `end` is either a position within `buffer[..size]` or `size`,
+    // and `size <= buffer.len()`, so `end <= buffer.len()` and `split_at` is safe.
     Some(std::path::PathBuf::from(String::from_utf16_lossy(
-        &buffer[..end],
+        buffer.split_at(end).0,
     )))
 }
 
@@ -188,6 +195,9 @@ fn set_sigint_disposition(handler: libc::sighandler_t) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
+/// # Errors
+///
+/// Returns an error when sending `SIGTSTP` to the process group fails.
 pub fn stop_own_process_group() -> anyhow::Result<()> {
     if let Err(error) = send_signal(0, libc::SIGTSTP) {
         anyhow::bail!("stopping the process group failed: {error}");
@@ -199,13 +209,21 @@ pub fn stop_own_process_group() -> anyhow::Result<()> {
 extern "C" fn swallow_sigint(_signal: libc::c_int) {}
 
 #[cfg(unix)]
+/// # Errors
+///
+/// Returns an error when the `SIGINT` disposition cannot be changed.
 pub fn ignore_sigint_for_suspend() -> anyhow::Result<()> {
     let handler: extern "C" fn(libc::c_int) = swallow_sigint;
-    set_sigint_disposition(handler as libc::sighandler_t)
+    #[expect(clippy::as_conversions, reason = "signal requires an integer handler; no safe fn-pointer conversion exists and transmute is forbidden")]
+    let handler = handler as libc::sighandler_t;
+    set_sigint_disposition(handler)
         .map_err(|error| anyhow::anyhow!("ignoring SIGINT for suspend failed: {error}"))
 }
 
 #[cfg(unix)]
+/// # Errors
+///
+/// Returns an error when the `SIGINT` disposition cannot be restored.
 pub fn restore_default_sigint() -> anyhow::Result<()> {
     set_sigint_disposition(libc::SIG_DFL).map_err(|error| {
         anyhow::anyhow!("restoring the default SIGINT after suspend failed: {error}")
@@ -213,16 +231,25 @@ pub fn restore_default_sigint() -> anyhow::Result<()> {
 }
 
 #[cfg(not(unix))]
+/// # Errors
+///
+/// Always fails on non-POSIX platforms: suspending requires a process group.
 pub fn stop_own_process_group() -> anyhow::Result<()> {
     anyhow::bail!("suspend to background requires a POSIX process group")
 }
 
 #[cfg(not(unix))]
+/// # Errors
+///
+/// Always fails on non-POSIX platforms: suspending requires a process group.
 pub fn ignore_sigint_for_suspend() -> anyhow::Result<()> {
     anyhow::bail!("suspend to background requires a POSIX process group")
 }
 
 #[cfg(not(unix))]
+/// # Errors
+///
+/// Always fails on non-POSIX platforms: suspending requires a process group.
 pub fn restore_default_sigint() -> anyhow::Result<()> {
     anyhow::bail!("suspend to background requires a POSIX process group")
 }
@@ -262,17 +289,24 @@ fn pid_exists(pid: u32) -> std::io::Result<bool> {
 }
 
 #[cfg(unix)]
+/// # Errors
+///
+/// Returns an error when the liveness probe itself fails, for example when
+/// `kill(0)` reports an error other than "no such process" or "not permitted".
 pub fn is_process_alive(pid: u32) -> anyhow::Result<bool> {
     if pid == 0 {
         return Ok(false);
     }
     if std::path::Path::new(&format!("/proc/{pid}")).exists() {
-        if let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) {
-            if let Some(state) = status.lines().find_map(|l| l.strip_prefix("State:")) {
-                return Ok(!state.trim_start().starts_with('Z'));
-            }
-        }
-        return Ok(true);
+        let zombie = std::fs::read_to_string(format!("/proc/{pid}/status"))
+            .ok()
+            .and_then(|status| {
+                status
+                    .lines()
+                    .find_map(|l| l.strip_prefix("State:"))
+                    .map(|state| state.trim_start().starts_with('Z'))
+            });
+        return Ok(!zombie.unwrap_or(false));
     }
     if !pid_exists(pid)
         .map_err(|error| anyhow::anyhow!("kill(0) liveness probe failed: {error}"))?
@@ -294,14 +328,24 @@ pub fn is_process_alive(pid: u32) -> anyhow::Result<bool> {
 }
 
 #[cfg(windows)]
+/// # Errors
+///
+/// Returns an error only when the process handle could be opened but its exit
+/// code could not be queried. A failed open never errors: access denied
+/// reports `Ok(true)` (the process exists but is protected) and every other
+/// open failure reports `Ok(false)`. `pid == 0` is `Ok(false)`.
 pub fn is_process_alive(pid: u32) -> anyhow::Result<bool> {
     if pid == 0 {
         return Ok(false);
     }
-    Ok(winapi::is_still_active(pid))
+    winapi::is_still_active(pid)
+        .map_err(|error| anyhow::anyhow!("process liveness query failed: {error}"))
 }
 
 #[cfg(not(any(unix, windows)))]
+/// # Errors
+///
+/// Always fails: process liveness is not implemented on this platform.
 pub fn is_process_alive(_pid: u32) -> anyhow::Result<bool> {
     anyhow::bail!("process liveness is not implemented on this platform")
 }
@@ -416,7 +460,8 @@ mod winapi {
     }
 
     pub(crate) fn open_process(access: u32, pid: u32) -> Option<OwnedHandle> {
-        let handle = open_process_win32(access, 0, pid as usize);
+        let pid = usize::try_from(pid).ok()?;
+        let handle = open_process_win32(access, 0, pid);
         if handle.is_null() {
             return None;
         }
@@ -454,11 +499,27 @@ mod winapi {
         (ok != 0).then(|| creation.ticks())
     }
 
-    pub(crate) fn is_still_active(pid: u32) -> bool {
+    /// Pure decision table for process liveness.
+    ///
+    /// `open_error` is the OS error of a failed `OpenProcess` (`None` when the
+    /// handle was opened); `exit_code` is the result of `GetExitCodeProcess`
+    /// and is only consulted when the handle opened.
+    fn liveness_outcome(
+        open_error: Option<std::io::Error>,
+        exit_code: std::io::Result<u32>,
+    ) -> std::io::Result<bool> {
+        match open_error {
+            Some(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED) => Ok(true),
+            Some(_) => Ok(false),
+            None => exit_code.map(|code| code == STILL_ACTIVE),
+        }
+    }
+
+    pub(crate) fn is_still_active(pid: u32) -> std::io::Result<bool> {
         let Some(handle) = open_process(PROCESS_QUERY_LIMITED_INFORMATION, pid) else {
             // `last_os_error` is std's safe wrapper around `GetLastError`; the
             // failed `OpenProcess` immediately above set it on this thread.
-            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
+            return liveness_outcome(Some(std::io::Error::last_os_error()), Ok(0));
         };
         let mut exit_code = 0;
         // SAFETY: `handle` owns a live process handle and `exit_code` is a valid
@@ -466,12 +527,17 @@ mod winapi {
         let ok = unsafe {
             get_exit_code_process(handle.as_raw_handle(), std::ptr::from_mut(&mut exit_code))
         };
-        ok != 0 && exit_code == STILL_ACTIVE
+        let exit_code = if ok == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(exit_code)
+        };
+        liveness_outcome(None, exit_code)
     }
 
     #[cfg(test)]
     mod tests {
-        use super::FileTime;
+        use super::{liveness_outcome, FileTime, STILL_ACTIVE};
 
         #[test]
         fn file_time_ticks_combine_the_high_and_low_words() {
@@ -481,6 +547,31 @@ mod winapi {
             };
             assert_eq!(time.ticks(), 0x1_FFFF_FFFF);
             assert_eq!(FileTime::default().ticks(), 0);
+        }
+
+        #[test]
+        fn liveness_outcome_covers_every_os_answer() {
+            // Open denied: the process exists but is protected.
+            assert!(matches!(
+                liveness_outcome(
+                    Some(std::io::Error::from_raw_os_error(super::ERROR_ACCESS_DENIED)),
+                    Ok(0)
+                ),
+                Ok(true)
+            ));
+            // Any other open failure: no such process.
+            assert!(matches!(
+                liveness_outcome(Some(std::io::Error::other("open failed")), Ok(0)),
+                Ok(false)
+            ));
+            // Exit-code query failure surfaces as an error.
+            assert!(
+                liveness_outcome(None, Err(std::io::Error::other("query failed"))).is_err()
+            );
+            // Successful query: the STILL_ACTIVE sentinel means alive, any
+            // other exit code means dead.
+            assert!(matches!(liveness_outcome(None, Ok(STILL_ACTIVE)), Ok(true)));
+            assert!(matches!(liveness_outcome(None, Ok(1)), Ok(false)));
         }
     }
 }
@@ -581,11 +672,8 @@ mod liveness_tests {
             );
             return;
         }
-        assert!(!std::process::Command::new("ps")
-            .output()
-            .unwrap()
-            .stdout
-            .is_empty());
+        let fake_ps_output = std::process::Command::new("ps").output().unwrap();
+        assert_ne!(fake_ps_output.stdout.len(), 0);
         assert_eq!(process_start_id(100_000_000), None);
         assert!(process_start_id(std::process::id()).is_some());
     }
@@ -673,12 +761,13 @@ mod suspend_shield_tests {
     fn sigint_disposition() -> &'static str {
         let mut action = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
         // SAFETY: `action` is zero-initialized, which is a valid `sigaction` bit pattern,
-        // and a null new-handler means "query only"; the call fills `action` and the
-        // handler field is read from the initialized value.
-        let handler = unsafe {
+        // and a null new-handler means "query only"; the call fills `action`.
+        unsafe {
             libc::sigaction(libc::SIGINT, std::ptr::null(), action.as_mut_ptr());
-            action.assume_init().sa_sigaction
-        };
+        }
+        // SAFETY: a zero-initialized `sigaction` is valid even if the query failed, and a
+        // successful call above initialized it fully.
+        let handler = unsafe { action.assume_init().sa_sigaction };
         if handler == libc::SIG_DFL {
             "default"
         } else if handler == libc::SIG_IGN {
@@ -723,12 +812,10 @@ mod executable_path_tests {
         let current = std::env::current_exe().expect("current_exe");
         let resolved_name = resolved
             .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_default();
+            .map_or_else(String::default, |name| name.to_string_lossy().to_string());
         let current_name = current
             .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_default();
+            .map_or_else(String::default, |name| name.to_string_lossy().to_string());
         assert_eq!(
             resolved_name, current_name,
             "the own pid must resolve to the running executable ({resolved:?} vs {current:?})"

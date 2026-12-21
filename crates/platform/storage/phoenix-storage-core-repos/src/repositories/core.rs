@@ -6390,6 +6390,50 @@ mod tests {
         assert!(released.lease_expires.is_none());
     }
 
+    #[tokio::test]
+    async fn run_lease_a_resumed_run_takes_a_stale_lease_over() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealCoreStore::new(engine.clone());
+        seed_run_in_state(&store, "run-lease-resume", "running").await;
+        store
+            .claim_run_lease_for_owner(
+                "run-lease-resume",
+                OWNER,
+                WORKER,
+                std::time::Duration::from_secs(300),
+            )
+            .await
+            .expect("claim");
+        // The previous executor paused the run; its lease is still unexpired.
+        store
+            .transition_run_state_for_owner("run-lease-resume", OWNER, "paused", None)
+            .await
+            .expect("pause");
+        store
+            .transition_run_state_for_owner("run-lease-resume", OWNER, "running", None)
+            .await
+            .expect("resume");
+        assert!(
+            store
+                .claim_run_lease_for_owner(
+                    "run-lease-resume",
+                    OWNER,
+                    "claim-loop-worker-2",
+                    std::time::Duration::from_secs(300),
+                )
+                .await
+                .expect("takeover on resume"),
+            "the resuming executor must take over the stale lease"
+        );
+        assert_eq!(
+            read_run_lease(&engine, "run-lease-resume")
+                .await
+                .lease_owner
+                .as_deref(),
+            Some("claim-loop-worker-2")
+        );
+    }
+
     /// The incident regression: a recovery pass that runs while a live
     /// executor holds the lease must leave the run alone.
     #[tokio::test]

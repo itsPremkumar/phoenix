@@ -159,11 +159,11 @@ pub struct UpdateRoster {
 mod tests {
     use super::*;
 
-    fn rt<T: serde::Serialize + for<'de> serde::Deserialize<'de>>(json: &str) {
-        let original: serde_json::Value = serde_json::from_str(json).unwrap();
+    fn rt<T: Serialize + for<'de> Deserialize<'de>>(json: &str) {
+        let original: Value = serde_json::from_str(json).unwrap();
         let parsed: T = serde_json::from_str(json).expect("deserialize");
         let out = serde_json::to_string(&parsed).expect("serialize");
-        let reparsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let reparsed: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(original, reparsed, "round trip changed the value: {out}");
     }
 

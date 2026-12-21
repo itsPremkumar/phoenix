@@ -33,6 +33,12 @@ fn assert_frame_length(name: &str, value: usize, maximum: usize) -> Result<()> {
     Ok(())
 }
 
+/// Encodes one private frame into its length-prefixed wire form.
+///
+/// # Errors
+///
+/// Returns an error when the header cannot be serialized, is empty, or when the
+/// header or payload exceeds the configured limits.
 pub fn encode_private_frame(
     header: &serde_json::Value,
     payload: &[u8],
@@ -78,16 +84,29 @@ impl PrivateFrameDecoder {
         self.buffer.len()
     }
 
+    /// Buffers `chunk` and returns every complete frame it now holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a frame exceeds the configured limits, has an
+    /// empty or non-object header, or carries invalid header JSON.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<PrivateFrame>> {
         self.buffer.extend_from_slice(chunk);
         let mut frames = Vec::new();
         let mut offset = 0usize;
         while self.buffer.len() - offset >= FRAME_PREFIX_BYTES {
-            let prefix = &self.buffer[offset..offset + FRAME_PREFIX_BYTES];
-            let header_len =
-                u32::from_be_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]) as usize;
-            let payload_len =
-                u32::from_be_bytes([prefix[4], prefix[5], prefix[6], prefix[7]]) as usize;
+            let Some(prefix) = self.buffer.get(offset..offset + FRAME_PREFIX_BYTES) else {
+                break;
+            };
+            let &[h0, h1, h2, h3, p0, p1, p2, p3] = prefix else {
+                break;
+            };
+            let Ok(header_len) = usize::try_from(u32::from_be_bytes([h0, h1, h2, h3])) else {
+                return Err(anyhow!("Private frame header length exceeds usize::MAX"));
+            };
+            let Ok(payload_len) = usize::try_from(u32::from_be_bytes([p0, p1, p2, p3])) else {
+                return Err(anyhow!("Private frame payload length exceeds usize::MAX"));
+            };
             assert_frame_length("header length", header_len, self.limits.max_header_bytes)?;
             assert_frame_length("payload length", payload_len, self.limits.max_payload_bytes)?;
             if header_len == 0 {
@@ -99,15 +118,20 @@ impl PrivateFrameDecoder {
             }
             let header_start = offset + FRAME_PREFIX_BYTES;
             let payload_start = header_start + header_len;
-            let header: serde_json::Value =
-                serde_json::from_slice(&self.buffer[header_start..payload_start])
-                    .map_err(|e| anyhow!("Invalid private frame header JSON: {e}"))?;
+            let Some(header_bytes) = self.buffer.get(header_start..payload_start) else {
+                return Err(anyhow!("Private frame header range exceeds the buffer"));
+            };
+            let header: serde_json::Value = serde_json::from_slice(header_bytes)
+                .map_err(|e| anyhow!("Invalid private frame header JSON: {e}"))?;
             if !header.is_object() {
                 return Err(anyhow!("Invalid private frame routing header"));
             }
+            let Some(payload) = self.buffer.get(payload_start..payload_start + payload_len) else {
+                return Err(anyhow!("Private frame payload range exceeds the buffer"));
+            };
             frames.push(PrivateFrame {
                 header,
-                payload: self.buffer[payload_start..payload_start + payload_len].to_vec(),
+                payload: payload.to_vec(),
             });
             offset += frame_len;
         }
@@ -117,6 +141,11 @@ impl PrivateFrameDecoder {
         Ok(frames)
     }
 
+    /// Checks that no partial frame is left in the buffer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the buffered bytes are not a complete frame.
     pub fn finish(&self) -> Result<()> {
         if !self.buffer.is_empty() {
             return Err(anyhow!(
@@ -128,6 +157,11 @@ impl PrivateFrameDecoder {
     }
 }
 
+/// Writes one private frame to `writer`.
+///
+/// # Errors
+///
+/// Returns an error when the frame cannot be encoded or the write fails.
 pub async fn write_frame<W: AsyncWrite + Unpin>(
     writer: &mut W,
     header: &serde_json::Value,
@@ -140,6 +174,13 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
     Ok(())
 }
 
+/// Writes one private frame to `writer` as separate prefix, header and payload
+/// segments.
+///
+/// # Errors
+///
+/// Returns an error when the header cannot be serialized, is empty, exceeds the
+/// configured limits, or the write fails.
 pub async fn write_frame_segments<W: AsyncWrite + Unpin>(
     writer: &mut W,
     header: &serde_json::Value,
@@ -168,6 +209,7 @@ pub async fn write_frame_segments<W: AsyncWrite + Unpin>(
     Ok(())
 }
 
+#[derive(Debug)]
 pub struct PrivateFrameReader<R> {
     reader: R,
     decoder: PrivateFrameDecoder,
@@ -187,6 +229,12 @@ impl<R: AsyncRead + Unpin> PrivateFrameReader<R> {
         self.decoder.buffered_bytes()
     }
 
+    /// Reads the next complete frame, or `None` at a clean end of stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails, a frame is invalid, or the channel
+    /// ends mid-frame.
     pub async fn read_frame(&mut self) -> Result<Option<PrivateFrame>> {
         let mut chunk = [0u8; 8192];
         loop {
@@ -203,7 +251,10 @@ impl<R: AsyncRead + Unpin> PrivateFrameReader<R> {
                 }
                 return Err(anyhow!("Private frame channel ended mid-frame"));
             }
-            let frames = self.decoder.push(&chunk[..read])?;
+            let Some(chunk) = chunk.get(..read) else {
+                return Err(anyhow!("read more bytes than the chunk holds"));
+            };
+            let frames = self.decoder.push(chunk)?;
             self.queue.extend(frames);
         }
     }
@@ -276,7 +327,7 @@ mod tests {
         )
         .await;
         assert!(error.is_err());
-        assert!(sink.is_empty());
+        assert_eq!(sink.len(), 0);
     }
 
     #[test]

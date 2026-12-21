@@ -11,6 +11,7 @@ pub enum AuditKind {
 }
 
 impl AuditKind {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             AuditKind::AgentRun => "agent_run",
@@ -19,6 +20,7 @@ impl AuditKind {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "agent_run" => AuditKind::AgentRun,
@@ -42,6 +44,7 @@ pub enum AuditOutcome {
 }
 
 impl AuditOutcome {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             AuditOutcome::Started => "started",
@@ -54,6 +57,7 @@ impl AuditOutcome {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "started" => AuditOutcome::Started,
@@ -67,6 +71,7 @@ impl AuditOutcome {
         })
     }
 
+    #[must_use]
     pub fn is_failure(self) -> bool {
         matches!(
             self,
@@ -84,6 +89,7 @@ pub enum AuditActor {
 }
 
 impl AuditActor {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             AuditActor::Agent => "agent",
@@ -92,6 +98,7 @@ impl AuditActor {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "agent" => AuditActor::Agent,
@@ -154,32 +161,38 @@ impl AuditEvent {
         }
     }
 
+    #[must_use]
     pub fn with_run(mut self, run_id: impl Into<String>) -> Self {
         self.run_id = Some(run_id.into());
         self
     }
 
+    #[must_use]
     pub fn with_session(mut self, session_id: impl Into<String>) -> Self {
         self.session_id = Some(session_id.into());
         self
     }
 
+    #[must_use]
     pub fn with_agent(mut self, agent_id: impl Into<String>) -> Self {
         self.agent_id = Some(agent_id.into());
         self
     }
 
+    #[must_use]
     pub fn with_actor(mut self, actor: AuditActor, actor_id: impl Into<String>) -> Self {
         self.actor = actor;
         self.actor_id = actor_id.into();
         self
     }
 
+    #[must_use]
     pub fn with_summary(mut self, summary: impl Into<String>) -> Self {
         self.summary = summary.into();
         self
     }
 
+    #[must_use]
     pub fn with_detail(mut self, detail: impl Into<serde_json::Value>) -> Self {
         self.detail = Some(detail.into());
         self

@@ -149,7 +149,7 @@ pub fn update_marker_path(prepared_dir: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    fn rt<T: serde::Serialize + for<'de> serde::Deserialize<'de>>(json: &str) {
+    fn rt<T: Serialize + for<'de> Deserialize<'de>>(json: &str) {
         let original: serde_json::Value = serde_json::from_str(json).unwrap();
         let parsed: T = serde_json::from_str(json).expect("deserialize");
         let out = serde_json::to_string(&parsed).expect("serialize");
@@ -182,7 +182,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parsed.epoch, 0);
-        assert!(parsed.failures.is_empty());
+        assert_eq!(parsed.failures.len(), 0);
         assert_eq!(
             parsed.rest.get("requestId").and_then(|v| v.as_str()),
             Some("r1")

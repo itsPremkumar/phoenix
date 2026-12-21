@@ -268,7 +268,7 @@ impl AssistantMessageEventExt for AssistantMessageEvent {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct SharedState {
     done: bool,
     queue: VecDeque<AssistantMessageEvent>,
@@ -293,6 +293,7 @@ impl SharedState {
     }
 }
 
+#[derive(Debug)]
 struct Shared {
     state: Mutex<SharedState>,
 }
@@ -334,7 +335,7 @@ impl Shared {
 }
 
 /// Producer handle. Cloneable; a terminal event or `end` closes the stream.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct AssistantMessageEventWriter {
     shared: Arc<Shared>,
 }
@@ -359,6 +360,7 @@ impl AssistantMessageEventWriter {
 }
 
 /// Consumer facade over the shared queue.
+#[derive(Debug)]
 pub struct AssistantMessageEventStream {
     shared: Arc<Shared>,
 }

@@ -177,6 +177,11 @@ pub fn zeroed_usage() -> Usage {
     Usage::default()
 }
 
+#[must_use]
+pub fn usage_total_tokens(usage: &Usage) -> u64 {
+    usage.input + usage.output + usage.cache_read + usage.cache_write
+}
+
 #[cfg(test)]
 mod usage_marker_tests {
     use super::{zeroed_usage, Usage};
@@ -188,9 +193,4 @@ mod usage_marker_tests {
         assert!(!usage.was_reported());
         assert!(!Usage::zero().was_reported());
     }
-}
-
-#[must_use]
-pub fn usage_total_tokens(usage: &Usage) -> u64 {
-    usage.input + usage.output + usage.cache_read + usage.cache_write
 }

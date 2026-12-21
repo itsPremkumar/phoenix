@@ -24,6 +24,7 @@ pub enum NodeFailureClass {
 }
 
 impl NodeFailureClass {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             NodeFailureClass::Auth => "auth",
@@ -48,6 +49,7 @@ impl NodeFailureClass {
         }
     }
 
+    #[must_use]
     pub fn rule(self) -> &'static str {
         match self {
             NodeFailureClass::Auth => {
@@ -100,6 +102,7 @@ impl NodeFailureClass {
         }
     }
 
+    #[must_use]
     pub fn is_retryable(self) -> bool {
         matches!(
             self,
@@ -110,6 +113,7 @@ impl NodeFailureClass {
         )
     }
 
+    #[must_use]
     pub fn needs_human(self) -> bool {
         matches!(
             self,
@@ -122,6 +126,7 @@ impl NodeFailureClass {
         )
     }
 
+    #[must_use]
     pub fn all() -> [NodeFailureClass; 19] {
         [
             NodeFailureClass::Auth,
@@ -146,6 +151,7 @@ impl NodeFailureClass {
         ]
     }
 
+    #[must_use]
     pub fn parse(raw: &str) -> Option<NodeFailureClass> {
         NodeFailureClass::all()
             .into_iter()
@@ -153,6 +159,7 @@ impl NodeFailureClass {
     }
 }
 
+#[must_use]
 pub fn classify(error: &PhoenixError) -> NodeFailureClass {
     match error {
         PhoenixError::Config(_) => NodeFailureClass::ConfigurationError,

@@ -81,7 +81,6 @@ pub struct ValidatedTokenFields {
 /// `previous_refresh` is only consulted when `refresh_fallback` is enabled;
 /// `default_ttl_seconds` only applies when `expires_in` is absent (an explicit
 /// zero/negative/non-finite value is never accepted).
-#[must_use]
 pub fn validate_token_response(
     json: &Value,
     options: TokenFieldOptions,

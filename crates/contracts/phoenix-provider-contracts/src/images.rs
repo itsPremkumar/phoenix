@@ -17,7 +17,7 @@ pub enum ImageFormat {
 }
 
 #[must_use]
-pub fn convert_image(image: &ImageContent, image_format: &ImageFormat) -> Value {
+pub fn convert_image(image: &ImageContent, image_format: ImageFormat) -> Value {
     match image_format {
         ImageFormat::OpenAi => json!({
             "type": "image_url",

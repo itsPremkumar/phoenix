@@ -24,6 +24,8 @@ pub enum ErrorClass {
 }
 
 impl ErrorClass {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             ErrorClass::Configuration => "configuration",
@@ -46,6 +48,8 @@ impl ErrorClass {
         }
     }
 
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn is_retryable(&self) -> bool {
         matches!(
             self,
@@ -131,10 +135,13 @@ pub enum PhoenixError {
 }
 
 impl PhoenixError {
+    #[must_use]
     pub fn class(&self) -> ErrorClass {
         match self {
             PhoenixError::Config(_) => ErrorClass::Configuration,
-            PhoenixError::Invalid(_) => ErrorClass::Validation,
+            PhoenixError::Invalid(_) | PhoenixError::UnsupportedCapability { .. } => {
+                ErrorClass::Validation
+            }
             PhoenixError::NotFound { .. } => ErrorClass::NotFound,
             PhoenixError::Storage(_) => ErrorClass::Storage,
             PhoenixError::Provider { .. } => ErrorClass::Provider,
@@ -144,7 +151,6 @@ impl PhoenixError {
             PhoenixError::PermissionDenied(_) => ErrorClass::Permission,
             PhoenixError::Conflict(_) => ErrorClass::Conflict,
             PhoenixError::ApprovalRequired { .. } => ErrorClass::ApprovalRequired,
-            PhoenixError::UnsupportedCapability { .. } => ErrorClass::Validation,
             PhoenixError::Tool { .. } => ErrorClass::Tool,
             PhoenixError::BudgetExhausted(_) => ErrorClass::Budget,
             PhoenixError::Io(_) => ErrorClass::Io,
@@ -154,6 +160,7 @@ impl PhoenixError {
         }
     }
 
+    #[must_use]
     pub fn is_retryable(&self) -> bool {
         match self {
             PhoenixError::Provider { retryable, .. } => *retryable,
@@ -161,6 +168,7 @@ impl PhoenixError {
         }
     }
 
+    #[must_use]
     pub fn retry_after(&self) -> Option<Duration> {
         match self {
             PhoenixError::RateLimited { retry_after_ms, .. } => {
@@ -170,6 +178,7 @@ impl PhoenixError {
         }
     }
 
+    #[must_use]
     pub fn is_client_error(&self) -> bool {
         matches!(
             self.class(),
@@ -183,6 +192,7 @@ impl PhoenixError {
         )
     }
 
+    #[must_use]
     pub fn public_message(&self) -> String {
         match self {
             PhoenixError::Storage(_) | PhoenixError::Internal(_) => {
@@ -196,6 +206,7 @@ impl PhoenixError {
     /// for redacted server errors so a caller can quote it when asking for
     /// the matching log/span records. A blank id falls back to
     /// [`Self::public_message`].
+    #[must_use]
     pub fn public_message_with_correlation_id(&self, correlation_id: &str) -> String {
         let correlation_id = correlation_id.trim();
         match self {

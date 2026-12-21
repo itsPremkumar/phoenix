@@ -167,6 +167,10 @@ pub struct ListProvidersResponse {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire-format serde DTO for a provider config key; required, secret, oauth-flow, device-code-flow and primary are independent serialized facts and enum grouping would change the JSON contract"
+)]
 pub struct ProviderConfigKey {
     pub name: String,
     pub required: bool,
@@ -198,6 +202,10 @@ pub struct ProviderInventoryModelDto {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire-format serde DTO for the provider inventory; configured, available, acp, visible-in-setup, deprecated, supports-refresh, refreshing and stale are independent serialized facts and enum grouping would change the JSON contract"
+)]
 pub struct ProviderInventoryEntryDto {
     pub provider_id: String,
     pub provider_name: String,

@@ -17,6 +17,7 @@ pub struct Correlation {
 
 impl Correlation {
     /// Create a correlation carrying a new, unique `request_id`.
+    #[must_use]
     pub fn new() -> Self {
         Self {
             request_id: format!("req_{}", Uuid::now_v7().simple()),
@@ -27,6 +28,7 @@ impl Correlation {
         }
     }
 
+    #[must_use]
     pub fn with_run(mut self, run_id: String) -> Self {
         self.run_id = Some(run_id);
         self

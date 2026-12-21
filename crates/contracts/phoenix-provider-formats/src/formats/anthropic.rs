@@ -373,7 +373,7 @@ fn format_messages_with_options(
                                         has_media = true;
                                         blocks.push(convert_image(
                                             &image.clone(),
-                                            &ImageFormat::Anthropic,
+                                            ImageFormat::Anthropic,
                                         ));
                                     } else {
                                         let marker = format!("[Image: {}]", image.mime_type);
@@ -441,7 +441,7 @@ fn format_messages_with_options(
                     }
                 }
                 MessageContentBlock::Image(image) => {
-                    content.push(convert_image(image, &ImageFormat::Anthropic));
+                    content.push(convert_image(image, ImageFormat::Anthropic));
                 }
                 MessageContentBlock::Document(document) => {
                     if message.role != Role::User {
@@ -450,7 +450,7 @@ fn format_messages_with_options(
                             TEXT_TYPE: unsupported_document_text(document, ASSISTANT_ROLE_REASON)
                         }));
                     } else if document_media_type_is_supported(&document.mime_type) {
-                        content.push(convert_document(document, &DocumentFormat::Anthropic));
+                        content.push(convert_document(document, DocumentFormat::Anthropic));
                     } else {
                         content.push(json!({
                             TYPE_FIELD: TEXT_TYPE,

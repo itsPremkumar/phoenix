@@ -43,7 +43,7 @@ fn format_text_content(
     let has_image = if supports_vision {
         if let Some(path) = detect_image_path(text) {
             if let Ok(image) = load_image_file(path.as_ref()) {
-                items.push(convert_image(&image, image_format));
+                items.push(convert_image(&image, *image_format));
             }
             true
         } else {
@@ -78,7 +78,7 @@ fn format_tool_response(
                         ));
                             image_messages.push(DatabricksMessage {
                                 role: "user".to_string(),
-                                content: [convert_image(&image, image_format)].into(),
+                                content: [convert_image(&image, *image_format)].into(),
                                 tool_calls: None,
                                 tool_call_id: None,
                             });
@@ -234,7 +234,7 @@ fn format_messages(
                 }
                 MessageContentBlock::Image(image) => {
                     if supports_vision {
-                        content_array.push(convert_image(image, image_format));
+                        content_array.push(convert_image(image, *image_format));
                     } else {
                         content_array.push(json!({
                             "type": "text",
@@ -249,7 +249,7 @@ fn format_messages(
                             "text": unsupported_document_text(document, ASSISTANT_ROLE_REASON)
                         }));
                     } else if document_media_type_is_supported(&document.mime_type) {
-                        content_array.push(convert_document(document, &DocumentFormat::OpenAi));
+                        content_array.push(convert_document(document, DocumentFormat::OpenAi));
                     } else {
                         content_array.push(json!({
                             "type": "text",

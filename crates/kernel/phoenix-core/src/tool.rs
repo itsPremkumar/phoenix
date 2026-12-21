@@ -21,6 +21,7 @@ pub enum RiskLevel {
 }
 
 impl RiskLevel {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             RiskLevel::ReadOnly => "read_only",
@@ -31,6 +32,7 @@ impl RiskLevel {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "read_only" => RiskLevel::ReadOnly,
@@ -42,6 +44,7 @@ impl RiskLevel {
         })
     }
 
+    #[must_use]
     pub fn requires_approval_by_default(&self) -> bool {
         matches!(self, RiskLevel::Destructive | RiskLevel::Privileged)
     }
@@ -153,21 +156,25 @@ impl ToolSpec {
         }
     }
 
+    #[must_use]
     pub fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
         self.timeout_ms = timeout_ms;
         self
     }
 
+    #[must_use]
     pub fn with_max_output_bytes(mut self, bytes: usize) -> Self {
         self.max_output_bytes = bytes;
         self
     }
 
+    #[must_use]
     pub fn with_categories(mut self, categories: &[&str]) -> Self {
         self.categories = categories.iter().map(|c| c.to_string()).collect();
         self
     }
 
+    #[must_use]
     pub fn with_capabilities(mut self, capabilities: &[ToolCapability]) -> Self {
         self.capabilities = capabilities.to_vec();
         self
@@ -178,16 +185,19 @@ impl ToolSpec {
         self.capabilities.contains(capability)
     }
 
+    #[must_use]
     pub fn with_source(mut self, source: ToolSource) -> Self {
         self.source = source;
         self
     }
 
+    #[must_use]
     pub fn with_idempotent(mut self, idempotent: bool) -> Self {
         self.idempotent = idempotent;
         self
     }
 
+    #[must_use]
     pub fn to_function_definition(&self) -> Value {
         serde_json::json!({
             "name": self.name,
@@ -232,21 +242,25 @@ impl ToolOutput {
         }
     }
 
+    #[must_use]
     pub fn into_result(mut self) -> Self {
         self.tool_failed = false;
         self
     }
 
+    #[must_use]
     pub fn with_structured(mut self, value: Value) -> Self {
         self.structured = Some(value);
         self
     }
 
+    #[must_use]
     pub fn with_duration(mut self, duration_ms: u64) -> Self {
         self.duration_ms = duration_ms;
         self
     }
 
+    #[must_use]
     pub fn truncate_to(mut self, max_bytes: usize) -> Self {
         let structured_bytes = self
             .structured

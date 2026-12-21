@@ -21,6 +21,7 @@ pub enum RunState {
 }
 
 impl RunState {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             RunState::Created => "created",
@@ -39,6 +40,7 @@ impl RunState {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "created" => RunState::Created,
@@ -58,6 +60,7 @@ impl RunState {
         })
     }
 
+    #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -65,10 +68,12 @@ impl RunState {
         )
     }
 
+    #[must_use]
     pub fn is_active(&self) -> bool {
         !self.is_terminal() && !matches!(self, RunState::Paused | RunState::Created)
     }
 
+    #[must_use]
     pub fn allowed_targets(&self) -> &'static [RunState] {
         use RunState::*;
         match self {
@@ -96,6 +101,7 @@ impl RunState {
         }
     }
 
+    #[must_use]
     pub fn can_transition_to(&self, next: RunState) -> bool {
         self.allowed_targets().contains(&next)
     }
@@ -130,6 +136,7 @@ pub enum TaskState {
 }
 
 impl TaskState {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             TaskState::Pending => "pending",
@@ -146,6 +153,7 @@ impl TaskState {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "pending" => TaskState::Pending,
@@ -163,6 +171,7 @@ impl TaskState {
         })
     }
 
+    #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -174,10 +183,12 @@ impl TaskState {
         )
     }
 
+    #[must_use]
     pub fn is_success(&self) -> bool {
         matches!(self, TaskState::Completed | TaskState::Skipped)
     }
 
+    #[must_use]
     pub fn allowed_targets(&self) -> &'static [TaskState] {
         use TaskState::*;
         match self {
@@ -198,6 +209,7 @@ impl TaskState {
         }
     }
 
+    #[must_use]
     pub fn can_transition_to(&self, next: TaskState) -> bool {
         self.allowed_targets().contains(&next)
     }
@@ -228,6 +240,7 @@ pub enum GoalState {
 }
 
 impl GoalState {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             GoalState::Draft => "draft",
@@ -240,6 +253,7 @@ impl GoalState {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "draft" => GoalState::Draft,
@@ -253,6 +267,7 @@ impl GoalState {
         })
     }
 
+    #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -260,6 +275,7 @@ impl GoalState {
         )
     }
 
+    #[must_use]
     pub fn allowed_targets(&self) -> &'static [GoalState] {
         use GoalState::*;
         match self {
@@ -271,6 +287,7 @@ impl GoalState {
         }
     }
 
+    #[must_use]
     pub fn can_transition_to(&self, next: GoalState) -> bool {
         self.allowed_targets().contains(&next)
     }

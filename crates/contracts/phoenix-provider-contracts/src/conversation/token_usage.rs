@@ -98,6 +98,7 @@ impl ProviderUsage {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, Copy, PartialEq, Eq)]
+#[expect(clippy::struct_field_names, reason = "public wire type read across the workspace; the workspace-wide rename is tracked as a dedicated task")]
 pub struct Usage {
     pub input_tokens: Option<i32>,
     pub output_tokens: Option<i32>,

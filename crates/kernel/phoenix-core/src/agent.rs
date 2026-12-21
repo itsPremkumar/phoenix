@@ -13,6 +13,7 @@ pub enum SpecialistRole {
 }
 
 impl SpecialistRole {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::General => "general",
@@ -25,6 +26,7 @@ impl SpecialistRole {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "general" => Self::General,
@@ -38,6 +40,7 @@ impl SpecialistRole {
         })
     }
 
+    #[must_use]
     pub fn instruction(self) -> &'static str {
         match self {
             Self::General => "Handle the assigned task directly and report limitations.",

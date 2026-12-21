@@ -70,6 +70,10 @@ const CODEWHALE_APP_DIR: &str = ".codewhale";
 
 const ENV_CODEWHALE_HOME: &str = "CODEWHALE_HOME";
 
+/// # Errors
+///
+/// Returns an error string when `CODEWHALE_HOME` is set but not absolute, or
+/// when the user home directory cannot be resolved.
 pub fn codewhale_home() -> Result<PathBuf, String> {
     codewhale_home_from(|name| std::env::var_os(name))
 }

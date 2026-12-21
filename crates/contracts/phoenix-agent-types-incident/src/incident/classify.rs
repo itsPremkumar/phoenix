@@ -308,7 +308,8 @@ fn recovery_breakdown(operations: &str) -> (usize, String) {
         }
     }
     counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    let top = &counts[..RECOVERY_BREAKDOWN_LIMIT.min(counts.len())];
+    let shown = RECOVERY_BREAKDOWN_LIMIT.min(counts.len());
+    let top = counts.get(..shown).unwrap_or(&[]);
     let shown_count: usize = top.iter().map(|(_, count)| *count).sum();
     let rest = if counts.len() > RECOVERY_BREAKDOWN_LIMIT {
         format!(", +{} more", list.len() - shown_count)
@@ -696,19 +697,20 @@ fn classify_worker_section(
     }
 
     if entry.component == "coding-agent.daemon" {
-        if let Some(worker_id) = worker_id {
-            if let Some(body) = classify_worker_stderr_body(worker_id, msg, false) {
-                return Some(incident_event(
-                    entry,
-                    body.severity,
-                    IncidentCategory::Supervisor,
-                    body.event_class,
-                    body.subject,
-                    body.summary,
-                    body.tokens,
-                ));
-            }
-        } else if CRASH_PREFIX.is_match(msg) {
+        if let Some(worker_id) = worker_id
+            && let Some(body) = classify_worker_stderr_body(worker_id, msg, false)
+        {
+            return Some(incident_event(
+                entry,
+                body.severity,
+                IncidentCategory::Supervisor,
+                body.event_class,
+                body.subject,
+                body.summary,
+                body.tokens,
+            ));
+        }
+        if worker_id.is_none() && CRASH_PREFIX.is_match(msg) {
             return Some(event(
                 entry,
                 IncidentSeverity::Critical,
@@ -756,12 +758,11 @@ pub fn collect_incident_events(
         if lifecycle_classes().contains(incident.event_class.as_str()) {
             let key = format!("{}|{}", incident.category.as_str(), incident.summary);
             let previous = last_seen.get(&key);
-            if let Some((previous_time_ms, previous_component)) = previous {
-                if previous_component != &entry.component
-                    && (incident.time_ms - previous_time_ms).abs() <= 2000
-                {
-                    continue;
-                }
+            if let Some((previous_time_ms, previous_component)) = previous
+                && previous_component != &entry.component
+                && (incident.time_ms - previous_time_ms).abs() <= 2000
+            {
+                continue;
             }
             last_seen.insert(key, (incident.time_ms, entry.component.clone()));
         }

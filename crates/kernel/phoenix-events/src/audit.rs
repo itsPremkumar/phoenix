@@ -16,6 +16,8 @@ pub enum SecurityBoundary {
 }
 
 impl SecurityBoundary {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             SecurityBoundary::Trust => "trust",
@@ -41,6 +43,8 @@ pub enum SecurityDecision {
 }
 
 impl SecurityDecision {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             SecurityDecision::Allowed => "allowed",
@@ -90,6 +94,7 @@ impl SecurityAuditEvent {
         }
     }
 
+    #[must_use]
     pub fn is_denial(&self) -> bool {
         self.decision == SecurityDecision::Denied
     }
@@ -101,6 +106,7 @@ pub struct SecurityAuditTrail {
 }
 
 impl SecurityAuditTrail {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -109,14 +115,14 @@ impl SecurityAuditTrail {
         let mut events = self
             .events
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         events.push(event);
     }
 
     pub fn events(&self) -> Vec<SecurityAuditEvent> {
         self.events
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
@@ -169,7 +175,7 @@ mod tests {
 
         assert_eq!(trail.denials_at(SecurityBoundary::Origin).len(), 1);
         assert_eq!(trail.denials_at(SecurityBoundary::Egress).len(), 1);
-        assert!(trail.denials_at(SecurityBoundary::Trust).is_empty());
+        assert_eq!(trail.denials_at(SecurityBoundary::Trust).len(), 0);
         assert_eq!(trail.events().len(), 3);
     }
 

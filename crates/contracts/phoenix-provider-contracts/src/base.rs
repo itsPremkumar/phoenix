@@ -148,6 +148,10 @@ impl ProviderMetadata {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Wire-format serde DTO for a provider config key; required, secret, oauth_flow, device_code_flow and primary are independent serialized facts, and enum grouping would change the JSON contract"
+)]
 pub struct ConfigKey {
     pub name: String,
     pub required: bool,

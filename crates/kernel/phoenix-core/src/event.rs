@@ -14,6 +14,7 @@ pub enum Severity {
 }
 
 impl Severity {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Severity::Debug => "debug",
@@ -23,6 +24,7 @@ impl Severity {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "debug" => Severity::Debug,
@@ -89,6 +91,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             EventKind::RunCreated => "run.created",
@@ -143,6 +146,7 @@ impl EventKind {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "run.created" => EventKind::RunCreated,
@@ -247,31 +251,37 @@ impl PhoenixEvent {
         Self::new(kind, Severity::Error, message)
     }
 
+    #[must_use]
     pub fn with_payload(mut self, payload: Value) -> Self {
         self.payload = payload;
         self
     }
 
+    #[must_use]
     pub fn with_run(mut self, run_id: RunId) -> Self {
         self.run_id = Some(run_id);
         self
     }
 
+    #[must_use]
     pub fn with_thread(mut self, thread_id: ThreadId) -> Self {
         self.thread_id = Some(thread_id);
         self
     }
 
+    #[must_use]
     pub fn with_task(mut self, task_id: TaskId) -> Self {
         self.task_id = Some(task_id);
         self
     }
 
+    #[must_use]
     pub fn with_goal(mut self, goal_id: GoalId) -> Self {
         self.goal_id = Some(goal_id);
         self
     }
 
+    #[must_use]
     pub fn with_agent(mut self, agent_id: AgentId) -> Self {
         self.agent_id = Some(agent_id);
         self

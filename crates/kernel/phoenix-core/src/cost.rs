@@ -77,6 +77,7 @@ impl ModelCost {
         cache_read_per_million: 0.0,
     };
 
+    #[must_use]
     pub fn is_free(&self) -> bool {
         self.input_per_million == 0.0
             && self.output_per_million == 0.0
@@ -88,6 +89,7 @@ impl ModelCost {
 /// `None` means the price is unknown and must stay indeterminate. Returning
 /// `Option` is the root-cause fix: a missing entry can no longer be mistaken
 /// for a measured zero by [`price_usage`].
+#[must_use]
 pub fn model_cost(model: &str) -> Option<ModelCost> {
     let id = model.to_ascii_lowercase();
     if is_free_model(&id) {
@@ -104,10 +106,12 @@ pub fn model_cost(model: &str) -> Option<ModelCost> {
 
 /// The legacy catalog has no default rate: with no family match, no price is
 /// known. Callers must treat `None` as indeterminate, not as free.
+#[must_use]
 pub fn default_cost() -> Option<ModelCost> {
     catalog().fallback
 }
 
+#[must_use]
 pub fn model_cost_for(
     model: &str,
     provider: Option<crate::model::ProviderKind>,
@@ -118,6 +122,7 @@ pub fn model_cost_for(
     model_cost(model)
 }
 
+#[must_use]
 pub fn is_free_model(id: &str) -> bool {
     let id = id.to_ascii_lowercase();
     catalog()
@@ -132,6 +137,7 @@ pub fn is_free_model(id: &str) -> bool {
 /// non-negative. Invalid reports (NaN, infinities, negative amounts) are
 /// discarded rather than silently passed along as a measurement: unknown must
 /// stay unknown instead of turning into a fabricated zero or a made-up number.
+#[must_use]
 pub fn price_usage(usage: &Usage, cost: &ModelCost) -> Option<f64> {
     if let Some(reported) = usage.reported_cost_usd {
         return (reported.is_finite() && reported >= 0.0).then_some(reported);
@@ -165,6 +171,7 @@ pub fn price_usage(usage: &Usage, cost: &ModelCost) -> Option<f64> {
 /// `None` means there is no known price, so the result is indeterminate
 /// (`None`) rather than a fabricated `Some(0.0)`. `Some(&ModelCost::FREE)` is a
 /// genuinely free model and still prices as `Some(0.0)` via [`price_usage`].
+#[must_use]
 pub fn price_usage_known(usage: &Usage, cost: Option<&ModelCost>) -> Option<f64> {
     price_usage(usage, cost?)
 }
@@ -173,12 +180,14 @@ pub fn price_usage_known(usage: &Usage, cost: Option<&ModelCost>) -> Option<f64>
 /// `off | shadow | on`). Since Wave 2 the runtime-editable paths are **on by
 /// default**; only an explicit `off` restores the compile-time-catalog
 /// behavior for one release. `shadow` is an alias of `on`.
+#[must_use]
 pub fn model_config_v2_enabled() -> bool {
     model_config_v2_enabled_from(std::env::var("PHOENIX_MODEL_CONFIG_V2").ok().as_deref())
 }
 
 /// Pure seam for [`model_config_v2_enabled`] so tests can prove both paths
 /// without touching process-global environment.
+#[must_use]
 pub fn model_config_v2_enabled_from(value: Option<&str>) -> bool {
     !value.is_some_and(|value| value.trim().eq_ignore_ascii_case("off"))
 }
@@ -485,10 +494,12 @@ impl GeneratedPricingHandle {
         Self::cached_from_file(&runtime_pricing_path())
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.prices.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.prices.is_empty()
     }
@@ -506,6 +517,7 @@ pub struct RunCost {
 }
 
 impl RunCost {
+    #[must_use]
     pub fn zero() -> Self {
         Self { micros: 0 }
     }
@@ -515,6 +527,7 @@ impl RunCost {
     /// Returns `None` for NaN, infinities, negative amounts and amounts too
     /// large to represent. Unknown/invalid input is never silently converted
     /// into [`RunCost::zero()`], which means "measured zero", not "unknown".
+    #[must_use]
     pub fn from_usd(usd: f64) -> Option<Self> {
         if !usd.is_finite() || usd < 0.0 {
             return None;
@@ -533,10 +546,12 @@ impl RunCost {
         price_usage(usage, cost).and_then(Self::from_usd)
     }
 
+    #[must_use]
     pub fn micros(&self) -> u64 {
         self.micros
     }
 
+    #[must_use]
     pub fn usd(&self) -> f64 {
         self.micros as f64 / 1_000_000.0
     }
@@ -545,6 +560,7 @@ impl RunCost {
         self.micros = self.micros.saturating_add(other.micros);
     }
 
+    #[must_use]
     pub fn format_usd(&self) -> String {
         let usd = self.usd();
         if usd == 0.0 {
@@ -980,7 +996,7 @@ mod tests {
         );
         assert!(damaged.is_none(), "invalid file: {damaged:?}");
 
-        let _ = std::fs::remove_file(&path);
+        drop(std::fs::remove_file(&path));
     }
 
     const VALID_PRICING: &str = r#"{
@@ -1032,7 +1048,7 @@ mod tests {
         );
         assert_eq!(cache.parses(), 2);
 
-        let _ = std::fs::remove_file(&path);
+        drop(std::fs::remove_file(&path));
     }
 
     #[test]
@@ -1059,7 +1075,7 @@ mod tests {
         assert_eq!(second.len(), 2, "the new content must win");
         assert_eq!(cache.parses(), 2);
 
-        let _ = std::fs::remove_file(&path);
+        drop(std::fs::remove_file(&path));
     }
 
     #[test]
@@ -1111,6 +1127,6 @@ mod tests {
         );
         assert_eq!(cache.parses(), 2);
 
-        let _ = std::fs::remove_file(&path);
+        drop(std::fs::remove_file(&path));
     }
 }

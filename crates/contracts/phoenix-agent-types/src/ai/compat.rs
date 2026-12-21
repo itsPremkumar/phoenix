@@ -1,5 +1,4 @@
 use super::{Deserialize, JsonMap, OpenRouterRouting, Serialize, Value, VercelGatewayRouting};
-
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenAiCompletionsCompat {
@@ -98,7 +97,7 @@ const RESPONSES_COMPAT_KEYS: &[&str] = &["sendSessionIdHeader"];
 #[derive(Debug, Clone, PartialEq)]
 pub enum CompatKind {
     AnthropicMessages(AnthropicMessagesCompat),
-    OpenAiResponses(OpenAiResponsesCompat),
+    OpenAiResponses(Box<OpenAiResponsesCompat>),
     OpenAiCompletions(Box<OpenAiCompletionsCompat>),
 }
 
@@ -107,16 +106,21 @@ impl ModelCompat {
     pub fn from_kind(kind: &CompatKind) -> Self {
         let value = match kind {
             CompatKind::AnthropicMessages(c) => serde_json::to_value(c),
-            CompatKind::OpenAiResponses(c) => serde_json::to_value(c),
+            CompatKind::OpenAiResponses(c) => serde_json::to_value(c.as_ref()),
             CompatKind::OpenAiCompletions(c) => serde_json::to_value(c.as_ref()),
-        }
-        .expect("compat structs serialize to JSON");
-        let Value::Object(map) = value else {
-            unreachable!("compat structs serialize to JSON objects");
         };
-        ModelCompat { raw: map }
+        // The compat structs always serialize to a JSON object; an empty map
+        // is the fallback if that ever stops being true.
+        let raw = match value {
+            Ok(Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        };
+        ModelCompat { raw }
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the stored raw map does not fit any compat shape.
     pub fn kind(&self) -> Result<CompatKind, serde_json::Error> {
         let has_key = |keys: &[&str]| keys.iter().any(|k| self.raw.contains_key(*k));
         let value = Value::Object(self.raw.clone());
@@ -125,7 +129,9 @@ impl ModelCompat {
                 value,
             )?))
         } else if has_key(RESPONSES_COMPAT_KEYS) {
-            Ok(CompatKind::OpenAiResponses(serde_json::from_value(value)?))
+            Ok(CompatKind::OpenAiResponses(Box::new(serde_json::from_value(
+                value,
+            )?)))
         } else {
             Ok(CompatKind::OpenAiCompletions(Box::new(
                 serde_json::from_value(value)?,

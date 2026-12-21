@@ -15,3 +15,6 @@ schemars = { version = "1", features = ["derive"] }
 [package.metadata.cargo-machete]
 # Used to provide extras imports for agent-client-protocol
 ignored = ["agent-client-protocol-schema"]
+
+[lints]
+workspace = true

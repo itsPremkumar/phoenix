@@ -14,10 +14,12 @@ pub const SUPPORTED_THINKING_LEVELS: [ModelThinkingLevel; 7] = EXTENDED_THINKING
 
 #[must_use]
 pub fn thinking_level_index(level: ModelThinkingLevel) -> usize {
+    // Every `ModelThinkingLevel` is listed in `EXTENDED_THINKING_LEVELS`; the
+    // fallback is the first slot and is never taken.
     EXTENDED_THINKING_LEVELS
         .iter()
         .position(|candidate| *candidate == level)
-        .expect("thinking level is always in EXTENDED_THINKING_LEVELS")
+        .unwrap_or(0)
 }
 
 #[must_use]
@@ -63,7 +65,12 @@ pub fn clamp_thinking_level(model: &Model, level: ModelThinkingLevel) -> ModelTh
             return *candidate;
         }
     }
-    for candidate in EXTENDED_THINKING_LEVELS[..requested_index].iter().rev() {
+    for candidate in EXTENDED_THINKING_LEVELS
+        .get(..requested_index)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+    {
         if available.contains(candidate) {
             return *candidate;
         }
@@ -218,7 +225,7 @@ mod tests {
         );
         assert!(!supports_thinking(&non_thinking));
         let reasoning = model(true, Some(all_null));
-        assert!(get_supported_thinking_levels(&reasoning).is_empty());
+        assert_eq!(get_supported_thinking_levels(&reasoning).len(), 0);
     }
 
     #[test]

@@ -326,273 +326,101 @@ pub fn strip_version_suffix(model: &str) -> String {
 mod tests {
     use super::*;
 
+    fn check(r: &super::super::CanonicalModelRegistry, provider: &str, model: &str, expected: &str) {
+        assert_eq!(
+            map_to_canonical_model(provider, model, r),
+            Some(expected.to_string()),
+            "{provider}/{model}"
+        );
+    }
+
     #[test]
     fn test_map_to_canonical_model() {
         let r = super::super::CanonicalModelRegistry::bundled().unwrap();
 
-        assert_eq!(
-            map_to_canonical_model("anthropic", "claude-sonnet-4-5-20250929", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("openai", "gpt-4o-latest", &r),
-            Some("openai/gpt-4o".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("xai_oauth", "grok-4.5", &r),
-            Some("x-ai/grok-4.5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("openai", "gpt-4-turbo-2024-04-09", &r),
-            Some("openai/gpt-4-turbo".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("chatgpt_codex", "gpt-5.6-sol", &r),
-            Some("openai/gpt-5.6-sol".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("opencode_go", "kimi-k3", &r),
-            Some("opencode-go/kimi-k3".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("opencode_zen", "kimi-k3", &r),
-            Some("opencode/kimi-k3".to_string())
-        );
+        check(&r, "anthropic", "claude-sonnet-4-5-20250929", "anthropic/claude-sonnet-4.5");
+        check(&r, "openai", "gpt-4o-latest", "openai/gpt-4o");
+        check(&r, "xai_oauth", "grok-4.5", "x-ai/grok-4.5");
+        check(&r, "openai", "gpt-4-turbo-2024-04-09", "openai/gpt-4-turbo");
+        check(&r, "chatgpt_codex", "gpt-5.6-sol", "openai/gpt-5.6-sol");
+        check(&r, "opencode_go", "kimi-k3", "opencode-go/kimi-k3");
+        check(&r, "opencode_zen", "kimi-k3", "opencode/kimi-k3");
 
-        assert_eq!(
-            map_to_canonical_model("openrouter", "anthropic/claude-sonnet-4.5", &r),
-            Some("openrouter/anthropic/claude-sonnet-4.5".to_string())
-        );
+        check(&r, "openrouter", "anthropic/claude-sonnet-4.5", "openrouter/anthropic/claude-sonnet-4.5");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "claude-sonnet-4-5", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "claude-sonnet-4-5-20250929", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "claude-sonnet-4-5-latest", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
-        );
+        check(&r, "databricks", "claude-sonnet-4-5", "anthropic/claude-sonnet-4.5");
+        check(&r, "databricks", "claude-sonnet-4-5-20250929", "anthropic/claude-sonnet-4.5");
+        check(&r, "databricks", "claude-sonnet-4-5-latest", "anthropic/claude-sonnet-4.5");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "claude-sonnet-4-5", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
-        );
+        check(&r, "databricks", "claude-sonnet-4-5", "anthropic/claude-sonnet-4.5");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "raml-claude-opus-4-5", &r),
-            Some("anthropic/claude-opus-4.5".to_string())
-        );
+        check(&r, "databricks", "raml-claude-opus-4-5", "anthropic/claude-opus-4.5");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "claude-sonnet-4-5-bedrock", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "phoenix-claude-sonnet-4-5-bedrock", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("bedrock", "claude-sonnet-4-5", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("aws_bedrock", "global.anthropic.claude-sonnet-5", &r),
-            Some("amazon-bedrock/global.anthropic.claude-sonnet-5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("anthropic", "claude-sonnet-5", &r),
-            Some("anthropic/claude-sonnet-5".to_string())
-        );
+        check(&r, "databricks", "claude-sonnet-4-5-bedrock", "anthropic/claude-sonnet-4.5");
+        check(&r, "databricks", "phoenix-claude-sonnet-4-5-bedrock", "anthropic/claude-sonnet-4.5");
+        check(&r, "bedrock", "claude-sonnet-4-5", "anthropic/claude-sonnet-4.5");
+        check(&r, "aws_bedrock", "global.anthropic.claude-sonnet-5", "amazon-bedrock/global.anthropic.claude-sonnet-5");
+        check(&r, "anthropic", "claude-sonnet-5", "anthropic/claude-sonnet-5");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "gpt-4o", &r),
-            Some("openai/gpt-4o".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "gpt-4o-2024-11-20", &r),
-            Some("openai/gpt-4o".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "gpt-4o-latest", &r),
-            Some("openai/gpt-4o".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "kphoenix-gpt-4o", &r),
-            Some("openai/gpt-4o".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("azure", "gpt-4o", &r),
-            Some("openai/gpt-4o".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("azure_foundry", "gpt-4o", &r),
-            Some("openai/gpt-4o".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("azure_foundry", "Phi-4", &r),
-            Some("azure/phi-4".to_string())
-        );
+        check(&r, "databricks", "gpt-4o", "openai/gpt-4o");
+        check(&r, "databricks", "gpt-4o-2024-11-20", "openai/gpt-4o");
+        check(&r, "databricks", "gpt-4o-latest", "openai/gpt-4o");
+        check(&r, "databricks", "kphoenix-gpt-4o", "openai/gpt-4o");
+        check(&r, "azure", "gpt-4o", "openai/gpt-4o");
+        check(&r, "azure_foundry", "gpt-4o", "openai/gpt-4o");
+        check(&r, "azure_foundry", "Phi-4", "azure/phi-4");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "phoenix-o1", &r),
-            Some("openai/o1".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "kphoenix-o3", &r),
-            Some("openai/o3".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "headless-phoenix-o3-mini", &r),
-            Some("openai/o3-mini".to_string())
-        );
+        check(&r, "databricks", "phoenix-o1", "openai/o1");
+        check(&r, "databricks", "kphoenix-o3", "openai/o3");
+        check(&r, "databricks", "headless-phoenix-o3-mini", "openai/o3-mini");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "gemini-2-5-flash", &r),
-            Some("google/gemini-2.5-flash".to_string())
-        );
+        check(&r, "databricks", "gemini-2-5-flash", "google/gemini-2.5-flash");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "meta-llama-3-3-70b-instruct", &r),
-            Some("meta-llama/llama-3.3-70b-instruct".to_string())
-        );
+        check(&r, "databricks", "meta-llama-3-3-70b-instruct", "meta-llama/llama-3.3-70b-instruct");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "codestral", &r),
-            Some("mistralai/codestral".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "ministral-3b", &r),
-            Some("mistralai/ministral-3b".to_string())
-        );
+        check(&r, "databricks", "codestral", "mistralai/codestral");
+        check(&r, "databricks", "ministral-3b", "mistralai/ministral-3b");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "databricks-deepseek-v4-flash", &r),
-            Some("deepseek/deepseek-v4-flash".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "deepseek-v4-pro", &r),
-            Some("deepseek/deepseek-v4-pro".to_string())
-        );
+        check(&r, "databricks", "databricks-deepseek-v4-flash", "deepseek/deepseek-v4-flash");
+        check(&r, "databricks", "deepseek-v4-pro", "deepseek/deepseek-v4-pro");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "grok-4.3", &r),
-            Some("x-ai/grok-4.3".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "databricks-grok-4.3", &r),
-            Some("x-ai/grok-4.3".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "kphoenix-grok-4.3", &r),
-            Some("x-ai/grok-4.3".to_string())
-        );
+        check(&r, "databricks", "grok-4.3", "x-ai/grok-4.3");
+        check(&r, "databricks", "databricks-grok-4.3", "x-ai/grok-4.3");
+        check(&r, "databricks", "kphoenix-grok-4.3", "x-ai/grok-4.3");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "command-r-plus-08-2024", &r),
-            Some("cohere/command-r-plus-08".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "phoenix-command-r-08-2024", &r),
-            Some("cohere/command-r-08".to_string())
-        );
+        check(&r, "databricks", "command-r-plus-08-2024", "cohere/command-r-plus-08");
+        check(&r, "databricks", "phoenix-command-r-08-2024", "cohere/command-r-08");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "anthropic-claude-sonnet-4-5", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "openai-gpt-4o", &r),
-            Some("openai/gpt-4o".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "google-gemini-2-5-flash", &r),
-            Some("google/gemini-2.5-flash".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "mistralai-codestral", &r),
-            Some("mistralai/codestral".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "deepseek-deepseek-v4-flash", &r),
-            Some("deepseek/deepseek-v4-flash".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "x-ai-grok-4.3", &r),
-            Some("x-ai/grok-4.3".to_string())
-        );
+        check(&r, "databricks", "anthropic-claude-sonnet-4-5", "anthropic/claude-sonnet-4.5");
+        check(&r, "databricks", "openai-gpt-4o", "openai/gpt-4o");
+        check(&r, "databricks", "google-gemini-2-5-flash", "google/gemini-2.5-flash");
+        check(&r, "databricks", "mistralai-codestral", "mistralai/codestral");
+        check(&r, "databricks", "deepseek-deepseek-v4-flash", "deepseek/deepseek-v4-flash");
+        check(&r, "databricks", "x-ai-grok-4.3", "x-ai/grok-4.3");
 
-        assert_eq!(
-            map_to_canonical_model("zhipu", "glm-4.7", &r),
-            Some("zhipuai/glm-4.7".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("zhipu", "glm-5", &r),
-            Some("zhipuai/glm-5".to_string())
-        );
+        check(&r, "zhipu", "glm-4.7", "zhipuai/glm-4.7");
+        check(&r, "zhipu", "glm-5", "zhipuai/glm-5");
 
-        assert_eq!(
-            map_to_canonical_model("kimi_code", "kimi-for-coding", &r),
-            Some("kimi-code-plan-cn/kimi-for-coding".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("kimi_code", "kimi-for-coding-highspeed", &r),
-            Some("kimi-code-plan-cn/kimi-for-coding-highspeed".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("kimi_code", "k3", &r),
-            Some("kimi-code-plan-cn/k3".to_string())
-        );
+        check(&r, "kimi_code", "kimi-for-coding", "kimi-code-plan-cn/kimi-for-coding");
+        check(&r, "kimi_code", "kimi-for-coding-highspeed", "kimi-code-plan-cn/kimi-for-coding-highspeed");
+        check(&r, "kimi_code", "k3", "kimi-code-plan-cn/k3");
 
-        assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "gemini-2.5-flash", &r),
-            Some("google-vertex/gemini-2.5-flash".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "gemini-2.5-pro", &r),
-            Some("google-vertex/gemini-2.5-pro".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "claude-sonnet-4@20250514", &r),
-            Some("google-vertex/claude-sonnet-4".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "claude-sonnet-4-5@20250929", &r),
-            Some("google-vertex/claude-sonnet-4.5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "claude-opus-4-5@20251101", &r),
-            Some("google-vertex/claude-opus-4.5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "claude-haiku-4-5@20251001", &r),
-            Some("google-vertex/claude-haiku-4.5".to_string())
-        );
+        check(&r, "gcp_vertex_ai", "gemini-2.5-flash", "google-vertex/gemini-2.5-flash");
+        check(&r, "gcp_vertex_ai", "gemini-2.5-pro", "google-vertex/gemini-2.5-pro");
+        check(&r, "gcp_vertex_ai", "claude-sonnet-4@20250514", "google-vertex/claude-sonnet-4");
+        check(&r, "gcp_vertex_ai", "claude-sonnet-4-5@20250929", "google-vertex/claude-sonnet-4.5");
+        check(&r, "gcp_vertex_ai", "claude-opus-4-5@20251101", "google-vertex/claude-opus-4.5");
+        check(&r, "gcp_vertex_ai", "claude-haiku-4-5@20251001", "google-vertex/claude-haiku-4.5");
     }
 
     #[test]
     fn test_databricks_native_open_weight_ids_resolve() {
         let r = super::super::CanonicalModelRegistry::bundled().unwrap();
 
-        assert_eq!(
-            map_to_canonical_model("databricks_v2", "databricks-gpt-oss-120b", &r),
-            Some("databricks/databricks-gpt-oss-120b".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks_v2", "databricks-gpt-oss-20b", &r),
-            Some("databricks/databricks-gpt-oss-20b".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "databricks-gpt-oss-120b", &r),
-            Some("databricks/databricks-gpt-oss-120b".to_string())
-        );
+        check(&r, "databricks_v2", "databricks-gpt-oss-120b", "databricks/databricks-gpt-oss-120b");
+        check(&r, "databricks_v2", "databricks-gpt-oss-20b", "databricks/databricks-gpt-oss-20b");
+        check(&r, "databricks", "databricks-gpt-oss-120b", "databricks/databricks-gpt-oss-120b");
 
-        assert_eq!(
-            map_to_canonical_model("databricks", "databricks-claude-opus-4-7", &r),
-            Some("anthropic/claude-opus-4.7".to_string())
-        );
+        check(&r, "databricks", "databricks-claude-opus-4-7", "anthropic/claude-opus-4.7");
     }
 }

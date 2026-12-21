@@ -6192,6 +6192,10 @@ impl AgentRunner {
                 "approved tool call did not match the requested invocation".into(),
             ));
         }
+        // Consuming the approval put the run back in `running`; lease it before
+        // the approved tool executes, because a tool call can run for minutes and
+        // a recovery pass in that window must not settle the run.
+        let mut run_lease = RunLeaseGuard::acquire(self.runs(), run_id).await;
         if approval.state == "approved" {
             let keys = approval_keys(&call);
             if approval.decision_scope.as_deref() == Some("session")
@@ -6276,7 +6280,6 @@ impl AgentRunner {
             .find(|message| message.role == Role::User && !is_turn_aborted_marker(message))
             .cloned()
             .ok_or_else(|| PhoenixError::Storage("resumed turn has no user message".into()))?;
-        let mut run_lease = RunLeaseGuard::acquire(self.runs(), run_id).await;
         let result = self
             .run_loop(
                 thread_id,
@@ -12343,6 +12346,37 @@ mod tests {
         }
     }
 
+    /// Executes a recovery pass while the approved tool runs, exactly like the
+    /// supervisor's periodic pass racing a live call.
+    struct RecoveryDuringTool {
+        store: Store,
+        recoveries: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl PhoenixTool for RecoveryDuringTool {
+        fn plugin_id(&self) -> &str {
+            "test.recovery_during_tool"
+        }
+        fn spec(&self) -> phoenix_core::ToolSpec {
+            phoenix_core::ToolSpec::new(
+                "dangerous_test",
+                "A test-only tool that runs a recovery pass while it executes",
+                json!({"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}),
+                phoenix_core::RiskLevel::Privileged,
+            )
+        }
+        async fn execute(&self, arguments: &serde_json::Value) -> ToolOutput {
+            self.store
+                .recover_in_flight_runs()
+                .await
+                .expect("recovery during the tool call");
+            self.recoveries
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ToolOutput::ok(arguments["value"].as_str().unwrap_or_default())
+        }
+    }
+
     #[tokio::test]
     async fn privileged_plugin_call_parks_and_resumes_exactly_once_after_approval() {
         let dir = tempdir().unwrap();
@@ -12435,6 +12469,84 @@ mod tests {
         assert!(
             consumed.args_json.is_none(),
             "arguments should be erased after use"
+        );
+    }
+
+    /// The incident regression on the approval-resume path: the run is
+    /// `running` while the approved tool executes, so a recovery pass in that
+    /// window must not settle it.
+    #[tokio::test]
+    async fn an_approved_call_survives_a_recovery_pass_during_its_tool() {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        // A determinate dispatch cost: the resume path refuses to continue while
+        // the parked run's cost is indeterminate, which is unrelated to the lease.
+        let mut tool_response = mock_response(
+            "",
+            vec![ToolCall {
+                id: "provider-call-1".into(),
+                name: "dangerous_test".into(),
+                arguments: json!({"value":"approved payload"}),
+            }],
+        );
+        tool_response.usage = Some(Usage {
+            estimated_cost_usd: Some(0.0),
+            ..Default::default()
+        });
+        let mut final_response = mock_response("finished", vec![]);
+        final_response.usage = Some(Usage {
+            estimated_cost_usd: Some(0.0),
+            ..Default::default()
+        });
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(vec![tool_response, final_response].into()),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let mut tools = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            max_auto_risk: Some(phoenix_core::RiskLevel::ReadOnly),
+            ..Default::default()
+        })
+        .unwrap();
+        let recoveries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        tools
+            .register_plugin_tool(Arc::new(RecoveryDuringTool {
+                store: store.clone(),
+                recoveries: recoveries.clone(),
+            }))
+            .unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let error = runner
+            .execute_turn(thread, "perform the privileged action")
+            .await
+            .unwrap_err();
+        let PhoenixError::ApprovalRequired { approval_id, .. } = error else {
+            panic!("expected approval request, got {error:?}")
+        };
+        let approval_id: ApprovalId = approval_id.parse().unwrap();
+        store
+            .decide_tool_approval(approval_id, true, "test-operator", None, None)
+            .await
+            .unwrap();
+
+        let result = runner.resume_approved_call(approval_id).await;
+        assert!(
+            result.is_ok(),
+            "a recovery pass must not settle a live approved call: {result:?}"
+        );
+        assert_eq!(
+            recoveries.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the recovery pass ran inside the approved tool"
         );
     }
 

@@ -1,9 +1,9 @@
+use super::patterns::Pattern;
 use super::IncidentLogEntry;
-use regex::Regex;
 use std::sync::LazyLock;
 
-static DAEMON_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[([^\]]+)\]\s*(.*)$").expect("valid daemon line pattern"));
+static DAEMON_LINE: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new(r"^\[([^\]]+)\]\s*(.*)$"));
 
 pub fn timestamp_to_ms(ts: &str) -> Option<i64> {
     let ts = ts.trim();
@@ -21,7 +21,9 @@ pub fn timestamp_to_ms(ts: &str) -> Option<i64> {
     let mut second = 0u32;
     let mut millis = 0i64;
     let mut offset_ms = 0i64;
-    if let Some(after_date) = rest.strip_prefix('T').or(rest.strip_prefix(' ')) {
+    if !rest.is_empty() {
+        // A date-only timestamp stops here: the remainder must be a time part.
+        let after_date = rest.strip_prefix('T').or(rest.strip_prefix(' '))?;
         rest = after_date;
         hour = take_digits(&mut rest, 2)?;
         rest = rest.strip_prefix(':')?;
@@ -43,9 +45,7 @@ pub fn timestamp_to_ms(ts: &str) -> Option<i64> {
                 millis = digits.parse::<i64>().ok()?;
             }
         }
-        if rest.is_empty() {
-        } else if rest == "Z" {
-        } else {
+        if !rest.is_empty() && rest != "Z" {
             let sign = match rest.chars().next()? {
                 '+' => 1i64,
                 '-' => -1i64,
@@ -64,14 +64,12 @@ pub fn timestamp_to_ms(ts: &str) -> Option<i64> {
             }
             offset_ms = sign * (i64::from(zone_hour) * 3_600_000 + i64::from(zone_minute) * 60_000);
         }
-    } else if !rest.is_empty() {
-        return None;
     }
     if hour > 23 || minute > 59 || second > 59 {
         return None;
     }
     let days = days_from_civil(year, month, day)?;
-    if civil_from_days(days) != (year, month, day) {
+    if civil_from_days(days) != Some((year, month, day)) {
         return None;
     }
     Some(
@@ -86,11 +84,12 @@ pub fn timestamp_to_ms(ts: &str) -> Option<i64> {
 
 fn take_digits(rest: &mut &str, len: usize) -> Option<u32> {
     let bytes = rest.as_bytes();
-    if bytes.len() < len || !bytes[..len].iter().all(u8::is_ascii_digit) {
+    let prefix = bytes.get(..len)?;
+    if !prefix.iter().all(u8::is_ascii_digit) {
         return None;
     }
-    let value = rest[..len].parse().ok()?;
-    *rest = &rest[len..];
+    let value = rest.get(..len)?.parse().ok()?;
+    *rest = rest.get(len..)?;
     Some(value)
 }
 
@@ -101,28 +100,29 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
         return None;
     }
     let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let mp = if month > 2 { month - 3 } else { month + 9 };
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let doy = (153 * mp + 2).div_euclid(5) + day - 1;
+    let doe = yoe * 365 + yoe.div_euclid(4) - yoe.div_euclid(100) + doy;
     Some(era * 146_097 + doe - 719_468)
 }
 
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
+fn civil_from_days(days: i64) -> Option<(i64, u32, u32)> {
     let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let yoe = (doe - doe.div_euclid(1460) + doe.div_euclid(36_524) - doe.div_euclid(146_096))
+        .div_euclid(365);
     let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
+    let doy = doe - (365 * yoe + yoe.div_euclid(4) - yoe.div_euclid(100));
+    let mp = (5 * doy + 2).div_euclid(153);
+    let day = doy - (153 * mp + 2).div_euclid(5) + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if month <= 2 { y + 1 } else { y };
-    let month = u32::try_from(month).expect("month of a civil date is 1..=12");
-    let day = u32::try_from(day).expect("day of a civil date is 1..=31");
-    (year, month, day)
+    let month = u32::try_from(month).ok()?;
+    let day = u32::try_from(day).ok()?;
+    Some((year, month, day))
 }
 
 pub fn parse_incident_log_line(line: &str) -> Option<IncidentLogEntry> {

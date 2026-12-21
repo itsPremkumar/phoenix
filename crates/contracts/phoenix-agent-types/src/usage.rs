@@ -1,5 +1,11 @@
 use serde_json::Value;
 
+/// Lossless `usize` -> `u64` conversion for character counts; saturates only on
+/// a target where `usize` is wider than 64 bits.
+fn char_count_u64(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
 pub fn calculate_context_tokens(usage: &Value) -> u64 {
     usage
         .get("totalTokens")
@@ -46,7 +52,7 @@ pub fn estimate_tokens(message: &Value) -> u64 {
     let mut chars = 0u64;
     match message.get("content") {
         Some(Value::String(text)) if role == "user" || role == "custom" || role == "toolResult" => {
-            chars += text.chars().count() as u64;
+            chars += char_count_u64(text.chars().count());
         }
         Some(Value::Array(blocks)) => {
             for block in blocks {
@@ -55,26 +61,24 @@ pub fn estimate_tokens(message: &Value) -> u64 {
                         chars += block
                             .get("text")
                             .and_then(Value::as_str)
-                            .map(|text| text.chars().count() as u64)
-                            .unwrap_or_default();
+                            .map_or_else(u64::default, |text| char_count_u64(text.chars().count()));
                     }
                     Some("thinking") => {
                         chars += block
                             .get("thinking")
                             .and_then(Value::as_str)
-                            .map(|text| text.chars().count() as u64)
-                            .unwrap_or_default();
+                            .map_or_else(u64::default, |text| char_count_u64(text.chars().count()));
                     }
                     Some("toolCall") => {
                         chars += block
                             .get("name")
                             .and_then(Value::as_str)
-                            .map(|name| name.chars().count() as u64)
-                            .unwrap_or_default();
+                            .map_or_else(u64::default, |name| char_count_u64(name.chars().count()));
                         if let Some(arguments) = block.get("arguments") {
-                            chars += serde_json::to_string(arguments)
-                                .map(|text| text.chars().count() as u64)
-                                .unwrap_or_default();
+                            chars += serde_json::to_string(arguments).map_or_else(
+                                |_error| u64::default(),
+                                |text| char_count_u64(text.chars().count()),
+                            );
                         }
                     }
                     Some("image") => {
@@ -93,14 +97,15 @@ pub const CHARS_PER_TOKEN: u64 = 4;
 
 #[must_use]
 pub fn estimate_tokens_ceil(text: &str) -> u64 {
-    (text.chars().count() as u64).div_ceil(CHARS_PER_TOKEN)
+    char_count_u64(text.chars().count()).div_ceil(CHARS_PER_TOKEN)
 }
 
 #[must_use]
 pub fn estimate_tokens_from_chars(chars: usize) -> usize {
     // Ceiling, matching estimate_tokens_ceil: floor division dropped the
     // 1-3 char remainder per string (logic audit L5).
-    chars.div_ceil(CHARS_PER_TOKEN as usize)
+    // `CHARS_PER_TOKEN` is 4, so the conversion never falls back.
+    chars.div_ceil(usize::try_from(CHARS_PER_TOKEN).unwrap_or(1))
 }
 
 #[cfg(test)]

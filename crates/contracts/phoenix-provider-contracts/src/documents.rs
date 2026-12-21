@@ -16,7 +16,7 @@ pub fn document_media_type_is_supported(mime_type: &str) -> bool {
 }
 
 #[must_use]
-pub fn convert_document(document: &DocumentContent, format: &DocumentFormat) -> Value {
+pub fn convert_document(document: &DocumentContent, format: DocumentFormat) -> Value {
     match format {
         DocumentFormat::OpenAi => json!({
             "type": "file",

@@ -172,6 +172,10 @@ pub struct ModelTemplate {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Wire-format catalog DTO mirroring the models.dev capability flags; each bool is an independent advertised capability, not a state machine"
+)]
 pub struct ModelCapabilities {
     pub tool_call: bool,
     pub reasoning: bool,
@@ -464,9 +468,9 @@ fn setup_entry_from_metadata(metadata: ProviderMetadata) -> Option<ProviderSetup
     })
 }
 
-pub fn get_providers_by_format(
+pub fn get_providers_by_format<S: std::hash::BuildHasher>(
     format: ProviderFormat,
-    native_provider_ids: &HashSet<String>,
+    native_provider_ids: &HashSet<String, S>,
 ) -> Vec<ProviderCatalogEntry> {
     let mut entries: Vec<ProviderCatalogEntry> = PROVIDER_METADATA
         .values()

@@ -21,6 +21,7 @@ pub struct Budget {
 }
 
 impl Budget {
+    #[must_use]
     pub fn interactive() -> Self {
         Self {
             max_total_tokens: Some(400_000),
@@ -32,6 +33,7 @@ impl Budget {
         }
     }
 
+    #[must_use]
     pub fn subagent() -> Self {
         Self {
             max_total_tokens: Some(120_000),
@@ -43,6 +45,7 @@ impl Budget {
         }
     }
 
+    #[must_use]
     pub fn is_unlimited(&self) -> bool {
         self.max_input_tokens.is_none()
             && self.max_output_tokens.is_none()
@@ -53,6 +56,7 @@ impl Budget {
             && self.max_wall_clock_secs.is_none()
     }
 
+    #[must_use]
     pub fn most_restrictive(self, other: Self) -> Self {
         fn min_dim(a: Option<u64>, b: Option<u64>) -> Option<u64> {
             match (a, b) {
@@ -96,10 +100,12 @@ pub struct BudgetSnapshot {
 }
 
 impl BudgetSnapshot {
+    #[must_use]
     pub fn total_tokens(&self) -> u64 {
         self.input_tokens + self.output_tokens
     }
 
+    #[must_use]
     pub fn cost_usd(&self) -> f64 {
         self.cost_micros as f64 / 1_000_000.0
     }
@@ -120,6 +126,7 @@ pub struct BudgetTracker {
 }
 
 impl BudgetTracker {
+    #[must_use]
     pub fn new(budget: Budget) -> Self {
         Self {
             budget,
@@ -135,6 +142,7 @@ impl BudgetTracker {
         }
     }
 
+    #[must_use]
     pub fn from_snapshot(budget: Budget, snapshot: BudgetSnapshot) -> Self {
         Self {
             budget,
@@ -405,10 +413,12 @@ impl Default for DailyBudget {
 }
 
 impl DailyBudget {
+    #[must_use]
     pub fn unlimited() -> Self {
         Self::default()
     }
 
+    #[must_use]
     pub fn state(&self, spent_micros: u64, limit_micros: Option<u64>) -> BudgetState {
         let Some(limit) = limit_micros else {
             return BudgetState::Unlimited;
@@ -426,6 +436,7 @@ impl DailyBudget {
         }
     }
 
+    #[must_use]
     pub fn reserve(&self, micros: u64) -> u64 {
         if !self.overestimate_factor.is_finite() || self.overestimate_factor <= 0.0 {
             return micros;
@@ -444,10 +455,12 @@ pub enum BudgetState {
 }
 
 impl BudgetState {
+    #[must_use]
     pub fn should_warn(&self) -> bool {
         matches!(self, BudgetState::Warned)
     }
 
+    #[must_use]
     pub fn should_pause(&self) -> bool {
         matches!(self, BudgetState::Paused)
     }

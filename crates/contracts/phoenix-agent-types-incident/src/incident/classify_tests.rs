@@ -6,7 +6,7 @@ fn entry(time_ms: i64, socket_path: Option<&str>, pid: Option<i64>) -> IncidentL
         level: "info".to_string(),
         component: "phoenix.test".to_string(),
         msg: String::new(),
-        socket_path: socket_path.map(|path| path.to_string()),
+        socket_path: socket_path.map(str::to_string),
         pid,
         fields: serde_json::Map::new(),
     }

@@ -58,6 +58,7 @@ pub enum TuiRunState {
 }
 
 impl TuiRunState {
+    #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -65,6 +66,7 @@ impl TuiRunState {
         )
     }
 
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             TuiRunState::Completed => "completed",
@@ -116,8 +118,18 @@ pub trait TuiSession: Send {
 
     fn default_model(&self) -> Option<String>;
 
+    /// Apply a model selection to this session.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the model id is unknown or cannot be applied.
     fn set_model(&mut self, model: &str) -> Result<(), TuiSessionError>;
 
+    /// Start a run for `prompt` and return its event stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the run cannot be started.
     fn submit(
         &mut self,
         thread_id: ThreadId,

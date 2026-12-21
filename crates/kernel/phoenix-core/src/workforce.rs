@@ -14,6 +14,7 @@ pub enum BotState {
 }
 
 impl BotState {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             BotState::Active => "active",
@@ -23,6 +24,7 @@ impl BotState {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "active" => BotState::Active,
@@ -33,14 +35,17 @@ impl BotState {
         })
     }
 
+    #[must_use]
     pub fn is_dispatchable(&self) -> bool {
         matches!(self, BotState::Active | BotState::Sleeping)
     }
 
+    #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(self, BotState::Archived)
     }
 
+    #[must_use]
     pub fn allowed_targets(&self) -> &'static [BotState] {
         use BotState::*;
         match self {
@@ -51,6 +56,7 @@ impl BotState {
         }
     }
 
+    #[must_use]
     pub fn can_transition_to(&self, next: BotState) -> bool {
         self.allowed_targets().contains(&next)
     }
@@ -84,6 +90,7 @@ pub enum SwarmState {
 }
 
 impl SwarmState {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             SwarmState::Planning => "planning",
@@ -99,6 +106,7 @@ impl SwarmState {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "planning" => SwarmState::Planning,
@@ -115,6 +123,7 @@ impl SwarmState {
         })
     }
 
+    #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -127,6 +136,7 @@ impl SwarmState {
         )
     }
 
+    #[must_use]
     pub fn allowed_targets(&self) -> &'static [SwarmState] {
         use SwarmState::*;
         match self {
@@ -154,6 +164,7 @@ impl SwarmState {
         }
     }
 
+    #[must_use]
     pub fn can_transition_to(&self, next: SwarmState) -> bool {
         self.allowed_targets().contains(&next)
     }
@@ -200,6 +211,7 @@ pub enum AgentMessageKind {
 }
 
 impl AgentMessageKind {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             AgentMessageKind::Note => "note",
@@ -212,6 +224,7 @@ impl AgentMessageKind {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "note" => AgentMessageKind::Note,
@@ -225,6 +238,7 @@ impl AgentMessageKind {
         })
     }
 
+    #[must_use]
     pub fn blackboard_default() -> Self {
         AgentMessageKind::Observation
     }
@@ -239,6 +253,7 @@ pub enum AgentMessageStatus {
 }
 
 impl AgentMessageStatus {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             AgentMessageStatus::Unread => "unread",
@@ -247,6 +262,7 @@ impl AgentMessageStatus {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "unread" => AgentMessageStatus::Unread,

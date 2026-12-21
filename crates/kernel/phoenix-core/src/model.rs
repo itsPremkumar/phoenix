@@ -11,6 +11,7 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             ProviderKind::OpenAiCompatible => "open_ai_compatible",
@@ -32,10 +33,12 @@ pub enum CapabilityState {
 }
 
 impl CapabilityState {
+    #[must_use]
     pub fn is_supported(&self) -> bool {
         matches!(self, CapabilityState::Supported)
     }
 
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             CapabilityState::Supported => "supported",
@@ -64,6 +67,7 @@ pub struct Pricing {
 }
 
 impl Pricing {
+    #[must_use]
     pub fn is_zero(&self) -> bool {
         self.input_per_million == 0.0 && self.output_per_million == 0.0
     }
@@ -71,6 +75,7 @@ impl Pricing {
     /// A price is usable only when every configured rate is finite and
     /// non-negative. NaN/Inf/negative values used to produce `NaN` or negative
     /// "costs" that were persisted as if they were measured (COST-01).
+    #[must_use]
     pub fn is_usable(&self) -> bool {
         !self.is_zero()
             && [self.input_per_million, self.output_per_million]
@@ -79,6 +84,7 @@ impl Pricing {
                 .all(|rate| rate.is_finite() && *rate >= 0.0)
     }
 
+    #[must_use]
     pub fn estimate(&self, usage: &Usage) -> Option<f64> {
         if !self.is_usable() {
             return None;
@@ -187,14 +193,17 @@ pub struct ModelDescriptor {
 }
 
 impl ModelDescriptor {
+    #[must_use]
     pub fn supports_tools(&self) -> bool {
         self.capabilities.tool_calling.is_supported()
     }
 
+    #[must_use]
     pub fn supports_streaming(&self) -> bool {
         self.capabilities.streaming.is_supported()
     }
 
+    #[must_use]
     pub fn supports_images(&self) -> bool {
         self.capabilities.image_input.is_supported()
     }
@@ -215,6 +224,7 @@ pub struct Usage {
 }
 
 impl Usage {
+    #[must_use]
     pub fn total_tokens(&self) -> u64 {
         self.input_tokens + self.output_tokens
     }
@@ -241,6 +251,7 @@ impl Usage {
         self.estimated_cost_usd = None;
     }
 
+    #[must_use]
     pub fn cost_usd(&self) -> Option<f64> {
         self.reported_cost_usd.or(self.estimated_cost_usd)
     }

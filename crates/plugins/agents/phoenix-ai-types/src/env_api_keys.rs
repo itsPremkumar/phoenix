@@ -51,11 +51,7 @@ fn warn_legacy_once(provider: &str, name: &str, canonical: &[&'static str]) {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     if seen.insert(key, ()).is_none() {
-        let names = canonical
-            .iter()
-            .copied()
-            .collect::<Vec<_>>()
-            .join(", ");
+        let names = canonical.join(", ");
         eprintln!(
             "WARN: provider `{provider}` uses legacy env name `{name}`; canonical `{names}` from config/providers.toml takes precedence"
         );

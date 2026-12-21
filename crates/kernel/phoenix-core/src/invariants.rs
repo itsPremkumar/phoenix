@@ -26,7 +26,7 @@ impl std::fmt::Debug for InvariantCheck {
         f.debug_struct("InvariantCheck")
             .field("name", &self.name)
             .field("description", &self.description)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -45,6 +45,7 @@ pub struct InvariantReport {
 }
 
 impl InvariantReport {
+    #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "healthy": self.healthy,
@@ -62,12 +63,13 @@ impl InvariantReport {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct InvariantRegistry {
     checks: Vec<InvariantCheck>,
 }
 
 impl InvariantRegistry {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -80,18 +82,22 @@ impl InvariantRegistry {
         self.checks.push(check);
     }
 
+    #[must_use]
     pub fn names(&self) -> Vec<String> {
         self.checks.iter().map(|check| check.name.clone()).collect()
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.checks.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.checks.is_empty()
     }
 
+    #[must_use]
     pub fn check_all(&self) -> InvariantReport {
         let mut results = Vec::with_capacity(self.checks.len());
         let mut failures = Vec::new();

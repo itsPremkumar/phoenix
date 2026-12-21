@@ -34,9 +34,11 @@ impl NamedPipeListener {
     pub(crate) async fn accept(&self) -> io::Result<NamedPipeServer> {
         let mut pending = self.pending.lock().await;
         let next = ServerOptions::new().create(&self.name)?;
-        let server = pending
-            .replace(next)
-            .expect("a listening instance is always kept ready");
+        let Some(server) = pending.replace(next) else {
+            return Err(io::Error::other(
+                "named pipe listener lost its pending instance",
+            ));
+        };
         server.connect().await?;
         Ok(server)
     }
@@ -123,13 +125,13 @@ impl BlockingPipeClient {
     }
 }
 
-impl std::io::Read for BlockingPipeClient {
+impl io::Read for BlockingPipeClient {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.read_bounded(buf)
     }
 }
 
-impl std::io::Write for BlockingPipeClient {
+impl io::Write for BlockingPipeClient {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.state
             .runtime
