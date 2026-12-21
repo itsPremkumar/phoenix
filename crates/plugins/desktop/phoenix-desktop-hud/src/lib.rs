@@ -12,8 +12,9 @@
 //! thread, softbuffer presentation, real keyboard and mouse events mapped by
 //! [`input`], and capture hiding. Windows is the supported backend; other
 //! platforms return a typed [`phoenix_desktop_types::OverlayError::Unsupported`].
-//! [`service::HudService`] is the sized plugin-service handle a composition
-//! registers under `phoenix.desktop.hud`, and [`plugin::DesktopHudPlugin`] is
+//! [`service::HudService`] is the shared sized plugin-service handle (defined
+//! by `phoenix-desktop-types`) a composition registers under
+//! `phoenix.desktop.hud`, and [`plugin::DesktopHudPlugin`] is
 //! the [`phoenix_plugin_sdk::PhoenixPlugin`] that opens the surface and
 //! registers the service for its lifetime. The HUD is a process-wide
 //! singleton because winit allows one event loop per process; see the

@@ -5,6 +5,10 @@
 //! the `computer_observe`/`computer_act` tools plus a [`ControlService`] that
 //! other plugins and host routes reach the session through.
 //!
+//! The HUD is optional: when the native HUD plugin registered its service the
+//! owner presents review prompts through it, otherwise the session keeps the
+//! fail-closed [`NoReviewHud`] and never confirms a destructive action.
+//!
 //! The host activation must grant the manifest's requested permissions and
 //! list `phoenix.desktop.driver` in its accessible services; mounting a
 //! plugin without them is rejected by the plugin host.
@@ -13,7 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use phoenix_desktop_types::{
-    Accessibility, DriverService, Hud, HudEvent, HudScene, OverlayError, SafetyPolicy,
+    Accessibility, DriverService, Hud, HudEvent, HudScene, HudService, OverlayError, SafetyPolicy,
+    HUD_SERVICE,
 };
 use phoenix_plugin_sdk::{
     PhoenixPlugin, PluginCategory, PluginContext, PluginError, PluginManifest, ServiceKey,
@@ -42,6 +47,9 @@ const DRIVER_SERVICE: &str = "phoenix.desktop.driver";
 
 /// Typed key of the driver service.
 const DRIVER_SERVICE_KEY: ServiceKey<DriverService> = ServiceKey::new(DRIVER_SERVICE);
+
+/// Typed key of the optional native HUD service.
+const HUD_SERVICE_KEY: ServiceKey<HudService> = ServiceKey::new(HUD_SERVICE);
 
 /// Settings decoded from the plugin activation.
 ///
@@ -114,6 +122,35 @@ impl Hud for NoReviewHud {
 
     fn restore_after_capture(&self) -> Result<(), OverlayError> {
         Ok(())
+    }
+}
+
+/// Resolve the optional native HUD service.
+///
+/// A missing or not-accessible HUD service is the documented fallback: the
+/// session runs with the fail-closed [`NoReviewHud`], which presents nothing
+/// and yields no events, so a destructive action can never be confirmed. A
+/// service registered under the HUD name with the wrong type is a real
+/// configuration error and fails activation instead of silently degrading.
+///
+/// # Errors
+///
+/// Returns a message when the service exists but cannot be resolved for a
+/// reason other than being absent or inaccessible.
+fn resolve_hud(context: &PluginContext) -> Result<Arc<dyn Hud>, String> {
+    match context.service_key(&HUD_SERVICE_KEY) {
+        Ok(service) => Ok(service.hud()),
+        Err(PluginError::ServiceAccessDenied { .. } | PluginError::MissingService { .. }) => {
+            tracing::info!(
+                plugin = PLUGIN_ID,
+                service = HUD_SERVICE,
+                "the desktop HUD is not registered; the session runs without a review overlay"
+            );
+            Ok(Arc::new(NoReviewHud::new()))
+        }
+        Err(error) => Err(format!(
+            "desktop control could not resolve the desktop HUD service `{HUD_SERVICE}`: {error}"
+        )),
     }
 }
 
@@ -211,7 +248,7 @@ impl PhoenixPlugin for DesktopControlPlugin {
             }
         };
 
-        let hud: Arc<dyn Hud> = Arc::new(NoReviewHud::new());
+        let hud = resolve_hud(&context)?;
         let mut owner = Owner::new(driver.clone(), hud, settings.safety)
             .with_accessibility(Arc::clone(&accessibility));
         if let Some(repository) = repository {
@@ -330,9 +367,10 @@ mod tests {
     use std::collections::{BTreeSet, HashMap};
     use std::sync::{Arc, Mutex, PoisonError};
 
-    use phoenix_desktop_types::testing::{FakeAccessibility, FakeDriver};
+    use phoenix_desktop_types::testing::{FakeAccessibility, FakeDriver, FakeHud};
     use phoenix_desktop_types::{
-        DriverService, Hud, HudContext, HudScene, OverlayError, Rect, SessionState,
+        DriverService, Hud, HudContext, HudScene, HudService, NormPoint, OverlayError,
+        OverlayShape, Rect, SessionState, HUD_SERVICE,
     };
     use phoenix_plugin_sdk::{
         validate_manifest, Cleanup, ContextBackend, ErasedService, PhoenixPlugin, PhoenixTool,
@@ -344,8 +382,8 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use super::{
-        ControlService, DesktopControlPlugin, NoReviewHud, CONTROL_SERVICE, DRIVER_SERVICE,
-        PLUGIN_ID,
+        resolve_hud, ControlService, DesktopControlPlugin, NoReviewHud, CONTROL_SERVICE,
+        DRIVER_SERVICE, PLUGIN_ID,
     };
     use crate::records::RecordsHealth;
     use crate::support::RecordingRepository;
@@ -503,6 +541,14 @@ mod tests {
                 Arc::new(FakeDriver::new()),
                 Arc::new(FakeAccessibility::new()),
             )),
+        )
+    }
+
+    fn seed_hud(backend: &SupervisingBackend, hud: Arc<FakeHud>) -> Result<(), PluginError> {
+        backend.register_service(
+            HUD_SERVICE.to_owned(),
+            TypeId::of::<HudService>(),
+            Arc::new(HudService::new(hud)),
         )
     }
 
@@ -679,6 +725,83 @@ mod tests {
         assert!(events.recv().await.is_none());
         hud.hide_for_capture()?;
         hud.restore_after_capture()?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn activation_presents_through_the_registered_hud_service(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let backend = Arc::new(SupervisingBackend::default());
+        seed_driver(&backend)?;
+        let hud = Arc::new(FakeHud::new());
+        seed_hud(&backend, hud.clone())?;
+        let plugin = DesktopControlPlugin::new();
+        plugin
+            .activate(context_with_services(&backend, json!({}), &[HUD_SERVICE]))
+            .await?;
+
+        let service = backend.service(CONTROL_SERVICE, TypeId::of::<ControlService>())?;
+        let control = service
+            .downcast::<ControlService>()
+            .map_err(|_| "the control service has the wrong type")?;
+        // An annotation is drawn through the owner's HUD; a capture is
+        // required first because an action needs an observation.
+        control.control().capture().await?;
+        control
+            .control()
+            .annotate(vec![OverlayShape::Label {
+                at: NormPoint { x: 0.5, y: 0.5 },
+                text: "hud".into(),
+            }])
+            .await?;
+        assert!(
+            !hud.presented().is_empty(),
+            "the owner presents through the registered HUD service"
+        );
+        plugin.deactivate().await?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_hud_service_falls_back_to_the_fail_closed_hud(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let backend = Arc::new(SupervisingBackend::default());
+        let context = context(&backend, json!({}));
+        let hud = resolve_hud(&context).map_err(std::io::Error::other)?;
+        let scene = HudScene {
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            shapes: Vec::new(),
+            context: HudContext::default(),
+        };
+        assert!(matches!(
+            hud.present(scene),
+            Err(OverlayError::Unsupported(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_mis_typed_hud_service_is_a_configuration_error() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let backend = Arc::new(SupervisingBackend::default());
+        backend.register_service(
+            HUD_SERVICE.to_owned(),
+            TypeId::of::<DriverService>(),
+            Arc::new(DriverService::new(
+                Arc::new(FakeDriver::new()),
+                Arc::new(FakeAccessibility::new()),
+            )),
+        )?;
+        let context = context_with_services(&backend, json!({}), &[HUD_SERVICE]);
+        let Err(message) = resolve_hud(&context) else {
+            return Err("a mis-typed HUD service must not fall back".into());
+        };
+        assert!(message.contains(HUD_SERVICE), "{message}");
         Ok(())
     }
 }

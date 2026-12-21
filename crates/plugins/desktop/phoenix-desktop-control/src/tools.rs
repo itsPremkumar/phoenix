@@ -117,8 +117,9 @@ enum IdentityRefusal {
 /// Re-identify `index` in the fresh accessibility tree.
 ///
 /// The issued element at `index` must still be the same element: same owning
-/// window, role and label. A changed list, a substituted element or a reused
-/// index with another label is refused; an unchanged target proceeds.
+/// window title and bounds, role and label. A changed list, a substituted
+/// element, a reused index with another label or a same-title window at
+/// another position is refused; an unchanged target proceeds.
 ///
 /// The resolved window identity is returned so the owner executes against it
 /// instead of looking the index up a second time.
@@ -137,25 +138,31 @@ fn resolve_element(
     let Some((window, element)) = fresh.get(index) else {
         return Err(IdentityRefusal::Gone { index });
     };
-    if (
+    let identity = (
         element.role.as_str(),
         element.label.as_str(),
         window.title.as_str(),
-    ) != (
+        window.bounds,
+    );
+    let issued_identity = (
         issued_element.role.as_str(),
         issued_element.label.as_str(),
         issued_element.window.as_str(),
-    ) {
+        issued_element.window_bounds,
+    );
+    if identity != issued_identity {
         return Err(IdentityRefusal::Changed {
             index,
             detail: format!(
-                "was {} `{}` in window `{}`, now {} `{}` in window `{}`",
+                "was {} `{}` in window `{}` at {:?}, now {} `{}` in window `{}` at {:?}",
                 issued_element.role,
                 issued_element.label,
                 issued_element.window,
+                issued_element.window_bounds,
                 element.role,
                 element.label,
                 window.title,
+                window.bounds,
             ),
         });
     }
@@ -246,6 +253,7 @@ impl PhoenixTool for ComputerObserveTool {
                     role: element.role.clone(),
                     label: element.label.clone(),
                     window: window.title.clone(),
+                    window_bounds: window.bounds,
                 })
                 .collect(),
         });
@@ -971,8 +979,8 @@ mod tests {
     use phoenix_core::ToolOutput;
     use phoenix_desktop_types::testing::{FakeAccessibility, FakeDriver, FakeHud};
     use phoenix_desktop_types::{
-        Accessibility, Action, Envelope, HudEvent, MouseButton, NormPoint, OverlayShape, Primitive,
-        Rect, SafetyPolicy, SessionState, WindowInfo,
+        Accessibility, Action, ConfirmPolicy, Envelope, HudEvent, MouseButton, NormPoint,
+        OverlayShape, Primitive, Rect, SafetyPolicy, SessionState, WindowInfo,
     };
     use phoenix_plugin_sdk::PhoenixTool;
     use serde_json::{json, Value};
@@ -1023,8 +1031,22 @@ mod tests {
         ComputerActTool,
         Arc<FakeHud>,
     ) {
+        tools_with_policy(driver, accessibility, SafetyPolicy::default())
+    }
+
+    /// Spawn an owner with `policy` over `accessibility`.
+    fn tools_with_policy(
+        driver: Arc<FakeDriver>,
+        accessibility: Arc<dyn Accessibility>,
+        policy: SafetyPolicy,
+    ) -> (
+        ControlHandle,
+        ComputerObserveTool,
+        ComputerActTool,
+        Arc<FakeHud>,
+    ) {
         let hud = Arc::new(FakeHud::new());
-        let (control, _task) = Owner::new(driver, hud.clone(), SafetyPolicy::default())
+        let (control, _task) = Owner::new(driver, hud.clone(), policy)
             .with_accessibility(accessibility.clone())
             .spawn();
         (
@@ -1152,14 +1174,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_destructive_element_parks_in_reviewing_and_a_second_act_cannot_clear_it(
+    async fn a_reviewed_element_parks_in_reviewing_and_a_second_act_cannot_clear_it(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let driver = Arc::new(FakeDriver::new());
         let accessibility = Arc::new(
             FakeAccessibility::new()
                 .with_windows(vec![window("Delete draft", bounds(0, 0, 800, 600))]),
         );
-        let (control, observe, act) = tools(driver.clone(), accessibility);
+        // Adapted: the review is forced by policy. A click label no longer
+        // embeds the window title, so the window title alone no longer makes
+        // the action destructive - which is the point of composing the
+        // classification label without it.
+        let (control, observe, act, _hud) = tools_with_policy(
+            driver.clone(),
+            accessibility,
+            SafetyPolicy {
+                confirm: ConfirmPolicy::Always,
+                ..SafetyPolicy::default()
+            },
+        );
         let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
 
         let first = act
@@ -1472,6 +1505,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_same_title_element_at_another_position_is_refused(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let driver = Arc::new(FakeDriver::new());
+        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
+            "Editor",
+            bounds(0, 0, 800, 600),
+        )]));
+        let (_control, observe, act) = tools(driver.clone(), accessibility.clone());
+        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+
+        // Same title, role and label - only the bounds moved.
+        accessibility.set_windows(vec![window("Editor", bounds(200, 120, 800, 600))]);
+        let output = act
+            .execute(&json!({
+                "sentinel": sentinel,
+                "action": {"kind": "click", "index": 0},
+            }))
+            .await;
+        assert!(output.is_error, "{}", output.content);
+        assert!(output.content.contains("changed"), "{}", output.content);
+        settle().await;
+        assert_eq!(driver.performed(), Vec::new(), "no driver effect");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_substituted_element_at_the_same_index_is_refused(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let driver = Arc::new(FakeDriver::new());
@@ -1647,7 +1706,17 @@ mod tests {
             "Delete draft",
             bounds(0, 0, 800, 600),
         )]));
-        let (control, observe, act, hud) = tools_with_hud(driver.clone(), accessibility.clone());
+        // Adapted: the review is forced by policy, since a click label no
+        // longer embeds the window title (and so is no longer classified
+        // destructive by it).
+        let (control, observe, act, hud) = tools_with_policy(
+            driver.clone(),
+            accessibility.clone(),
+            SafetyPolicy {
+                confirm: ConfirmPolicy::Always,
+                ..SafetyPolicy::default()
+            },
+        );
         let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
 
         let output = act

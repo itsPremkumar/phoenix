@@ -15,7 +15,7 @@ use crate::owner::{
 };
 use crate::records::{
     ACTION_OUTCOME_CANCELLED, ACTION_OUTCOME_CONFIRMED, ACTION_OUTCOME_INTERRUPTED,
-    ACTION_OUTCOME_REFUSED, LOCAL_PRINCIPAL,
+    ACTION_OUTCOME_REFUSED, LOCAL_PRINCIPAL, SYSTEM_PRINCIPAL,
 };
 
 /// A destructive action parked until the HUD confirms or cancels it.
@@ -97,7 +97,9 @@ impl Session {
     /// The screen may have changed while the review waited, so the action is
     /// revalidated against a fresh capture (display bounds, monitor set and
     /// focused window) and re-gated by the safety policy before it runs. A
-    /// failed revalidation refuses the action and returns to `Active`.
+    /// failed revalidation or a policy refusal withdraws the action, records
+    /// the approval as cancelled and returns to `Active`; the approval is only
+    /// recorded as approved once both checks passed.
     ///
     /// A confirm with any other id is ignored; the pending action is taken
     /// before revalidation, so exactly one confirm can run it.
@@ -114,31 +116,47 @@ impl Session {
             return;
         }
         self.records.status(SessionState::Active).await;
+        if let Err(reason) = self.confirm_may_run(&pending).await {
+            self.withdraw_approval(&pending).await;
+            self.refuse_pending(&pending, &reason).await;
+            return;
+        }
         self.records
             .approval_decided(pending.review_id, APPROVAL_APPROVED, LOCAL_PRINCIPAL)
             .await;
-        let fresh = match self.revalidate(&pending.baseline).await {
-            Ok(fresh) => fresh,
-            Err(reason) => {
-                self.refuse_pending(&pending, &reason).await;
-                return;
-            }
-        };
-        let label = action_label(&pending.action);
-        let window = fresh
-            .active_window
-            .as_ref()
-            .map(|window| window.title.as_str());
-        // The local review already happened, so a still-positive gate proceeds
-        // and only a policy refusal stops the action.
-        if let Err(error) = self.policy.gate(&label, window) {
-            self.refuse_pending(&pending, &error.to_string()).await;
-            return;
-        }
         if let Err(error) = self.present(pending.baseline.bounds, "Active", None, None) {
             tracing::debug!(%error, "could not present the post-review status");
         }
         self.perform_confirmed(&pending).await;
+    }
+
+    /// Revalidate and re-gate a parked action before it executes.
+    ///
+    /// Returns the refusal reason when the screen changed or the policy
+    /// refused the action; the caller then withdraws the approval.
+    async fn confirm_may_run(&mut self, pending: &Pending) -> Result<(), String> {
+        let fresh = self.revalidate(&pending.baseline).await?;
+        let window = self
+            .policy_window(&pending.action, pending.binding.as_ref(), &fresh)
+            .map_err(|error| error.to_string())?;
+        let label = action_label(&pending.action);
+        // The local review already happened, so a still-positive gate proceeds
+        // and only a policy refusal stops the action.
+        self.policy
+            .gate(&label, window.as_deref())
+            .map(|_needs_review| ())
+            .map_err(|error| error.to_string())
+    }
+
+    /// Record the parked approval as cancelled after a confirm could not
+    /// proceed.
+    ///
+    /// The system withdraws it: the human did confirm, but revalidation or
+    /// policy refused the action, and no approval row may stay pending.
+    async fn withdraw_approval(&self, pending: &Pending) {
+        self.records
+            .approval_decided(pending.review_id, APPROVAL_CANCELLED, SYSTEM_PRINCIPAL)
+            .await;
     }
 
     /// Perform a confirmed action and record its outcome.
@@ -234,14 +252,14 @@ mod tests {
 
     use phoenix_desktop_types::testing::{FakeDriver, FakeHud};
     use phoenix_desktop_types::{
-        Action, ControlError, Envelope, HudEvent, ObservationId, Primitive, Rect, SafetyPolicy,
-        SessionState, WindowInfo,
+        Action, ConfirmPolicy, ControlError, Envelope, HudEvent, MouseButton, ObservationId,
+        Primitive, Rect, SafetyPolicy, SessionState, Target, WindowInfo,
     };
     use phoenix_storage_facade::desktop::APPROVAL_CANCELLED;
 
     use crate::owner::Owner;
     use crate::records::ACTION_OUTCOME_CANCELLED;
-    use crate::support::{self, point, settle, RecordingRepository};
+    use crate::support::{self, point, settle, RecordingRepository, ScriptedAccessibility};
     use crate::ControlHandle;
 
     fn envelope(observation_id: u64) -> Envelope {
@@ -402,6 +420,122 @@ mod tests {
             .presented()
             .iter()
             .any(|scene| scene.context.status_text.contains("changed")));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_confirm_refused_by_revalidation_records_the_approval_cancelled(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let repository = RecordingRepository::new("review-owner");
+        let driver = Arc::new(FakeDriver::new());
+        let hud = Arc::new(FakeHud::new());
+        let (handle, task) = Owner::new(driver.clone(), hud.clone(), SafetyPolicy::default())
+            .with_records(Arc::new(repository.clone()))
+            .spawn();
+        let observation = handle.capture().await?;
+        handle.submit(
+            envelope(observation.id.0),
+            Action::Type {
+                text: "delete draft".into(),
+            },
+        )?;
+        settle().await;
+        let review_id = review_id(&handle)?;
+
+        // The screen changes while the human is looking at the prompt.
+        driver.set_active_window(Some(WindowInfo {
+            title: "Terminal".into(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
+            focused: true,
+        }));
+        assert!(hud.send_event(HudEvent::Confirm(review_id)));
+        settle().await;
+        assert_eq!(driver.performed(), Vec::new());
+
+        handle.stop().await?;
+        task.await?;
+
+        let rows = repository.rows();
+        assert_eq!(rows.approvals.len(), 1);
+        let approval = rows
+            .approvals
+            .first()
+            .ok_or("the approval row is missing")?;
+        assert_eq!(
+            approval.decision, APPROVAL_CANCELLED,
+            "a confirm that revalidation refused must never be recorded as approved"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_confirm_refused_by_policy_records_the_approval_cancelled(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let repository = RecordingRepository::new("review-owner");
+        let driver = Arc::new(FakeDriver::new());
+        let hud = Arc::new(FakeHud::new());
+        let accessibility = Arc::new(ScriptedAccessibility::new(vec![WindowInfo {
+            title: "Editor".into(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
+            focused: false,
+        }]));
+        let policy = SafetyPolicy {
+            confirm: ConfirmPolicy::Always,
+            allowed_windows: vec!["Editor".into()],
+            ..SafetyPolicy::default()
+        };
+        let (handle, task) = Owner::new(driver.clone(), hud.clone(), policy)
+            .with_accessibility(accessibility.clone())
+            .with_records(Arc::new(repository.clone()))
+            .spawn();
+        let observation = handle.capture().await?;
+        handle.submit(
+            envelope(observation.id.0),
+            Action::Click {
+                target: Target::Element(0),
+                button: MouseButton::Left,
+                count: 1,
+            },
+        )?;
+        settle().await;
+        assert_eq!(handle.status().state, SessionState::Reviewing);
+        let review_id = review_id(&handle)?;
+
+        // The element window leaves the allowlist while the review waits.
+        accessibility.set_windows(vec![WindowInfo {
+            title: "Terminal".into(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
+            focused: false,
+        }]);
+        assert!(hud.send_event(HudEvent::Confirm(review_id)));
+        settle().await;
+        assert_eq!(driver.performed(), Vec::new());
+
+        handle.stop().await?;
+        task.await?;
+
+        let rows = repository.rows();
+        assert_eq!(rows.approvals.len(), 1);
+        let approval = rows
+            .approvals
+            .first()
+            .ok_or("the approval row is missing")?;
+        assert_eq!(approval.decision, APPROVAL_CANCELLED);
         Ok(())
     }
 
