@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use phoenix_agent::AgentRunner;
+use phoenix_agent::{AgentRunner, AgentStreamEvent};
 use phoenix_core::{PhoenixError, Result, ThreadId};
 use phoenix_scheduler::cron::CronSchedule;
 use phoenix_storage_surrealdb::{CronJobRow, CronJobUpdate, CronRepository, Store};
@@ -198,20 +198,49 @@ async fn run_job(
         _ => create_thread(store, &job).await?,
     };
 
-    let cancellation = CancellationToken::new();
-    let timeout = tokio::time::timeout(
-        settings.run_timeout,
-        agent.execute_turn(thread_id, &job.prompt),
-    );
-    let outcome = match timeout.await {
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(error)) => Err(error),
-        Err(_) => Err(PhoenixError::Internal(format!(
-            "the scheduled run exceeded its {} second budget",
-            settings.run_timeout.as_secs()
-        ))),
+    // The job's model, when set, is the turn's model; the configured default
+    // is only the fallback.
+    let agent = match job
+        .model_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+    {
+        Some(model) => agent.with_model_override(model)?,
+        None => agent.clone(),
     };
-    let _ = &cancellation;
+
+    // The cancellation token must reach the turn: on timeout it is cancelled
+    // so the run stops instead of continuing unobserved in the background.
+    let cancellation = CancellationToken::new();
+    let mut events = agent.execute_turn_stream_cancellable(
+        thread_id,
+        job.prompt.clone(),
+        cancellation.clone(),
+    );
+    let outcome = match tokio::time::timeout(settings.run_timeout, async {
+        let mut failure = None;
+        while let Some(event) = events.recv().await {
+            if let AgentStreamEvent::Error { message, .. } = event {
+                failure = Some(message);
+            }
+        }
+        match failure {
+            Some(message) => Err(PhoenixError::Internal(message)),
+            None => Ok(()),
+        }
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => {
+            cancellation.cancel();
+            Err(PhoenixError::Internal(format!(
+                "the scheduled run exceeded its {} second budget",
+                settings.run_timeout.as_secs()
+            )))
+        }
+    };
 
     match &outcome {
         Ok(()) => {
@@ -285,9 +314,9 @@ async fn record_cron_run(
 async fn create_thread(store: &Store, job: &CronJobRow) -> Result<ThreadId> {
     let thread_id = ThreadId::new();
     let title = format!("Scheduled: {}", job.name);
-    store
-        .create_thread(thread_id, Some(&title), job.owner_id.as_deref())
-        .await?;
+    // `owner_id` is not a workspace: the thread's workspace stays unset unless
+    // the job actually carries one, and ownership comes from the store scope.
+    store.create_thread(thread_id, Some(&title), None).await?;
     Ok(thread_id)
 }
 
