@@ -2,7 +2,7 @@ import { lazy, Suspense } from "react";
 import { Navigate, Routes, Route, useParams, useSearchParams } from "react-router-dom";
 
 import { parseRunInspectorHash } from "@/lib/runs-inspector-picker";
-import { isWorkspaceView, workspaceViewUrl } from "@/lib/workspace-view";
+import { isWorkspaceView, projectViewUrl, workspaceViewUrl } from "@/lib/workspace-view";
 
 // The chat shell is the largest part of the app (sidebar, composer, inspector
 // and their static helper modules). Loading it lazily means the sign-in and
@@ -79,6 +79,23 @@ function BotDetailRoute() {
   return <BotDetailView name={handle} />;
 }
 
+/**
+ * `/projects/:projectId` is an alias for the project page.
+ *
+ * Projects are a workspace view (`?view=projects&project=<id>`), not a route
+ * of their own, so the path form redirects to the canonical URL rather than
+ * mounting a second project implementation. A blank id is not a project and
+ * lands on the list.
+ */
+function ProjectPageAliasRoute() {
+  const { projectId } = useParams();
+  const id = projectId ?? "";
+  if (id.trim() === "") {
+    return <Navigate to={workspaceViewUrl("projects")} replace />;
+  }
+  return <Navigate to={projectViewUrl(id)} replace />;
+}
+
 export default function App() {
   return (
     <Routes>
@@ -94,6 +111,8 @@ export default function App() {
           </Suspense>
         }
       />
+      <Route path="/projects" element={<Navigate to={workspaceViewUrl("projects")} replace />} />
+      <Route path="/projects/:projectId" element={<ProjectPageAliasRoute />} />
       <Route
         path="/design-system"
         element={

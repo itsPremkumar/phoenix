@@ -76,7 +76,11 @@ test("one handler carries the project id across views", () => {
 });
 
 test("the requested project is opened once, then acknowledged", () => {
-  const open = section.indexOf("openInspector(request.projectId, request.tab)");
+  // The request's URL already names the project, so opening it replaces the
+  // history entry instead of stacking a second one for the same page.
+  const open = section.indexOf(
+    'openInspector(request.projectId, request.tab, { history: "replace" })',
+  );
   assert.notEqual(open, -1, "the section must open the project the request names");
 
   const ack = section.indexOf("onOpenProjectRequestHandled?.()", open);

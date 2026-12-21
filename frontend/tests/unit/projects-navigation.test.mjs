@@ -18,13 +18,15 @@ const detailPanel = readFileSync(
   "utf8",
 );
 
-test("the page keeps PageHeader and the detail pane is navigated by PageTabs", () => {
-  assert.match(section, /import \{\s*PageHeader,\s*PageTabs,\s*MasterDetail,/);
+test("the page keeps PageHeader and the project page is navigated by PageTabs", () => {
+  assert.match(section, /import \{ PageHeader, PageTabs, SettingsCard \}/);
   assert.match(section, /<PageHeader\b/);
   assert.match(section, /title="Projects"/);
   assert.match(section, /<PageTabs\b/);
   assert.match(section, /aria-label="Project detail sections"/);
-  assert.match(section, /<MasterDetail\b/);
+  // The list and the project page are mutually exclusive now.
+  assert.match(section, /\{!open && \(/);
+  assert.match(section, /\{open && \(/);
 });
 
 test("every detail domain is a tab and a panel named by the same label table", () => {
@@ -70,14 +72,14 @@ test("each independent detail read keeps its own boundary and reason", () => {
   assert.match(detailPanel, /could not be read: \$\{roomError\}/);
 });
 
-test("the list pane stays one list - no tabs forced onto it", () => {
+test("the list page stays one list - no tabs forced onto it", () => {
   const list = section.slice(
-    section.indexOf('listLabel="Projects"'),
-    section.indexOf("empty={"),
+    section.indexOf('<section aria-label="Find a project"'),
+    section.indexOf("{open && ("),
   );
   assert.doesNotMatch(list, /<PageTabs\b/);
   assert.match(list, /<section aria-label="Find a project"/);
   // Filters sit above the list's own read states; they never replace them.
-  assert.match(list, /<UnavailableNotice what="the project list"/);
+  assert.match(list, /<UnavailableNotice\s+what="the project list"/);
   assert.match(list, /<EmptyState/);
 });

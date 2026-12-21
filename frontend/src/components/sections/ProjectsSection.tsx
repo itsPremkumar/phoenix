@@ -41,12 +41,7 @@ import {
   UnavailableNotice,
   inputCls,
 } from "@/components/ui";
-import {
-  PageHeader,
-  PageTabs,
-  MasterDetail,
-  SettingsCard,
-} from "@/components/patterns";
+import { PageHeader, PageTabs, SettingsCard } from "@/components/patterns";
 import { followVisibility } from "@/lib/visibility";
 import { errMsg } from "@/lib/http";
 import { absoluteStamp } from "@/lib/time";
@@ -67,6 +62,7 @@ import {
   Brain,
   Folder,
   ArrowLeft,
+  ArrowRight,
   MessageSquarePlus,
 } from "lucide-react";
 import { ProjectInspectorSection } from "@/components/sections/ProjectInspectorSection";
@@ -84,11 +80,20 @@ import {
   type ProjectPanelsState,
   type ProjectRoomsView,
 } from "@/lib/project-hub";
-import { projectStatusText} from "@/lib/chat-shell";
-import { botDetailUrl, boardViewUrl, companyViewUrl, projectViewUrl, roomViewUrl } from "@/lib/workspace-view";
+import { projectStatusText } from "@/lib/chat-shell";
+import {
+  botDetailUrl,
+  boardViewUrl,
+  companyViewUrl,
+  projectViewUrl,
+  roomViewUrl,
+} from "@/lib/workspace-view";
 import { ProjectDetailHeader } from "@/components/projects/ProjectDetailHeader";
 import { ProjectRelationRow, type ProjectRelation } from "@/components/projects/ProjectRelationRow";
-import { ProjectSummaryStrip, type ProjectSummary } from "@/components/projects/ProjectSummaryStrip";
+import {
+  ProjectSummaryStrip,
+  type ProjectSummary,
+} from "@/components/projects/ProjectSummaryStrip";
 import { partialCount, projectStatusDotClass } from "@/components/projects/project-presentation";
 import {
   DETAIL_TABS,
@@ -118,11 +123,26 @@ export type { ProjectBot } from "@/components/projects/project-types";
  */
 type ProjectShape = "crew" | "solo" | "empty" | "unknown";
 
-const SHAPE_META: Record<ProjectShape, { label: string; tone: "purple" | "cyan" | "gray" | "amber"; title: string }> = {
-  crew: { label: "team crew", tone: "purple", title: "Two or more agents attached — a shared group room is available." },
-  solo: { label: "single agent", tone: "cyan", title: "Exactly one agent attached — a shared room opens when a second joins." },
+const SHAPE_META: Record<
+  ProjectShape,
+  { label: string; tone: "purple" | "cyan" | "gray" | "amber"; title: string }
+> = {
+  crew: {
+    label: "team crew",
+    tone: "purple",
+    title: "Two or more agents attached — a shared group room is available.",
+  },
+  solo: {
+    label: "single agent",
+    tone: "cyan",
+    title: "Exactly one agent attached — a shared room opens when a second joins.",
+  },
   empty: { label: "no agents", tone: "gray", title: "No agents are attached to this project." },
-  unknown: { label: "crew unknown", tone: "amber", title: "The project roster could not be read, so this is unknown — not empty." },
+  unknown: {
+    label: "crew unknown",
+    tone: "amber",
+    title: "The project roster could not be read, so this is unknown — not empty.",
+  },
 };
 
 /**
@@ -218,6 +238,17 @@ export function ProjectsSection(props: {
    * list still beside it on wide screens.
    */
   const [open, setOpen] = useState<string | null>(null);
+  /**
+   * The open project as of the last commit.
+   *
+   * `openInspector` decides whether opening a project is a page visit or a
+   * disclosure inside the page already on screen, and event handlers must read
+   * the committed value rather than the render that created them.
+   */
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
   /** Which detail domain is on screen for the selected project. */
   const [detailTab, setDetailTab] = useState<DetailTab>("overview");
   const [threads, setThreads] = useState<Record<string, ProjectThread[]>>({});
@@ -233,8 +264,13 @@ export function ProjectsSection(props: {
    * unchangeable from this surface — renaming meant deleting and re-creating,
    * which would strand every conversation already inside it.
    */
-  const [editing, setEditing] = useState<{ id: string; name: string; instructions: string } | null>(null);
-  const [editMeta, setEditMeta] = useState<{ company_id: string; folder: string }>({ company_id: "", folder: "" });
+  const [editing, setEditing] = useState<{ id: string; name: string; instructions: string } | null>(
+    null,
+  );
+  const [editMeta, setEditMeta] = useState<{ company_id: string; folder: string }>({
+    company_id: "",
+    folder: "",
+  });
   const [botFilter, setBotFilter] = useState<string>("all");
   const [companyFilter, setCompanyFilter] = useState<string>("all");
   /** Free-text search over the project list: name or id. */
@@ -285,7 +321,9 @@ export function ProjectsSection(props: {
   const [startingConversation, setStartingConversation] = useState<string | null>(null);
   /** Files of the expanded project's bound folder, kept per project. */
   const [filesFor, setFilesFor] = useState<string | null>(null);
-  const [filesByProject, setFilesByProject] = useState<Record<string, Array<{ name: string; kind: string }>>>({});
+  const [filesByProject, setFilesByProject] = useState<
+    Record<string, Array<{ name: string; kind: string }>>
+  >({});
   const [filesLoading, setFilesLoading] = useState<Record<string, boolean>>({});
   const [filesErrors, setFilesErrors] = useState<Record<string, string | null>>({});
   const [draftCompanyId, setDraftCompanyId] = useState("");
@@ -351,27 +389,90 @@ export function ProjectsSection(props: {
   }, []);
 
   /**
+   * Write (or clear) the open project page in the URL.
+   *
+   * Opening a project is a page visit, so it pushes a history entry and Back
+   * returns to the list; a deep-link request already names the project in the
+   * URL, so it replaces instead of stacking a second entry for the same page.
+   */
+  const reflectProjectPage = useCallback(
+    (projectId: string | null, panel: InspectorTab | null, mode: "push" | "replace") => {
+      if (typeof window === "undefined") return;
+      const url = new URL(window.location.href);
+      url.searchParams.set("view", "projects");
+      if (projectId) url.searchParams.set("project", projectId);
+      else url.searchParams.delete("project");
+      if (panel) url.searchParams.set("panel", panel);
+      else url.searchParams.delete("panel");
+      const next = `${url.pathname}${url.search}${url.hash}`;
+      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (next === current) return;
+      if (mode === "push") window.history.pushState(null, "", next);
+      else window.history.replaceState(null, "", next);
+    },
+    [],
+  );
+
+  /**
    * Expand one project's section stack, on `tab` when the caller named one.
    *
    * A deep link may name the panel in the URL instead of through a caller, so
    * an unnamed tab falls back to `?project=&panel=` when it belongs to this
    * project - that is what makes the deep link land on the section.
    */
-  const resolveInspectorPanel = useCallback((projectId: string, tab?: InspectorTab): InspectorTab => {
-    const fromUrl =
-      typeof window === "undefined" ? PROJECT_PANELS_COLLAPSED : projectPanelsFromUrl(window.location.search);
-    return tab ?? (fromUrl.projectId === projectId ? fromUrl.panel : "overview");
-  }, []);
+  const resolveInspectorPanel = useCallback(
+    (projectId: string, tab?: InspectorTab): InspectorTab => {
+      const fromUrl =
+        typeof window === "undefined"
+          ? PROJECT_PANELS_COLLAPSED
+          : projectPanelsFromUrl(window.location.search);
+      return tab ?? (fromUrl.projectId === projectId ? fromUrl.panel : "overview");
+    },
+    [],
+  );
 
   const openInspector = useCallback(
-    (projectId: string, tab?: InspectorTab) => {
+    (
+      projectId: string,
+      tab?: InspectorTab,
+      options?: { history?: "push" | "replace" | "none" },
+    ) => {
       const panel = resolveInspectorPanel(projectId, tab);
       setProjectPanels((current) => selectProjectPanel(current, projectId, panel));
+      // A jump inside the page already on screen (a Memory chip, a second
+      // panel) is a disclosure, not a page visit: only a project that was not
+      // open gets a new history entry.
+      const history = options?.history ?? (openRef.current === projectId ? "replace" : "push");
       setOpen(projectId);
-      reflectProjectPanel(panel);
+      if (history !== "none") reflectProjectPage(projectId, panel, history);
     },
-    [resolveInspectorPanel, reflectProjectPanel],
+    [resolveInspectorPanel, reflectProjectPage],
   );
+
+  /** Leave the project page and return to the list as a real history step. */
+  const closeProjectPage = useCallback(() => {
+    setOpen(null);
+    setProjectPanels((current) => ({ ...current, projectId: null }));
+    reflectProjectPage(null, null, "push");
+  }, [reflectProjectPage]);
+
+  // Back/Forward move between the list URL and the project page URL. The
+  // section stays mounted across both, so the URL is re-derived here rather
+  // than trusting the state that produced the entry we are leaving.
+  useEffect(() => {
+    const onPopState = () => {
+      const fromUrl = projectPanelsFromUrl(window.location.search);
+      if (fromUrl.projectId) {
+        setOpen(fromUrl.projectId);
+        setProjectPanels(fromUrl);
+      } else {
+        setOpen(null);
+        setProjectPanels((current) => ({ ...current, projectId: null }));
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   /** Collapse the stack and drop the panel from the URL (the project stays). */
   const collapseInspector = () => {
@@ -400,7 +501,10 @@ export function ProjectsSection(props: {
    * render at all rather than claiming "no company", which is the one claim a
    * broken attribution read can never make.
    */
-  const [companiesByProject, setCompaniesByProject] = useState<Map<string, ProjectCompanyRef[]> | null>(null);
+  const [companiesByProject, setCompaniesByProject] = useState<Map<
+    string,
+    ProjectCompanyRef[]
+  > | null>(null);
   /** Companies whose own read failed, so a badge may be missing for a real reason. */
   const [companyReadFailures, setCompanyReadFailures] = useState<string[]>([]);
   /** The attribution read's own failure, kept apart from the project list. */
@@ -510,13 +614,16 @@ export function ProjectsSection(props: {
    * same applies to a failed read: `teamErrors` says why, and the shape badge
    * says unknown rather than quietly reporting zero.
    */
-  const shapeOf = useCallback((projectId: string): ProjectShape => {
-    if (teamLoading[projectId] || teamErrors[projectId]) return "unknown";
-    const members = membersByProject[projectId];
-    if (!members) return "unknown";
-    if (members.length === 0) return "empty";
-    return members.length === 1 ? "solo" : "crew";
-  }, [teamLoading, teamErrors, membersByProject]);
+  const shapeOf = useCallback(
+    (projectId: string): ProjectShape => {
+      if (teamLoading[projectId] || teamErrors[projectId]) return "unknown";
+      const members = membersByProject[projectId];
+      if (!members) return "unknown";
+      if (members.length === 0) return "empty";
+      return members.length === 1 ? "solo" : "crew";
+    },
+    [teamLoading, teamErrors, membersByProject],
+  );
 
   const visibleProjects = projects.filter((project) => {
     const needle = query.trim().toLowerCase();
@@ -556,7 +663,9 @@ export function ProjectsSection(props: {
       }
     }
     if (botFilter === "all" || teamLoading[project.id]) return true;
-    const isMember = (membersByProject[project.id] || []).some((member) => member.bot_name === botFilter);
+    const isMember = (membersByProject[project.id] || []).some(
+      (member) => member.bot_name === botFilter,
+    );
     return isMember || groupsFor(project.id).some((group) => group.key === botFilter);
   });
 
@@ -647,39 +756,42 @@ export function ProjectsSection(props: {
    * started. An explicit read (Refresh, a retry, a mutation) keeps the
    * original loading behaviour.
    */
-  const load = useCallback(async (options?: { background?: boolean }) => {
-    const background = options?.background === true;
-    if (background) {
-      if (backgroundLoadRef.current) return;
-      backgroundLoadRef.current = true;
-      setRefreshing(true);
-      setRefreshError(null);
-    } else {
-      setLoading(true);
-    }
-    setError(null);
-    try {
-      const loaded = await listProjects();
-      setProjects(loaded);
-      setOpen((current) =>
-        current && loaded.some((project) => project.id === current) ? current : null,
-      );
-      await Promise.allSettled(loaded.map((project) => refreshTeam(project.id, { background })));
-    } catch (e) {
-      setError(errMsg(e));
-    } finally {
+  const load = useCallback(
+    async (options?: { background?: boolean }) => {
+      const background = options?.background === true;
       if (background) {
-        backgroundLoadRef.current = false;
-        setRefreshing(false);
+        if (backgroundLoadRef.current) return;
+        backgroundLoadRef.current = true;
+        setRefreshing(true);
+        setRefreshError(null);
       } else {
-        setLoading(false);
+        setLoading(true);
       }
-    }
-    // Attribution is a separate read with its own failure: a company that will
-    // not answer must not take the project list down with it, and a list that
-    // loaded must not wait on the slowest company.
-    await refreshCompanyIndex();
-  }, [refreshTeam, refreshCompanyIndex]);
+      setError(null);
+      try {
+        const loaded = await listProjects();
+        setProjects(loaded);
+        setOpen((current) =>
+          current && loaded.some((project) => project.id === current) ? current : null,
+        );
+        await Promise.allSettled(loaded.map((project) => refreshTeam(project.id, { background })));
+      } catch (e) {
+        setError(errMsg(e));
+      } finally {
+        if (background) {
+          backgroundLoadRef.current = false;
+          setRefreshing(false);
+        } else {
+          setLoading(false);
+        }
+      }
+      // Attribution is a separate read with its own failure: a company that will
+      // not answer must not take the project list down with it, and a list that
+      // loaded must not wait on the slowest company.
+      await refreshCompanyIndex();
+    },
+    [refreshTeam, refreshCompanyIndex],
+  );
 
   const refreshCreateCompanies = useCallback(async () => {
     try {
@@ -714,10 +826,7 @@ export function ProjectsSection(props: {
         void load({ background: true });
       }
     };
-    const stopPoll = followVisibility(
-      () => window.setInterval(poll, PROJECT_REFRESH_MS),
-      poll,
-    );
+    const stopPoll = followVisibility(() => window.setInterval(poll, PROJECT_REFRESH_MS), poll);
     return () => {
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
       stopPoll();
@@ -739,7 +848,9 @@ export function ProjectsSection(props: {
     // sidebar's Knowledge row) lands on it, and everything else — "View more",
     // a company row, the board's filter — still opens on the Overview.
     void (async () => {
-      openInspector(request.projectId, request.tab);
+      // The request's URL already names the project (it came from a link or
+      // the route alias), so opening it replaces rather than stacks history.
+      openInspector(request.projectId, request.tab, { history: "replace" });
       onOpenProjectRequestHandled?.();
     })();
   }, [openProjectRequest, onOpenProjectRequestHandled, openInspector]);
@@ -794,12 +905,9 @@ export function ProjectsSection(props: {
   };
 
   const toggle = async (project: Project) => {
-    const isOpen = open === project.id;
-    setOpen(isOpen ? null : project.id);
-    if (isOpen) return;
-    // The expanded section stack belongs to one project; selecting another
-    // collapses it so the URL never points at a panel that is off screen.
-    if (inspectedProjectId && inspectedProjectId !== project.id) collapseInspector();
+    // Choosing a project opens its own page; the list is not a side pane any
+    // more, so there is no "click the open row again to collapse" state here.
+    openInspector(project.id);
     // Each project's "add agents" search starts empty: a filter typed in the
     // last project would otherwise silently narrow this one's roster to rows
     // that match, which reads as "this project has almost nobody to add".
@@ -870,9 +978,7 @@ export function ProjectsSection(props: {
         try {
           await updateCollaboration(created.id, template.collaboration);
         } catch (err) {
-          flash(
-            `Project created, but its coordination settings were not applied. ${errMsg(err)}`,
-          );
+          flash(`Project created, but its coordination settings were not applied. ${errMsg(err)}`);
           await load();
           return;
         }
@@ -951,7 +1057,9 @@ export function ProjectsSection(props: {
     setFilesLoading((previous) => ({ ...previous, [projectId]: true }));
     setFilesErrors((previous) => ({ ...previous, [projectId]: null }));
     listWorkspaceDir(folder)
-      .then((result) => setFilesByProject((previous) => ({ ...previous, [projectId]: result.entries })))
+      .then((result) =>
+        setFilesByProject((previous) => ({ ...previous, [projectId]: result.entries })),
+      )
       .catch((e) =>
         setFilesErrors((previous) => ({
           ...previous,
@@ -1057,7 +1165,8 @@ export function ProjectsSection(props: {
         throw new Error("That folder is outside the configured workspace roots.");
       }
       if (!check.exists) {
-        if (!check.writable) throw new Error("That folder does not exist and cannot be created here.");
+        if (!check.writable)
+          throw new Error("That folder does not exist and cannot be created here.");
         await createWorkspaceDir(folder);
       } else if (!check.readable) {
         throw new Error("That folder exists but is not readable.");
@@ -1096,12 +1205,7 @@ export function ProjectsSection(props: {
 
   const listUnread = Boolean(error) && projects.length === 0;
   const summary: ProjectSummary = {
-    projects:
-      loading && projects.length === 0
-        ? null
-        : listUnread
-          ? null
-          : projects.length,
+    projects: loading && projects.length === 0 ? null : listUnread ? null : projects.length,
     crew: loading || listUnread ? null : partialCount(shapeCounts.crew, shapeCounts.unknown),
     solo: loading || listUnread ? null : partialCount(shapeCounts.solo, shapeCounts.unknown),
     unknownCrew: shapeCounts.unknown,
@@ -1174,7 +1278,10 @@ export function ProjectsSection(props: {
               </div>
 
               <div className="py-3">
-                <Field label="New project" hint="Example: Website redesign, Q4 planning, Customer support.">
+                <Field
+                  label="New project"
+                  hint="Example: Website redesign, Q4 planning, Customer support."
+                >
                   <div className="flex gap-2">
                     <input
                       value={name}
@@ -1186,7 +1293,10 @@ export function ProjectsSection(props: {
                       className={inputCls}
                       aria-label="New project name"
                     />
-                    <Btn onClick={() => void createGlobalProject()} disabled={!name.trim() || creatingProject}>
+                    <Btn
+                      onClick={() => void createGlobalProject()}
+                      disabled={!name.trim() || creatingProject}
+                    >
                       <Plus className="size-3.5" /> {creatingProject ? "Creating…" : "Create"}
                     </Btn>
                   </div>
@@ -1195,9 +1305,9 @@ export function ProjectsSection(props: {
 
               {!createSettingsOpen && (
                 <p className="py-3 text-xs text-agent-ink-tertiary">
-                  A project can be created from its name alone. Open <strong>Settings</strong> to pick a
-                  template, write instructions or staff it now — agents can also be added from inside the
-                  project afterwards.
+                  A project can be created from its name alone. Open <strong>Settings</strong> to
+                  pick a template, write instructions or staff it now — agents can also be added
+                  from inside the project afterwards.
                 </p>
               )}
 
@@ -1221,7 +1331,11 @@ export function ProjectsSection(props: {
                             </option>
                           ))}
                         </select>
-                        <Btn variant="ghost" onClick={() => applyTemplate(templateId)} title="Re-apply this template's suggestions">
+                        <Btn
+                          variant="ghost"
+                          onClick={() => applyTemplate(templateId)}
+                          title="Re-apply this template's suggestions"
+                        >
                           <Sparkles className="size-3.5" /> Apply
                         </Btn>
                       </div>
@@ -1236,8 +1350,11 @@ export function ProjectsSection(props: {
                             No bot matched{" "}
                             {template.roles
                               .filter((role) => {
-                                const roleHead = role.toLowerCase().split("-")[0] ?? role.toLowerCase();
-                                return !suggestBots(template.roles).some((bot) => bot.toLowerCase().includes(roleHead));
+                                const roleHead =
+                                  role.toLowerCase().split("-")[0] ?? role.toLowerCase();
+                                return !suggestBots(template.roles).some((bot) =>
+                                  bot.toLowerCase().includes(roleHead),
+                                );
                               })
                               .join(", ")}{" "}
                             — create or rename a bot with that role, or pick one by hand below.
@@ -1268,7 +1385,10 @@ export function ProjectsSection(props: {
                     </Field>
 
                     <div className="grid gap-2 sm:grid-cols-2">
-                      <Field label="Project folder" hint="Optional local directory for project files. Left empty, the project gets a default folder under your workspace root; a folder is what lets the project hold conversations. Browse picks one inside your allowed workspace roots.">
+                      <Field
+                        label="Project folder"
+                        hint="Optional local directory for project files. Left empty, the project gets a default folder under your workspace root; a folder is what lets the project hold conversations. Browse picks one inside your allowed workspace roots."
+                      >
                         <div className="flex gap-2">
                           <input
                             value={draftFolder}
@@ -1363,7 +1483,8 @@ export function ProjectsSection(props: {
                     {props.bots.length > 0 && (
                       <div className="space-y-1">
                         <span className="text-xs font-semibold">
-                          Staff this project{draftBots.length > 0 ? ` (${draftBots.length} selected)` : ""}
+                          Staff this project
+                          {draftBots.length > 0 ? ` (${draftBots.length} selected)` : ""}
                         </span>
                         <span className="block text-xs font-normal text-agent-ink-tertiary">
                           Two or more agents get a shared group room. One agent works solo.
@@ -1380,7 +1501,14 @@ export function ProjectsSection(props: {
                             variant="ghost"
                             onClick={() =>
                               setDraftBots((previous) =>
-                                Array.from(new Set([...previous, ...staffRows(props.bots, draftBotQuery, previous).map((bot) => bot.name)])),
+                                Array.from(
+                                  new Set([
+                                    ...previous,
+                                    ...staffRows(props.bots, draftBotQuery, previous).map(
+                                      (bot) => bot.name,
+                                    ),
+                                  ]),
+                                ),
                               )
                             }
                             disabled={staffRows(props.bots, draftBotQuery, draftBots).length === 0}
@@ -1388,7 +1516,11 @@ export function ProjectsSection(props: {
                           >
                             <CheckCheck className="size-3.5" /> Select shown
                           </Btn>
-                          <Btn variant="ghost" onClick={() => setDraftBots([])} disabled={draftBots.length === 0}>
+                          <Btn
+                            variant="ghost"
+                            onClick={() => setDraftBots([])}
+                            disabled={draftBots.length === 0}
+                          >
                             <X className="size-3.5" /> Clear
                           </Btn>
                         </div>
@@ -1414,8 +1546,12 @@ export function ProjectsSection(props: {
                                   className="accent-primary"
                                 />
                                 <span className="min-w-0">
-                                  <span className="block truncate text-xs font-medium">{bot.display_name || bot.name}</span>
-                                  <span className="block truncate font-mono text-xs text-agent-ink-tertiary">@{bot.name}</span>
+                                  <span className="block truncate text-xs font-medium">
+                                    {bot.display_name || bot.name}
+                                  </span>
+                                  <span className="block truncate font-mono text-xs text-agent-ink-tertiary">
+                                    @{bot.name}
+                                  </span>
                                 </span>
                               </label>
                             );
@@ -1436,254 +1572,278 @@ export function ProjectsSection(props: {
           </div>
         )}
 
-        <MasterDetail
-          listLabel="Projects"
-          listWidth={360}
-          list={
-            <div className="flex flex-col gap-2">
-              <section aria-label="Find a project" className="space-y-2">
-                <h2 className="text-xs font-semibold text-agent-ink-primary">Find a project</h2>
-                <label className="block">
-                  <span className="sr-only">Search projects</span>
-                  <input
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder="Search projects by name or id…"
-                    className={inputCls}
-                    aria-label="Search projects"
-                  />
-                </label>
+        {!open && (
+          <div className="flex flex-col gap-2">
+            <section aria-label="Find a project" className="space-y-2">
+              <h2 className="text-xs font-semibold text-agent-ink-primary">Find a project</h2>
+              <label className="block">
+                <span className="sr-only">Search projects</span>
+                <input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search projects by name or id…"
+                  className={inputCls}
+                  aria-label="Search projects"
+                />
+              </label>
 
-                {/*
+              {/*
                   Two filters, both honest about what they hide. The shape counts are
                   counted from real roster reads; a project whose roster could not be
                   read is counted as unknown rather than folded into "single agent".
                 */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-semibold">Crew type:</span>
-                  {(["all", "crew", "solo", "empty"] as const).map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      onClick={() => setShapeFilter(option)}
-                      aria-pressed={shapeFilter === option}
-                      className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus ${
-                        shapeFilter === option
-                          ? "border-agent-line-strong bg-agent-surface-raised text-agent-ink-primary"
-                          : "border-agent-line-subtle bg-agent-surface-card text-agent-ink-secondary hover:text-agent-ink-primary"
-                      }`}
-                    >
-                      {option === "all"
-                        ? `All (${projects.length})`
-                        : option === "crew"
-                          ? `Team crews (${shapeCounts.crew})`
-                          : option === "solo"
-                            ? `Single agent (${shapeCounts.solo})`
-                            : `Unstaffed (${shapeCounts.empty})`}
-                    </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold">Crew type:</span>
+                {(["all", "crew", "solo", "empty"] as const).map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => setShapeFilter(option)}
+                    aria-pressed={shapeFilter === option}
+                    className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus ${
+                      shapeFilter === option
+                        ? "border-agent-line-strong bg-agent-surface-raised text-agent-ink-primary"
+                        : "border-agent-line-subtle bg-agent-surface-card text-agent-ink-secondary hover:text-agent-ink-primary"
+                    }`}
+                  >
+                    {option === "all"
+                      ? `All (${projects.length})`
+                      : option === "crew"
+                        ? `Team crews (${shapeCounts.crew})`
+                        : option === "solo"
+                          ? `Single agent (${shapeCounts.solo})`
+                          : `Unstaffed (${shapeCounts.empty})`}
+                  </button>
+                ))}
+                {shapeCounts.unknown > 0 && (
+                  <span className="text-xs text-agent-status-attention">
+                    {shapeCounts.unknown} project{shapeCounts.unknown === 1 ? "" : "s"}: crew not
+                    reported
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-xs font-semibold" htmlFor="project-company-filter">
+                  Scope:
+                </label>
+                <select
+                  id="project-company-filter"
+                  value={companyFilter}
+                  onChange={(e) => setCompanyFilter(e.target.value)}
+                  className={`${inputCls} !w-auto`}
+                  aria-label="Filter projects by scope"
+                >
+                  <option value="all">All scopes</option>
+                  <option value="personal">Personal (no company)</option>
+                  {Array.from(
+                    new Map([
+                      ...Array.from(companiesByProject?.values() ?? [])
+                        .flat()
+                        .map((c) => [c.company_id, c.name || c.company_id] as const),
+                      ...projects.flatMap((p) =>
+                        p.company_id ? ([[p.company_id, p.company_id]] as const) : [],
+                      ),
+                    ]).entries(),
+                  ).map(([cid, cname]) => (
+                    <option key={cid} value={cid}>
+                      Company: {cname}
+                    </option>
                   ))}
-                  {shapeCounts.unknown > 0 && (
-                    <span className="text-xs text-agent-status-attention">
-                      {shapeCounts.unknown} project{shapeCounts.unknown === 1 ? "" : "s"}: crew not reported
-                    </span>
-                  )}
-                </div>
+                </select>
+                <label className="text-xs font-semibold" htmlFor="project-bot-filter">
+                  Agent:
+                </label>
+                <select
+                  id="project-bot-filter"
+                  value={botFilter}
+                  onChange={(e) => setBotFilter(e.target.value)}
+                  className={`${inputCls} !w-auto font-medium`}
+                >
+                  <option value="all">All bots</option>
+                  {props.bots.map((b) => (
+                    <option key={b.name} value={b.name}>
+                      {b.display_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </section>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="text-xs font-semibold" htmlFor="project-company-filter">
-                    Scope:
-                  </label>
-                  <select
-                    id="project-company-filter"
-                    value={companyFilter}
-                    onChange={(e) => setCompanyFilter(e.target.value)}
-                    className={`${inputCls} !w-auto`}
-                    aria-label="Filter projects by scope"
-                  >
-                    <option value="all">All scopes</option>
-                    <option value="personal">Personal (no company)</option>
-                    {Array.from(
-                      new Map([
-                        ...Array.from(companiesByProject?.values() ?? [])
-                          .flat()
-                          .map((c) => [c.company_id, c.name || c.company_id] as const),
-                        ...projects.flatMap((p) =>
-                          p.company_id ? ([[p.company_id, p.company_id]] as const) : [],
-                        ),
-                      ]).entries(),
-                    ).map(([cid, cname]) => (
-                      <option key={cid} value={cid}>
-                        Company: {cname}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="text-xs font-semibold" htmlFor="project-bot-filter">
-                    Agent:
-                  </label>
-                  <select
-                    id="project-bot-filter"
-                    value={botFilter}
-                    onChange={(e) => setBotFilter(e.target.value)}
-                    className={`${inputCls} !w-auto font-medium`}
-                  >
-                    <option value="all">All bots</option>
-                    {props.bots.map((b) => (
-                      <option key={b.name} value={b.name}>
-                        {b.display_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </section>
+            {botFilter !== "all" && (
+              <span className="text-xs text-agent-ink-tertiary">
+                {visibleProjects.length} project{visibleProjects.length === 1 ? "" : "s"} involve{" "}
+                {botLabel(botFilter)}
+              </span>
+            )}
 
-              {botFilter !== "all" && (
-                <span className="text-xs text-agent-ink-tertiary">
-                  {visibleProjects.length} project{visibleProjects.length === 1 ? "" : "s"} involve {botLabel(botFilter)}
-                </span>
-              )}
+            {botFilter === "all" && companyReadFailures.length > 0 ? (
+              <span className="text-xs text-agent-ink-tertiary">
+                {companyReadFailures.length} company read
+                {companyReadFailures.length === 1 ? "" : "s"} failed, so a project may sit under a
+                company that was not listed.
+              </span>
+            ) : null}
+            {companyIndexError && !selectedProject ? (
+              <UnavailableNotice
+                what="company attribution"
+                reason={companyIndexError}
+                onRetry={() => void refreshCompanyIndex()}
+              />
+            ) : null}
 
-              {botFilter === "all" && companyReadFailures.length > 0 ? (
-                <span className="text-xs text-agent-ink-tertiary">
-                  {companyReadFailures.length} company read{companyReadFailures.length === 1 ? "" : "s"} failed, so a
-                  project may sit under a company that was not listed.
-                </span>
-              ) : null}
-              {companyIndexError && !selectedProject ? (
+            {projects.length === 0 ? (
+              error ? (
                 <UnavailableNotice
-                  what="company attribution"
-                  reason={companyIndexError}
-                  onRetry={() => void refreshCompanyIndex()}
+                  what="the project list"
+                  reason={error}
+                  onRetry={() => void load()}
                 />
-              ) : null}
-
-              {projects.length === 0 ? (
-                error ? (
-                  <UnavailableNotice what="the project list" reason={error} onRetry={() => void load()} />
-                ) : loading ? (
-                  <LoadingRows what="the project list" rows={4} />
-                ) : (
-                  <EmptyState
-                    title="No projects yet"
-                    hint="Create one above, then move conversations into it from the chat sidebar."
-                  />
-                )
-              ) : visibleProjects.length === 0 ? (
-                <EmptyState
-                  title="No projects match this filter"
-                  hint="Clear the search or pick another crew type, scope or bot."
-                />
+              ) : loading ? (
+                <LoadingRows what="the project list" rows={4} />
               ) : (
-                <ul className="space-y-2">
-                  {visibleProjects.map((p) => {
-                    const total = conversationRowsFor(p.id).length;
-                    const members = membersByProject[p.id] ?? [];
-                    const membersKnown =
-                      membersByProject[p.id] !== undefined && !teamLoading[p.id] && !teamErrors[p.id];
-                    const shapeMeta = SHAPE_META[shapeOf(p.id)];
-                    const firstCompany = companiesByProject?.get(p.id)?.[0];
-                    const companyLabel =
-                      firstCompany?.name || firstCompany?.company_id || p.company_id || null;
-                    const selected = open === p.id;
-                    return (
-                      <li key={p.id}>
-                        <button
-                          type="button"
-                          onClick={() => void toggle(p)}
-                          aria-current={selected ? "true" : undefined}
-                          className={`w-full rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus ${
-                            selected
-                              ? "border-agent-line-strong bg-agent-surface-raised"
-                              : "border-agent-line-subtle bg-agent-surface-card hover:bg-agent-surface-raised"
-                          }`}
-                        >
-                          <span className="flex items-start justify-between gap-2">
-                            <span className="min-w-0 flex-1">
-                              <span className="flex flex-wrap items-center gap-1.5">
-                                <span className="truncate text-sm font-semibold text-agent-ink-primary">{p.name}</span>
-                                {/* The id is what every other API call needs, and it was
+                <EmptyState
+                  title="No projects yet"
+                  hint="Create one above, then move conversations into it from the chat sidebar."
+                />
+              )
+            ) : visibleProjects.length === 0 ? (
+              <EmptyState
+                title="No projects match this filter"
+                hint="Clear the search or pick another crew type, scope or bot."
+              />
+            ) : (
+              <ul className="space-y-2">
+                {visibleProjects.map((p) => {
+                  const total = conversationRowsFor(p.id).length;
+                  const members = membersByProject[p.id] ?? [];
+                  const membersKnown =
+                    membersByProject[p.id] !== undefined && !teamLoading[p.id] && !teamErrors[p.id];
+                  const shapeMeta = SHAPE_META[shapeOf(p.id)];
+                  const firstCompany = companiesByProject?.get(p.id)?.[0];
+                  const companyLabel =
+                    firstCompany?.name || firstCompany?.company_id || p.company_id || null;
+                  const selected = open === p.id;
+                  return (
+                    <li key={p.id}>
+                      <button
+                        type="button"
+                        onClick={() => void toggle(p)}
+                        aria-current={selected ? "true" : undefined}
+                        className={`w-full rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus ${
+                          selected
+                            ? "border-agent-line-strong bg-agent-surface-raised"
+                            : "border-agent-line-subtle bg-agent-surface-card hover:bg-agent-surface-raised"
+                        }`}
+                      >
+                        <span className="flex items-start justify-between gap-2">
+                          <span className="min-w-0 flex-1">
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold text-agent-ink-primary">
+                                {p.name}
+                              </span>
+                              {/* The id is what every other API call needs, and it was
                                     previously unreachable from the UI. */}
-                                <span
-                                  className="inline-flex items-center gap-0.5 font-mono text-xs text-agent-ink-tertiary"
-                                  title={`Project id: ${p.id}`}
-                                >
-                                  <Hash className="size-2.5" />
-                                  <span>{p.id.slice(0, 8)}</span>
-                                </span>
-                                <Badge tone={shapeMeta.tone} title={shapeMeta.title}>
-                                  {shapeMeta.label}
-                                </Badge>
-                                {companyLabel ? (
-                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-agent-surface-raised px-1.5 py-0.5 text-xs font-medium text-agent-ink-secondary">
-                                    <Building2 className="size-2.5" /> {companyLabel}
-                                  </span>
-                                ) : companiesByProject === null ? (
-                                  <span className="text-xs text-agent-ink-tertiary">company not reported</span>
-                                ) : null}
-                              </span>
-                              <span className="mt-0.5 line-clamp-2 block text-xs text-agent-ink-secondary">
-                                {p.instructions || "No instructions yet."}
-                              </span>
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1.5">
                               <span
-                                aria-hidden="true"
-                                className={`size-2 rounded-full ${projectStatusDotClass(p.status)}`}
-                              />
-                              <span className="text-xs text-agent-ink-tertiary">{projectStatusText(p.status)}</span>
-                            </span>
-                          </span>
-                          <span className="mt-1.5 flex flex-wrap items-center gap-1">
-                            <span
-                              className="inline-flex items-center gap-0.5 rounded-full bg-agent-surface-raised px-1.5 py-0.5 text-xs font-medium text-agent-ink-secondary"
-                              title={`${total} conversation${total === 1 ? "" : "s"} in this project`}
-                            >
-                              <MessagesSquare className="size-2.5" />
-                              <span>{total} chat{total === 1 ? "" : "s"}</span>
-                            </span>
-                            <span
-                              className="inline-flex items-center gap-0.5 rounded-full bg-agent-surface-raised px-1.5 py-0.5 text-xs font-medium text-agent-ink-secondary"
-                              title={membersKnown ? `${members.length} bot${members.length === 1 ? "" : "s"} attached` : "The project team has not been read"}
-                            >
-                              <Users className="size-2.5" />
-                              <span>
-                                {membersKnown ? (
-                                  <>{members.length} bot{members.length === 1 ? "" : "s"}</>
-                                ) : (
-                                  "not reported"
-                                )}
-                              </span>
-                            </span>
-                            {p.folder ? (
-                              <span
-                                className="inline-flex max-w-[220px] items-center gap-0.5 truncate rounded-full bg-agent-surface-raised px-1.5 py-0.5 font-mono text-xs text-agent-ink-secondary"
-                                title={`Folder: ${p.folder}`}
+                                className="inline-flex items-center gap-0.5 font-mono text-xs text-agent-ink-tertiary"
+                                title={`Project id: ${p.id}`}
                               >
-                                <Folder className="size-2.5 shrink-0" />
-                                <span className="truncate">{p.folder}</span>
+                                <Hash className="size-2.5" />
+                                <span>{p.id.slice(0, 8)}</span>
                               </span>
-                            ) : null}
-                            {p.updated_at ? (
-                              <span className="text-xs text-agent-ink-tertiary" title={p.updated_at}>
-                                updated {absoluteStamp(p.updated_at) ?? "not reported"}
-                              </span>
-                            ) : null}
+                              <Badge tone={shapeMeta.tone} title={shapeMeta.title}>
+                                {shapeMeta.label}
+                              </Badge>
+                              {companyLabel ? (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-agent-surface-raised px-1.5 py-0.5 text-xs font-medium text-agent-ink-secondary">
+                                  <Building2 className="size-2.5" /> {companyLabel}
+                                </span>
+                              ) : companiesByProject === null ? (
+                                <span className="text-xs text-agent-ink-tertiary">
+                                  company not reported
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="mt-0.5 line-clamp-2 block text-xs text-agent-ink-secondary">
+                              {p.instructions || "No instructions yet."}
+                            </span>
                           </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            <span
+                              aria-hidden="true"
+                              className={`size-2 rounded-full ${projectStatusDotClass(p.status)}`}
+                            />
+                            <span className="text-xs text-agent-ink-tertiary">
+                              {projectStatusText(p.status)}
+                            </span>
+                          </span>
+                        </span>
+                        <span className="mt-1.5 flex flex-wrap items-center gap-1">
+                          <span
+                            className="inline-flex items-center gap-0.5 rounded-full bg-agent-surface-raised px-1.5 py-0.5 text-xs font-medium text-agent-ink-secondary"
+                            title={`${total} conversation${total === 1 ? "" : "s"} in this project`}
+                          >
+                            <MessagesSquare className="size-2.5" />
+                            <span>
+                              {total} chat{total === 1 ? "" : "s"}
+                            </span>
+                          </span>
+                          <span
+                            className="inline-flex items-center gap-0.5 rounded-full bg-agent-surface-raised px-1.5 py-0.5 text-xs font-medium text-agent-ink-secondary"
+                            title={
+                              membersKnown
+                                ? `${members.length} bot${members.length === 1 ? "" : "s"} attached`
+                                : "The project team has not been read"
+                            }
+                          >
+                            <Users className="size-2.5" />
+                            <span>
+                              {membersKnown ? (
+                                <>
+                                  {members.length} bot{members.length === 1 ? "" : "s"}
+                                </>
+                              ) : (
+                                "not reported"
+                              )}
+                            </span>
+                          </span>
+                          {p.folder ? (
+                            <span
+                              className="inline-flex max-w-[220px] items-center gap-0.5 truncate rounded-full bg-agent-surface-raised px-1.5 py-0.5 font-mono text-xs text-agent-ink-secondary"
+                              title={`Folder: ${p.folder}`}
+                            >
+                              <Folder className="size-2.5 shrink-0" />
+                              <span className="truncate">{p.folder}</span>
+                            </span>
+                          ) : null}
+                          {p.updated_at ? (
+                            <span className="text-xs text-agent-ink-tertiary" title={p.updated_at}>
+                              updated {absoluteStamp(p.updated_at) ?? "not reported"}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="mt-1.5 flex items-center justify-end gap-1 text-xs font-semibold text-agent-accent-1">
+                          View more <ArrowRight className="size-3" aria-hidden="true" />
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+        {open && (
+          <div className="space-y-3" data-slot="project-page">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Btn variant="ghost" onClick={closeProjectPage} title="Back to the project list">
+                <ArrowLeft className="size-3.5" /> Back to projects
+              </Btn>
+              <span className="text-xs text-agent-ink-tertiary">
+                Project page · every detail in one place
+              </span>
             </div>
-          }
-          empty={
-            <EmptyState
-              title="Select a project"
-              hint="Pick a project on the left to read its crew, work and messages."
-            />
-          }
-          detail={
-            selectedProject ? (
+            {selectedProject ? (
               <div className="space-y-3" data-slot="project-detail">
                 {projects
                   .filter((p) => p.id === open)
@@ -1709,7 +1869,8 @@ export function ProjectsSection(props: {
                     const companyTargets = Array.from(
                       new Map([
                         ...indexedCompanies.map(
-                          (company) => [company.company_id, company.name || company.company_id] as const,
+                          (company) =>
+                            [company.company_id, company.name || company.company_id] as const,
                         ),
                         ...(p.company_id ? ([[p.company_id, p.company_id]] as const) : []),
                       ]).entries(),
@@ -1717,7 +1878,9 @@ export function ProjectsSection(props: {
                     const companyLabel =
                       firstCompany?.name || firstCompany?.company_id || p.company_id || null;
                     const addable = staffRows(
-                      props.bots.filter((bot) => !members.some((member) => member.bot_name === bot.name)),
+                      props.bots.filter(
+                        (bot) => !members.some((member) => member.bot_name === bot.name),
+                      ),
                       staffQuery,
                       selectedBots[p.id] || [],
                     );
@@ -1766,8 +1929,14 @@ export function ProjectsSection(props: {
                         : {
                             key: "room",
                             label: "Room",
-                            value: roomLoading ? "reading…" : roomError ? "unreadable" : "no room yet",
-                            note: roomError ?? "A shared room opens once two agents are on the project; Room creates it.",
+                            value: roomLoading
+                              ? "reading…"
+                              : roomError
+                                ? "unreadable"
+                                : "no room yet",
+                            note:
+                              roomError ??
+                              "A shared room opens once two agents are on the project; Room creates it.",
                           },
                       ...companyTargets.map((company) => ({
                         key: `company-${company.company_id}`,
@@ -1832,14 +2001,6 @@ export function ProjectsSection(props: {
                           companyNote={companyNote}
                           actions={
                             <>
-                              <Btn
-                                variant="ghost"
-                                className="lg:hidden"
-                                onClick={() => setOpen(null)}
-                                title="Back to the project list"
-                              >
-                                <ArrowLeft className="size-3.5" /> Back to projects
-                              </Btn>
                               <Btn
                                 variant="ghost"
                                 onClick={() => void startProjectConversation(p)}
@@ -1923,19 +2084,31 @@ export function ProjectsSection(props: {
                           />
                         ) : null}
 
-                        <fieldset className="m-0 min-w-0 border-0 p-0 flex flex-wrap items-center gap-1.5" aria-label={`Deep reads for ${p.name}`}>
+                        <fieldset
+                          className="m-0 min-w-0 border-0 p-0 flex flex-wrap items-center gap-1.5"
+                          aria-label={`Deep reads for ${p.name}`}
+                        >
                           <Btn
                             variant="ghost"
                             aria-expanded={inspectedProjectId === p.id}
                             onClick={() => toggleInspector(p.id)}
                             title={`Read every detail of ${p.name} inline`}
                           >
-                            <Sparkles className="size-3.5" /> {inspectedProjectId === p.id ? "View less" : "View more"}
+                            <Sparkles className="size-3.5" />{" "}
+                            {inspectedProjectId === p.id ? "View less" : "View more"}
                           </Btn>
-                          <Btn variant="ghost" onClick={() => openInspector(p.id, "memory")} title={`Open ${p.name}'s shared memory in the hub`}>
+                          <Btn
+                            variant="ghost"
+                            onClick={() => openInspector(p.id, "memory")}
+                            title={`Open ${p.name}'s shared memory in the hub`}
+                          >
                             <Brain className="size-3.5" /> Memory
                           </Btn>
-                          <Btn variant="ghost" onClick={() => openInspector(p.id, "conversations")} title={`Open the conversations belonging to ${p.name} in the hub`}>
+                          <Btn
+                            variant="ghost"
+                            onClick={() => openInspector(p.id, "conversations")}
+                            title={`Open the conversations belonging to ${p.name} in the hub`}
+                          >
                             <MessageSquareText className="size-3.5" /> Conversations
                           </Btn>
                           <span className="text-xs text-agent-ink-tertiary">
@@ -2025,7 +2198,9 @@ export function ProjectsSection(props: {
                                 projectId={p.id}
                                 initialTab={inspectedTab}
                                 onTabChange={(next) => {
-                                  setProjectPanels((current) => selectProjectPanel(current, p.id, next));
+                                  setProjectPanels((current) =>
+                                    selectProjectPanel(current, p.id, next),
+                                  );
                                   reflectProjectPanel(next);
                                 }}
                                 onOpenThread={props.onOpenThread}
@@ -2042,9 +2217,11 @@ export function ProjectsSection(props: {
                     );
                   })}
               </div>
-            ) : null
-          }
-        />
+            ) : loading ? (
+              <LoadingRows what="the project" rows={3} />
+            ) : null}
+          </div>
+        )}
       </div>
 
       <ConfirmDialog

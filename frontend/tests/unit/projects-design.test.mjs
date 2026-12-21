@@ -109,33 +109,38 @@ test("the page is a command center: header, summary strip, master-detail", () =>
   assert.match(combined, /focus-visible:ring-agent-line-focus/, "interactive elements carry a focus ring");
 });
 
-// ----------------------------------------------------------- master-detail
+// ------------------------------------------------------------- project page
 
-test("a list selection drives the detail pane", () => {
-  assert.match(section, /MasterDetail[\s\S]*from "@\/components\/patterns"/);
-  assert.match(section, /<MasterDetail/);
-  assert.match(section, /listLabel="Projects"/);
+test("a project row opens the project page", () => {
+  // The Projects tab is the list; the project is a page of its own. The two
+  // never render together, which is what replaced the master-detail pane.
+  assert.match(section, /\{!open && \(/, "the list is the no-selection page");
+  assert.match(section, /\{open && \(/, "a selection renders the project page");
+  assert.match(section, /data-slot="project-page"/);
   assert.match(section, /aria-current=\{selected \? "true" : undefined\}/, "the selected row is announced");
-  assert.match(section, /onClick=\{\(\) => void toggle\(p\)\}/, "the row selects the project");
+  assert.match(section, /onClick=\{\(\) => void toggle\(p\)\}/, "the row opens the project");
   assert.match(
     section,
     /const selectedProject = projects\.find\(\(project\) => project\.id === open\)/,
-    "the detail follows the selection",
+    "the page follows the selection",
   );
   assert.match(section, /projects\s*\.filter\(\(p\) => p\.id === open\)/, "only the selected project renders");
   assert.match(section, /\{open === p\.id && \(/, "the detail body is guarded by the selection");
-  assert.match(section, /detail=\{/, "the detail is handed to the layout");
-  assert.match(section, /empty=\{/, "and the no-selection state is explicit");
+  assert.match(section, /View more/, "the card says how to reach the page");
+  assert.doesNotMatch(section, /<MasterDetail/, "no side-by-side pane remains");
 });
 
 test("a failed list read renders the reason and Retry, never the empty state", () => {
-  const list = section.slice(section.indexOf('listLabel="Projects"'), section.indexOf("empty={"));
+  const list = section.slice(
+    section.indexOf('<section aria-label="Find a project"'),
+    section.indexOf("{open && ("),
+  );
   assert.match(
     list,
     /projects\.length === 0 \? \(\s*error \? \(\s*<UnavailableNotice[^>]*reason=\{error\}[^>]*onRetry=\{\(\) => void load\(\)\}/,
     "an errored empty list must show the reason and a retry, not 'No projects yet'",
   );
-  const errorBranch = list.indexOf('<UnavailableNotice what="the project list"');
+  const errorBranch = list.search(/<UnavailableNotice\s+what="the project list"/);
   const emptyBranch = list.indexOf("<EmptyState");
   assert.notEqual(errorBranch, -1, "the error branch exists");
   assert.notEqual(emptyBranch, -1, "the empty branch still exists for a real empty answer");
@@ -227,16 +232,20 @@ test("no forbidden construct in the redesigned surface", () => {
 
 // ------------------------------------------------------- review round 1 fixes
 
-test("narrow screens can return from the detail to the list", () => {
-  // MasterDetail hides the list below `lg` as soon as a detail exists, and its
-  // own toggle cannot override that class. The detail therefore owns a
-  // narrow-only way back that clears the selection.
+test("the project page can return to the list", () => {
+  // Back is a real history step: the page URL is pushed on open, so the
+  // control both clears the selection and restores the list URL.
   assert.match(
     section,
-    /className="lg:hidden"[\s\S]{0,160}setOpen\(null\)/,
-    "a narrow-only back action clears the selection",
+    /<Btn variant="ghost" onClick=\{closeProjectPage\}/,
+    "the back action clears the selection",
   );
   assert.match(section, /Back to projects/);
+  assert.match(
+    section,
+    /const closeProjectPage = useCallback\(\(\) => \{\s*setOpen\(null\);\s*setProjectPanels\(\(current\) => \(\{ \.\.\.current, projectId: null \}\)\);\s*reflectProjectPage\(null, null, "push"\);/,
+    "back clears both the page and its panel URL",
+  );
 });
 
 test("a failed or unread roster is never painted as an empty crew", () => {
@@ -271,7 +280,7 @@ test("files are held per project and never shown across a switch", () => {
   );
   assert.match(
     section,
-    /const \[filesByProject, setFilesByProject\] = useState<Record<string, Array<\{ name: string; kind: string \}>>>\(\{\}\)/,
+    /const \[filesByProject, setFilesByProject\] = useState<\s*Record<string, Array<\{ name: string; kind: string \}>>\s*>\(\{\}\)/,
     "entries are keyed by the project they were read for",
   );
   assert.match(section, /const \[filesLoading, setFilesLoading\] = useState<Record<string, boolean>>\(\{\}\)/);

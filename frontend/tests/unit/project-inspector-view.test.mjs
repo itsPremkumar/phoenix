@@ -151,7 +151,7 @@ test("single-agent and team-crew projects are distinguished from the roster", ()
   );
   assert.match(
     projectsSection,
-    /unknown: \{ label: "crew unknown"/,
+    /unknown: \{\s*label: "crew unknown"/,
     "the unknown shape has its own presentation",
   );
 });
@@ -170,7 +170,7 @@ test("the shape badge and filter are rendered on the list", () => {
   // The filter must not hide a project whose roster failed to read; that is a
   // separate disclosed count, not a silently smaller list.
   assert.match(projectsSection, /shapeCounts\.unknown/);
-  assert.match(projectsSection, /crew not reported/);
+  assert.match(projectsSection, /crew not\s+reported/);
 });
 
 test("every project is listed, not only the ones a bot filter selects", () => {
@@ -187,23 +187,26 @@ test("every project is listed, not only the ones a bot filter selects", () => {
 
 // ---------------------------------------------------------------- the drill-down
 
-test("View more expands one project's full read inline, not on a separate page", () => {
+test("View more opens the project page instead of a side pane", () => {
   assert.match(projectsSection, /View more/);
-  // The disclosure is a toggle over the project's own detail pane: the
-  // operator never leaves the project they were reading.
-  assert.match(projectsSection, /aria-expanded=\{inspectedProjectId === p\.id\}/);
-  assert.match(projectsSection, /onClick=\{\(\) => toggleInspector\(p\.id\)\}/);
+  // The list page and the project page are mutually exclusive: opening a
+  // project replaces the list, and the back control returns to it.
+  assert.match(projectsSection, /\{!open && \(/);
+  assert.match(projectsSection, /\{open && \(/);
+  assert.match(projectsSection, /data-slot="project-page"/);
+  assert.match(projectsSection, /const closeProjectPage = useCallback/);
+  assert.match(projectsSection, /onClick=\{closeProjectPage\}/);
   assert.doesNotMatch(
     projectsSection,
-    /if \(inspectedProjectId\) \{/,
-    "the inspector must not replace the list with a separate page",
+    /<MasterDetail/,
+    "the side-by-side pane is gone: the list and the project page are pages of their own",
   );
   // Every entry into the stack still goes through `openInspector`, which pairs
   // the destination tab with the project id: a tab left behind by the hub
   // row's Memory chip must not be the tab a later "View more" opens on.
   assert.match(
     projectsSection,
-    /const openInspector = useCallback\(\s*\(projectId: string, tab\?: InspectorTab\)/,
+    /const openInspector = useCallback\(\s*\(\s*projectId: string,\s*tab\?: InspectorTab,/,
     "the helper always pairs an id with a tab",
   );
   assert.doesNotMatch(
@@ -211,11 +214,11 @@ test("View more expands one project's full read inline, not on a separate page",
     /setInspectedProjectId\(p\.id\)/,
     "no caller opens the inspector without going through the helper",
   );
-  // The stack is mounted inside the open project's detail, with its own close.
+  // The stack is mounted on the project page, with its own close.
   assert.match(
     projectsSection,
     /inspectedProjectId === p\.id[\s\S]{0,400}<ProjectInspectorSection/,
-    "the sections render inline under the project",
+    "the sections render under the project",
   );
   assert.match(projectsSection, /onClose=\{collapseInspector\}/);
   // …and it opens on the tab the caller asked for, not always Overview.
@@ -236,11 +239,23 @@ test("the panel disclosure is wired to the URL without navigating", () => {
   assert.match(projectsSection, /projectPanelsFromUrl\(window\.location\.search\)/);
   assert.match(projectsSection, /projectPanelUrl\(current, panel\)/);
   assert.match(projectsSection, /window\.history\.replaceState\(null, "", next\)/);
+  const panelWriter = projectsSection.slice(
+    projectsSection.indexOf("const reflectProjectPanel"),
+    projectsSection.indexOf("const reflectProjectPage"),
+  );
   assert.doesNotMatch(
-    projectsSection,
-    /window\.history\.pushState\(null, "", next\)/,
+    panelWriter,
+    /window\.history\.pushState/,
     "panel changes must replace, never push",
   );
+  // Opening the project itself IS a page visit, so that writer pushes - and
+  // replaces when the project already came from the URL.
+  const pageWriter = projectsSection.slice(
+    projectsSection.indexOf("const reflectProjectPage"),
+    projectsSection.indexOf("const resolveInspectorPanel"),
+  );
+  assert.match(pageWriter, /if \(mode === "push"\) window\.history\.pushState\(null, "", next\)/);
+  assert.match(pageWriter, /else window\.history\.replaceState\(null, "", next\)/);
   // The panel headings carry the ids the URL scroll targets.
   assert.match(inspector, /project-panel-\$\{/);
 });
