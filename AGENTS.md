@@ -326,6 +326,7 @@ the repository requirements in this file.
 
 - Rust implementation, review, and verification: `.agents/skills/phoenix-rust-development/SKILL.md`
 - Phoenix database code, migrations, and external-store validation: `.agents/skills/phoenix-surrealdb/SKILL.md`
+- Phoenix engineering quality, optimization, parallel multi-agent QA, live prompt journeys, and closed-loop repair: `.agents/skills/phoenix-quality-engineering/SKILL.md`
 
 ### Rust development skill pack
 
