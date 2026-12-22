@@ -114,6 +114,14 @@ test("the ?panel= deep link still selects the requested section", () => {
   assert.match(section, /initialTab=\{inspectedTab\}/);
 });
 
+test("the list chrome belongs to the list page only", () => {
+  // The page header, fleet summary and create form are list-page furniture:
+  // rendering them above a project page was visible clutter (live-checked).
+  assert.match(section, /\{!open && \(\s*<PageHeader/);
+  assert.match(section, /\{!open && \(\s*<ProjectSummaryStrip/);
+  assert.match(section, /\{!open && createOpen && \(/);
+});
+
 test("the /projects/:id alias lands on the same page", () => {
   assert.match(app, /path="\/projects\/:projectId"/);
   assert.match(app, /function ProjectPageAliasRoute\(\)/);

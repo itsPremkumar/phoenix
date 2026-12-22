@@ -1216,6 +1216,9 @@ export function ProjectsSection(props: {
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        {/* The list page owns the create surface and the fleet summary; the
+            project page has its own header and must not show them above it. */}
+        {!open && (
         <PageHeader
           title="Projects"
           description="Every project on this installation, with its crew, work and messages in one place."
@@ -1236,14 +1239,17 @@ export function ProjectsSection(props: {
             </>
           }
         />
+        )}
 
         {notice && <Notice message={notice} />}
         {refreshError && <Notice message={refreshError} tone="warn" />}
         {error && projects.length > 0 && <ErrorBox message={error} onRetry={() => void load()} />}
 
-        <ProjectSummaryStrip summary={summary} loading={loading && projects.length === 0} />
+        {!open && (
+          <ProjectSummaryStrip summary={summary} loading={loading && projects.length === 0} />
+        )}
 
-        {createOpen && (
+        {!open && createOpen && (
           <div id="project-create">
             <SettingsCard title="Create project session">
               {/*
