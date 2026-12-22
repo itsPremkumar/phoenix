@@ -12,6 +12,7 @@ pub enum InboundPolicy {
 }
 
 impl InboundPolicy {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             InboundPolicy::Accept => "accept",
@@ -20,6 +21,7 @@ impl InboundPolicy {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_ascii_lowercase().as_str() {
             "accept" | "allow" => InboundPolicy::Accept,
@@ -56,6 +58,7 @@ impl Default for MessagingPolicy {
 }
 
 impl MessagingPolicy {
+    #[must_use]
     pub fn expiry_seconds(&self) -> u64 {
         u64::from(self.dialog_expiry_minutes) * 60
     }
@@ -75,15 +78,18 @@ pub enum MessageDisposition {
 }
 
 impl MessageDisposition {
+    #[must_use]
     pub fn is_delivered(&self) -> bool {
         matches!(self, MessageDisposition::Deliver)
     }
 
+    #[must_use]
     pub fn is_held(&self) -> bool {
         matches!(self, MessageDisposition::Hold { .. })
     }
 }
 
+#[must_use]
 pub fn effective_inbound(
     configured: InboundPolicy,
     receiver_mode: SessionMode,
@@ -102,6 +108,7 @@ pub fn effective_inbound(
     }
 }
 
+#[must_use]
 pub fn evaluate_delivery(
     policy: &MessagingPolicy,
     sender_mode: SessionMode,

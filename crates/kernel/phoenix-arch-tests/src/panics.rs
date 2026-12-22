@@ -24,6 +24,7 @@ pub struct PanicFinding {
 }
 
 impl PanicFinding {
+    #[must_use]
     pub fn is_worse(&self) -> bool {
         self.current > self.baseline
     }
@@ -39,10 +40,12 @@ fn patterns() -> Vec<Regex> {
         r"unimplemented!\s*\(",
     ]
     .iter()
-    .map(|pattern| Regex::new(pattern).expect("the panic pattern is valid"))
+    // The patterns are fixed literals; an invalid one simply matches nothing.
+    .filter_map(|pattern| Regex::new(pattern).ok())
     .collect()
 }
 
+#[must_use]
 pub fn is_exempt(relative_path: &str) -> bool {
     relative_path.contains("/tests/")
         || relative_path.starts_with("tests/")
@@ -51,6 +54,7 @@ pub fn is_exempt(relative_path: &str) -> bool {
         || relative_path.contains("arch-tests")
 }
 
+#[must_use]
 pub fn scan_file(absolute_path: &Path, relative_path: &str) -> Vec<PanicSite> {
     let Ok(contents) = std::fs::read_to_string(absolute_path) else {
         return Vec::new();
@@ -78,7 +82,7 @@ pub fn scan_file(absolute_path: &Path, relative_path: &str) -> Vec<PanicSite> {
         if patterns.iter().any(|pattern| pattern.is_match(line)) {
             found.push(PanicSite {
                 file: relative_path.to_string(),
-                line: (index + 1) as u64,
+                line: u64::try_from(index + 1).unwrap_or(u64::MAX),
                 text: line.chars().take(160).collect(),
             });
         }
@@ -112,12 +116,13 @@ pub fn measure_crates(crates_dir: &Path) -> BTreeMap<String, u64> {
         }
         let sites = scan_file(path, &relative);
         if !sites.is_empty() {
-            counts.insert(relative, sites.len() as u64);
+            counts.insert(relative, u64::try_from(sites.len()).unwrap_or(u64::MAX));
         }
     }
     counts
 }
 
+#[must_use]
 pub fn findings(baseline: &PanicBaseline, measured: &BTreeMap<String, u64>) -> Vec<PanicFinding> {
     let mut found: Vec<PanicFinding> = Vec::new();
     for (file, current) in measured {

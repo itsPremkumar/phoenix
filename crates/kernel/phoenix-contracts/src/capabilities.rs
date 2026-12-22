@@ -41,7 +41,7 @@ mod tests {
                 enabled: true,
             },
         };
-        let value = serde_json::to_value(&report).unwrap();
+        let value = serde_json::to_value(report).unwrap();
         assert_eq!(value["agents_api"]["enabled"], true);
         assert_eq!(value["browser_control"]["enabled"], false);
         assert_eq!(value["mcp_tasks"]["enabled"], false);

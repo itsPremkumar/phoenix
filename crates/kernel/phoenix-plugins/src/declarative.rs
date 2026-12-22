@@ -24,6 +24,7 @@ pub struct DeclarativePlugin {
 }
 
 impl DeclarativePlugin {
+    #[must_use]
     pub fn new(manifest: PackageManifest) -> Self {
         Self {
             manifest,
@@ -31,6 +32,7 @@ impl DeclarativePlugin {
         }
     }
 
+    #[must_use]
     pub fn with_egress(manifest: PackageManifest, egress: EgressPolicy) -> Self {
         Self { manifest, egress }
     }

@@ -22,23 +22,33 @@ impl GoAwayTracker {
         loop {
             if self.header_filled < H2_FRAME_HEADER_LEN {
                 let take = rest.len().min(H2_FRAME_HEADER_LEN - self.header_filled);
-                self.header[self.header_filled..self.header_filled + take]
-                    .copy_from_slice(&rest[..take]);
+                let header_end = self.header_filled + take;
+                let (Some(header_slot), Some(source)) = (
+                    self.header.get_mut(self.header_filled..header_end),
+                    rest.get(..take),
+                ) else {
+                    return;
+                };
+                header_slot.copy_from_slice(source);
                 self.header_filled += take;
-                rest = &rest[take..];
+                rest = rest.get(take..).unwrap_or_default();
                 if self.header_filled < H2_FRAME_HEADER_LEN {
                     return;
                 }
-                let frame_type = self.header[3];
+                let frame_type = self.header.get(3).copied().unwrap_or(0);
                 let stream_id = u32::from_be_bytes([
-                    self.header[5],
-                    self.header[6],
-                    self.header[7],
-                    self.header[8],
+                    self.header.get(5).copied().unwrap_or(0),
+                    self.header.get(6).copied().unwrap_or(0),
+                    self.header.get(7).copied().unwrap_or(0),
+                    self.header.get(8).copied().unwrap_or(0),
                 ]) & 0x7FFF_FFFF;
-                let length =
-                    u32::from_be_bytes([0, self.header[0], self.header[1], self.header[2]]);
-                self.payload_remaining = length as usize;
+                let length = u32::from_be_bytes([
+                    0,
+                    self.header.first().copied().unwrap_or(0),
+                    self.header.get(1).copied().unwrap_or(0),
+                    self.header.get(2).copied().unwrap_or(0),
+                ]);
+                self.payload_remaining = usize::try_from(length).unwrap_or(0);
                 self.tracking_goaway = frame_type == H2_FRAME_GOAWAY && stream_id == 0;
                 self.goaway_prefix.clear();
             }
@@ -47,19 +57,21 @@ impl GoAwayTracker {
                 continue;
             }
             let take = rest.len().min(self.payload_remaining);
-            let consumed = &rest[..take];
+            let consumed = rest.get(..take).unwrap_or_default();
             if self.tracking_goaway && self.goaway_prefix.len() < 8 {
                 let need = 8 - self.goaway_prefix.len();
                 self.goaway_prefix
-                    .extend_from_slice(&consumed[..consumed.len().min(need)]);
+                    .extend_from_slice(consumed.get(..consumed.len().min(need)).unwrap_or_default());
                 if self.goaway_prefix.len() == 8 {
-                    self.last_goaway_code = Some(u32::from_be_bytes(
-                        self.goaway_prefix[4..8].try_into().unwrap(),
-                    ));
+                    self.last_goaway_code = self
+                        .goaway_prefix
+                        .get(4..8)
+                        .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
+                        .map(u32::from_be_bytes);
                 }
             }
             self.payload_remaining -= take;
-            rest = &rest[take..];
+            rest = rest.get(take..).unwrap_or_default();
             if rest.is_empty() {
                 return;
             }
@@ -118,7 +130,7 @@ impl tokio::io::AsyncRead for TrackedReadHalf {
         let poll = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
         if let std::task::Poll::Ready(Ok(())) = &poll {
             if let Ok(mut tracker) = self.observer.inner.lock() {
-                tracker.observe(&buf.filled()[filled_before..]);
+                tracker.observe(buf.filled().get(filled_before..).unwrap_or_default());
             }
         }
         poll
@@ -176,8 +188,11 @@ mod tests {
 
     fn frame(ftype: u8, flags: u8, stream_id: u32, payload: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
-        #[allow(clippy::cast_possible_truncation)]
-        out.extend_from_slice(&(payload.len() as u32).to_be_bytes()[1..]);
+        out.extend_from_slice(
+            &u32::try_from(payload.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes()[1..],
+        );
         out.push(ftype);
         out.push(flags);
         out.extend_from_slice(&stream_id.to_be_bytes());

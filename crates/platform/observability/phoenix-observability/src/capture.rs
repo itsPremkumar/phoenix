@@ -216,6 +216,6 @@ mod tests {
     #[test]
     fn capture_with_no_events_returns_empty() {
         let events = capture(|| {});
-        assert!(events.is_empty());
+        assert_eq!(events.len(), 0);
     }
 }

@@ -12,6 +12,7 @@ pub struct RulesDirs {
 }
 
 impl RulesDirs {
+    #[must_use]
     pub fn selected(&self, ignore_user_and_project: bool) -> Vec<PathBuf> {
         let mut selected = self.system.clone();
         if !ignore_user_and_project {
@@ -22,20 +23,17 @@ impl RulesDirs {
     }
 }
 
+#[must_use]
 pub fn discover_rules_dirs(project_root: &Path) -> RulesDirs {
     let mut user = Vec::new();
     if let Ok(appdata) = std::env::var("APPDATA") {
         user.push(PathBuf::from(appdata).join("phoenix").join("rules"));
     }
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        user.push(PathBuf::from(xdg).join("phoenix").join("rules"));
-    } else if let Ok(home) = std::env::var("HOME") {
-        user.push(
-            PathBuf::from(home)
-                .join(".config")
-                .join("phoenix")
-                .join("rules"),
-        );
+    let config_home = std::env::var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|_| std::env::var("HOME").map(|home| PathBuf::from(home).join(".config")));
+    if let Ok(config_home) = config_home {
+        user.push(config_home.join("phoenix").join("rules"));
     }
     user.dedup();
 
@@ -62,6 +60,12 @@ pub struct LoadedPolicy {
     pub warnings: Vec<String>,
 }
 
+/// Load every `*.rules` file from `dirs` into a single policy.
+///
+/// # Errors
+///
+/// Returns an error when a rules directory or file cannot be read. Parse
+/// failures of individual files are collected as warnings instead.
 pub fn load_policy_from_dirs(dirs: &[PathBuf]) -> Result<LoadedPolicy> {
     let mut files = Vec::new();
     for dir in dirs {
@@ -86,8 +90,7 @@ pub fn load_policy_from_dirs(dirs: &[PathBuf]) -> Result<LoadedPolicy> {
             let is_rules = path
                 .extension()
                 .and_then(|extension| extension.to_str())
-                .map(|extension| extension.eq_ignore_ascii_case("rules"))
-                .unwrap_or(false);
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("rules"));
             if is_rules && path.is_file() {
                 dir_files.push(path);
             }
@@ -180,7 +183,11 @@ mod tests {
             second.path().to_path_buf(),
         ])
         .unwrap();
-        assert!(loaded.warnings.is_empty());
+        assert!(
+            loaded.warnings.is_empty(),
+            "unexpected warnings: {:?}",
+            loaded.warnings
+        );
         assert_eq!(loaded.files.len(), 2);
         assert_eq!(loaded.policy.rules().len(), 2);
         assert_eq!(

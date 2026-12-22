@@ -34,6 +34,7 @@ pub struct Forward {
 }
 
 impl Forward {
+    #[must_use]
     pub const fn new() -> Self {
         Self { proceeded: false }
     }
@@ -42,6 +43,7 @@ impl Forward {
         self.proceeded = true;
     }
 
+    #[must_use]
     pub const fn did_proceed(self) -> bool {
         self.proceeded
     }
@@ -83,10 +85,12 @@ pub struct PublishOutcome {
 }
 
 impl PublishOutcome {
+    #[must_use]
     pub fn is_clean(&self) -> bool {
         self.failures.is_empty() && self.intercepted_by.is_none()
     }
 
+    #[must_use]
     pub fn may_proceed(&self) -> bool {
         self.completed && self.failures.is_empty() && self.intercepted_by.is_none()
     }
@@ -188,6 +192,14 @@ pub struct EventBus {
     limits: EventLimits,
 }
 
+impl std::fmt::Debug for EventBus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EventBus")
+            .field("limits", &self.limits)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for EventBus {
     fn default() -> Self {
         Self::new()
@@ -195,6 +207,7 @@ impl Default for EventBus {
 }
 
 impl EventBus {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             sets: RwLock::new(BTreeMap::new()),
@@ -202,6 +215,9 @@ impl EventBus {
         }
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the event limits are invalid.
     pub fn with_limits(limits: EventLimits) -> Result<Self, PluginError> {
         limits.validate()?;
         Ok(Self {
@@ -210,6 +226,10 @@ impl EventBus {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the listener names no plugin, the event limits
+    /// are reached, or the event type id collides.
     pub fn subscribe<E: PluginEvent>(
         &self,
         handler: Arc<dyn EventHandler<E>>,
@@ -221,55 +241,58 @@ impl EventBus {
             ));
         }
         let order = handler.order();
-        let mut sets = self.sets.write().unwrap_or_else(|error| error.into_inner());
+        let mut sets = self
+            .sets
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = TypeId::of::<E>();
-        match sets.get(&key) {
-            Some(existing) => {
-                let typed = existing
-                    .as_any()
-                    .downcast_ref::<TypedListeners<E>>()
-                    .ok_or_else(|| {
-                        PluginError::Kernel(format!("event type id collision for `{}`", E::NAME))
-                    })?;
-                if typed.listeners.len() >= self.limits.max_listeners_per_event {
-                    return Err(PluginError::ResourceLimit {
-                        plugin,
-                        resource: "event listeners",
-                    });
-                }
-                let mut listeners = typed.listeners.clone();
-                listeners.push(Listener {
+        if let Some(existing) = sets.get(&key) {
+            let typed = existing
+                .as_any()
+                .downcast_ref::<TypedListeners<E>>()
+                .ok_or_else(|| {
+                    PluginError::Kernel(format!("event type id collision for `{}`", E::NAME))
+                })?;
+            if typed.listeners.len() >= self.limits.max_listeners_per_event {
+                return Err(PluginError::ResourceLimit {
                     plugin,
-                    order,
-                    handler,
+                    resource: "event listeners",
                 });
-                sets.insert(key, Arc::new(TypedListeners::<E> { listeners }));
             }
-            None => {
-                if sets.len() >= self.limits.max_events {
-                    return Err(PluginError::ResourceLimit {
+            let mut listeners = typed.listeners.clone();
+            listeners.push(Listener {
+                plugin,
+                order,
+                handler,
+            });
+            sets.insert(key, Arc::new(TypedListeners::<E> { listeners }));
+        } else {
+            if sets.len() >= self.limits.max_events {
+                return Err(PluginError::ResourceLimit {
+                    plugin,
+                    resource: "subscribed event types",
+                });
+            }
+            sets.insert(
+                key,
+                Arc::new(TypedListeners::<E> {
+                    listeners: vec![Listener {
                         plugin,
-                        resource: "subscribed event types",
-                    });
-                }
-                sets.insert(
-                    key,
-                    Arc::new(TypedListeners::<E> {
-                        listeners: vec![Listener {
-                            plugin,
-                            order,
-                            handler,
-                        }],
-                    }),
-                );
-            }
+                        order,
+                        handler,
+                    }],
+                }),
+            );
         }
         Ok(())
     }
 
     pub fn unsubscribe_plugin(&self, plugin: &str) -> usize {
         let mut removed = 0;
-        let mut sets = self.sets.write().unwrap_or_else(|error| error.into_inner());
+        let mut sets = self
+            .sets
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut empty = Vec::new();
         for (key, set) in sets.iter_mut() {
             let (replacement, count) = set.with_removed_plugin(plugin);
@@ -361,7 +384,10 @@ impl EventBus {
     }
 
     pub fn inventory(&self) -> Vec<ListenerDescriptor> {
-        let sets = self.sets.read().unwrap_or_else(|error| error.into_inner());
+        let sets = self
+            .sets
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut all: Vec<ListenerDescriptor> =
             sets.values().flat_map(|set| set.descriptors()).collect();
         all.sort_by(|left, right| {
@@ -378,7 +404,10 @@ impl EventBus {
     }
 
     pub fn event_names(&self) -> Vec<&'static str> {
-        let sets = self.sets.read().unwrap_or_else(|error| error.into_inner());
+        let sets = self
+            .sets
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut names: Vec<&'static str> = sets.values().map(|set| set.event_name()).collect();
         names.sort_unstable();
         names.dedup();
@@ -386,7 +415,10 @@ impl EventBus {
     }
 
     fn snapshot<E: PluginEvent>(&self) -> Vec<Listener<E>> {
-        let sets = self.sets.read().unwrap_or_else(|error| error.into_inner());
+        let sets = self
+            .sets
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(set) = sets.get(&TypeId::of::<E>()) else {
             return Vec::new();
         };
@@ -614,16 +646,16 @@ mod tests {
     async fn a_broadcast_delivers_to_every_listener_despite_one_failing() {
         let bus = EventBus::new();
         let seen = Arc::new(AtomicUsize::new(0));
-        bus.subscribe(Arc::new(Observer {
+        let failing: Arc<dyn EventHandler<TurnFinished>> = Arc::new(Observer {
             plugin: "a.fails",
             fail: true,
-        }) as Arc<dyn EventHandler<TurnFinished>>)
-            .unwrap();
-        bus.subscribe(Arc::new(Observer {
+        });
+        bus.subscribe(failing).unwrap();
+        let succeeding: Arc<dyn EventHandler<TurnFinished>> = Arc::new(Observer {
             plugin: "b.ok",
             fail: false,
-        }) as Arc<dyn EventHandler<TurnFinished>>)
-            .unwrap();
+        });
+        bus.subscribe(succeeding).unwrap();
 
         let mut event = TurnFinished { seen: seen.clone() };
         let outcome = bus.publish(&mut event, DEFAULT_PUBLISH_BUDGET).await;
@@ -644,11 +676,11 @@ mod tests {
         bus.subscribe(recorder("keeper", 0, Behaviour::Delegate, &log))
             .unwrap();
         let seen = Arc::new(AtomicUsize::new(0));
-        bus.subscribe(Arc::new(Observer {
+        let observer: Arc<dyn EventHandler<TurnFinished>> = Arc::new(Observer {
             plugin: "leaver",
             fail: false,
-        }) as Arc<dyn EventHandler<TurnFinished>>)
-            .unwrap();
+        });
+        bus.subscribe(observer).unwrap();
 
         assert_eq!(bus.unsubscribe_plugin("leaver"), 2);
         assert_eq!(bus.listener_count::<TurnDecision>(), 1);
@@ -656,7 +688,7 @@ mod tests {
         assert_eq!(bus.event_names(), vec!["agent/pre-step"]);
         assert_eq!(bus.inventory().len(), 1);
         assert_eq!(bus.inventory()[0].plugin, "keeper");
-        let _ = seen;
+        drop(seen);
     }
 
     #[test]

@@ -16,10 +16,10 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 mod fallback {
-    pub const LOCAL_OWNER_SCOPE: &str = "local-user";
-    pub const LEGACY_OWNER: &str = "__legacy__";
-    pub const OWNER_ROLE: &str = "owner";
-    pub const SESSION_COOKIE: &str = "phoenix_session";
+    pub(super) const LOCAL_OWNER_SCOPE: &str = "local-user";
+    pub(super) const LEGACY_OWNER: &str = "__legacy__";
+    pub(super) const OWNER_ROLE: &str = "owner";
+    pub(super) const SESSION_COOKIE: &str = "phoenix_session";
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -68,7 +68,15 @@ impl OwnerConfig {
     }
 
     /// Soul-validation shared with DDL substitution: owner values are embedded
-    /// in quoted SurrealQL, so quotes and separators must be rejected.
+    /// in quoted `SurrealQL`, so quotes and separators must be rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of the offending field when a scope value is
+    /// empty, longer than 128 characters or contains characters unsafe for
+    /// quoted `SurrealQL`, when a role or cookie name is empty or contains
+    /// whitespace or control characters, or when the local and legacy scopes
+    /// are equal.
     pub fn validate(&self) -> Result<(), String> {
         validate_value("local_owner_scope", &self.local_owner_scope)?;
         validate_value("legacy_owner", &self.legacy_owner)?;
@@ -96,7 +104,7 @@ fn validate_value(field: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Role and cookie names are not interpolated into SurrealQL, so they may use
+/// Role and cookie names are not interpolated into `SurrealQL`, so they may use
 /// a wider character set than the owner scopes — but they still end up in
 /// HTTP headers and log lines.
 fn validate_display_value(field: &str, value: &str) -> Result<(), String> {
@@ -224,22 +232,27 @@ fn load() -> &'static OwnerConfig {
     })
 }
 
+#[must_use]
 pub fn owner_config() -> &'static OwnerConfig {
     load()
 }
 
+#[must_use]
 pub fn local_owner_scope() -> &'static str {
     &load().local_owner_scope
 }
 
+#[must_use]
 pub fn legacy_owner() -> &'static str {
     &load().legacy_owner
 }
 
+#[must_use]
 pub fn owner_role() -> &'static str {
     &load().owner_role
 }
 
+#[must_use]
 pub fn session_cookie() -> &'static str {
     &load().session_cookie
 }
@@ -247,6 +260,7 @@ pub fn session_cookie() -> &'static str {
 /// Values needed to substitute owner literals in migration DDL. Consumers that
 /// live below `phoenix-config` in the dependency graph must be handed these by
 /// their caller; the tokens themselves are defined in `phoenix-storage-schema`.
+#[must_use]
 pub fn migration_owner_values() -> (&'static str, &'static str) {
     (local_owner_scope(), legacy_owner())
 }
@@ -275,10 +289,10 @@ mod tests {
 
         let env_file = temp.path().join("override-owner.json");
         fs::write(&env_file, "{}").expect("write override");
-        let _env = EnvGuard::set([("PHOENIX_OWNER_FILE", env_file.as_os_str())]);
+        let env_guard = EnvGuard::set([("PHOENIX_OWNER_FILE", env_file.as_os_str())]);
         assert_eq!(config_path_candidates(), legacy_config_path_candidates());
         assert_eq!(config_path_candidates().first(), Some(&env_file));
-        drop(_env);
+        drop(env_guard);
 
         let _env = EnvGuard::remove("PHOENIX_OWNER_FILE");
         let root = temp.path();
@@ -299,8 +313,10 @@ mod tests {
 
     #[test]
     fn owner_values_are_validated_before_ddl_substitution() {
-        let mut config = OwnerConfig::default();
-        config.local_owner_scope = "owner's".into();
+        let mut config = OwnerConfig {
+            local_owner_scope: "owner's".into(),
+            ..OwnerConfig::default()
+        };
         assert!(config.validate().is_err());
         config.local_owner_scope = "__legacy__".into();
         assert!(config.validate().is_err());

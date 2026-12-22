@@ -57,6 +57,7 @@ impl Default for WatchParams {
 
 /// Take one metadata sample. I/O failures are reported as absence; the next
 /// poll re-samples, so a transient error cannot trigger a reload by itself.
+#[must_use]
 pub fn signature(paths: &[PathBuf]) -> Signature {
     paths
         .iter()
@@ -76,7 +77,7 @@ fn read_bounded(path: &Path) -> Option<Vec<u8>> {
     file.take(MAX_CONFIG_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
-    (bytes.len() as u64 <= MAX_CONFIG_BYTES).then_some(bytes)
+    (u64::try_from(bytes.len()).unwrap_or(u64::MAX) <= MAX_CONFIG_BYTES).then_some(bytes)
 }
 
 fn hashes_for(paths: &[PathBuf]) -> BTreeMap<PathBuf, String> {
@@ -92,12 +93,12 @@ fn hashes_for(paths: &[PathBuf]) -> BTreeMap<PathBuf, String> {
 }
 
 fn watch_loop(
-    paths: Vec<PathBuf>,
-    cancel: CancellationToken,
-    sink: Arc<dyn ReloadSink>,
+    paths: &[PathBuf],
+    cancel: &CancellationToken,
+    sink: &dyn ReloadSink,
     params: WatchParams,
 ) {
-    let mut baseline = signature(&paths);
+    let mut baseline = signature(paths);
     let mut pending: Option<(Signature, Instant)> = None;
 
     while !cancel.is_cancelled() {
@@ -106,7 +107,7 @@ fn watch_loop(
             break;
         }
 
-        let observed = signature(&paths);
+        let observed = signature(paths);
         if observed == baseline {
             pending = None;
             continue;
@@ -128,8 +129,15 @@ fn watch_loop(
 
                 pending = None;
                 baseline = observed;
-                if hashes_for(&paths) != sink.current_hashes() {
-                    let _ = sink.reload();
+                if hashes_for(paths) != sink.current_hashes() {
+                    let report = sink.reload();
+                    if !report.status.is_applied() {
+                        tracing::warn!(
+                            status = report.status.as_str(),
+                            generation = report.generation,
+                            "model configuration reload did not apply"
+                        );
+                    }
                 }
             }
         }
@@ -137,6 +145,7 @@ fn watch_loop(
 }
 
 /// Owns the polling thread. Dropping it cancels and joins the thread.
+#[derive(Debug)]
 pub struct WatchHandle {
     cancel: CancellationToken,
     thread: Option<JoinHandle<()>>,
@@ -147,12 +156,12 @@ impl WatchHandle {
         self.cancel.cancel();
     }
 
+    #[must_use]
     pub fn is_finished(&self) -> bool {
-        self.thread
-            .as_ref()
-            .is_some_and(|handle| handle.is_finished())
+        self.thread.as_ref().is_some_and(JoinHandle::is_finished)
     }
 
+    #[must_use]
     pub fn token(&self) -> &CancellationToken {
         &self.cancel
     }
@@ -162,7 +171,9 @@ impl Drop for WatchHandle {
     fn drop(&mut self) {
         self.cancel.cancel();
         if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
+            if handle.join().is_err() {
+                tracing::warn!("model config watcher thread panicked");
+            }
         }
     }
 }
@@ -175,16 +186,25 @@ pub fn spawn_watcher(
     sink: Arc<dyn ReloadSink>,
     params: WatchParams,
 ) -> WatchHandle {
-    let paths = sources.paths();
+    let SourceSet {
+        models,
+        providers,
+        operator,
+        ..
+    } = sources;
+    let paths = vec![models, providers, operator];
     let thread_cancel = cancel.clone();
-    let handle = thread::Builder::new()
+    let thread = match thread::Builder::new()
         .name("phoenix-model-config-watch".to_string())
-        .spawn(move || watch_loop(paths, thread_cancel, sink, params))
-        .expect("spawn model config watcher");
-    WatchHandle {
-        cancel,
-        thread: Some(handle),
-    }
+        .spawn(move || watch_loop(&paths, &thread_cancel, sink.as_ref(), params))
+    {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            tracing::error!(%error, "failed to spawn model config watcher thread");
+            None
+        }
+    };
+    WatchHandle { cancel, thread }
 }
 
 #[cfg(test)]
@@ -204,7 +224,7 @@ mod tests {
         fn current_hashes(&self) -> BTreeMap<PathBuf, String> {
             self.hashes
                 .read()
-                .unwrap_or_else(|error| error.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone()
         }
 

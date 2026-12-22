@@ -188,7 +188,7 @@ fn every_test_file_is_registered() {
 /// A planner that cannot classify the workspace's own layout is not a planner.
 #[test]
 fn the_affected_area_planner_classifies_the_workspace() {
-    let planner = workspace_planner();
+    let planner = workspace_planner().expect("the workspace planner");
     let plan = affected::plan(&planner, &["crates/kernel/phoenix-core/src/lib.rs".to_string()]);
     assert!(plan.is_actionable());
     assert!(plan.packages.contains("phoenix-core"));
@@ -197,7 +197,7 @@ fn the_affected_area_planner_classifies_the_workspace() {
 /// A change to the workspace manifest widens the plan to everything.
 #[test]
 fn a_workspace_manifest_change_widens_the_plan() {
-    let planner = workspace_planner();
+    let planner = workspace_planner().expect("the workspace planner");
     let plan = affected::plan(&planner, &["Cargo.toml".to_string()]);
     assert!(plan.exhaustive);
     assert_eq!(plan.packages, planner.packages);
@@ -206,7 +206,7 @@ fn a_workspace_manifest_change_widens_the_plan() {
 /// The planner refuses to ignore a path it does not understand.
 #[test]
 fn an_unclassified_path_makes_the_plan_unactionable() {
-    let planner = workspace_planner();
+    let planner = workspace_planner().expect("the workspace planner");
     let plan = affected::plan(&planner, &["mystery/thing.txt".to_string()]);
     assert!(!plan.is_actionable());
 }
@@ -234,11 +234,11 @@ fn the_source_level_invariants_hold() {
 }
 
 /// The planner built for this workspace.
-fn workspace_planner() -> affected::Planner {
+fn workspace_planner() -> Option<affected::Planner> {
     let mut planner = affected::Planner::default();
     let edges =
         boundaries::workspace_edges(&repo_root().join("crates"), &repo_root().join("Cargo.toml"))
-            .expect("readable");
+            .ok()?;
     planner.packages = edges.keys().cloned().collect();
 
     // A change to a crate must be tested with the crates that depend on it, or a
@@ -254,5 +254,5 @@ fn workspace_planner() -> affected::Planner {
         }
     }
     planner.dependents = dependents;
-    planner
+    Some(planner)
 }

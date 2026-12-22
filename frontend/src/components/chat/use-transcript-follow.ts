@@ -21,9 +21,12 @@ export interface TranscriptFollow {
 export function useTranscriptFollow({
   transcriptRef,
   messagesEndRef,
+  messages,
 }: {
   transcriptRef: { current: HTMLDivElement | null };
   messagesEndRef: { current: HTMLDivElement | null };
+  /** New transcript snapshots, including streamed assistant text. */
+  messages: readonly unknown[];
 }): TranscriptFollow {
   const stickToBottomRef = useRef(true);
   const jumpScrollRef = useRef(true);
@@ -48,7 +51,25 @@ export function useTranscriptFollow({
       reduce || jumpScrollRef.current ? "auto" : "smooth";
     messagesEndRef.current?.scrollIntoView({ behavior });
     jumpScrollRef.current = false;
-  }, [messagesEndRef]);
+  }, [messages, messagesEndRef]);
+
+  // A viewport or inspector resize can shorten the scroller without changing
+  // the message list. Keep the latest answer visible when following is armed;
+  // a reader who moved up keeps their position and the existing Latest action.
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (!el || typeof window === "undefined") return;
+    const handleResize = () => {
+      if (!stickToBottomRef.current) return;
+      window.requestAnimationFrame(() => {
+        if (stickToBottomRef.current) {
+          messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+        }
+      });
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [messagesEndRef, transcriptRef]);
 
   const handleTranscriptScroll = () => {
     const el = transcriptRef.current;

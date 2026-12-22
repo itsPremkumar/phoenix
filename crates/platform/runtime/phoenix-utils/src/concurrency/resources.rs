@@ -25,6 +25,7 @@ impl Default for DynamicBackpressureController {
 }
 
 impl DynamicBackpressureController {
+    #[must_use]
     pub fn new(high_memory_watermark: f64) -> Self {
         Self {
             high_memory_watermark,
@@ -56,6 +57,7 @@ impl DynamicBackpressureController {
         }
     }
 
+    #[must_use]
     pub fn should_throttle_batch(&self) -> bool {
         self.is_throttled.load(Ordering::Relaxed)
     }

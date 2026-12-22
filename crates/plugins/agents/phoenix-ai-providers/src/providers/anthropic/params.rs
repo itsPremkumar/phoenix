@@ -5,7 +5,7 @@ use crate::providers::anthropic::{
     get_anthropic_compat, is_always_on_adaptive_thinking_model, supports_adaptive_thinking,
     AnthropicOptions, AnthropicThinkingDisplay, CacheControl,
 };
-use crate::types::{Context, Model};
+use crate::types::{Context, Model, StreamOptions};
 use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
 
 #[allow(clippy::too_many_lines)]
@@ -16,9 +16,7 @@ pub(crate) fn build_params(
     options: Option<&AnthropicOptions>,
     cache_control: Option<&CacheControl>,
 ) -> Value {
-    let base = options
-        .map(|options| options.base.clone())
-        .unwrap_or_default();
+    let base = options.map_or_else(StreamOptions::default, |options| options.base.clone());
     let mut params = Map::new();
     params.insert("model".into(), json!(model.id));
     params.insert(
@@ -32,48 +30,11 @@ pub(crate) fn build_params(
     );
     params.insert(
         "max_tokens".into(),
-        json!(base.max_tokens.unwrap_or(model.max_tokens / 3)),
+        json!(base.max_tokens.unwrap_or(model.max_tokens.saturating_div(3))),
     );
     params.insert("stream".into(), json!(true));
 
-    if is_oauth_token {
-        let mut system = vec![json!({
-            "type": "text",
-            "text": "You are Claude Code, Anthropic's official CLI for Claude.",
-        })];
-        if let Some(cache_control) = cache_control {
-            system[0]
-                .as_object_mut()
-                .expect("system entry is an object")
-                .insert("cache_control".into(), cache_control.to_json());
-        }
-        if let Some(system_prompt) = &context.system_prompt {
-            let mut entry = json!({
-                "type": "text",
-                "text": sanitize_surrogates(system_prompt),
-            });
-            if let Some(cache_control) = cache_control {
-                entry
-                    .as_object_mut()
-                    .expect("system entry is an object")
-                    .insert("cache_control".into(), cache_control.to_json());
-            }
-            system.push(entry);
-        }
-        params.insert("system".into(), json!(system));
-    } else if let Some(system_prompt) = &context.system_prompt {
-        let mut entry = json!({
-            "type": "text",
-            "text": sanitize_surrogates(system_prompt),
-        });
-        if let Some(cache_control) = cache_control {
-            entry
-                .as_object_mut()
-                .expect("system entry is an object")
-                .insert("cache_control".into(), cache_control.to_json());
-        }
-        params.insert("system".into(), json!([entry]));
-    }
+    attach_system_prompt(&mut params, context, is_oauth_token, cache_control);
 
     if let Some(temperature) = base.temperature {
         if options.map(|options| options.thinking_enabled) != Some(Some(true))
@@ -98,32 +59,37 @@ pub(crate) fn build_params(
     }
 
     if model.reasoning {
-        if options.map(|options| options.thinking_enabled) == Some(Some(true)) {
-            let display = options
-                .and_then(|options| options.thinking_display)
-                .unwrap_or(AnthropicThinkingDisplay::Summarized);
-            if supports_adaptive_thinking(&model.id) {
-                params.insert(
-                    "thinking".into(),
-                    json!({ "type": "adaptive", "display": display.as_str() }),
-                );
-                if let Some(effort) = options.and_then(|options| options.effort) {
-                    params.insert("output_config".into(), json!({ "effort": effort.as_str() }));
+        match options.map(|options| options.thinking_enabled) {
+            Some(Some(true)) => {
+                let display = options
+                    .and_then(|options| options.thinking_display)
+                    .unwrap_or(AnthropicThinkingDisplay::Summarized);
+                if supports_adaptive_thinking(&model.id) {
+                    params.insert(
+                        "thinking".into(),
+                        json!({ "type": "adaptive", "display": display.as_str() }),
+                    );
+                    if let Some(effort) = options.and_then(|options| options.effort) {
+                        params.insert(
+                            "output_config".into(),
+                            json!({ "effort": effort.as_str() }),
+                        );
+                    }
+                } else {
+                    params.insert(
+                        "thinking".into(),
+                        json!({
+                            "type": "enabled",
+                            "budget_tokens": options.and_then(|options| options.thinking_budget_tokens).unwrap_or(1024),
+                            "display": display.as_str(),
+                        }),
+                    );
                 }
-            } else {
-                params.insert(
-                    "thinking".into(),
-                    json!({
-                        "type": "enabled",
-                        "budget_tokens": options.and_then(|options| options.thinking_budget_tokens).unwrap_or(1024),
-                        "display": display.as_str(),
-                    }),
-                );
             }
-        } else if options.map(|options| options.thinking_enabled) == Some(Some(false))
-            && !is_always_on_adaptive_thinking_model(&model.id)
-        {
-            params.insert("thinking".into(), json!({ "type": "disabled" }));
+            Some(Some(false)) if !is_always_on_adaptive_thinking_model(&model.id) => {
+                params.insert("thinking".into(), json!({ "type": "disabled" }));
+            }
+            _ => {}
         }
     }
 
@@ -138,6 +104,52 @@ pub(crate) fn build_params(
     }
 
     Value::Object(params)
+}
+
+fn attach_system_prompt(
+    params: &mut Map<String, Value>,
+    context: &Context,
+    is_oauth_token: bool,
+    cache_control: Option<&CacheControl>,
+) {
+    if is_oauth_token {
+        let mut system = vec![json!({
+            "type": "text",
+            "text": "You are Claude Code, Anthropic's official CLI for Claude.",
+        })];
+        if let Some(cache_control) = cache_control {
+            if let Some(first) = system.first_mut().and_then(Value::as_object_mut) {
+                first.insert("cache_control".into(), cache_control.to_json());
+            }
+        }
+        if let Some(system_prompt) = &context.system_prompt {
+            let mut entry = json!({
+                "type": "text",
+                "text": sanitize_surrogates(system_prompt),
+            });
+            if let Some(cache_control) = cache_control {
+                if let Some(object) = entry.as_object_mut() {
+                    object.insert("cache_control".into(), cache_control.to_json());
+                }
+            }
+            system.push(entry);
+        }
+        params.insert("system".into(), json!(system));
+        return;
+    }
+    let Some(system_prompt) = &context.system_prompt else {
+        return;
+    };
+    let mut entry = json!({
+        "type": "text",
+        "text": sanitize_surrogates(system_prompt),
+    });
+    if let Some(cache_control) = cache_control {
+        if let Some(object) = entry.as_object_mut() {
+            object.insert("cache_control".into(), cache_control.to_json());
+        }
+    }
+    params.insert("system".into(), json!([entry]));
 }
 
 #[cfg(test)]

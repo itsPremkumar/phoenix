@@ -30,7 +30,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .get(key)
             .and_then(|value| value.as_str())
             .ok_or_else(|| format!("config/versions.json: \"{key}\" must be a string"))?;
-        generated.push_str(&format!("pub const {constant}: &str = {value:?};\n"));
+        let line = format!("pub(crate) const {constant}: &str = {value:?};\n");
+        generated.push_str(&line);
     }
 
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);

@@ -70,6 +70,7 @@ pub fn test_files(repo_root: &Path) -> Vec<String> {
 }
 
 /// Resolve `.` and `..` segments without touching the filesystem.
+#[must_use]
 pub fn normalize_relative(path: &Path) -> String {
     let mut parts: Vec<String> = Vec::new();
     for component in path.components() {
@@ -88,11 +89,16 @@ pub fn normalize_relative(path: &Path) -> String {
 }
 
 /// The `[[test]] path` entries of every workspace member manifest.
+///
+/// # Errors
+///
+/// Returns an error when the workspace or a member manifest cannot be read or
+/// parsed.
 pub fn registered_test_paths(repo_root: &Path) -> Result<BTreeSet<String>, GateError> {
     let members = crate::gates::workspace_members(&repo_root.join("Cargo.toml"))?;
     let mut registered = BTreeSet::new();
     for member in members {
-        let manifest_path = repo_root.join(&member.member_path).join("Cargo.toml");
+        let manifest_path = repo_root.join(&member.path).join("Cargo.toml");
         let contents = std::fs::read_to_string(&manifest_path).map_err(|error| {
             GateError::Io(manifest_path.display().to_string(), error.to_string())
         })?;
@@ -104,7 +110,7 @@ pub fn registered_test_paths(repo_root: &Path) -> Result<BTreeSet<String>, GateE
                 continue;
             };
             registered.insert(normalize_relative(
-                &Path::new(&member.member_path).join(path),
+                &Path::new(&member.path).join(path),
             ));
         }
     }
@@ -112,6 +118,11 @@ pub fn registered_test_paths(repo_root: &Path) -> Result<BTreeSet<String>, GateE
 }
 
 /// Test files that no workspace member compiles.
+///
+/// # Errors
+///
+/// Returns an error when the workspace or a member manifest cannot be read or
+/// parsed.
 pub fn unregistered_test_files(repo_root: &Path) -> Result<BTreeSet<String>, GateError> {
     let registered = registered_test_paths(repo_root)?;
     Ok(test_files(repo_root)
@@ -121,6 +132,7 @@ pub fn unregistered_test_files(repo_root: &Path) -> Result<BTreeSet<String>, Gat
 }
 
 /// Orphans that are not in the reviewed baseline.
+#[must_use]
 pub fn new_orphan_findings(found: &BTreeSet<String>, baseline: &OrphanBaseline) -> Vec<String> {
     found
         .difference(&baseline.orphans)
@@ -129,6 +141,7 @@ pub fn new_orphan_findings(found: &BTreeSet<String>, baseline: &OrphanBaseline) 
 }
 
 /// Baseline entries that no longer describe an orphan.
+#[must_use]
 pub fn stale_orphan_findings(found: &BTreeSet<String>, baseline: &OrphanBaseline) -> Vec<String> {
     baseline
         .orphans

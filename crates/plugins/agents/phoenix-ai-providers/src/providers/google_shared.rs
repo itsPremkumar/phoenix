@@ -18,6 +18,7 @@ pub enum GoogleThinkingLevel {
 }
 
 impl GoogleThinkingLevel {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             GoogleThinkingLevel::ThinkingLevelUnspecified => "THINKING_LEVEL_UNSPECIFIED",
@@ -48,6 +49,7 @@ impl GoogleBudgetThinkingLevel {
     }
 }
 
+#[must_use]
 pub fn get_google_thinking_budget(
     model_id: &str,
     effort: GoogleBudgetThinkingLevel,
@@ -60,8 +62,7 @@ pub fn get_google_thinking_budget(
         GoogleBudgetThinkingLevel::High => custom_budgets.and_then(|b| b.high),
     };
     if let Some(custom) = custom {
-        #[allow(clippy::cast_possible_wrap)]
-        let budget = custom as i64;
+        let budget = i64::try_from(custom).unwrap_or(i64::MAX);
         return budget;
     }
 
@@ -83,17 +84,19 @@ pub fn get_google_thinking_budget(
     }
 }
 
+#[must_use]
 pub fn is_thinking_part(part: &Value) -> bool {
     part.get("thought") == Some(&json!(true))
 }
 
+#[must_use]
 pub fn retain_thought_signature(existing: Option<&str>, incoming: Option<&str>) -> Option<String> {
     if let Some(incoming) = incoming {
         if !incoming.is_empty() {
             return Some(incoming.to_string());
         }
     }
-    existing.map(std::string::ToString::to_string)
+    existing.map(ToString::to_string)
 }
 
 fn is_valid_thought_signature(signature: Option<&str>) -> bool {
@@ -114,12 +117,13 @@ fn resolve_thought_signature(
     signature: Option<&str>,
 ) -> Option<String> {
     if is_same_provider_and_model && is_valid_thought_signature(signature) {
-        signature.map(std::string::ToString::to_string)
+        signature.map(ToString::to_string)
     } else {
         None
     }
 }
 
+#[must_use]
 pub fn requires_tool_call_id(model_id: &str) -> bool {
     model_id.starts_with("claude-") || model_id.starts_with("gpt-oss-")
 }
@@ -142,6 +146,7 @@ fn supports_multimodal_function_response(model_id: &str) -> bool {
 }
 
 #[allow(clippy::too_many_lines)]
+#[must_use]
 pub fn convert_messages(model: &Model, context: &Context) -> Vec<Value> {
     use crate::types::{Message, UserMessageContent, UserOrToolContent};
     let mut contents: Vec<Value> = Vec::new();
@@ -201,8 +206,9 @@ pub fn convert_messages(model: &Model, context: &Context) -> Vec<Value> {
                 }
             },
             Message::Assistant(assistant) => {
+                let model_id = model.id.as_str();
                 let is_same_provider_and_model =
-                    assistant.provider == model.provider && assistant.model == model.id;
+                    assistant.provider == model.provider && assistant.model == model_id;
                 let mut parts: Vec<Value> = Vec::new();
 
                 for block in &assistant.content {
@@ -280,23 +286,7 @@ pub fn convert_messages(model: &Model, context: &Context) -> Vec<Value> {
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
-                let image_content: Vec<Value> = if model.supports_image_input() {
-                    tool_result
-                        .content
-                        .iter()
-                        .filter_map(|block| match block {
-                            UserOrToolContent::Image(image) => Some(json!({
-                                "inlineData": {
-                                    "mimeType": image.mime_type,
-                                    "data": image.data,
-                                },
-                            })),
-                            _ => None,
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+                let image_content: Vec<Value> = tool_result_images(tool_result, model);
 
                 let has_text = !text_result.is_empty();
                 let has_images = !image_content.is_empty();
@@ -342,10 +332,12 @@ pub fn convert_messages(model: &Model, context: &Context) -> Vec<Value> {
                                 .any(|part| part.get("functionResponse").is_some())
                         });
                     if is_user && has_function_response {
-                        last.get_mut("parts")
+                        if let Some(parts) = last
+                            .get_mut("parts")
                             .and_then(|value| value.as_array_mut())
-                            .expect("parts is an array")
-                            .push(function_response_part);
+                        {
+                            parts.push(function_response_part);
+                        }
                         if has_images && !model_supports_multimodal_function_response {
                             contents.push(json!({
                                 "role": "user",
@@ -383,6 +375,29 @@ const JSON_SCHEMA_META_DECLARATIONS: [&str; 7] = [
     "$defs",
 ];
 
+fn tool_result_images(
+    tool_result: &crate::types::ToolResultMessage,
+    model: &Model,
+) -> Vec<Value> {
+    use crate::types::UserOrToolContent;
+    if !model.supports_image_input() {
+        return Vec::new();
+    }
+    tool_result
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            UserOrToolContent::Image(image) => Some(json!({
+                "inlineData": {
+                    "mimeType": image.mime_type,
+                    "data": image.data,
+                },
+            })),
+            _ => None,
+        })
+        .collect()
+}
+
 fn sanitize_for_openapi(schema: &Value) -> Value {
     match schema {
         Value::Object(map) => {
@@ -400,6 +415,7 @@ fn sanitize_for_openapi(schema: &Value) -> Value {
     }
 }
 
+#[must_use]
 pub fn convert_tools(tools: &[Tool], use_parameters: bool) -> Option<Vec<Value>> {
     if tools.is_empty() {
         return None;
@@ -422,6 +438,7 @@ pub fn convert_tools(tools: &[Tool], use_parameters: bool) -> Option<Vec<Value>>
     })])
 }
 
+#[must_use]
 pub fn map_tool_choice(choice: &str) -> &'static str {
     match choice {
         "none" => "NONE",
@@ -430,6 +447,12 @@ pub fn map_tool_choice(choice: &str) -> &'static str {
     }
 }
 
+/// Maps a Google finish reason to a stop reason.
+///
+/// # Errors
+///
+/// Returns an error when the finish reason is not recognized.
+#[must_use = "the mapped stop reason should be handled"]
 pub fn map_google_stop_reason(reason: &str) -> Result<StopReason, String> {
     match reason {
         "STOP" => Ok(StopReason::Stop),
@@ -453,18 +476,19 @@ pub fn map_google_stop_reason(reason: &str) -> Result<StopReason, String> {
     }
 }
 
+#[must_use]
 pub fn is_gemma4_model(model_id: &str) -> bool {
     let lower = model_id.to_lowercase();
     lower.contains("gemma-4") || lower.contains("gemma4")
 }
 
+#[must_use]
 pub fn is_gemini3_pro_model(model_id: &str) -> bool {
     regex_is_match(model_id, r"gemini-3(?:\.\d+)?-pro")
 }
 
 fn regex_is_match(model_id: &str, pattern: &str) -> bool {
-    let regex = regex::Regex::new(pattern).expect("static regex");
-    regex.is_match(&model_id.to_lowercase())
+    regex::Regex::new(pattern).is_ok_and(|regex| regex.is_match(&model_id.to_lowercase()))
 }
 
 fn mapped_thinking_level(
@@ -481,10 +505,12 @@ fn mapped_thinking_level(
     }
 }
 
+#[must_use]
 pub fn uses_thinking_levels(model: &Model) -> bool {
     !regex_is_match(&model.id, r"gemini-[12](?:\.\d+)?(?:-|$)")
 }
 
+#[must_use]
 pub fn get_disabled_thinking_config(model: &Model) -> Value {
     if !uses_thinking_levels(model) {
         return json!({ "thinkingBudget": 0 });
@@ -500,6 +526,7 @@ pub fn get_disabled_thinking_config(model: &Model) -> Value {
     json!({ "thinkingLevel": "LOW" })
 }
 
+#[must_use]
 pub fn get_thinking_level(
     effort: crate::types::ModelThinkingLevel,
     model: &Model,
@@ -528,6 +555,7 @@ pub fn get_thinking_level(
     }
 }
 
+#[must_use]
 pub fn budget_effort(effort: crate::types::ModelThinkingLevel) -> GoogleBudgetThinkingLevel {
     use crate::types::ModelThinkingLevel;
     match effort {

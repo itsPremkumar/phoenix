@@ -61,7 +61,8 @@ impl Resource {
         Resource::System,
     ];
 
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Resource::Threads => "threads",
             Resource::Messages => "messages",
@@ -134,7 +135,8 @@ impl Action {
         Action::Admin,
     ];
 
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Action::Read => "read",
             Action::Create => "create",
@@ -175,6 +177,7 @@ pub struct Permission {
 }
 
 impl Permission {
+    #[must_use]
     pub const fn new(resource: Resource, action: Action) -> Self {
         Self { resource, action }
     }
@@ -186,7 +189,7 @@ impl fmt::Display for Permission {
     }
 }
 
-impl std::str::FromStr for Permission {
+impl FromStr for Permission {
     type Err = AuthzError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
@@ -210,7 +213,8 @@ pub enum Role {
 impl Role {
     pub const ALL: &'static [Role] = &[Role::Owner, Role::Admin, Role::Operator, Role::Viewer];
 
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Role::Owner => "owner",
             Role::Admin => "admin",
@@ -219,7 +223,8 @@ impl Role {
         }
     }
 
-    pub fn can_administer_users(&self) -> bool {
+    #[must_use]
+    pub fn can_administer_users(self) -> bool {
         matches!(self, Role::Owner | Role::Admin)
     }
 }
@@ -266,10 +271,17 @@ pub struct RbacPolicy {
 }
 
 impl RbacPolicy {
-    pub fn from_grants(grants: BTreeMap<Role, BTreeSet<Permission>>) -> Result<Self, AuthzError> {
-        Ok(Self { grants })
+    #[must_use]
+    pub fn from_grants(grants: BTreeMap<Role, BTreeSet<Permission>>) -> Self {
+        Self { grants }
     }
 
+    /// Build a policy from `role -> permission strings` configuration entries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthzError::UnknownName`] when a role or permission name is
+    /// unknown.
     pub fn from_config(entries: &BTreeMap<String, Vec<String>>) -> Result<Self, AuthzError> {
         let mut grants: BTreeMap<Role, BTreeSet<Permission>> = BTreeMap::new();
         for (role_name, permissions) in entries {
@@ -284,6 +296,7 @@ impl RbacPolicy {
         Ok(Self { grants })
     }
 
+    #[must_use]
     pub fn default_policy() -> Self {
         let mut grants: BTreeMap<Role, BTreeSet<Permission>> = BTreeMap::new();
         grants.insert(
@@ -355,10 +368,12 @@ impl RbacPolicy {
         Self { grants }
     }
 
+    #[must_use]
     pub fn grants_for(&self, role: Role) -> Option<&BTreeSet<Permission>> {
         self.grants.get(&role)
     }
 
+    #[must_use]
     pub fn allows(&self, principal: &Principal, permission: Permission) -> bool {
         if !principal.is_authenticated() {
             return false;

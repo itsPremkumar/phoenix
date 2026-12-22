@@ -16,13 +16,17 @@
 // already named.
 "use client";
 
+import { Bug, ChevronRight, Code2, Lightbulb } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { landingGreeting, operatorIdentity } from "@/lib/operator";
 
-/** One suggested opener: a short label and the draft it seeds. */
+/** One suggested opener: a short label, purpose and the draft it seeds. */
 export interface LandingStarter {
   id: string;
+  Icon: LucideIcon;
   label: string;
+  description: string;
   prompt: string;
 }
 
@@ -38,17 +42,23 @@ export const LANDING_STARTERS: readonly LandingStarter[] = [
   {
     id: "explain",
     label: "Explain this codebase",
-    prompt: "Explain how this codebase is organized: the main entry points, the module boundaries, and where a change usually starts.",
+    prompt: "Explain the codebase structure, entry points, and module boundaries.",
+    Icon: Code2,
+    description: "Find the main entry points and boundaries.",
   },
   {
     id: "plan",
     label: "Plan a feature",
-    prompt: "Help me plan a feature. Ask what I want to build, then outline the approach, the files it touches, the risks, and the tests it needs.",
+    prompt: "Help me plan this feature, including the approach, files, risks, and tests.",
+    Icon: Lightbulb,
+    description: "Turn an idea into clear next steps.",
   },
   {
     id: "debug",
     label: "Debug an issue",
-    prompt: "Help me debug an issue. I will describe the symptom and paste the error; start from that evidence instead of guessing.",
+    prompt: "Help me debug this issue from the symptoms and error evidence I provide.",
+    Icon: Bug,
+    description: "Trace a symptom from the evidence.",
   },
 ];
 
@@ -63,8 +73,6 @@ export interface ChatShellLandingProps {
   botName: string | null;
   botRole?: string | null;
   botAvatar?: string | null;
-  projectId: string | null;
-  projectName: string | null;
   /**
    * The operator's own name, or `null` when none is configured.
    *
@@ -89,8 +97,6 @@ export interface ChatShellLandingProps {
    * rendered at all: a suggestion with no way to act on it is dead copy.
    */
   onPickStarter?: (prompt: string) => void;
-  /** Accepted and ignored: the project inspector is reachable from elsewhere. */
-  onReviewProject?: () => void;
   /**
    * Shrink the hero once a conversation exists.
    *
@@ -124,12 +130,12 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
        the spacing the design intends. `justify-start` keeps the top reachable and
        `my-auto` centres when there *is* spare room. */
     <div
-      className={`max-w-2xl mx-auto w-full flex flex-col items-center justify-start text-center py-8 ${compact ? "space-y-3" : "space-y-6"} select-none my-auto`}
+      className={`@container mx-auto flex w-full max-w-4xl flex-col items-center justify-start text-center py-8 ${compact ? "space-y-3" : "space-y-6"} select-none my-auto`}
       data-shell="landing"
     >
-      {/* ── Hero Avatar Icon with Subtle Glow ─────────────────────── */}
+      {/* ── Agent identity ─────────────────────────────────────────── */}
       <div className="relative group">
-        <div className="absolute -inset-1 rounded-full bg-gradient-to-r from-agent-accent-1 via-agent-accent-2 to-agent-accent-3 opacity-40 blur-lg group-hover:opacity-75 transition-opacity" />
+        <div className="absolute -inset-3 rounded-[1.75rem] bg-gradient-to-br from-agent-accent-1/25 via-agent-accent-2/15 to-agent-accent-3/20 opacity-70 blur-2xl motion-safe:transition-opacity motion-reduce:transition-none group-hover:opacity-100" />
         {/* `size-18` is NOT in Tailwind's default spacing scale (it steps
             14 -> 16 -> 20) and `tailwind.config.cjs` extends only `colors` and
             `borderRadius`, so the class generated nothing at all. The circle
@@ -139,17 +145,21 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
             arbitrary value keeps the intended 4.5rem without inventing a new
             theme scale. `lib/tailwind-class-guard.test.mjs` pins this. */}
         <div
-          className={`relative ${compact ? "size-12" : "size-[4.5rem]"} rounded-full bg-gradient-to-br from-agent-accent-2 to-agent-accent-1 text-primary-foreground flex items-center justify-center elev-3 border border-agent-line-strong`}
+          className={`relative ${compact ? "size-12" : "size-[4.5rem]"} rounded-2xl border border-primary/20 bg-gradient-to-br from-card via-agent-surface-panel to-primary/10 text-primary elev-2`}
         >
           {botAvatar ? (
-            <span className={compact ? "text-xl" : "text-3xl"}>{botAvatar}</span>
+            <span
+              className={`flex size-full items-center justify-center ${compact ? "text-xl" : "text-3xl"}`}
+            >
+              {botAvatar}
+            </span>
           ) : (
             /* No specialist picked: the default agent's own face, not a
                generic code glyph. */
             <img
               src={DEFAULT_AGENT_AVATAR}
               alt={DEFAULT_AGENT_NAME}
-              className="size-full rounded-md object-cover"
+              className="size-full rounded-2xl object-cover"
             />
           )}
         </div>
@@ -167,16 +177,30 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
       {onPickStarter && (
         <fieldset
           aria-label="Suggested starters"
-          className="m-0 min-w-0 border-0 p-0 grid w-full max-w-xl gap-2 sm:grid-cols-3"
+          className="m-0 grid w-full min-w-0 gap-3 border-0 p-0 @lg:grid-cols-2 @2xl:grid-cols-3"
         >
+          <legend className="sr-only">Suggested starters</legend>
           {LANDING_STARTERS.map((starter) => (
             <button
               key={starter.id}
               type="button"
+              data-starter={starter.id}
               onClick={() => onPickStarter(starter.prompt)}
-              className="rounded-xl border border-border/70 bg-card/60 px-3 py-2.5 text-left text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-card hover:text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
+              className={`group flex min-h-28 items-start gap-3 rounded-2xl border border-border/80 bg-card/75 p-4 text-left elev-1 motion-safe:transition-all motion-reduce:transition-none hover:-translate-y-0.5 hover:border-primary/30 hover:bg-card hover:elev-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${starter.id === "debug" ? "@lg:col-span-2 @lg:w-1/2 @lg:justify-self-center @2xl:col-span-1 @2xl:w-auto @2xl:justify-self-auto" : ""}`}
             >
-              {starter.label}
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/8 text-primary ring-1 ring-inset ring-primary/10 motion-safe:transition-colors motion-reduce:transition-none group-hover:bg-primary/12">
+                <starter.Icon className="size-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1 pt-0.5">
+                <span className="block min-h-8 text-xs font-semibold leading-4 text-foreground">{starter.label}</span>
+                <span className="block min-h-8 text-[11px] leading-4 text-muted-foreground">
+                  {starter.description}
+                </span>
+              </span>
+              <ChevronRight
+                className="mt-1 size-3.5 shrink-0 text-muted-foreground/60 motion-safe:transition-transform motion-reduce:transition-none group-hover:translate-x-0.5 group-hover:text-primary"
+                aria-hidden="true"
+              />
             </button>
           ))}
         </fieldset>

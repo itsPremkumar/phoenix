@@ -7,8 +7,8 @@
 //! startup configuration with no behavior change.
 //!
 //! - [`snapshot`] - the immutable [`RuntimeConfig`] and its sections
-//! - [`precedence`] - the pure AdminApi > Environment > Operator > Workspace >
-//!   RepoDefaults merge
+//! - [`precedence`] - the pure `AdminApi` > Environment > Operator > Workspace >
+//!   `RepoDefaults` merge
 //! - [`coordinator`] - the single writer that validates and atomically swaps
 //! - [`watch`] - the debounced, resilient file watcher
 

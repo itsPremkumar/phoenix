@@ -43,12 +43,19 @@ impl std::fmt::Display for ExternalViolation {
     }
 }
 
+/// # Errors
+///
+/// Returns an error when the matrix file cannot be read or parsed.
 pub fn load_matrix(path: &Path) -> Result<ExternalMatrix, BoundaryError> {
     let contents = std::fs::read_to_string(path)
         .map_err(|error| BoundaryError::Io(path.display().to_string(), error.to_string()))?;
     parse_matrix(&contents, &path.display().to_string())
 }
 
+/// # Errors
+///
+/// Returns an error when the TOML contents are not a valid external boundary
+/// matrix.
 pub fn parse_matrix(contents: &str, label: &str) -> Result<ExternalMatrix, BoundaryError> {
     #[derive(Deserialize)]
     struct Raw {
@@ -109,6 +116,7 @@ fn package_name(
 /// itself or on its `[workspace.dependencies]` entry. A dependency declared in
 /// several sections of one manifest is still one violation, because a member is
 /// either allowed to use the external crate or it is not.
+#[must_use]
 pub fn findings(
     matrix: &ExternalMatrix,
     members: &[Member],
@@ -146,6 +154,7 @@ pub fn findings(
 /// An empty matrix or member list makes the gate vacuous, a governed crate that
 /// no member declares can never produce a finding, and an `allowed_in` entry
 /// that is not a member silently allows nothing.
+#[must_use]
 pub fn declaration_findings(
     matrix: &ExternalMatrix,
     members: &[Member],
@@ -211,7 +220,7 @@ mod tests {
         };
         Member {
             package: name.to_string(),
-            member_path: format!("crates/{name}"),
+            path: format!("crates/{name}"),
             manifest,
         }
     }
@@ -265,7 +274,7 @@ mod tests {
         );
         let members = vec![Member {
             package: "phoenix-tools".to_string(),
-            member_path: "crates/plugins/tools/phoenix-tools".to_string(),
+            path: "crates/plugins/tools/phoenix-tools".to_string(),
             manifest,
         }];
         let found = findings(&matrix, &members, &no_workspace());
@@ -297,7 +306,7 @@ mod tests {
         );
         let members = vec![Member {
             package: "phoenix-tools".to_string(),
-            member_path: "crates/plugins/tools/phoenix-tools".to_string(),
+            path: "crates/plugins/tools/phoenix-tools".to_string(),
             manifest,
         }];
         let found = findings(&matrix, &members, &workspace);
@@ -325,7 +334,7 @@ mod tests {
             .insert("boa_engine".to_string(), spec);
         let members = vec![Member {
             package: "phoenix-tools".to_string(),
-            member_path: "crates/plugins/tools/phoenix-tools".to_string(),
+            path: "crates/plugins/tools/phoenix-tools".to_string(),
             manifest,
         }];
         assert_eq!(findings(&matrix, &members, &no_workspace()).len(), 1);

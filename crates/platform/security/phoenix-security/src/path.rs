@@ -1,7 +1,7 @@
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::fs::{Dir, OpenOptions};
 use std::cmp::Ordering;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -49,6 +49,10 @@ pub enum JailError {
     UnsupportedFileType(String),
 }
 
+/// Extensions of files whose contents must never cross the jail boundary.
+/// Matched against the lowercased file name, so the check is case-insensitive.
+const SENSITIVE_EXTENSIONS: [&str; 4] = [".pem", ".key", ".p12", ".pfx"];
+
 #[derive(Debug, Clone)]
 pub struct PathJail {
     roots: Vec<PathBuf>,
@@ -56,6 +60,13 @@ pub struct PathJail {
 }
 
 impl PathJail {
+    /// Open every root as a capability, canonicalising it first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JailError::NoRoot`] when `roots` is empty, and
+    /// [`JailError::Canonicalize`] / [`JailError::OpenRoot`] when a root cannot
+    /// be resolved or opened.
     pub fn new(roots: impl IntoIterator<Item = PathBuf>) -> Result<Self, JailError> {
         let mut canonical = Vec::new();
         let mut capabilities = Vec::new();
@@ -83,18 +94,33 @@ impl PathJail {
         })
     }
 
+    /// Open a single root.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`PathJail::new`].
     pub fn single(root: impl Into<PathBuf>) -> Result<Self, JailError> {
         Self::new([root.into()])
     }
 
+    #[must_use]
     pub fn roots(&self) -> &[PathBuf] {
         &self.roots
     }
 
+    #[must_use]
     pub fn primary_root(&self) -> &Path {
-        &self.roots[0]
+        // `new` rejects an empty root list, so the fallback is unreachable;
+        // it keeps the accessor total without a panic path.
+        self.roots.first().map_or(Path::new(""), PathBuf::as_path)
     }
 
+    /// Resolve `requested` to a canonical path that exists inside the jail.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JailError`] when the path escapes the jail, names a sensitive
+    /// file, or cannot be canonicalised.
     pub fn resolve_existing(&self, requested: impl AsRef<Path>) -> Result<PathBuf, JailError> {
         let absolute = self.absolutise(requested.as_ref())?;
         self.ensure_contained(&absolute)?;
@@ -106,6 +132,13 @@ impl PathJail {
         Ok(canonical)
     }
 
+    /// Resolve `requested` for writing: the path itself when it exists, or the
+    /// nearest existing ancestor plus the not-yet-created tail otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JailError`] when the path escapes the jail, walks through
+    /// `..`, or cannot be canonicalised.
     pub fn resolve_for_write(&self, requested: impl AsRef<Path>) -> Result<PathBuf, JailError> {
         let absolute = self.absolutise(requested.as_ref())?;
         if absolute.exists() {
@@ -119,13 +152,13 @@ impl PathJail {
         }
 
         let mut ancestor = absolute.clone();
-        let mut tail: Vec<std::ffi::OsString> = Vec::new();
+        let mut tail: Vec<OsString> = Vec::new();
         loop {
             if ancestor.exists() {
                 break;
             }
             match (
-                ancestor.file_name().map(|n| n.to_os_string()),
+                ancestor.file_name().map(OsStr::to_os_string),
                 ancestor.parent(),
             ) {
                 (Some(name), Some(parent)) => {
@@ -171,10 +204,9 @@ impl PathJail {
             let lower = name.to_ascii_lowercase();
             if lower == ".env"
                 || lower == "store.pass"
-                || lower.ends_with(".pem")
-                || lower.ends_with(".key")
-                || lower.ends_with(".p12")
-                || lower.ends_with(".pfx")
+                || SENSITIVE_EXTENSIONS
+                    .iter()
+                    .any(|extension| lower.ends_with(extension))
                 || lower == "credentials.json"
                 || lower == "id_rsa"
             {
@@ -193,6 +225,7 @@ impl PathJail {
         Err(JailError::Escape(candidate.display().to_string()))
     }
 
+    #[must_use]
     pub fn display_relative(&self, path: &Path) -> String {
         for root in &self.roots {
             if let Some(stripped) = relative_under_root(path, root) {
@@ -202,6 +235,12 @@ impl PathJail {
         path.display().to_string()
     }
 
+    /// Read a file inside the jail, refusing anything over `max_bytes`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JailError`] when the path escapes the jail, is not a regular
+    /// single-linked file, is too large, or the read fails.
     pub fn read_file(
         &self,
         requested: impl AsRef<Path>,
@@ -215,23 +254,25 @@ impl PathJail {
             if is_final_symlink(&directory, &relative) {
                 JailError::FinalSymlink(path.clone())
             } else {
-                io_error(path.clone(), error)
+                io_error(path.clone(), &error)
             }
         })?;
         let metadata = file
             .metadata()
-            .map_err(|error| io_error(path.clone(), error))?;
+            .map_err(|error| io_error(path.clone(), &error))?;
         ensure_regular_single_link(&metadata, &path)?;
-        if metadata.len() > max_bytes as u64 {
+        let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
+        if metadata.len() > limit {
             return Err(JailError::TooLarge {
                 path,
                 limit: max_bytes,
             });
         }
-        let mut bytes = Vec::with_capacity(metadata.len().min(max_bytes as u64) as usize);
-        file.take(max_bytes.saturating_add(1) as u64)
+        let mut bytes =
+            Vec::with_capacity(usize::try_from(metadata.len().min(limit)).unwrap_or(max_bytes));
+        file.take(limit.saturating_add(1))
             .read_to_end(&mut bytes)
-            .map_err(|error| io_error(path.clone(), error))?;
+            .map_err(|error| io_error(path.clone(), &error))?;
         if bytes.len() > max_bytes {
             return Err(JailError::TooLarge {
                 path,
@@ -241,6 +282,14 @@ impl PathJail {
         Ok(bytes)
     }
 
+    /// List `requested`, stopping after `max_entries` entries.
+    ///
+    /// The second tuple element reports whether the listing was truncated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JailError`] when the path escapes the jail, is not a
+    /// directory, or cannot be read.
     pub fn list_dir_bounded(
         &self,
         requested: impl AsRef<Path>,
@@ -252,17 +301,17 @@ impl PathJail {
             if is_final_symlink(&directory, &relative) {
                 JailError::FinalSymlink(path.clone())
             } else {
-                io_error(path.clone(), error)
+                io_error(path.clone(), &error)
             }
         })?;
         let mut entries = opened
             .read_dir(".")
-            .map_err(|error| io_error(path.clone(), error))?;
+            .map_err(|error| io_error(path.clone(), &error))?;
         let mut rows = Vec::with_capacity(max_entries.min(128));
         loop {
             let entry = match entries.next() {
                 Some(Ok(entry)) => entry,
-                Some(Err(error)) => return Err(io_error(path, error)),
+                Some(Err(error)) => return Err(io_error(path, &error)),
                 None => {
                     sort_dir_entries(&mut rows);
                     return Ok((rows, false));
@@ -274,7 +323,7 @@ impl PathJail {
             }
             let file_type = entry
                 .file_type()
-                .map_err(|error| io_error(path.clone(), error))?;
+                .map_err(|error| io_error(path.clone(), &error))?;
             rows.push((
                 entry.file_name(),
                 if file_type.is_dir() {
@@ -288,6 +337,13 @@ impl PathJail {
         }
     }
 
+    /// Write `contents` to `requested` atomically, returning whether the file
+    /// was created.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JailError`] when the path escapes the jail, the target is not
+    /// a regular single-linked file, or the write fails.
     pub fn write_file(
         &self,
         requested: impl AsRef<Path>,
@@ -309,14 +365,13 @@ impl PathJail {
                 Some(metadata)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(io_error(path, error)),
+            Err(error) => return Err(io_error(path, &error)),
         };
         let created = existing.is_none();
         let parent = relative
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         let (temporary, mut file) = create_temporary_file(&directory, &parent, &path)?;
 
         let written = (|| -> std::io::Result<()> {
@@ -330,12 +385,24 @@ impl PathJail {
         })();
         drop(file);
         if let Err(error) = written {
-            let _ = directory.remove_file(&temporary);
-            return Err(io_error(path, error));
+            if let Err(cleanup) = directory.remove_file(&temporary) {
+                tracing::warn!(
+                    path = %temporary.display(),
+                    %cleanup,
+                    "could not remove the temporary file after a failed write"
+                );
+            }
+            return Err(io_error(path, &error));
         }
         if let Err(error) = directory.rename(&temporary, &directory, &relative) {
-            let _ = directory.remove_file(&temporary);
-            return Err(io_error(path, error));
+            if let Err(cleanup) = directory.remove_file(&temporary) {
+                tracing::warn!(
+                    path = %temporary.display(),
+                    %cleanup,
+                    "could not remove the temporary file after a failed rename"
+                );
+            }
+            return Err(io_error(path, &error));
         }
         Ok(created)
     }
@@ -384,8 +451,8 @@ fn create_temporary_file(
             .nonblock(true);
         match directory.open_with(&candidate, &options) {
             Ok(file) => return Ok((candidate, file)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(io_error(display_path.to_string(), error)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(io_error(display_path.to_string(), &error)),
         }
     }
     Err(JailError::Io {
@@ -394,7 +461,7 @@ fn create_temporary_file(
     })
 }
 
-pub(crate) fn io_error(path: String, error: std::io::Error) -> JailError {
+pub(crate) fn io_error(path: String, error: &std::io::Error) -> JailError {
     JailError::Io {
         path,
         message: error.to_string(),
@@ -404,8 +471,7 @@ pub(crate) fn io_error(path: String, error: std::io::Error) -> JailError {
 fn is_final_symlink(directory: &Dir, relative: &Path) -> bool {
     directory
         .symlink_metadata(relative)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
+        .is_ok_and(|metadata| metadata.file_type().is_symlink())
 }
 
 pub(crate) fn ensure_regular_single_link(
@@ -448,40 +514,37 @@ pub(crate) fn natural_cmp(left: &str, right: &str) -> Ordering {
 }
 
 fn natural_cmp_inner(left: &str, right: &str) -> Ordering {
-    let left = left.as_bytes();
-    let right = right.as_bytes();
-    let mut left_index = 0;
-    let mut right_index = 0;
+    let mut left = left.as_bytes();
+    let mut right = right.as_bytes();
 
     loop {
-        match (left.get(left_index), right.get(right_index)) {
+        match (left.first(), right.first()) {
             (None, None) => return Ordering::Equal,
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(left_byte), Some(right_byte)) => {
                 if left_byte.is_ascii_digit() && right_byte.is_ascii_digit() {
-                    let left_end = left_index
-                        + left[left_index..]
-                            .iter()
-                            .take_while(|byte| byte.is_ascii_digit())
-                            .count();
-                    let right_end = right_index
-                        + right[right_index..]
-                            .iter()
-                            .take_while(|byte| byte.is_ascii_digit())
-                            .count();
-                    let left_run = &left[left_index..left_end];
-                    let right_run = &right[right_index..right_end];
+                    let left_run_len = left
+                        .iter()
+                        .take_while(|byte| byte.is_ascii_digit())
+                        .count();
+                    let right_run_len = right
+                        .iter()
+                        .take_while(|byte| byte.is_ascii_digit())
+                        .count();
+                    let (left_run, left_rest) = left.split_at(left_run_len);
+                    let (right_run, right_rest) = right.split_at(right_run_len);
                     let left_zeros = left_run.iter().take_while(|byte| **byte == b'0').count();
                     let right_zeros = right_run.iter().take_while(|byte| **byte == b'0').count();
-                    let left_number = &left_run[left_zeros..];
-                    let right_number = &right_run[right_zeros..];
 
-                    let ordering = left_number.len().cmp(&right_number.len());
+                    let ordering = (left_run.len() - left_zeros).cmp(&(right_run.len() - right_zeros));
                     if ordering != Ordering::Equal {
                         return ordering;
                     }
-                    let ordering = left_number.cmp(right_number);
+                    let ordering = left_run
+                        .iter()
+                        .skip(left_zeros)
+                        .cmp(right_run.iter().skip(right_zeros));
                     if ordering != Ordering::Equal {
                         return ordering;
                     }
@@ -489,8 +552,8 @@ fn natural_cmp_inner(left: &str, right: &str) -> Ordering {
                     if ordering != Ordering::Equal {
                         return ordering;
                     }
-                    left_index = left_end;
-                    right_index = right_end;
+                    left = left_rest;
+                    right = right_rest;
                 } else {
                     let ordering = left_byte
                         .to_ascii_lowercase()
@@ -498,8 +561,12 @@ fn natural_cmp_inner(left: &str, right: &str) -> Ordering {
                     if ordering != Ordering::Equal {
                         return ordering;
                     }
-                    left_index += 1;
-                    right_index += 1;
+                    if let Some((_, rest)) = left.split_first() {
+                        left = rest;
+                    }
+                    if let Some((_, rest)) = right.split_first() {
+                        right = rest;
+                    }
                 }
             }
         }

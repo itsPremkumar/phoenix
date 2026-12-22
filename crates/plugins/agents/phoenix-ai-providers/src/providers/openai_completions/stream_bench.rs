@@ -155,7 +155,7 @@ async fn abort_after_partial_preserves_content() {
     }))
     .unwrap();
     let token = tokio_util::sync::CancellationToken::new();
-    let options = OpenAICompletionsOptions::from_base(crate::types::StreamOptions {
+    let options = OpenAICompletionsOptions::from_base(StreamOptions {
         api_key: Some("test".into()),
         signal: Some(token.clone()),
         ..Default::default()

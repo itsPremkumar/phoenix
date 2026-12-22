@@ -308,6 +308,8 @@ interface ComposerProps {
   input: string;
   setInput: React.Dispatch<React.SetStateAction<string>>;
   onSubmit: () => void;
+  /** Persistent project or standalone scope control owned by the chat shell. */
+  projectPicker?: React.ReactNode;
   onStop?: () => void;
   isLoading: boolean;
   models: AIModel[];
@@ -448,6 +450,7 @@ export function Composer({
   input,
   setInput,
   onSubmit,
+  projectPicker,
   onStop,
   isLoading,
   botDisplayName,
@@ -1600,7 +1603,7 @@ export function Composer({
       <div
         data-lion-pet-keepout=""
         data-dense-controls=""
-        className={`rounded-2xl border bg-card elev-2 focus-within:ring-1 focus-within:ring-primary/40 focus-within:border-primary/50 motion-safe:transition-all motion-reduce:transition-none p-2.5 ${
+        className={`rounded-2xl border bg-card elev-2 focus-within:ring-2 focus-within:ring-primary/25 focus-within:border-primary/50 motion-safe:transition-all motion-reduce:transition-none p-2.5 ${
           dragActive ? "border-primary ring-2 ring-primary/30" : "border-border"
         }`}
         onDragEnter={(event) => {
@@ -1632,6 +1635,7 @@ export function Composer({
             settings and the runtime worker rows; the model chip is the rich
             menu that used to sit in the toolbar as a bare select. */}
         <div className="flex items-center gap-1.5 flex-wrap px-1 pb-2">
+          {projectPicker}
           <ComposerModes
             value={delegationMode}
             onValueChange={(next) => {
@@ -1773,15 +1777,15 @@ export function Composer({
             isLoading
               ? "A run is active - press Enter to queue your message…"
               : botDisplayName
-                ? `Ask ${botDisplayName} anything…  @ to tag a bot`
-                : "Ask anything • / for commands • @ to tag a bot"
+                ? `Ask ${botDisplayName}… • @ bots`
+                : "Ask anything… • / commands • @ bots"
           }
           rows={1}
           aria-label="Message the agent"
           aria-describedby={authoritativeStatus ? "composer-tag-status" : undefined}
           aria-controls={activeListboxId}
           aria-activedescendant={activeDescendant}
-          className="w-full resize-none bg-transparent px-3 py-2 text-sm focus:outline-none placeholder:text-muted-foreground max-h-48 text-foreground"
+          className="w-full resize-none rounded-xl bg-transparent px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none focus-visible:ring-0 max-h-48"
         />
 
         {/* Focus-only legend for the shell shortcuts that are not typing
@@ -1801,9 +1805,6 @@ export function Composer({
             </span>
             <span>
               <kbd className="rounded bg-muted px-1 font-mono">Esc</kbd> close
-            </span>
-            <span>
-              <kbd className="rounded bg-muted px-1 font-mono">?</kbd> shortcuts
             </span>
           </div>
         )}
@@ -1948,7 +1949,7 @@ export function Composer({
                 type="button"
                 disabled={!input.trim()}
                 onClick={onSubmit}
-                className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-primary text-primary-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 hover:bg-primary/90 disabled:opacity-40 elev-1 ${swarmModeEnabled ? "px-3.5" : "w-9"}`}
+                className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-primary text-primary-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40 elev-1 ${swarmModeEnabled ? "px-3.5" : "w-9"}`}
                 title={
                   !input.trim()
                     ? "Type a message first"
@@ -1956,7 +1957,13 @@ export function Composer({
                       ? "Send as swarm (Enter)"
                       : "Send message (Enter)"
                 }
-                aria-label={swarmModeEnabled ? "Send as swarm" : "Send message"}
+                aria-label={
+                  !input.trim()
+                    ? "Send message (type a message first)"
+                    : swarmModeEnabled
+                      ? "Send as swarm"
+                      : "Send message"
+                }
               >
                 {swarmModeEnabled ? (
                   <>

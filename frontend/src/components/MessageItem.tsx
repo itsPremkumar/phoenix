@@ -225,18 +225,18 @@ export const MessageItem = React.memo(function MessageItem({
   return (
     <div
       data-message-id={message.id}
-      className={`flex w-full gap-3 py-4 px-4 rounded-xl transition-all scroll-mt-4 ${
+      className={`flex w-full gap-3 rounded-2xl px-4 py-4 transition-all scroll-mt-4 ${
         searchHit
           ? "ring-2 ring-primary/60 ring-offset-2 ring-offset-background"
           : ""
       } ${
         isUser
-          ? "bg-muted/30 ml-auto max-w-3xl"
+          ? "ml-auto max-w-3xl border border-primary/15 bg-primary/5 elev-1"
           : isA2A
             ? "bg-card border border-blue-500/40 elev-1 shadow-blue-500/5 max-w-4xl"
             : isGroupChat
               ? "bg-card border border-purple-500/40 elev-1 shadow-purple-500/5 max-w-4xl"
-              : "bg-card border border-border/50 max-w-4xl"
+              : "max-w-4xl border border-border/60 bg-card elev-1"
       }`}
     >
       <div

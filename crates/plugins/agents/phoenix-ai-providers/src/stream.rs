@@ -12,38 +12,37 @@ fn resolve_provider(api: &str) -> Result<Arc<dyn crate::registry::Provider>, Pro
         .ok_or_else(|| ProviderError::Message(format!("No API provider registered for api: {api}")))
 }
 
+fn char_count(value: &str) -> u64 {
+    u64::try_from(value.chars().count()).unwrap_or(u64::MAX)
+}
+
+#[must_use]
 pub fn estimated_input_tokens(context: &Context) -> u64 {
     const TOOL_ENVELOPE_CHARS: u64 = 48;
-    let mut chars = context
-        .system_prompt
-        .as_deref()
-        .map_or(0, |text| text.chars().count()) as u64;
+    let mut chars = context.system_prompt.as_deref().map_or(0, char_count);
     for tool in context.tools.iter().flatten() {
-        chars = chars.saturating_add(
-            serde_json::to_string(tool)
-                .map_or(0, |json| TOOL_ENVELOPE_CHARS + json.chars().count() as u64),
-        );
+        chars = chars.saturating_add(serde_json::to_string(tool).map_or(0, |json| {
+            TOOL_ENVELOPE_CHARS + char_count(&json)
+        }));
     }
     for message in &context.messages {
         chars = chars.saturating_add(match message {
             crate::types::Message::User(user) => match &user.content {
-                crate::types::UserMessageContent::Text(text) => text.chars().count() as u64,
-                crate::types::UserMessageContent::Blocks(blocks) => {
-                    user_content_block_chars(blocks)
-                }
+                crate::types::UserMessageContent::Text(text) => char_count(text),
+                crate::types::UserMessageContent::Blocks(blocks) => user_content_block_chars(blocks),
             },
             crate::types::Message::Assistant(assistant) => assistant
                 .content
                 .iter()
                 .map(|block| match block {
-                    crate::types::AssistantContent::Text(text) => text.text.chars().count() as u64,
+                    crate::types::AssistantContent::Text(text) => char_count(&text.text),
                     crate::types::AssistantContent::Thinking(thinking) => {
-                        thinking.thinking.chars().count() as u64
+                        char_count(&thinking.thinking)
                     }
                     crate::types::AssistantContent::ToolCall(call) => {
-                        call.name.chars().count() as u64
+                        char_count(&call.name)
                             + serde_json::to_string(&call.arguments)
-                                .map_or(0, |json| json.chars().count() as u64)
+                                .map_or(0, |json| char_count(&json))
                     }
                 })
                 .sum(),
@@ -57,10 +56,10 @@ fn user_content_block_chars(blocks: &[crate::types::UserOrToolContent]) -> u64 {
     blocks
         .iter()
         .map(|block| match block {
-            crate::types::UserOrToolContent::Text(text) => text.text.chars().count() as u64,
+            crate::types::UserOrToolContent::Text(text) => char_count(&text.text),
             crate::types::UserOrToolContent::Image(_) => 4_800,
             crate::types::UserOrToolContent::Raw(value) => {
-                serde_json::to_string(value).map_or(0, |json| json.chars().count() as u64)
+                serde_json::to_string(value).map_or(0, |json| char_count(&json))
             }
         })
         .sum()
@@ -87,6 +86,13 @@ pub fn clamp_output_budget(model: &Model, context: &Context, options: Option<&mu
     }
 }
 
+/// Streams an assistant response through the provider registered for the
+/// model's API.
+///
+/// # Errors
+///
+/// Returns an error when no provider is registered for the model's API or when
+/// the prompt leaves no output budget within the model's context window.
 pub fn stream(
     model: &Model,
     context: &Context,
@@ -103,6 +109,12 @@ pub fn stream(
     Ok(provider.stream(model, context, options.as_ref()))
 }
 
+/// Completes a request and collects the final assistant message.
+///
+/// # Errors
+///
+/// Returns the same errors as [`stream`], plus any error the provider reports
+/// while producing the response.
 pub async fn complete(
     model: &Model,
     context: &Context,
@@ -112,6 +124,12 @@ pub async fn complete(
     Ok(stream.result().await)
 }
 
+/// Streams an assistant response using the simplified option set.
+///
+/// # Errors
+///
+/// Returns an error when no provider is registered for the model's API or when
+/// the prompt leaves no output budget within the model's context window.
 pub fn stream_simple(
     model: &Model,
     context: &Context,
@@ -129,6 +147,12 @@ pub fn stream_simple(
     Ok(provider.stream_simple(model, context, options.as_ref()))
 }
 
+/// Completes a simplified request and collects the final assistant message.
+///
+/// # Errors
+///
+/// Returns the same errors as [`stream_simple`], plus any error the provider
+/// reports while producing the response.
 pub async fn complete_simple(
     model: &Model,
     context: &Context,
@@ -183,7 +207,7 @@ mod tests {
         context.tools = Some(vec![tool]);
         assert_eq!(
             estimated_input_tokens(&context),
-            (3_000 + 48 + serialized.chars().count() as u64).div_ceil(4)
+            (3_000 + 48 + char_count(&serialized)).div_ceil(4)
         );
     }
 
@@ -201,7 +225,7 @@ mod tests {
             }));
         assert_eq!(
             estimated_input_tokens(&context),
-            (3_000 + serialized.chars().count() as u64).div_ceil(4)
+            (3_000 + char_count(&serialized)).div_ceil(4)
         );
     }
 
@@ -223,7 +247,7 @@ mod tests {
         };
         clamp_output_budget(&model, &context, Some(&mut options));
         let room =
-            1_000u64.saturating_sub((3_000 + 48 + serialized.chars().count() as u64).div_ceil(4));
+            1_000u64.saturating_sub((3_000 + 48 + char_count(&serialized)).div_ceil(4));
         assert_eq!(options.max_tokens, Some(room));
         assert!(room > 0 && room < 250);
     }
@@ -298,9 +322,9 @@ mod tests {
                 ..Default::default()
             }),
         );
-        let error = match result {
-            Ok(_) => panic!("a zero output budget must not be sent to a provider"),
-            Err(error) => error,
+        assert!(result.is_err(), "a zero output budget must not be sent to a provider");
+        let Err(error) = result else {
+            return;
         };
         assert!(
             matches!(error, ProviderError::ContextLengthExceeded(_)),

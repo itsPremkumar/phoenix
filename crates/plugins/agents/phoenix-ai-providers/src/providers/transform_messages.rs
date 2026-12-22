@@ -121,9 +121,10 @@ pub fn transform_messages_with_normalizer(
                 Some(msg.clone())
             }
             Message::Assistant(assistant) => {
+                let model_id = model.id.as_str();
                 let is_same_model = assistant.provider == model.provider
                     && assistant.api == model.api
-                    && assistant.model == model.id;
+                    && assistant.model == model_id;
 
                 let transformed_content: Vec<AssistantContent> = assistant
                     .content
@@ -187,7 +188,7 @@ pub fn transform_messages_with_normalizer(
                 {
                     return None;
                 }
-                Some(Message::Assistant(crate::types::AssistantMessage {
+                Some(Message::Assistant(AssistantMessage {
                     content: transformed_content,
                     ..assistant.clone()
                 }))
@@ -198,10 +199,9 @@ pub fn transform_messages_with_normalizer(
     let mut result: Vec<Message> = Vec::new();
     let mut pending_tool_calls: Vec<ToolCall> = Vec::new();
     let mut existing_tool_result_ids: HashSet<String> = HashSet::new();
-    #[allow(clippy::cast_possible_truncation)]
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
 
     let insert_synthetic_tool_results =
         |result: &mut Vec<Message>, pending: &mut Vec<ToolCall>, existing: &mut HashSet<String>| {
@@ -300,7 +300,7 @@ mod tests {
     use crate::types::Usage;
 
     fn assistant_with_tool_call(id: &str) -> Message {
-        Message::Assistant(crate::types::AssistantMessage {
+        Message::Assistant(AssistantMessage {
             content: vec![AssistantContent::ToolCall(ToolCall {
                 id: id.to_string(),
                 name: "echo".to_string(),
@@ -353,7 +353,7 @@ mod tests {
         let transformed =
             transform_messages_with_normalizer(&messages, &test_model(), &|_, _, _| None);
         assert_eq!(transformed.len(), 4);
-        assert!(matches!(&transformed[0], crate::types::Message::User(_)));
+        assert!(matches!(&transformed[0], Message::User(_)));
         match &transformed[2] {
             Message::ToolResult(result) => {
                 assert_eq!(result.tool_call_id, "call-1");

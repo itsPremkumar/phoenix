@@ -56,7 +56,8 @@ impl std::fmt::Debug for RuntimeConfigHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RuntimeConfigHandle")
             .field("version", &self.version())
-            .field("has_legacy_config", &self.legacy.is_some())
+            .field("coordinator", &self.coordinator)
+            .field("legacy", &self.legacy.as_ref().map(|_| "Config"))
             .finish()
     }
 }
@@ -83,26 +84,31 @@ impl RuntimeConfigHandle {
 
     /// The current immutable snapshot: one `Arc` clone, no lock held after the
     /// call returns.
+    #[must_use]
     pub fn current(&self) -> Arc<RuntimeConfig> {
         self.coordinator.snapshot()
     }
 
     /// Monotonic version of the published snapshot (`0` = boot).
+    #[must_use]
     pub fn version(&self) -> u64 {
         self.coordinator.version()
     }
 
     /// The coordinator, for writers (admin API, watcher, startup).
+    #[must_use]
     pub fn coordinator(&self) -> &Arc<ConfigCoordinator> {
         &self.coordinator
     }
 
     /// Subscribe to version changes with the default poll interval.
+    #[must_use]
     pub fn subscribe(&self) -> VersionReceiver {
         self.subscribe_with_poll_interval(DEFAULT_VERSION_POLL_INTERVAL)
     }
 
     /// Subscribe to version changes with an explicit poll interval.
+    #[must_use]
     pub fn subscribe_with_poll_interval(&self, poll_interval: Duration) -> VersionReceiver {
         VersionReceiver {
             coordinator: Arc::clone(&self.coordinator),
@@ -119,6 +125,7 @@ impl RuntimeConfigHandle {
     /// legacy read. Every user of this accessor must have a deletion gate
     /// (architecture §4.2); once the section is migrated the fallback arm and
     /// this accessor go away.
+    #[must_use]
     pub fn legacy_config(&self) -> Option<&Config> {
         self.legacy.as_deref()
     }
@@ -148,11 +155,13 @@ impl std::fmt::Debug for VersionReceiver {
 
 impl VersionReceiver {
     /// The last version this receiver observed.
+    #[must_use]
     pub fn last_seen(&self) -> u64 {
         self.last_seen
     }
 
     /// Whether a newer version is live right now.
+    #[must_use]
     pub fn has_changed(&self) -> bool {
         self.coordinator.version() != self.last_seen
     }
@@ -230,8 +239,10 @@ mod tests {
     #[test]
     fn clones_share_one_snapshot_and_one_legacy_view() {
         let coordinator = new_coordinator();
-        let mut boot = Config::default();
-        boot.default_model = Some("legacy/model".into());
+        let boot = Config {
+            default_model: Some("legacy/model".into()),
+            ..Config::default()
+        };
         let handle = RuntimeConfigHandle::new(Arc::clone(&coordinator)).with_legacy_config(boot);
         let clone = handle.clone();
 

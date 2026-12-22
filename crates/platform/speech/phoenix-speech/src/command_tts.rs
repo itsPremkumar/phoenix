@@ -9,6 +9,11 @@ use crate::{AudioClip, SpeechError, SpeechProvider, SttRequest, Transcript, TtsR
 /// Supported placeholders are `{text}`, `{voice}` and `{output}`. `{output}`
 /// is read from `request.provider_options["output"]`. Unknown, empty, unclosed
 /// or unbalanced placeholders are rejected with [`SpeechError::InvalidRequest`].
+///
+/// # Errors
+///
+/// Returns [`SpeechError::InvalidRequest`] when the template is empty or has an
+/// unknown, empty, unclosed or unbalanced placeholder.
 pub fn build_command(template: &str, request: &TtsRequest) -> Result<Vec<String>, SpeechError> {
     if template.trim().is_empty() {
         return Err(SpeechError::InvalidRequest(
@@ -112,10 +117,15 @@ impl CommandTtsProvider {
         }
     }
 
+    #[must_use]
     pub fn template(&self) -> &str {
         &self.template
     }
 
+    /// # Errors
+    ///
+    /// Returns [`SpeechError::InvalidRequest`] when the template cannot be
+    /// expanded for `request`.
     pub fn build_command(&self, request: &TtsRequest) -> Result<Vec<String>, SpeechError> {
         build_command(&self.template, request)
     }
@@ -145,6 +155,7 @@ impl SpeechProvider for CommandTtsProvider {
 }
 
 /// Maps a file extension (or path) to the MIME type of its audio container.
+#[must_use]
 pub fn parse_audio_output(path_ext: &str) -> Option<&'static str> {
     let ext = path_ext
         .rsplit('.')
@@ -179,7 +190,7 @@ mod tests {
     }
 
     fn argv(values: &[&str]) -> Vec<String> {
-        values.iter().map(|value| value.to_string()).collect()
+        values.iter().map(ToString::to_string).collect()
     }
 
     #[test]

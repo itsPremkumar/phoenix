@@ -25,6 +25,13 @@ pub enum PasswordError {
     Hashing(String),
 }
 
+/// Validate a password's length and content.
+///
+/// # Errors
+///
+/// Returns [`PasswordError::Empty`] for whitespace-only input,
+/// [`PasswordError::TooShort`] below [`MIN_PASSWORD_LEN`] characters, and
+/// [`PasswordError::TooLong`] above [`MAX_PASSWORD_LEN`] characters.
 pub fn validate_password(password: &str) -> Result<(), PasswordError> {
     if password.trim().is_empty() {
         return Err(PasswordError::Empty);
@@ -38,6 +45,12 @@ pub fn validate_password(password: &str) -> Result<(), PasswordError> {
     Ok(())
 }
 
+/// Hash a password with Argon2id and a fresh random salt.
+///
+/// # Errors
+///
+/// Returns [`PasswordError`] when the password fails validation or the
+/// Argon2 parameters or hashing fail.
 pub fn hash_password(password: &str) -> Result<String, PasswordError> {
     validate_password(password)?;
     let params = Params::new(
@@ -55,19 +68,18 @@ pub fn hash_password(password: &str) -> Result<String, PasswordError> {
         .map_err(|error| PasswordError::Hashing(error.to_string()))
 }
 
+#[must_use]
 pub fn verify_password(stored_hash: &str, password: &str) -> bool {
-    let parsed = match PasswordHash::new(stored_hash) {
-        Ok(parsed) => parsed,
-        Err(_) => return false,
+    let Ok(parsed) = PasswordHash::new(stored_hash) else {
+        return false;
     };
-    let params = match Params::new(
+    let Ok(params) = Params::new(
         ARGON2_MEMORY_KIB,
         ARGON2_ITERATIONS,
         ARGON2_PARALLELISM,
         None,
-    ) {
-        Ok(params) => params,
-        Err(_) => return false,
+    ) else {
+        return false;
     };
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     argon2.verify_password(password.as_bytes(), &parsed).is_ok()

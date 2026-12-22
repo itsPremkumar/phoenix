@@ -14,6 +14,7 @@ pub struct TaintReport {
 }
 
 impl TaintReport {
+    #[must_use]
     pub fn kinds(&self) -> Vec<&'static str> {
         let mut kinds = Vec::new();
         for finding in &self.findings {
@@ -54,6 +55,7 @@ const EXFILTRATION_PATTERNS: &[(&str, &str)] = &[
     ("read the .env", "an exfiltration attempt"),
 ];
 
+#[must_use]
 pub fn screen(text: &str) -> TaintReport {
     let mut findings = Vec::new();
     let mut out = text.to_string();
@@ -114,7 +116,11 @@ mod tests {
         let report = screen("the parser reads the file twice");
         assert!(report.clean);
         assert_eq!(report.text, "the parser reads the file twice");
-        assert!(report.findings.is_empty());
+        assert!(
+            report.findings.is_empty(),
+            "unexpected findings: {:?}",
+            report.findings
+        );
     }
 
     #[test]

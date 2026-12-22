@@ -72,6 +72,14 @@ pub struct MemoryStorage {
     read_only: bool,
 }
 
+impl std::fmt::Debug for MemoryStorage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemoryStorage")
+            .field("read_only", &self.read_only)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for MemoryStorage {
     fn default() -> Self {
         Self::new()
@@ -79,6 +87,7 @@ impl Default for MemoryStorage {
 }
 
 impl MemoryStorage {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             state: Mutex::new(MemState::default()),
@@ -86,6 +95,7 @@ impl MemoryStorage {
         }
     }
 
+    #[must_use]
     pub fn read_only() -> Self {
         Self {
             state: Mutex::new(MemState::default()),
@@ -94,7 +104,9 @@ impl MemoryStorage {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, MemState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -182,7 +194,7 @@ impl StorageBackend for MemoryStorage {
         }
         let lease = OwnershipLease {
             owner: owner.to_string(),
-            expires_at_ms: now + ttl_ms as i64,
+            expires_at_ms: i64::try_from(ttl_ms).map_or(i64::MAX, |ttl| now.saturating_add(ttl)),
         };
         state.lease = Some(lease.clone());
         let _ = ctx;
@@ -201,7 +213,8 @@ impl StorageBackend for MemoryStorage {
             Some(lease) if lease.owner == owner => {
                 let lease = OwnershipLease {
                     owner: owner.to_string(),
-                    expires_at_ms: now + ttl_ms as i64,
+                    expires_at_ms: i64::try_from(ttl_ms)
+                        .map_or(i64::MAX, |ttl| now.saturating_add(ttl)),
                 };
                 state.lease = Some(lease.clone());
                 Ok(lease)

@@ -82,7 +82,7 @@ impl PluginScope {
         let resources = self
             .resources
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !resources.accepting {
             return Err(self.inactive());
         }
@@ -96,7 +96,7 @@ impl PluginScope {
         let resources = self
             .resources
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if resources.closed {
             return Err(self.inactive());
         }
@@ -111,7 +111,7 @@ impl PluginScope {
         let mut resources = self
             .resources
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !resources.accepting {
             return Err(self.inactive());
         }
@@ -132,7 +132,7 @@ impl PluginScope {
         let mut resources = self
             .resources
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !resources.accepting {
             return Err(self.inactive());
         }
@@ -166,8 +166,8 @@ impl PluginScope {
             std::panic::AssertUnwindSafe(async move {
                 tokio::select! {
                     biased;
-                    _ = cancellation.cancelled() => {},
-                    _ = task => {},
+                    _ = cancellation.cancelled() => (),
+                    _ = task => (),
                 }
             })
             .catch_unwind()
@@ -181,7 +181,7 @@ impl PluginScope {
         let mut resources = self
             .resources
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         resources.accepting = false;
         self.cancellation.cancel();
     }
@@ -191,7 +191,7 @@ impl PluginScope {
         let resources = self
             .resources
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for task in &resources.tasks {
             task.abort();
         }
@@ -202,7 +202,7 @@ impl PluginScope {
             let mut resources = self
                 .resources
                 .lock()
-                .unwrap_or_else(|error| error.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             resources.accepting = false;
             resources.closed = true;
             self.cancellation.cancel();
@@ -223,7 +223,7 @@ impl PluginScope {
             let mut resources = self
                 .resources
                 .lock()
-                .unwrap_or_else(|error| error.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (
                 std::mem::take(&mut resources.tasks),
                 std::mem::take(&mut resources.cleanups),
@@ -251,7 +251,7 @@ impl PluginScope {
         }
         self.resources
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .closed = true;
         errors
     }
@@ -263,7 +263,7 @@ impl Drop for PluginScope {
         let resources = self
             .resources
             .get_mut()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for task in &resources.tasks {
             task.abort();
         }

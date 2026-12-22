@@ -196,10 +196,10 @@ fn detects_package_layout_independently_from_install_method() -> std::io::Result
         AbsolutePathBuf::from_absolute_path(resources_dir.canonicalize()?)?;
     let canonical_path_dir = AbsolutePathBuf::from_absolute_path(path_dir.canonicalize()?)?;
     let package_layout = CodexPackageLayout {
-        package_dir: canonical_package_dir,
-        bin_dir: canonical_bin_dir.clone(),
-        resources_dir: Some(canonical_resources_dir.clone()),
-        path_dir: Some(canonical_path_dir.clone()),
+        package: canonical_package_dir,
+        bin: canonical_bin_dir.clone(),
+        resources: Some(canonical_resources_dir.clone()),
+        path: Some(canonical_path_dir.clone()),
     };
 
     let context = InstallContext::from_exe_with_codex_home(
@@ -314,10 +314,10 @@ fn standalone_package_layout_keeps_standalone_install_method() -> std::io::Resul
                 platform: standalone_platform(),
             },
             package_layout: Some(CodexPackageLayout {
-                package_dir: canonical_package_dir,
-                bin_dir: canonical_bin_dir,
-                resources_dir: Some(canonical_resources_dir.clone()),
-                path_dir: Some(canonical_path_dir.clone()),
+                package: canonical_package_dir,
+                bin: canonical_bin_dir,
+                resources: Some(canonical_resources_dir.clone()),
+                path: Some(canonical_path_dir.clone()),
             }),
         }
     );

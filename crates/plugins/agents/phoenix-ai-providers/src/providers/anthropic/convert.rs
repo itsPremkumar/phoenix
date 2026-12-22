@@ -67,7 +67,7 @@ pub(crate) fn convert_content_blocks(content: &[UserOrToolContent]) -> Value {
 }
 
 #[allow(clippy::too_many_lines)]
-pub fn convert_messages(
+pub(crate) fn convert_messages(
     context: &Context,
     model: &Model,
     is_oauth_token: bool,
@@ -83,7 +83,9 @@ pub fn convert_messages(
 
     let mut index = 0usize;
     while index < transformed.len() {
-        let msg = &transformed[index];
+        let Some(msg) = transformed.get(index) else {
+            break;
+        };
         match msg {
             Message::User(user) => match &user.content {
                 UserMessageContent::Text(text) => {
@@ -120,8 +122,9 @@ pub fn convert_messages(
                         .into_iter()
                         .filter(|block| {
                             if block.get("type").and_then(|value| value.as_str()) == Some("text") {
-                                block["text"]
-                                    .as_str()
+                                block
+                                    .get("text")
+                                    .and_then(Value::as_str)
                                     .is_some_and(|text| !text.trim().is_empty())
                             } else {
                                 true
@@ -205,7 +208,7 @@ pub fn convert_messages(
                 let mut tool_results: Vec<Value> = Vec::new();
                 let mut j = index;
                 while j < transformed.len() {
-                    let Message::ToolResult(result) = &transformed[j] else {
+                    let Some(Message::ToolResult(result)) = transformed.get(j) else {
                         break;
                     };
                     tool_results.push(json!({
@@ -231,32 +234,38 @@ pub fn convert_messages(
         if let Some(last) = params.last_mut() {
             if last.get("role").and_then(|value| value.as_str()) == Some("user") {
                 let content_value = &mut last["content"];
-                if let Value::String(text) = content_value {
-                    let text = text.clone();
-                    *last = json!({
-                        "role": "user",
-                        "content": [{
-                            "type": "text",
-                            "text": text,
-                            "cache_control": cache_control.to_json(),
-                        }],
-                    });
-                } else if let Value::Array(blocks) = content_value {
-                    if let Some(last_block) = blocks.last_mut() {
-                        let block_type = last_block
-                            .get("type")
-                            .and_then(|value| value.as_str())
-                            .unwrap_or("");
-                        if block_type == "text"
-                            || block_type == "image"
-                            || block_type == "tool_result"
-                        {
-                            last_block
-                                .as_object_mut()
-                                .expect("content blocks are objects")
-                                .insert("cache_control".into(), cache_control.to_json());
+                match content_value {
+                    Value::String(text) => {
+                        let text = text.clone();
+                        *last = json!({
+                            "role": "user",
+                            "content": [{
+                                "type": "text",
+                                "text": text,
+                                "cache_control": cache_control.to_json(),
+                            }],
+                        });
+                    }
+                    Value::Array(blocks) => {
+                        if let Some(last_block) = blocks.last_mut() {
+                            let block_type = last_block
+                                .get("type")
+                                .and_then(|value| value.as_str())
+                                .unwrap_or("");
+                            if block_type == "text"
+                                || block_type == "image"
+                                || block_type == "tool_result"
+                            {
+                                if let Some(object) = last_block.as_object_mut() {
+                                    object.insert(
+                                        "cache_control".into(),
+                                        cache_control.to_json(),
+                                    );
+                                }
+                            }
                         }
                     }
+                    _ => {}
                 }
             }
         }
@@ -265,7 +274,7 @@ pub fn convert_messages(
     params
 }
 
-pub fn convert_tools(
+pub(crate) fn convert_tools(
     tools: &[Tool],
     is_oauth_token: bool,
     supports_eager_tool_input_streaming: bool,

@@ -13,6 +13,11 @@ pub enum Decision {
 }
 
 impl Decision {
+    /// Parse a decision from its wire form (`allow`, `prompt`, `forbidden`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `raw` is not a known decision.
     pub fn parse(raw: &str) -> Result<Self, Error> {
         match raw {
             "allow" => Ok(Self::Allow),

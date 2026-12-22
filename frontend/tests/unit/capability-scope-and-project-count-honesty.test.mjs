@@ -356,12 +356,9 @@ const renderRail = () =>
 test("the project badge counts loaded threads with this bot, and stays unknown otherwise", () => {
   const markup = renderRail();
   assert.match(markup, /title="1 conversation loaded with Phoenix"/);
-  assert.match(
-    markup,
-    /title="No conversation count was loaded for this project"/,
-    "a project with no loaded thread must read unknown, never a measured 0",
-  );
-  assert.match(markup, />—<\/span>/, "the unreported count renders as the unknown marker");
+  assert.match(markup, />1 chat<\/span>/, "reported counts have a readable label");
+  assert.doesNotMatch(markup, /No conversation count was loaded for this project|>—<\/span>/);
+  assert.doesNotMatch(markup, /title="No conversation count was loaded for this project"/);
   assert.doesNotMatch(
     markup,
     /loaded conversations in this project|in this project, none with/i,

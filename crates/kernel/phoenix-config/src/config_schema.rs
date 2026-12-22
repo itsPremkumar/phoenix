@@ -24,7 +24,7 @@ fn host() -> Value {
     json!({ "kind": "host", "maxLength": 253 })
 }
 
-fn object(required: &[&str], properties: Value) -> Value {
+fn object(required: &[&str], properties: &Value) -> Value {
     json!({ "kind": "object", "required": required, "properties": properties })
 }
 
@@ -41,7 +41,7 @@ fn endpoints_rule() -> Value {
             "peer_hints",
             "otlp",
         ],
-        json!({
+        &json!({
             "host": host(),
             "phoenix": port(),
             "dev_ui": port(),
@@ -63,21 +63,26 @@ fn owner_rule() -> Value {
             "owner_role",
             "session_cookie",
         ],
-        json!({
+        &json!({
             "local_owner_scope": { "kind": "token", "maxLength": 128 },
             "legacy_owner": { "kind": "token", "maxLength": 128 },
             "owner_role": { "kind": "noWhitespaceString", "maxLength": 128 },
             "session_cookie": { "kind": "noWhitespaceString", "maxLength": 128 },
         }),
     );
-    rule["distinct"] = json!([["local_owner_scope", "legacy_owner"]]);
+    if let Some(map) = rule.as_object_mut() {
+        map.insert(
+            "distinct".to_string(),
+            json!([["local_owner_scope", "legacy_owner"]]),
+        );
+    }
     rule
 }
 
 fn quota_claims_rule() -> Value {
     object(
         &["providers"],
-        json!({
+        &json!({
             "providers": {
                 "kind": "arrayOfObjects",
                 "required": ["id", "label", "claim", "tier"],
@@ -96,7 +101,7 @@ fn quota_claims_rule() -> Value {
 fn protocol_rule() -> Value {
     object(
         &["storageKeys", "invite", "sseKeys"],
-        json!({
+        &json!({
             "storageKeys": {
                 "kind": "object",
                 "required": ["history", "operatorName", "themeMode", "density"],
@@ -134,7 +139,7 @@ fn security_redaction_rule() -> Value {
             "key_prefix_min_lengths",
             "sets",
         ],
-        json!({
+        &json!({
             "secret_prefixes": { "kind": "array" },
             "sensitive_key_hints": { "kind": "array" },
             "protected_names": { "kind": "array" },
@@ -155,7 +160,7 @@ fn provider_rule() -> Value {
             "models",
             "supports_streaming",
         ],
-        json!({
+        &json!({
             "name": non_empty_string(),
             "engine": non_empty_string(),
             "display_name": non_empty_string(),
@@ -172,6 +177,7 @@ fn provider_rule() -> Value {
 
 /// The complete, generated schema. This is the single source of truth for CI's
 /// config validation; the checked-in JSON is its serialized form.
+#[must_use]
 pub fn schema() -> Value {
     json!({
         "schemaVersion": SCHEMA_VERSION,
@@ -224,9 +230,13 @@ pub fn schema() -> Value {
 }
 
 /// Serialized form written to `qa/config-schema.json`.
-pub fn schema_json() -> String {
-    let pretty = serde_json::to_string_pretty(&schema()).expect("schema is serializable");
-    format!("{pretty}\n")
+///
+/// # Errors
+///
+/// Returns an error if the schema cannot be serialized to JSON.
+pub fn schema_json() -> Result<String, serde_json::Error> {
+    let pretty = serde_json::to_string_pretty(&schema())?;
+    Ok(format!("{pretty}\n"))
 }
 
 #[cfg(test)]
@@ -249,7 +259,8 @@ mod tests {
     fn checked_in_config_schema_matches_the_rust_source() {
         let path = checked_in_schema_path();
         if env::var_os("PHOENIX_EMIT_CONFIG_SCHEMA").is_some() {
-            fs::write(&path, schema_json()).expect("write generated config schema");
+            fs::write(&path, schema_json().expect("serialize config schema"))
+                .expect("write generated config schema");
         }
         let text = fs::read_to_string(&path).expect("read qa/config-schema.json");
         let checked_in: Value = serde_json::from_str(&text).expect("parse config schema");

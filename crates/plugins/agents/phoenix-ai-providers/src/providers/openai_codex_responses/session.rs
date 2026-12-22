@@ -33,6 +33,7 @@ pub(crate) fn session_state() -> &'static Mutex<SessionState> {
     STATE.get_or_init(|| Mutex::new(SessionState::default()))
 }
 
+#[must_use]
 pub fn is_websocket_sse_fallback_active(session_id: Option<&str>) -> bool {
     match session_id {
         Some(session_id) => session_state()
@@ -95,8 +96,7 @@ pub fn close_websocket_sessions(session_id: Option<&str>) {
         Some(session_id) => state
             .connections
             .remove(session_id)
-            .map(|entry| vec![entry.worker])
-            .unwrap_or_default(),
+            .map_or_else(Vec::new, |entry| vec![entry.worker]),
         None => state
             .connections
             .drain()
@@ -104,7 +104,7 @@ pub fn close_websocket_sessions(session_id: Option<&str>) {
             .collect(),
     };
     for worker in entries {
-        let _ = worker.try_send(WorkerCommand::Close);
+        drop(worker.try_send(WorkerCommand::Close));
     }
 }
 
@@ -133,7 +133,7 @@ pub fn record_request_stats(
     let input_items = request_body
         .get("input")
         .and_then(Value::as_array)
-        .map_or(0, |items| items.len() as u64);
+        .map_or(0, |items| u64::try_from(items.len()).unwrap_or(u64::MAX));
     session_stats.last_input_items = input_items;
     if let Some(previous_response_id) = request_body
         .get("previous_response_id")
@@ -173,11 +173,12 @@ pub fn schedule_session_websocket_expiry(session_id: &str) {
             return;
         }
         if let Some(entry) = state.connections.remove(&session_id) {
-            let _ = entry.worker.try_send(WorkerCommand::Close);
+            drop(entry.worker.try_send(WorkerCommand::Close));
         }
     });
 }
 
+#[must_use]
 pub fn take_continuation_for(session_id: &str, connection_id: u64) -> Option<ContinuationState> {
     session_state()
         .lock()

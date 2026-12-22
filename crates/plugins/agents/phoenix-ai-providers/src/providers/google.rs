@@ -43,6 +43,7 @@ pub enum GoogleToolChoice {
 }
 
 impl GoogleToolChoice {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             GoogleToolChoice::Auto => "auto",
@@ -52,7 +53,7 @@ impl GoogleToolChoice {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct GoogleOptions {
     pub base: StreamOptions,
     pub tool_choice: Option<GoogleToolChoice>,
@@ -60,6 +61,7 @@ pub struct GoogleOptions {
 }
 
 impl GoogleOptions {
+    #[must_use]
     pub fn from_base(base: StreamOptions) -> Self {
         Self {
             base,
@@ -69,6 +71,7 @@ impl GoogleOptions {
     }
 }
 
+#[must_use]
 pub fn stream_google(
     model: &Model,
     context: &Context,
@@ -146,17 +149,8 @@ pub(crate) fn build_generate_content_params(
         generation_config.insert("maxOutputTokens".into(), json!(max_tokens));
     }
     if let Some(thinking) = thinking {
-        if thinking.enabled && model.reasoning {
-            let mut thinking_config = Map::new();
-            thinking_config.insert("includeThoughts".into(), json!(true));
-            if let Some(level) = thinking.level {
-                thinking_config.insert("thinkingLevel".into(), json!(level.as_str()));
-            } else if let Some(budget) = thinking.budget_tokens {
-                thinking_config.insert("thinkingBudget".into(), json!(budget));
-            }
-            generation_config.insert("thinkingConfig".into(), Value::Object(thinking_config));
-        } else if model.reasoning && !thinking.enabled {
-            generation_config.insert("thinkingConfig".into(), get_disabled_thinking_config(model));
+        if let Some(config) = thinking_config(model, thinking) {
+            generation_config.insert("thinkingConfig".into(), config);
         }
     }
 
@@ -196,6 +190,27 @@ pub(crate) fn build_generate_content_params(
     }
 
     Value::Object(body)
+}
+
+fn thinking_config(model: &Model, thinking: &GoogleThinking) -> Option<Value> {
+    if thinking.enabled && model.reasoning {
+        let mut config = Map::new();
+        config.insert("includeThoughts".into(), json!(true));
+        match (thinking.level, thinking.budget_tokens) {
+            (Some(level), _) => {
+                config.insert("thinkingLevel".into(), json!(level.as_str()));
+            }
+            (None, Some(budget)) => {
+                config.insert("thinkingBudget".into(), json!(budget));
+            }
+            (None, None) => {}
+        }
+        return Some(Value::Object(config));
+    }
+    if model.reasoning && !thinking.enabled {
+        return Some(get_disabled_thinking_config(model));
+    }
+    None
 }
 
 fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Value {
@@ -366,6 +381,7 @@ async fn run_stream(
     Ok(())
 }
 
+#[must_use]
 pub fn stream_simple_google(
     model: &Model,
     context: &Context,
@@ -419,6 +435,7 @@ pub(crate) fn resolve_simple_thinking(
     }
 }
 
+#[derive(Debug)]
 pub struct GoogleGenerativeAiProvider;
 
 impl Provider for GoogleGenerativeAiProvider {

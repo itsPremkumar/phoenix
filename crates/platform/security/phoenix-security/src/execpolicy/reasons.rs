@@ -2,6 +2,7 @@ use crate::execpolicy::decision::Decision;
 use crate::execpolicy::policy::Evaluation;
 use crate::execpolicy::rule::RuleMatch;
 
+#[must_use]
 pub fn render_command(args: &[String]) -> String {
     args.iter()
         .map(|token| quote_token(token))
@@ -25,6 +26,7 @@ fn quote_token(token: &str) -> String {
     }
 }
 
+#[must_use]
 pub fn prompt_reason(command_args: &[String], evaluation: &Evaluation) -> Option<String> {
     let command = render_command(command_args);
     let most_specific_prompt = evaluation
@@ -52,6 +54,7 @@ pub fn prompt_reason(command_args: &[String], evaluation: &Evaluation) -> Option
     }
 }
 
+#[must_use]
 pub fn forbidden_reason(command_args: &[String], evaluation: &Evaluation) -> String {
     let command = render_command(command_args);
     let most_specific_forbidden = evaluation
@@ -85,7 +88,7 @@ mod tests {
     use super::*;
 
     fn tokens(tokens: &[&str]) -> Vec<String> {
-        tokens.iter().map(|token| token.to_string()).collect()
+        tokens.iter().map(ToString::to_string).collect()
     }
 
     fn evaluate(matched: Vec<RuleMatch>) -> Evaluation {

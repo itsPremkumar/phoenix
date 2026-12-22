@@ -40,6 +40,7 @@ impl Section {
         Section::WorkspaceSettings,
     ];
 
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Section::ModelCatalog => "model_catalog",
@@ -50,6 +51,7 @@ impl Section {
     }
 
     /// Attribute a validation issue to the section that owns its dotted path.
+    #[must_use]
     pub fn for_issue_path(path: &str) -> Section {
         if path.starts_with("operator")
             || path.starts_with("profiles")
@@ -119,6 +121,7 @@ impl Default for ModelCatalogSection {
 impl ModelCatalogSection {
     /// Build from already-parsed configs. The catalog is derived, not
     /// validated; callers validate the whole snapshot before swapping.
+    #[must_use]
     pub fn new(models: ModelsConfig, providers: ProvidersConfig) -> Self {
         let catalog = ResolvedCatalog::from_configs(&models, &providers);
         Self {
@@ -128,10 +131,12 @@ impl ModelCatalogSection {
         }
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.catalog.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.catalog.is_empty()
     }
@@ -155,6 +160,7 @@ impl Default for OperatorSelections {
 }
 
 impl OperatorSelections {
+    #[must_use]
     pub fn new(config: OperatorConfig) -> Self {
         Self {
             config: Arc::new(config),
@@ -162,6 +168,7 @@ impl OperatorSelections {
     }
 
     /// The active profile, falling back to `default` like the boot bridge.
+    #[must_use]
     pub fn active_profile(&self) -> Option<&Profile> {
         self.config
             .profiles
@@ -169,6 +176,7 @@ impl OperatorSelections {
             .or_else(|| self.config.profiles.get("default"))
     }
 
+    #[must_use]
     pub fn default_model(&self) -> Option<&str> {
         self.active_profile()
             .map(|profile| profile.default_model.as_str())
@@ -183,6 +191,7 @@ pub struct PluginEnablement {
 }
 
 impl PluginEnablement {
+    #[must_use]
     pub fn enabled(&self, id: &str) -> bool {
         self.plugins.get(id).is_some_and(|plugin| plugin.enabled)
     }
@@ -200,7 +209,7 @@ pub struct WorkspaceSettings {
 ///
 /// `version` is assigned by the [`super::ConfigCoordinator`] on swap and is
 /// monotonic within a process; `0` means "boot snapshot, never swapped".
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RuntimeConfig {
     pub version: u64,
     pub model_catalog: ModelCatalogSection,
@@ -209,24 +218,13 @@ pub struct RuntimeConfig {
     pub workspace: WorkspaceSettings,
 }
 
-impl Default for RuntimeConfig {
-    fn default() -> Self {
-        Self {
-            version: 0,
-            model_catalog: ModelCatalogSection::default(),
-            operator: OperatorSelections::default(),
-            plugins: PluginEnablement::default(),
-            workspace: WorkspaceSettings::default(),
-        }
-    }
-}
-
 impl RuntimeConfig {
     /// Validate the whole candidate as a unit.
     ///
     /// Every issue is returned, not just the first, so a rejected reload can
     /// report the complete fix list. A snapshot that passes this gate is safe
     /// to publish atomically.
+    #[must_use]
     pub fn validate(&self) -> Vec<SectionError> {
         let mut errors = Vec::new();
         for issue in validate_all(
@@ -282,7 +280,8 @@ impl RuntimeConfig {
     }
 
     /// The sections carried by this snapshot, in stable order.
-    pub fn sections(&self) -> [Section; 4] {
+    #[must_use]
+    pub fn sections() -> [Section; 4] {
         Section::ALL
     }
 
@@ -297,6 +296,7 @@ impl RuntimeConfig {
     ///
     /// The returned snapshot has `version = 0` and is trusted as-is: it is
     /// the last-good baseline, not a candidate, so it is never rejected.
+    #[must_use]
     pub fn from_boot(config: &Config) -> RuntimeConfig {
         Self::from_boot_with_catalog(config, None)
     }
@@ -445,6 +445,7 @@ fn wire_protocol_from_kind(kind: ProviderKind) -> WireProtocol {
 /// only when it answers for all of them; a legacy-only entry (a hand-written
 /// `[[models]]` in `phoenix.toml`, or the `default-chat` placeholder) means the
 /// caller must build from the legacy tables instead.
+#[must_use]
 pub fn catalog_covers_legacy(catalog: &ResolvedCatalog, config: &Config) -> bool {
     config.models.iter().all(|model| {
         catalog.resolve_alias(&model.id).is_some()
@@ -512,7 +513,7 @@ mod tests {
 
     #[test]
     fn a_valid_snapshot_passes_the_unit_gate() {
-        assert!(minimal_snapshot().validate().is_empty());
+        assert_eq!(minimal_snapshot().validate(), Vec::<SectionError>::new());
     }
 
     #[test]
@@ -625,8 +626,10 @@ mod tests {
 
     #[test]
     fn boot_adapter_reuses_a_supplied_resolved_catalog() {
-        let mut config = Config::default();
-        config.default_model = Some("p/m".into());
+        let config = Config {
+            default_model: Some("p/m".into()),
+            ..Config::default()
+        };
         let models = ModelsConfig {
             schema_version: 1,
             models: vec![ModelEntry {

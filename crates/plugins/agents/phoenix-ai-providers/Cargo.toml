@@ -5,7 +5,8 @@ edition = "2021"
 publish = false
 description = "Provider implementations extracted from phoenix-agent-ai"
 
-# Standalone workspace root: intentionally not registered in the root Cargo.toml.
+[lints]
+workspace = true
 
 [dependencies]
 phoenix-ai-types = { path = "../phoenix-ai-types" }

@@ -9,6 +9,7 @@ pub struct Secret(String);
 /// are left untouched so the caller still reports a clear missing-file error.
 /// Used for `file:` references in configuration, allowing portable paths such
 /// as `file:${APPDATA}/phoenix/store.pass`.
+#[must_use]
 pub fn expand_env_placeholders(input: &str) -> String {
     let mut out = input.to_string();
     let mut cursor = 0usize;
@@ -44,6 +45,7 @@ pub enum SecretReference {
 }
 
 /// Classify a reference string without touching the filesystem or environment.
+#[must_use]
 pub fn classify_reference(reference: &str) -> SecretReference {
     let reference = reference.trim();
     if let Some(name) = reference.strip_prefix("env:") {
@@ -80,6 +82,11 @@ pub fn constant_time_eq(expected: &[u8], provided: &[u8]) -> bool {
 }
 
 /// Resolve a reference to its secret value using the canonical rules.
+///
+/// # Errors
+///
+/// Returns [`SecretError`] when an environment variable is missing, a file
+/// cannot be read, or a file is empty.
 pub fn resolve_reference(reference: &str) -> Result<String, SecretError> {
     match classify_reference(reference) {
         SecretReference::Literal(value) => Ok(value),
@@ -103,18 +110,27 @@ impl Secret {
         Self(value.into())
     }
 
+    #[must_use]
     pub fn expose(&self) -> &str {
         &self.0
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.trim().is_empty()
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    /// Resolve a reference, including the `phoenix-auth:` provider-store form.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SecretError`] when the reference cannot be resolved or the
+    /// auth store cannot be read.
     pub fn resolve(reference: &str) -> Result<Self, SecretError> {
         let reference = reference.trim();
         // Canonical delegation for the common forms. The shim keeps the
@@ -152,6 +168,7 @@ impl Secret {
         }
     }
 
+    #[must_use]
     pub fn hint(&self) -> String {
         if self.0.len() <= 8 {
             "****".to_string()
@@ -199,6 +216,7 @@ pub enum SecretError {
     EmptyFile(String),
 }
 
+#[must_use]
 pub fn auth_store_path() -> std::path::PathBuf {
     if let Ok(home) = std::env::var("PHOENIX_HOME") {
         return std::path::PathBuf::from(home).join("auth.json");
@@ -275,9 +293,9 @@ mod tests {
     #[test]
     fn debug_and_display_never_leak() {
         let secret = Secret::new("sk-super-secret-value");
-        assert_eq!(format!("{:?}", secret), "Secret(***)");
-        assert_eq!(format!("{}", secret), "***");
-        assert!(!format!("{:?}", secret).contains("super"));
+        assert_eq!(format!("{secret:?}"), "Secret(***)");
+        assert_eq!(format!("{secret}"), "***");
+        assert!(!format!("{secret:?}").contains("super"));
     }
 
     #[test]

@@ -16,6 +16,10 @@ impl Default for HostMatcher {
 }
 
 impl HostMatcher {
+    /// # Errors
+    ///
+    /// Returns an error message when a pattern is blank or cannot be compiled
+    /// into the allowlist regex.
     pub fn new(patterns: &[String]) -> Result<Self, String> {
         if patterns.is_empty() {
             return Ok(Self {
@@ -29,7 +33,7 @@ impl HostMatcher {
             if pattern.is_empty() {
                 return Err("host patterns must not be blank".into());
             }
-            alternatives.push(compile_pattern(&pattern)?);
+            alternatives.push(compile_pattern(&pattern));
         }
         let regex = Regex::new(&format!("^(?:{})$", alternatives.join("|")))
             .map_err(|error| format!("cannot compile host allowlist: {error}"))?;
@@ -39,10 +43,12 @@ impl HostMatcher {
         })
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.empty
     }
 
+    #[must_use]
     pub fn allows(&self, host: &str) -> bool {
         let Some(regex) = &self.regex else {
             return false;
@@ -58,6 +64,9 @@ pub struct NetworkHosts {
 }
 
 impl NetworkHosts {
+    /// # Errors
+    ///
+    /// Returns an error message when an allowed or denied pattern is invalid.
     pub fn new(allowed: &[String], denied: &[String]) -> Result<Self, String> {
         Ok(NetworkHosts {
             allow: HostMatcher::new(allowed)?,
@@ -65,6 +74,7 @@ impl NetworkHosts {
         })
     }
 
+    #[must_use]
     pub fn allows(&self, host: &str) -> bool {
         if self.deny.allows(host) {
             return false;
@@ -72,11 +82,13 @@ impl NetworkHosts {
         self.allow.allows(host)
     }
 
+    #[must_use]
     pub fn has_no_denials(&self) -> bool {
         self.deny.is_empty()
     }
 }
 
+#[must_use]
 pub fn normalize_host(host: &str) -> String {
     let mut value = host.trim().to_ascii_lowercase();
     if value.starts_with('[') {
@@ -96,9 +108,9 @@ pub fn normalize_host(host: &str) -> String {
     value
 }
 
-fn compile_pattern(pattern: &str) -> Result<String, String> {
+fn compile_pattern(pattern: &str) -> String {
     if pattern == "*" {
-        return Ok(".*".into());
+        return ".*".into();
     }
     let pattern = if pattern.starts_with('[') && pattern.ends_with(']') && pattern.len() > 2 {
         &pattern[1..pattern.len() - 1]
@@ -124,7 +136,7 @@ fn compile_pattern(pattern: &str) -> Result<String, String> {
             other => out.push_str(&regex::escape(&other.to_string())),
         }
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -135,7 +147,7 @@ mod tests {
         HostMatcher::new(
             &patterns
                 .iter()
-                .map(|value| value.to_string())
+                .map(ToString::to_string)
                 .collect::<Vec<_>>(),
         )
         .unwrap()

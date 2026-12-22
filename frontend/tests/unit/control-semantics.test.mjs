@@ -64,12 +64,14 @@ test("a custom dropdown trigger is a focusable, named control", () => {
   // shims are needed, and it cannot be a mouse-only control.
   assert.match(branch, /<button/, "the custom trigger must be a real button");
   assert.match(branch, /type="button"/, "and must not submit an enclosing form");
-  // The name has to mention the project, otherwise every project row is
-  // announced identically as "button".
+  // The composer names its persistent scope chip, the chat header names the
+  // active conversation scope, and project row menus name their actions.
+  // They share the same computed accessible name across both trigger branches.
+  assert.match(branch, /aria-label=\{triggerName\}/, "the custom trigger must use its computed name");
   assert.match(
-    branch,
-    /aria-label=\{`Project options for \$\{projectName\}`\}/,
-    "the custom trigger must be named after the project it belongs to",
+    src,
+    /const triggerName = scopeOnly\s*\?\s*`Composer project: \$\{project \? projectName : "No project"\}`\s*:\s*showConversationProjectPicker\s*\?\s*`Conversation project: \$\{projectName\}`\s*:\s*`Project options for \$\{projectName\}`/,
+    "composer, conversation, and project action triggers must name their scope",
   );
 });
 
@@ -84,7 +86,11 @@ test("a custom dropdown trigger mirrors the built-in button's popup state", () =
   assert.match(branch, /aria-haspopup="dialog"/, "the trigger must declare the popup it opens");
   // `aria-expanded` is state, not decoration. Without it the control is
   // indistinguishable from a static label.
-  assert.match(branch, /aria-expanded=\{open\}/, "the trigger must report open state via aria-expanded");
+  assert.match(
+    branch,
+    /aria-expanded=\{open\}/,
+    "the trigger must report open state via aria-expanded",
+  );
 });
 
 test("a custom dropdown trigger opens from the keyboard", () => {
@@ -139,7 +145,11 @@ test("an icon-only trigger keeps a visible hover/focus affordance", () => {
   // have left the control looking inert. The wrapper must restore it.
   const rail = stripComments(read("components/chat-shell/BotWorkspaceRail.tsx"));
   const at = rail.indexOf("triggerClassName");
-  assert.notEqual(at, -1, "the rail must supply trigger styling to the wrapper it no longer nests a button in");
+  assert.notEqual(
+    at,
+    -1,
+    "the rail must supply trigger styling to the wrapper it no longer nests a button in",
+  );
   const line = rail.slice(at, rail.indexOf("\n", at));
   assert.match(line, /hover:/, "the custom trigger must keep a hover affordance");
   assert.match(line, /focus-visible:/, "the custom trigger must keep a keyboard focus affordance");

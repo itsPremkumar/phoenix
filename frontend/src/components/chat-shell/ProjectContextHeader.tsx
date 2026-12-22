@@ -17,12 +17,7 @@ import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import type { Project } from "@/lib/projects";
 import { botDetailUrl, type WorkspaceView } from "@/lib/workspace-view";
-import {
-  botPresence,
-  conversationTitle,
-  dedupeBots,
-  projectStatusText,
-} from "@/lib/chat-shell";
+import { botPresence, conversationTitle, dedupeBots, projectStatusText } from "@/lib/chat-shell";
 import { BotGlyph, LeadGlyph, PresenceLine, PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
@@ -90,12 +85,14 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
   // bot twice; two rows for one bot both claim the selection.
   const rosterBots = dedupeBots(bots);
 
-  const projectThreads = project
-    ? threads.filter((t) => t.projectId === project.id)
-    : [];
+  const projectThreads = project ? threads.filter((t) => t.projectId === project.id) : [];
 
   return (
-    <div className="border-b border-border/60 bg-card/30 shrink-0 select-none" data-shell="project-context" data-lion-pet-keepout="">
+    <div
+      className="border-b border-border/60 bg-card/30 shrink-0 select-none"
+      data-shell="project-context"
+      data-lion-pet-keepout=""
+    >
       {/* ── Top Row: Agent Profile & Project Chip ─────────────────────── */}
       <div className="px-4 pt-3 pb-2 flex items-center justify-between gap-4 flex-wrap">
         {/* Active Agent Info with Bot Dropdown */}
@@ -131,7 +128,11 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
                 /* The default agent's own face: the lion, sized to sit inside
                    the 40px tile the way an emoji avatar does. Decorative - the
                    name and role sit beside it. */
-                <img src={DEFAULT_AGENT_AVATAR} alt="" className="size-10 rounded-md object-cover ring-1 ring-white/15" />
+                <img
+                  src={DEFAULT_AGENT_AVATAR}
+                  alt=""
+                  className="size-10 rounded-md object-cover ring-1 ring-white/15"
+                />
               )}
             </div>
             <div className="min-w-0">
@@ -146,8 +147,8 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
                     {presence.state === "recent"
                       ? "Online"
                       : presence.state === "idle"
-                      ? "Idle"
-                      : "Ready"}
+                        ? "Idle"
+                        : "Ready"}
                   </span>
                 </span>
               </div>
@@ -176,6 +177,10 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
             activeThreadId={thread?.thread_id}
             onSwitchProject={onSwitchProject}
             onNewConversation={onNewConversation}
+            showConversationProjectPicker
+            botName={bot?.name ?? null}
+            botLabel={bot ? botDisplayName(bot) : DEFAULT_AGENT_NAME}
+            onNewProject={onNewProject}
             onSelectThread={onSelectThread}
             onOpenOverview={onToggleInspector || (() => onOpenView("projects"))}
             /* No fallback here on purpose: a bare view switch would show the
@@ -232,7 +237,9 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
         {bot ? (
           <span className="flex items-center gap-1.5 min-w-0">
             <BotGlyph initials={botInitials(bot)} avatar={bot.avatar} presence={presence} />
-            <span className="text-[11px] font-semibold truncate max-w-32">{botDisplayName(bot)}</span>
+            <span className="text-[11px] font-semibold truncate max-w-32">
+              {botDisplayName(bot)}
+            </span>
             <PresenceLine view={presence} />
           </span>
         ) : (
@@ -251,13 +258,18 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
         <span className="flex items-center gap-1 min-w-0">
           <FolderOpen className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           {project ? (
-            <span className="text-[11px] font-medium truncate max-w-40" title={`${project.name} — status: ${projectStatusText(project.status)}`}>
+            <span
+              className="text-[11px] font-medium truncate max-w-40"
+              title={`${project.name} — status: ${projectStatusText(project.status)}`}
+            >
               {project.name}
             </span>
           ) : projectKnown ? (
             <span className="text-[11px] text-muted-foreground italic">No project</span>
           ) : (
-            <span className="text-[11px] text-destructive italic">project not in the loaded list</span>
+            <span className="text-[11px] text-destructive italic">
+              project not in the loaded list
+            </span>
           )}
         </span>
 
@@ -267,7 +279,9 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
         <span className="flex items-center gap-1 min-w-0">
           <MessageSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           {title ? (
-            <span className="text-[11px] truncate max-w-56" title={title}>{title}</span>
+            <span className="text-[11px] truncate max-w-56" title={title}>
+              {title}
+            </span>
           ) : (
             <span className="text-[11px] text-muted-foreground italic">New conversation</span>
           )}
@@ -328,7 +342,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
           <span>Knowledge</span>
         </button>
 
-          {/* This row is a *context* switcher: conversation, files, tasks and
+        {/* This row is a *context* switcher: conversation, files, tasks and
               knowledge each render a panel inside this view. "Agent" used to
               be a fifth member of that row, but `ChatView` only branches on
               files/tasks/knowledge, so selecting it fell through to the
@@ -336,16 +350,16 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
               screen, with no panel behind the label. There is a real Agents
               surface, so the control navigates to it instead of pretending a
               panel exists. */}
-          <button
-            type="button"
-            onClick={() => onOpenView("agents")}
-            title="Open the Agents view"
-            className="py-2 border-b-2 border-transparent text-muted-foreground hover:text-foreground transition-all flex items-center gap-1.5 cursor-pointer"
-          >
-            <SlidersHorizontal className="size-3.5" />
-            <span>Agent</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onOpenView("agents")}
+          title="Open the Agents view"
+          className="py-2 border-b-2 border-transparent text-muted-foreground hover:text-foreground transition-all flex items-center gap-1.5 cursor-pointer"
+        >
+          <SlidersHorizontal className="size-3.5" />
+          <span>Agent</span>
+        </button>
       </div>
-    );
-  }
+    </div>
+  );
+}

@@ -24,7 +24,13 @@ pub struct ConcurrencyApiState {
     pub leases: Arc<LeaseManager>,
 }
 
-#[derive(Deserialize)]
+impl std::fmt::Debug for ConcurrencyApiState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConcurrencyApiState").finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Deserialize)]
 pub struct HeartbeatRequest {
     pub task_id: String,
     pub worker_id: String,
@@ -74,8 +80,8 @@ async fn get_next_task(State(state): State<ConcurrencyApiState>) -> Response {
 }
 
 async fn get_pool_stats(State(state): State<ConcurrencyApiState>) -> Response {
-    let stats = state.pools.stats();
-    Json(json!(stats)).into_response()
+    let pool_stats = state.pools.stats();
+    Json(json!(pool_stats)).into_response()
 }
 
 async fn get_vitals(State(state): State<ConcurrencyApiState>) -> Response {

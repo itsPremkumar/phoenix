@@ -20,6 +20,7 @@ impl PatternToken {
         }
     }
 
+    #[must_use]
     pub fn alternatives(&self) -> &[String] {
         match self {
             Self::Single(expected) => std::slice::from_ref(expected),
@@ -35,17 +36,19 @@ pub struct PrefixPattern {
 }
 
 impl PrefixPattern {
+    #[must_use]
     pub fn matches_prefix(&self, cmd: &[String]) -> Option<Vec<String>> {
         let pattern_length = self.rest.len() + 1;
-        if cmd.len() < pattern_length || cmd[0] != self.first.as_ref() {
+        let prefix = cmd.get(..pattern_length)?;
+        if prefix.first()?.as_str() != self.first.as_ref() {
             return None;
         }
-        for (pattern_token, cmd_token) in self.rest.iter().zip(&cmd[1..pattern_length]) {
+        for (pattern_token, cmd_token) in self.rest.iter().zip(prefix.get(1..)?) {
             if !pattern_token.matches(cmd_token) {
                 return None;
             }
         }
-        Some(cmd[..pattern_length].to_vec())
+        Some(prefix.to_vec())
     }
 }
 
@@ -57,10 +60,12 @@ pub struct PrefixRule {
 }
 
 impl PrefixRule {
+    #[must_use]
     pub fn program(&self) -> &str {
         self.pattern.first.as_ref()
     }
 
+    #[must_use]
     pub fn matches(&self, cmd: &[String]) -> Option<RuleMatch> {
         self.pattern
             .matches_prefix(cmd)
@@ -84,6 +89,11 @@ pub enum NetworkRuleProtocol {
 }
 
 impl NetworkRuleProtocol {
+    /// Parse a network rule protocol from its policy string.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `raw` is not a known protocol.
     pub fn parse(raw: &str) -> Result<Self> {
         match raw {
             "http" => Ok(Self::Http),
@@ -96,6 +106,7 @@ impl NetworkRuleProtocol {
         }
     }
 
+    #[must_use]
     pub fn as_policy_string(self) -> &'static str {
         match self {
             Self::Http => "http",
@@ -114,6 +125,12 @@ pub struct NetworkRule {
     pub justification: Option<String>,
 }
 
+/// Normalize a network rule host, rejecting schemes, paths and wildcards.
+///
+/// # Errors
+///
+/// Returns an error when the host is empty, carries a scheme, path,
+/// wildcard or whitespace, or has an invalid bracketed IPv6 literal.
 pub fn normalize_network_rule_host(raw: &str) -> Result<String> {
     let mut host = raw.trim();
     if host.is_empty() {
@@ -125,27 +142,34 @@ pub fn normalize_network_rule_host(raw: &str) -> Result<String> {
         ));
     }
 
-    if let Some(stripped) = host.strip_prefix('[') {
-        let Some((inside, rest)) = stripped.split_once(']') else {
-            return Err(Error::invalid_rule(
-                "network_rule host has an invalid bracketed IPv6 literal",
-            ));
-        };
-        let port_ok = match rest.strip_prefix(':') {
-            Some(port) => !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()),
-            None => false,
-        };
-        if !rest.is_empty() && !port_ok {
-            return Err(Error::invalid_rule(format!(
-                "network_rule host contains an unsupported suffix: {raw}"
-            )));
+    match host.strip_prefix('[') {
+        Some(stripped) => {
+            let Some((inside, rest)) = stripped.split_once(']') else {
+                return Err(Error::invalid_rule(
+                    "network_rule host has an invalid bracketed IPv6 literal",
+                ));
+            };
+            let port_ok = match rest.strip_prefix(':') {
+                Some(port) => !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()),
+                None => false,
+            };
+            if !rest.is_empty() && !port_ok {
+                return Err(Error::invalid_rule(format!(
+                    "network_rule host contains an unsupported suffix: {raw}"
+                )));
+            }
+            host = inside;
         }
-        host = inside;
-    } else if host.matches(':').count() == 1 {
-        if let Some((candidate, port)) = host.rsplit_once(':') {
-            if !candidate.is_empty() && !port.is_empty() && port.chars().all(|c| c.is_ascii_digit())
-            {
-                host = candidate;
+        None => {
+            if host.matches(':').count() == 1 {
+                if let Some((candidate, port)) = host.rsplit_once(':') {
+                    if !candidate.is_empty()
+                        && !port.is_empty()
+                        && port.chars().all(|c| c.is_ascii_digit())
+                    {
+                        host = candidate;
+                    }
+                }
             }
         }
     }
@@ -187,6 +211,7 @@ pub enum RuleMatch {
 }
 
 impl RuleMatch {
+    #[must_use]
     pub fn decision(&self) -> Decision {
         match self {
             Self::PrefixRuleMatch { decision, .. } | Self::HeuristicsRuleMatch { decision, .. } => {
@@ -195,6 +220,7 @@ impl RuleMatch {
         }
     }
 
+    #[must_use]
     pub fn with_resolved_program(self, resolved_program: &Path) -> Self {
         match self {
             Self::PrefixRuleMatch {
@@ -208,7 +234,9 @@ impl RuleMatch {
                 resolved_program: Some(resolved_program.to_path_buf()),
                 justification,
             },
-            other => other,
+            Self::HeuristicsRuleMatch { command, decision } => {
+                Self::HeuristicsRuleMatch { command, decision }
+            }
         }
     }
 }
@@ -244,7 +272,7 @@ mod tests {
     use super::*;
 
     fn tokens(tokens: &[&str]) -> Vec<String> {
-        tokens.iter().map(|token| token.to_string()).collect()
+        tokens.iter().map(ToString::to_string).collect()
     }
 
     #[test]

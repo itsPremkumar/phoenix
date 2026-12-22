@@ -273,6 +273,32 @@ mod tests {
     }
 
     #[test]
+    fn a_streaming_request_requires_the_streaming_capability() {
+        let mut model = model();
+        model.capabilities.streaming = CapabilityState::Unsupported;
+        let request = ChatRequest::new("test", vec![Message::user("hello")]).streaming();
+        let error = enforce(&model, &request, false).unwrap_err();
+        assert!(
+            matches!(error, PhoenixError::UnsupportedCapability { .. }),
+            "a streamed request on a non-streaming model must be refused: {error:?}"
+        );
+        // The same model is fine for a buffered request: the capability is
+        // required by the request shape, not by the model alone.
+        let buffered = ChatRequest::new("test", vec![Message::user("hello")]);
+        assert!(enforce(&model, &buffered, false).is_ok());
+    }
+
+    #[test]
+    fn unverified_streaming_warns_by_default_and_fails_strict() {
+        let mut model = model();
+        model.capabilities.streaming = CapabilityState::NotVerified;
+        let request = ChatRequest::new("test", vec![Message::user("hello")]).streaming();
+        let report = enforce(&model, &request, false).unwrap();
+        assert_eq!(report.warnings().count(), 1);
+        assert!(enforce(&model, &request, true).is_err());
+    }
+
+    #[test]
     fn an_explicitly_unsupported_tool_capability_is_refused() {
         let mut model = model();
         model.capabilities.tool_calling = CapabilityState::Unsupported;

@@ -37,6 +37,12 @@ const PORT_KEYS: [&str; 8] = [
 /// Returns `Ok(())` when all nine keys are present, `host` is a non-empty
 /// string, and every port is an integer between 1 and 65535 inclusive.
 /// Otherwise returns a human-readable description of the first problem.
+///
+/// # Errors
+///
+/// Returns a description of the first problem when `raw` is not valid JSON,
+/// is not a JSON object, is missing a required key, has a non-string, empty
+/// or URL-unsafe `host`, or has a port outside `1..=65535`.
 pub fn validate_endpoints_json(raw: &str) -> Result<(), String> {
     let parsed: Value =
         serde_json::from_str(raw).map_err(|error| format!("invalid endpoints JSON: {error}"))?;
@@ -98,6 +104,12 @@ const OWNER_KEYS: [&str; 4] = [
 ///
 /// This mirrors the resolver in `owner.rs`: missing keys, blank values and a
 /// local scope equal to the legacy scope are all configuration errors.
+///
+/// # Errors
+///
+/// Returns a description of the first problem when `raw` is not valid JSON,
+/// is not a JSON object, is missing a required owner key, has a blank or
+/// unsafe value, or when the local and legacy scopes are equal.
 pub fn validate_owner_json(raw: &str) -> Result<(), String> {
     let parsed: Value =
         serde_json::from_str(raw).map_err(|error| format!("invalid owner JSON: {error}"))?;

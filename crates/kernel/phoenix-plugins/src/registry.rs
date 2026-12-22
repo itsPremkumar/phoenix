@@ -296,6 +296,7 @@ impl FilePluginStateStore {
         }
     }
 
+    #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -358,14 +359,17 @@ impl Registry {
         }
     }
 
+    #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
 
+    #[must_use]
     pub fn packages_dir(&self) -> PathBuf {
         self.root.join("packages")
     }
 
+    #[must_use]
     pub fn state_path(&self) -> PathBuf {
         self.root.join(STATE_FILE)
     }
@@ -517,15 +521,15 @@ impl Registry {
 
         let destination = self.packages_dir().join(id);
         let backup = self.packages_dir().join(format!(".{id}.previous"));
-        let _ = std::fs::remove_dir_all(&backup);
+        drop(std::fs::remove_dir_all(&backup));
         std::fs::rename(&destination, &backup)
             .map_err(|error| RegistryError::Io(error.to_string()))?;
         let copied = copy_directory(source, &destination);
         if let Err(error) = copied {
-            let _ = std::fs::rename(&backup, &destination);
+            drop(std::fs::rename(&backup, &destination));
             return Err(error);
         }
-        let _ = std::fs::remove_dir_all(&backup);
+        drop(std::fs::remove_dir_all(&backup));
 
         let mut state = self.state()?;
         let mut activation = state

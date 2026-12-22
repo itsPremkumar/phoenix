@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::Mutex;
 
+use parking_lot::Mutex;
 use serde::Serialize;
 
 #[derive(Debug, Default)]
@@ -12,12 +12,13 @@ pub struct Metrics {
 }
 
 impl Metrics {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     pub fn incr(&self, name: &'static str, by: u64) {
-        let mut counters = self.counters.lock().unwrap();
+        let mut counters = self.counters.lock();
         counters
             .entry(name)
             .or_default()
@@ -29,7 +30,7 @@ impl Metrics {
     }
 
     pub fn gauge_set(&self, name: &'static str, value: i64) {
-        let mut gauges = self.gauges.lock().unwrap();
+        let mut gauges = self.gauges.lock();
         gauges
             .entry(name)
             .or_default()
@@ -37,7 +38,7 @@ impl Metrics {
     }
 
     pub fn gauge_add(&self, name: &'static str, delta: i64) {
-        let mut gauges = self.gauges.lock().unwrap();
+        let mut gauges = self.gauges.lock();
         gauges
             .entry(name)
             .or_default()
@@ -47,26 +48,21 @@ impl Metrics {
     pub fn gauge_get(&self, name: &str) -> i64 {
         self.gauges
             .lock()
-            .unwrap()
             .get(name)
-            .map(|g| g.load(Ordering::Relaxed))
-            .unwrap_or(0)
+            .map_or(0, |g| g.load(Ordering::Relaxed))
     }
 
     pub fn counter_get(&self, name: &str) -> u64 {
         self.counters
             .lock()
-            .unwrap()
             .get(name)
-            .map(|c| c.load(Ordering::Relaxed))
-            .unwrap_or(0)
+            .map_or(0, |c| c.load(Ordering::Relaxed))
     }
 
     pub fn snapshot(&self) -> MetricsSnapshot {
         let mut counters = self
             .counters
             .lock()
-            .unwrap()
             .iter()
             .map(|(k, v)| (k.to_string(), v.load(Ordering::Relaxed)))
             .collect::<Vec<_>>();
@@ -74,7 +70,6 @@ impl Metrics {
         let mut gauges = self
             .gauges
             .lock()
-            .unwrap()
             .iter()
             .map(|(k, v)| (k.to_string(), v.load(Ordering::Relaxed)))
             .collect::<Vec<_>>();

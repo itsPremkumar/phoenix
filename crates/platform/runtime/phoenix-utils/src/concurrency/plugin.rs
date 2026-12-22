@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
+#[derive(Debug)]
 pub struct ConcurrencyPlugin;
 
 impl Default for ConcurrencyPlugin {
@@ -12,11 +13,12 @@ impl Default for ConcurrencyPlugin {
 impl ConcurrencyPlugin {
     pub const ID: &'static str = "phoenix.concurrency.core";
 
+    #[must_use]
     pub fn new() -> Self {
         Self
     }
 
-    fn routes(&self) -> axum::Router {
+    fn routes() -> axum::Router {
         let intake = crate::concurrency::TaskIntakeQueue::default();
         let scheduler = std::sync::Arc::new(crate::concurrency::DagScheduler::new(intake.clone()));
         let pools = crate::concurrency::WorkerPoolManager::new(
@@ -48,7 +50,7 @@ impl PhoenixPlugin for ConcurrencyPlugin {
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         context
-            .register_required_route("/api/plugins/phoenix.concurrency.core/v1", self.routes())
+            .register_required_route("/api/plugins/phoenix.concurrency.core/v1", Self::routes())
             .map_err(|error| error.to_string())?;
         tracing::info!("Activated Phoenix Concurrency Plugin ({})", Self::ID);
         Ok(())

@@ -32,11 +32,15 @@ pub struct ConsoleRun {
 
 pub const CURRENCY: &str = "USD";
 
+#[expect(clippy::unnecessary_wraps, reason = "public API; dropping Option ripples to phoenix-api-execution and is tracked as a follow-up")]
+#[must_use]
 pub fn cost_in_currency(cost_micros: i64) -> Option<f64> {
     if cost_micros == 0 {
         return Some(0.0);
     }
-    Some(cost_micros as f64 / 1_000_000.0)
+    #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "micros to f64 has no checked conversion; i64 to f64 is lossy by definition")]
+    let amount = cost_micros as f64 / 1_000_000.0;
+    Some(amount)
 }
 
 #[cfg(test)]

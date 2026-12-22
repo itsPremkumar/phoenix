@@ -41,7 +41,7 @@ impl PhoenixPlugin for FactoryPlugin {
             let mut slot = self
                 .instance
                 .lock()
-                .unwrap_or_else(|error| error.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if slot.is_some() {
                 return Err("factory instance is already active".into());
             }
@@ -58,7 +58,7 @@ impl PhoenixPlugin for FactoryPlugin {
         let instance = self
             .instance
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         match instance {
             Some(instance) => instance.health_check().await,
@@ -70,7 +70,7 @@ impl PhoenixPlugin for FactoryPlugin {
         let instance = self
             .instance
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         match instance {
             Some(instance) => instance.deactivate().await,

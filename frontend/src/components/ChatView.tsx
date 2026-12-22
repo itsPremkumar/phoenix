@@ -772,7 +772,6 @@ export default function ChatView({
     setActiveContextTab,
     inspectorVisible,
     openWorkspace,
-    openInspector,
     toggleInspector,
     selectInspectorTab,
     closeInspector,
@@ -1206,21 +1205,6 @@ export default function ChatView({
         : null,
     [activeThreadId, threadReads],
   );
-  const activeProjectThreadCount = useMemo(
-    () =>
-      activeProjectId
-        ? threads.filter(
-            (thread) =>
-              // A browser-only draft is not a project conversation the
-              // project's own list can show, so it must not inflate the count.
-              !thread.thread_id.startsWith("local-") &&
-              thread.projectId === activeProjectId,
-          ).length
-        : null,
-    [threads, activeProjectId],
-  );
-
-
   // Keep the resolved identity in step with Settings, and with other browser
   // tabs. `storage` never fires in the tab that wrote the value, so the module
   // also dispatches its own event; subscribing to both covers every case.
@@ -2864,12 +2848,10 @@ export default function ChatView({
       closeInspector={closeInspector}
       activeProject={activeProject}
       activeBot={activeBot}
-      projects={projects}
       setView={setView}
       openThread={openThread}
       activeProjectId={activeProjectId}
       handleNewChat={handleNewChat}
-      handlePickProject={handlePickProject}
       openProjectDetails={openProjectDetails}
       activeThreadId={activeThreadId}
       bots={bots}
@@ -3039,17 +3021,10 @@ export default function ChatView({
                 threads.find((thread) => thread.thread_id === activeThreadId) ??
                 null
               }
-              threads={threads}
-              projects={projects}
-              projectThreadCount={activeProjectThreadCount}
-              onSwitchProject={(id) => void handlePickProject(id)}
               onSelectBot={rememberBot}
-              onSelectThread={(id) => openThread(id)}
               onNewConversation={(projectId) => handleNewChat(projectId)}
               onNewProject={() => setView("projects")}
               onOpenView={(target) => setView(target)}
-              onOpenProjectDetails={openProjectDetails}
-              onTabChange={selectInspectorTab}
               onToggleInspector={toggleInspector}
               inspectorOpen={inspectorVisible}
               inspectorBadge={inspectorBadge}
@@ -3383,7 +3358,7 @@ export default function ChatView({
                             `aria-label`; a bare `div` (generic role) does not. */}
                         {messages.length === 0 ? (
                           <section
-                            className="h-full flex flex-col items-center justify-center text-center max-w-2xl mx-auto space-y-4 w-full px-2"
+                            className="h-full flex flex-col items-center justify-center text-center max-w-4xl mx-auto space-y-4 w-full px-3"
                             aria-label={branding.name}
                           >
                             {/* No wordmark here any more. The landing below draws
@@ -3402,16 +3377,10 @@ export default function ChatView({
                                 }
                                 {...(activeBot?.role !== undefined ? { botRole: activeBot.role } : {})}
                                 {...(activeBot?.avatar !== undefined ? { botAvatar: activeBot.avatar } : {})}
-                                projectId={activeProjectId}
-                                projectName={
-                                  projects.find((p) => p.id === activeProjectId)
-                                    ?.name ?? null
-                                }
                                 userName={operator.name}
                                 returning={threads.length > 0}
                                 compact={activeThreadId !== null}
                                 onPickStarter={handlePickStarter}
-                                onReviewProject={openInspector}
                               />
                             </div>
                           </section>
@@ -3671,12 +3640,16 @@ export default function ChatView({
 
                     {/* Context toolbar */}
                     {activeThreadId && (
-                      <div className="shrink-0 px-3 pb-1">
-                        <div className="max-w-4xl mx-auto flex items-center gap-2 text-[11px] text-muted-foreground">
+                      <div className="shrink-0 px-1 pb-1 sm:px-3">
+                        <div
+                          role="toolbar"
+                          aria-label="Conversation actions"
+                          className="mx-auto flex min-w-0 max-w-4xl flex-wrap items-center justify-end gap-0.5 whitespace-nowrap text-[11px] text-muted-foreground"
+                        >
                           {usage && (
                             <span
-                              className="font-mono"
-                              title="Tokens used in this conversation"
+                              className="mr-auto hidden shrink-0 font-mono sm:inline"
+                              title="Token usage"
                             >
                               {usage.totalTokens > 0
                                 ? `${(usage.totalTokens / 1000).toFixed(1)}k tokens`
@@ -3686,26 +3659,27 @@ export default function ChatView({
                                 : ""}
                             </span>
                           )}
-                          <span className="flex-1" />
                           <button
                             type="button"
                             onClick={() => {
                               void handleCompact();
                             }}
-                            className="inline-flex items-center gap-1 hover:text-foreground px-1.5 py-1 rounded-lg hover:bg-muted"
-                            title="Summarize older messages to free context"
+                            aria-label="Compact"
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted hover:text-foreground"
+                            title="Summarize context"
                           >
-                            <Shrink className="size-3.5" /> Compact context
+                            <Shrink className="size-3.5" />
+                            <span className="hidden sm:inline">Compact</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => setPlanMode((v) => !v)}
                             title={
                               planMode
-                                ? "Plan mode ON: the agent plans complex work with checklists before acting"
-                                : "Turn on plan mode for careful multi-step work"
+                                ? "Plan mode: agent plans work"
+                                : "Turn on multi-step planning"
                             }
-                            className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-muted ${planMode ? "text-primary font-semibold" : ""}`}
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted ${planMode ? "text-primary font-semibold" : ""}`}
                             aria-pressed={planMode}
                           >
                             <ClipboardList className="size-3.5" /> Plan{" "}
@@ -3722,22 +3696,22 @@ export default function ChatView({
                             onClick={() => setSuggestionsOn((v) => !v)}
                             disabled={suggestionsServerState !== true}
                             aria-pressed={suggestionsOn}
-                            className="hover:text-foreground px-1.5 py-1 rounded-lg hover:bg-muted disabled:opacity-60 disabled:cursor-not-allowed"
+                            className="shrink-0 rounded-lg px-1 py-1 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
                             title={
                               suggestionsServerState === false
-                                ? "Follow-up suggestions are disabled by the Gateway (suggestions.enabled in config.yaml)."
+                                ? "Gateway settings disable suggestions."
                                 : suggestionsServerState === null
-                                  ? "The Gateway did not report whether suggestions are enabled."
-                                  : "Toggle follow-up question suggestions for this session"
+                                  ? "Gateway did not report this setting."
+                                  : "Toggle suggestions."
                             }
                           >
                             {suggestionsServerState === null
-                              ? "Follow-up suggestions unavailable"
+                              ? "Suggestions unknown"
                               : suggestionsServerState === false
-                                ? "Follow-up suggestions off (server)"
+                                ? "Suggestions off"
                                 : suggestionsOn
-                                  ? "Follow-up suggestions on"
-                                  : "Follow-up suggestions off"}
+                                  ? "Suggestions on"
+                                  : "Suggestions off"}
                           </button>
                           <button
                             type="button"
@@ -3748,73 +3722,48 @@ export default function ChatView({
                             }
                             disabled={messages.length === 0}
                             aria-pressed={search.open}
-                            title="Search this conversation (Ctrl+F)"
-                            className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-muted disabled:opacity-40 ${search.open ? "text-primary font-semibold" : ""}`}
+                            aria-label="Search chat"
+                            title="Find (Ctrl+F)"
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted disabled:opacity-40 ${search.open ? "text-primary font-semibold" : ""}`}
                           >
-                            <Search className="size-3.5" /> Search
+                            <Search className="size-3.5" />
+                            <span className="hidden sm:inline">Search</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void copyTranscript();
-                            }}
-                            disabled={messages.length === 0}
-                            title={
-                              exported
-                                ? "Copied"
-                                : "Copy conversation as Markdown"
-                            }
-                            className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-muted hover:text-foreground disabled:opacity-40"
-                          >
-                            {exported ? (
-                              <Check className="size-3.5 text-emerald-500" />
-                            ) : (
-                              <Copy className="size-3.5" />
-                            )}{" "}
-                            Copy chat
-                          </button>
-                          <button
-                            type="button"
-                            onClick={downloadTranscript}
-                            disabled={messages.length === 0}
-                            title={
-                              exported
-                                ? "Downloaded"
-                                : "Download conversation as Markdown (.md)"
-                            }
-                            className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-muted hover:text-foreground disabled:opacity-40"
-                          >
-                            {exported ? (
-                              <Check className="size-3.5 text-emerald-500" />
-                            ) : (
-                              <FileDown className="size-3.5" />
-                            )}{" "}
-                            Export
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              inspectorVisible && activeContextTab === "agent"
-                                ? closeWorkspace()
-                                : openWorkspace()
-                            }
-                            aria-pressed={
-                              inspectorVisible && activeContextTab === "agent"
-                            }
-                            title={
-                              workspaceContent.total > 0
-                                ? `Agent workspace (${workspaceContent.total} items)`
-                                : "Agent workspace — files, commands, pages, artifacts"
-                            }
-                            className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-muted hover:text-foreground ${inspectorVisible && activeContextTab === "agent" ? "text-primary font-semibold" : ""}`}
-                          >
-                            <PanelRight className="size-3.5" /> Workspace
-                            {workspaceContent.total > 0 && (
-                              <span className="rounded-full bg-primary/10 px-1 py-px font-mono text-[11px] tabular-nums text-primary">
-                                {workspaceContent.total}
-                              </span>
-                            )}
-                          </button>
+                          <details className="relative shrink-0">
+                            <summary
+                              className="inline-flex cursor-pointer list-none items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted hover:text-foreground"
+                            >
+                              <span aria-hidden="true">⋯</span> More
+                            </summary>
+                            <div className="absolute bottom-full right-0 z-30 mb-1 min-w-40 rounded-xl border border-border bg-card p-1.5 shadow-lg elev-2">
+                              {([
+                                ["Copy chat", exported ? Check : Copy, messages.length === 0, () => void copyTranscript()],
+                                ["Export", exported ? Check : FileDown, messages.length === 0, downloadTranscript],
+                                [
+                                  "Workspace",
+                                  PanelRight,
+                                  false,
+                                  () => inspectorVisible && activeContextTab === "agent" ? closeWorkspace() : openWorkspace(),
+                                  inspectorVisible && activeContextTab === "agent",
+                                  workspaceContent.total,
+                                ],
+                              ] as const).map(([label, Icon, disabled, onSelect, pressed, count]) => (
+                                <button
+                                  key={label}
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.currentTarget.closest("details")?.removeAttribute("open");
+                                    onSelect();
+                                  }}
+                                  disabled={disabled}
+                                  aria-pressed={pressed}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted disabled:opacity-40"
+                                >
+                                  <Icon className="size-3.5" /> {label}{count ? ` (${count})` : ""}
+                                </button>
+                              ))}
+                            </div>
+                          </details>
                         </div>
                       </div>
                     )}
@@ -3829,8 +3778,10 @@ export default function ChatView({
                       swarmMode={swarmMode}
                       swarmConcurrency={swarmConcurrency}
                       activeProject={activeProject}
-                      activeProjectId={activeProjectId}
-                      openProjectDetails={openProjectDetails}
+                      projects={projects}
+                      onSwitchProject={(projectId) => void handlePickProject(projectId)}
+                      onNewConversation={(projectId) => handleNewChat(projectId)}
+                      conversationHasMessages={messages.length > 0}
                       activeBot={activeBot}
                       setInput={setInput}
                       handleSubmit={handleSubmit}

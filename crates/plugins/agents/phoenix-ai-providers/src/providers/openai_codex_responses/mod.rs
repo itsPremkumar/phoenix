@@ -46,7 +46,7 @@ pub(crate) mod websocket;
 
 pub const API_OPENAI_CODEX_RESPONSES: &str = "openai-codex-responses";
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct OpenAICodexResponsesOptions {
     pub base: StreamOptions,
     pub reasoning_effort: Option<ModelThinkingLevel>,
@@ -56,6 +56,7 @@ pub struct OpenAICodexResponsesOptions {
 }
 
 impl OpenAICodexResponsesOptions {
+    #[must_use]
     pub fn from_base(base: StreamOptions) -> Self {
         Self {
             base,
@@ -76,6 +77,7 @@ pub enum CodexTextVerbosity {
 }
 
 impl CodexTextVerbosity {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             CodexTextVerbosity::Low => "low",
@@ -93,6 +95,7 @@ fn reasoning_summary_value(summary: Option<ReasoningSummary>) -> &'static str {
     }
 }
 
+#[must_use]
 pub fn stream_openai_codex_responses(
     model: &Model,
     context: &Context,
@@ -380,10 +383,9 @@ async fn run_websocket_attempt(
     );
     let full_body = body;
     let continuation = if use_cached_context && connection.cached {
-        take_continuation_for(
-            session_id.expect("cached connections are session-scoped"),
-            connection.connection_id,
-        )
+        session_id.and_then(|session_id| {
+            take_continuation_for(session_id, connection.connection_id)
+        })
     } else {
         None
     };
@@ -405,7 +407,7 @@ async fn run_websocket_attempt(
         .send_request(&request_body, options.base.signal.clone())
         .await?;
 
-    let mut keep_connection = true;
+    let keep_connection = true;
     let start_partial = output.clone();
     let process = async {
         let model_id = model.id.clone();
@@ -454,14 +456,16 @@ async fn run_websocket_attempt(
 
     match process {
         Ok(()) => {
-            if options
+            let cancelled = options
                 .base
                 .signal
                 .as_ref()
-                .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
-            {
-                keep_connection = false;
-            } else if use_cached_context && connection.cached && output.response_id.is_some() {
+                .is_some_and(tokio_util::sync::CancellationToken::is_cancelled);
+            if cancelled {
+                release_connection(connection, false, None).await;
+                return Ok(());
+            }
+            if use_cached_context && connection.cached && output.response_id.is_some() {
                 let response_items = convert_responses_messages(
                     model,
                     &Context {
@@ -692,6 +696,7 @@ fn transport_debug_name(transport: Transport) -> &'static str {
     }
 }
 
+#[must_use]
 pub fn stream_simple_openai_codex_responses(
     model: &Model,
     context: &Context,
@@ -740,6 +745,7 @@ pub fn stream_simple_openai_codex_responses(
     stream_openai_codex_responses(model, context, Some(&stream_options))
 }
 
+#[derive(Debug)]
 pub struct OpenAICodexResponsesProvider;
 
 impl Provider for OpenAICodexResponsesProvider {
@@ -809,7 +815,7 @@ mod tests {
     fn additional_headers_override_model_headers() {
         let mut model_headers = std::collections::BTreeMap::new();
         model_headers.insert("x-model".to_string(), "a".to_string());
-        let mut additional = std::collections::HashMap::new();
+        let mut additional = HashMap::new();
         additional.insert("x-model".to_string(), "b".to_string());
         let headers =
             build_sse_headers(Some(&model_headers), Some(&additional), "acct", "tok", None);
@@ -1122,21 +1128,24 @@ mod tests {
         let opcode = header[0] & 0x0F;
         let masked = header[1] & 0x80 != 0;
         let mut length = u64::from(header[1] & 0x7F);
-        if length == 126 {
-            let mut extended = [0u8; 2];
-            socket.read_exact(&mut extended).await?;
-            length = u64::from(u16::from_be_bytes(extended));
-        } else if length == 127 {
-            let mut extended = [0u8; 8];
-            socket.read_exact(&mut extended).await?;
-            length = u64::from_be_bytes(extended);
+        match length {
+            126 => {
+                let mut extended = [0u8; 2];
+                socket.read_exact(&mut extended).await?;
+                length = u64::from(u16::from_be_bytes(extended));
+            }
+            127 => {
+                let mut extended = [0u8; 8];
+                socket.read_exact(&mut extended).await?;
+                length = u64::from_be_bytes(extended);
+            }
+            _ => {}
         }
         let mut mask = [0u8; 4];
         if masked {
             socket.read_exact(&mut mask).await?;
         }
-        #[allow(clippy::cast_possible_truncation)]
-        let mut payload = vec![0u8; length as usize];
+        let mut payload = vec![0u8; usize::try_from(length).unwrap_or(usize::MAX)];
         socket.read_exact(&mut payload).await?;
         if masked {
             for (index, byte) in payload.iter_mut().enumerate() {
@@ -1154,15 +1163,14 @@ mod tests {
         let body = serde_json::to_string(payload)?;
         let mut frame = vec![0x81u8];
         let length = body.len();
-        #[allow(clippy::cast_possible_truncation)]
         if length < 126 {
-            frame.push(length as u8);
+            frame.push(u8::try_from(length).unwrap_or(u8::MAX));
         } else if length < 65_536 {
             frame.push(126);
-            frame.extend_from_slice(&(length as u16).to_be_bytes());
+            frame.extend_from_slice(&u16::try_from(length).unwrap_or(u16::MAX).to_be_bytes());
         } else {
             frame.push(127);
-            frame.extend_from_slice(&(length as u64).to_be_bytes());
+            frame.extend_from_slice(&u64::try_from(length).unwrap_or(u64::MAX).to_be_bytes());
         }
         frame.extend_from_slice(body.as_bytes());
         socket.write_all(&frame).await?;
@@ -1241,7 +1249,7 @@ mod tests {
                 }
                 Ok::<(), anyhow::Error>(())
             };
-            let _ = serve.await;
+            drop(serve.await);
         });
         ScriptedCodexServer { port, sent_bodies }
     }
@@ -1282,8 +1290,8 @@ mod tests {
     fn codex_test_context(text: &str) -> Context {
         Context {
             system_prompt: Some("You are a helpful assistant.".to_string()),
-            messages: vec![crate::types::Message::User(crate::types::UserMessage {
-                content: crate::types::UserMessageContent::Text(text.to_string()),
+            messages: vec![Message::User(UserMessage {
+                content: UserMessageContent::Text(text.to_string()),
                 timestamp: 1,
                 rest: Map::default(),
             })],
@@ -1295,14 +1303,14 @@ mod tests {
         Context {
             system_prompt: Some("You are a helpful assistant.".to_string()),
             messages: vec![
-                crate::types::Message::User(crate::types::UserMessage {
-                    content: crate::types::UserMessageContent::Text("Say hello".to_string()),
+                Message::User(UserMessage {
+                    content: UserMessageContent::Text("Say hello".to_string()),
                     timestamp: 1,
                     rest: Map::default(),
                 }),
-                crate::types::Message::Assistant(first.clone()),
-                crate::types::Message::User(crate::types::UserMessage {
-                    content: crate::types::UserMessageContent::Text(text.to_string()),
+                Message::Assistant(first.clone()),
+                Message::User(UserMessage {
+                    content: UserMessageContent::Text(text.to_string()),
                     timestamp: 2,
                     rest: Map::default(),
                 }),

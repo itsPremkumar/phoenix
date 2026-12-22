@@ -33,7 +33,8 @@ pub enum HealthStatus {
 }
 
 impl HealthStatus {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Applied => "applied",
             Self::Degraded => "degraded",
@@ -50,6 +51,7 @@ pub struct ModelConfigHandle {
 
 impl ModelConfigHandle {
     /// Wrap an already-built snapshot.
+    #[must_use]
     pub fn new(initial: ModelConfig) -> Self {
         let status = LoadStatus::Applied {
             generation: initial.generation,
@@ -61,6 +63,11 @@ impl ModelConfigHandle {
     }
 
     /// Discover, parse and install an initial snapshot from the real env/cwd.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoadError`] when discovery, reading, parsing or validation of
+    /// the model configuration fails.
     pub fn from_env() -> Result<Self, LoadError> {
         Ok(Self::new(load()?))
     }
@@ -73,6 +80,7 @@ impl ModelConfigHandle {
     /// A load failure keeps the empty snapshot and records `NoConfig`, the
     /// same honest status `reload()` reports when there is no last-good
     /// snapshot to keep.
+    #[must_use]
     pub fn from_env_cached() -> Self {
         match load() {
             Ok(snapshot) => Self::new(snapshot),
@@ -81,7 +89,7 @@ impl ModelConfigHandle {
                 *handle
                     .status
                     .write()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = LoadStatus::NoConfig {
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = LoadStatus::NoConfig {
                     reason: error.to_string(),
                 };
                 handle
@@ -94,7 +102,7 @@ impl ModelConfigHandle {
         let guard = self
             .config
             .read()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         f(&guard)
     }
 
@@ -104,17 +112,20 @@ impl ModelConfigHandle {
     }
 
     /// Current generation, read under the short config lock.
+    #[must_use]
     pub fn generation(&self) -> u64 {
         self.with(|config| config.generation)
     }
 
+    #[must_use]
     pub fn status(&self) -> LoadStatus {
         self.status
             .read()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
+    #[must_use]
     pub fn health(&self) -> HealthStatus {
         match self.status() {
             LoadStatus::Applied { .. } => HealthStatus::Applied,
@@ -127,6 +138,7 @@ impl ModelConfigHandle {
     /// Re-discover sources, build a candidate off-lock, then swap once.
     /// Invalid candidates keep the last-good snapshot and are reported as
     /// `Rejected`; a discovery failure reports `NoConfig`.
+    #[must_use]
     pub fn reload(&self) -> ReloadReport {
         let started_at = SystemTime::now();
         let sources = match locator::discover() {
@@ -138,7 +150,7 @@ impl ModelConfigHandle {
                 *self
                     .status
                     .write()
-                    .unwrap_or_else(|error| error.into_inner()) = status.clone();
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = status.clone();
                 return ReloadReport::new(status, Vec::new(), started_at);
             }
         };
@@ -151,12 +163,12 @@ impl ModelConfigHandle {
                 *self
                     .config
                     .write()
-                    .unwrap_or_else(|error| error.into_inner()) = candidate;
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = candidate;
                 let status = LoadStatus::Applied { generation };
                 *self
                     .status
                     .write()
-                    .unwrap_or_else(|error| error.into_inner()) = status.clone();
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = status.clone();
                 ReloadReport::new(status, changed_paths, started_at)
             }
             Err(error) => {
@@ -167,7 +179,7 @@ impl ModelConfigHandle {
                 *self
                     .status
                     .write()
-                    .unwrap_or_else(|error| error.into_inner()) = status.clone();
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = status.clone();
                 ReloadReport::new(status, changed_paths, started_at)
             }
         }

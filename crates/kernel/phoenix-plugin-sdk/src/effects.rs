@@ -19,6 +19,7 @@ const MAX_LABEL_CHARS: usize = 200;
 pub struct EffectId(u64);
 
 impl EffectId {
+    #[must_use]
     pub const fn get(self) -> u64 {
         self.0
     }
@@ -46,6 +47,7 @@ pub enum EffectKind {
 }
 
 impl EffectKind {
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Service => "service",
@@ -84,14 +86,17 @@ pub struct UnwindReport {
 }
 
 impl UnwindReport {
+    #[must_use]
     pub fn is_clean(&self) -> bool {
         self.failures.is_empty()
     }
 
+    #[must_use]
     pub fn disposed_count(&self) -> usize {
         self.disposed.len()
     }
 
+    #[must_use]
     pub fn summary(&self) -> String {
         let scope = self.plugin.as_deref().unwrap_or("all plugins");
         if self.failures.is_empty() {
@@ -149,6 +154,14 @@ pub struct EffectJournal {
     limits: EffectLimits,
 }
 
+impl fmt::Debug for EffectJournal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EffectJournal")
+            .field("limits", &self.limits)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for EffectJournal {
     fn default() -> Self {
         Self::new()
@@ -156,6 +169,7 @@ impl Default for EffectJournal {
 }
 
 impl EffectJournal {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             state: Mutex::new(State {
@@ -166,6 +180,9 @@ impl EffectJournal {
         }
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the effect limits are invalid.
     pub fn with_limits(limits: EffectLimits) -> Result<Self, PluginError> {
         limits.validate()?;
         Ok(Self {
@@ -181,6 +198,10 @@ impl EffectJournal {
         self.limits
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the label is too long or the journal is at a
+    /// resource limit.
     pub fn record(
         &self,
         plugin: &str,
@@ -202,7 +223,10 @@ impl EffectJournal {
                 "effect label for `{plugin}` is longer than {MAX_LABEL_CHARS} characters"
             )));
         }
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let held_by_plugin = state
             .entries
             .iter()
@@ -242,7 +266,7 @@ impl EffectJournal {
     pub fn descriptors(&self) -> Vec<EffectDescriptor> {
         self.state
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entries
             .iter()
             .map(|entry| entry.descriptor.clone())
@@ -252,7 +276,7 @@ impl EffectJournal {
     pub fn descriptors_of(&self, plugin: &str) -> Vec<EffectDescriptor> {
         self.state
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entries
             .iter()
             .filter(|entry| entry.descriptor.plugin == plugin)
@@ -263,7 +287,7 @@ impl EffectJournal {
     pub fn len(&self) -> usize {
         self.state
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entries
             .len()
     }
@@ -290,7 +314,10 @@ impl EffectJournal {
     }
 
     pub fn forget_plugin(&self, plugin: &str) -> usize {
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let before = state.entries.len();
         state
             .entries
@@ -299,7 +326,10 @@ impl EffectJournal {
     }
 
     fn drain(&self, predicate: impl Fn(&Entry) -> bool) -> Vec<Entry> {
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut drained = Vec::new();
         let mut kept = Vec::with_capacity(state.entries.len());
         for entry in state.entries.drain(..) {
@@ -534,14 +564,14 @@ mod tests {
     fn effects_are_attributed_and_counted_per_plugin() {
         let journal = EffectJournal::new();
         let counter = Arc::new(AtomicUsize::new(0));
-        let counted = counter.clone();
+        let unwind_counter = counter.clone();
         journal
             .record(
                 "alpha",
                 EffectKind::EventListener,
                 "on turn",
                 Some(Box::pin(async move {
-                    counted.fetch_add(1, Ordering::SeqCst);
+                    unwind_counter.fetch_add(1, Ordering::SeqCst);
                     Ok(())
                 })),
             )

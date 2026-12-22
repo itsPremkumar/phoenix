@@ -13,3 +13,6 @@ icu_properties = { version = "2.2", default-features = false, features = ["compi
 regex = "1.11"
 serde_json = { version = "1", features = ["preserve_order"] }
 url = "2.5"
+
+[lints]
+workspace = true

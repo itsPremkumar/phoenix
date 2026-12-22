@@ -6,7 +6,7 @@
 //! 1. authoritative environment overrides — a set-but-missing file is a hard
 //!    error, never a silent fall-through;
 //! 2. `.phoenix/` in the current directory and each of its ancestors;
-//! 3. the Phoenix home directory (`PHOENIX_HOME`, APPDATA, XDG_CONFIG_HOME,
+//! 3. the Phoenix home directory (`PHOENIX_HOME`, APPDATA, `XDG_CONFIG_HOME`,
 //!    HOME);
 //! 4. the installed `config/` directory beside the executable, then the
 //!    repository's bundled `config/` directory (compile-time fallback).
@@ -41,10 +41,12 @@ pub const OPERATOR_FILE: &str = "operator.toml";
 pub const OPERATOR_TEMPLATE: &str = "operator/models.example.toml";
 
 /// Milliseconds since the Unix epoch, saturating to zero for pre-epoch times.
+#[must_use]
 pub fn unix_millis(time: SystemTime) -> u64 {
     time.duration_since(SystemTime::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 /// Which of the three sources is being discovered.
@@ -66,6 +68,7 @@ impl std::fmt::Display for SourceKind {
 }
 
 impl SourceKind {
+    #[must_use]
     pub const fn env_key(self) -> &'static str {
         match self {
             Self::Models => ENV_MODELS,
@@ -74,6 +77,7 @@ impl SourceKind {
         }
     }
 
+    #[must_use]
     pub const fn file_name(self) -> &'static str {
         match self {
             Self::Models => MODELS_FILE,
@@ -82,6 +86,7 @@ impl SourceKind {
         }
     }
 
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Models => "models",
@@ -114,6 +119,7 @@ pub struct SourceSet {
 
 impl SourceSet {
     /// All resolved paths in a stable order (`models`, `providers`, `operator`).
+    #[must_use]
     pub fn paths(&self) -> Vec<PathBuf> {
         vec![
             self.models.clone(),
@@ -123,6 +129,7 @@ impl SourceSet {
     }
 
     /// The hash recorded for `path`, if the loader has stamped it.
+    #[must_use]
     pub fn hash_for(&self, path: &Path) -> Option<&str> {
         self.provenance.get(path).map(|stamp| stamp.sha256.as_str())
     }
@@ -145,6 +152,7 @@ fn env_path(key: &str) -> Option<PathBuf> {
 /// Phoenix home directory. Mirrors the legacy private `phoenix_home_dir` in
 /// `lib.rs` without changing it. `PHOENIX_HOME` is authoritative here: an
 /// explicit value is returned even when the directory does not exist.
+#[must_use]
 pub fn phoenix_home_dir() -> Option<PathBuf> {
     env_path("PHOENIX_HOME")
         .or_else(|| env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("phoenix")))
@@ -155,6 +163,7 @@ pub fn phoenix_home_dir() -> Option<PathBuf> {
 }
 
 /// Absolute path of the bundled configuration directory.
+#[must_use]
 pub fn bundled_config_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../config")
 }
@@ -188,6 +197,11 @@ fn config_dir_in_roots(roots: impl IntoIterator<Item = PathBuf>) -> Option<PathB
 }
 
 /// Discover using the real process environment, cwd, home and config dir.
+///
+/// # Errors
+///
+/// Returns [`LocatorError`] when the models, providers or operator source
+/// cannot be located.
 pub fn discover() -> Result<SourceSet, LocatorError> {
     // The install's own `config/` is the authority a package ships; the
     // compile-time checkout path stays as the last-resort fallback for source
@@ -196,42 +210,29 @@ pub fn discover() -> Result<SourceSet, LocatorError> {
     let bundled = installed_config_dir().unwrap_or_else(bundled_config_dir);
     discover_with(
         &|key| env_path(key),
-        env::current_dir().ok(),
-        phoenix_home_dir(),
-        Some(bundled),
+        env::current_dir().ok().as_deref(),
+        phoenix_home_dir().as_deref(),
+        Some(bundled.as_path()),
     )
 }
 
 /// Pure discovery core. `env` returns an authoritative path for a given
 /// variable; `cwd`, `home` and `bundled` are injectable roots so precedence can
 /// be tested without touching process-global state.
+///
+/// # Errors
+///
+/// Returns [`LocatorError`] when a source cannot be resolved from the given
+/// roots.
 pub fn discover_with(
     env: &dyn Fn(&str) -> Option<PathBuf>,
-    cwd: Option<PathBuf>,
-    home: Option<PathBuf>,
-    bundled: Option<PathBuf>,
+    cwd: Option<&Path>,
+    home: Option<&Path>,
+    bundled: Option<&Path>,
 ) -> Result<SourceSet, LocatorError> {
-    let models = resolve_one(
-        SourceKind::Models,
-        env,
-        cwd.as_deref(),
-        home.as_deref(),
-        bundled.as_deref(),
-    )?;
-    let providers = resolve_one(
-        SourceKind::Providers,
-        env,
-        cwd.as_deref(),
-        home.as_deref(),
-        bundled.as_deref(),
-    )?;
-    let operator = resolve_one(
-        SourceKind::Operator,
-        env,
-        cwd.as_deref(),
-        home.as_deref(),
-        bundled.as_deref(),
-    )?;
+    let models = resolve_one(SourceKind::Models, env, cwd, home, bundled)?;
+    let providers = resolve_one(SourceKind::Providers, env, cwd, home, bundled)?;
+    let operator = resolve_one(SourceKind::Operator, env, cwd, home, bundled)?;
     Ok(SourceSet {
         models,
         providers,
@@ -312,9 +313,9 @@ mod tests {
         let cwd = project.join("deep").join("nested");
         let found = discover_with(
             &no_env,
-            Some(cwd.clone()),
-            Some(home.clone()),
-            Some(bundled.clone()),
+            Some(cwd.as_path()),
+            Some(home.as_path()),
+            Some(bundled.as_path()),
         )
         .expect("discover from project tier");
         assert_eq!(found.models, project_files.join(MODELS_FILE));
@@ -325,16 +326,16 @@ mod tests {
         fs::remove_file(project_files.join(MODELS_FILE)).expect("remove project models");
         let found = discover_with(
             &no_env,
-            Some(cwd.clone()),
-            Some(home.clone()),
-            Some(bundled.clone()),
+            Some(cwd.as_path()),
+            Some(home.as_path()),
+            Some(bundled.as_path()),
         )
         .expect("discover from home tier");
         assert_eq!(found.models, home.join(MODELS_FILE));
 
         // Removing home exposes the bundled tier.
         fs::remove_file(home.join(MODELS_FILE)).expect("remove home models");
-        let found = discover_with(&no_env, Some(cwd), None, Some(bundled.clone()))
+        let found = discover_with(&no_env, Some(cwd.as_path()), None, Some(bundled.as_path()))
             .expect("discover from bundled tier");
         assert_eq!(found.models, bundled.join(MODELS_FILE));
     }
@@ -356,7 +357,7 @@ mod tests {
             }
         };
 
-        let error = discover_with(&env, None, Some(home), Some(bundled))
+        let error = discover_with(&env, None, Some(home.as_path()), Some(bundled.as_path()))
             .expect_err("a missing authoritative override must not fall through");
         assert!(matches!(
             error,
@@ -384,8 +385,8 @@ mod tests {
             _ => None,
         };
 
-        let found =
-            discover_with(&env, None, Some(home), Some(bundled)).expect("discover with overrides");
+        let found = discover_with(&env, None, Some(home.as_path()), Some(bundled.as_path()))
+            .expect("discover with overrides");
         assert_eq!(found.models, overrides.join(MODELS_FILE));
         assert_eq!(found.providers, overrides.join(PROVIDERS_FILE));
         assert_eq!(found.operator, overrides.join(OPERATOR_FILE));
@@ -402,7 +403,7 @@ mod tests {
         let template = bundled.join(OPERATOR_TEMPLATE);
         fs::write(&template, "schema_version = 1\n").expect("write template");
 
-        let found = discover_with(&no_env, None, None, Some(bundled))
+        let found = discover_with(&no_env, None, None, Some(bundled.as_path()))
             .expect("discover with template operator");
         assert_eq!(found.operator, template);
     }
@@ -434,7 +435,7 @@ mod tests {
         assert_eq!(config_dir_in_roots(roots), Some(config.clone()));
 
         let found =
-            discover_with(&no_env, None, None, Some(config)).expect("discover packaged config");
+            discover_with(&no_env, None, None, Some(&config)).expect("discover packaged config");
         assert_eq!(found.models, install.join("config").join(MODELS_FILE));
         assert_eq!(found.providers, install.join("config").join(PROVIDERS_FILE));
         assert_eq!(found.operator, template);

@@ -9,17 +9,17 @@ use crate::path::{ensure_regular_single_link, io_error, natural_cmp, JailError, 
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CopyLimits {
-    pub max_depth: usize,
-    pub max_entries: usize,
-    pub max_bytes: u64,
+    pub depth: usize,
+    pub entries: usize,
+    pub bytes: u64,
 }
 
 impl Default for CopyLimits {
     fn default() -> Self {
         Self {
-            max_depth: 64,
-            max_entries: 10_000,
-            max_bytes: 64 * 1024 * 1024,
+            depth: 64,
+            entries: 10_000,
+            bytes: 64 * 1024 * 1024,
         }
     }
 }
@@ -32,6 +32,14 @@ pub struct CopyReport {
 }
 
 impl PathJail {
+    /// Create `requested` and every missing parent directory inside the jail.
+    ///
+    /// Returns `true` when at least one directory was created.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JailError`] when the path escapes the jail, names a symlink
+    /// or a non-directory, or a filesystem operation fails.
     pub fn create_dir_all(&self, requested: impl AsRef<Path>) -> Result<bool, JailError> {
         let (directory, relative) = self.capability_path(requested.as_ref())?;
         let display = requested.as_ref().display().to_string();
@@ -41,7 +49,7 @@ impl PathJail {
 
         let mut current = directory
             .try_clone()
-            .map_err(|error| io_error(display.clone(), error))?;
+            .map_err(|error| io_error(display.clone(), &error))?;
         let mut current_relative = PathBuf::new();
         let mut created = false;
 
@@ -55,12 +63,12 @@ impl PathJail {
             match current.create_dir(name) {
                 Ok(()) => created = true,
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(io_error(label, error)),
+                Err(error) => return Err(io_error(label, &error)),
             }
 
             let metadata = current
                 .symlink_metadata(name)
-                .map_err(|error| io_error(label.clone(), error))?;
+                .map_err(|error| io_error(label.clone(), &error))?;
             if metadata.file_type().is_symlink() {
                 return Err(JailError::FinalSymlink(label));
             }
@@ -69,12 +77,19 @@ impl PathJail {
             }
             current = current
                 .open_dir_nofollow(name)
-                .map_err(|error| io_error(label, error))?;
+                .map_err(|error| io_error(label, &error))?;
         }
 
         Ok(created)
     }
 
+    /// Copy a file or directory tree inside the jail, enforcing `limits`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JailError`] when either path escapes the jail, the
+    /// destination exists, the source type is unsupported, a copy limit is
+    /// exceeded, or a filesystem operation fails.
     pub fn copy(
         &self,
         source: impl AsRef<Path>,
@@ -98,12 +113,12 @@ impl PathJail {
         match destination_root.symlink_metadata(&destination_rel) {
             Ok(_) => return Err(JailError::AlreadyExists(destination_label)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(io_error(destination_label, error)),
+            Err(error) => return Err(io_error(destination_label, &error)),
         }
 
         let source_metadata = source_root
             .symlink_metadata(&source_rel)
-            .map_err(|error| io_error(source_label.clone(), error))?;
+            .map_err(|error| io_error(source_label.clone(), &error))?;
         if source_metadata.file_type().is_symlink() {
             return Err(JailError::FinalSymlink(source_label));
         }
@@ -122,7 +137,7 @@ impl PathJail {
             .unwrap_or_else(|| Path::new("."));
         let parent_metadata = destination_root
             .symlink_metadata(parent)
-            .map_err(|error| io_error(destination_label.clone(), error))?;
+            .map_err(|error| io_error(destination_label.clone(), &error))?;
         if parent_metadata.file_type().is_symlink() {
             return Err(JailError::FinalSymlink(destination_label));
         }
@@ -168,10 +183,10 @@ struct CopyState {
 impl CopyState {
     fn count_entry(&mut self, path: &Path) -> Result<(), JailError> {
         let entries = self.report.files.saturating_add(self.report.directories);
-        if entries >= self.limits.max_entries {
+        if entries >= self.limits.entries {
             return Err(JailError::CopyLimit {
                 kind: "entries",
-                limit: self.limits.max_entries as u64,
+                limit: u64::try_from(self.limits.entries).unwrap_or(u64::MAX),
                 path: path.display().to_string(),
             });
         }
@@ -179,10 +194,10 @@ impl CopyState {
     }
 
     fn reserve_bytes(&mut self, bytes: u64, path: &Path) -> Result<(), JailError> {
-        if bytes > self.limits.max_bytes.saturating_sub(self.report.bytes) {
+        if bytes > self.limits.bytes.saturating_sub(self.report.bytes) {
             return Err(JailError::CopyLimit {
                 kind: "bytes",
-                limit: self.limits.max_bytes,
+                limit: self.limits.bytes,
                 path: path.display().to_string(),
             });
         }
@@ -191,10 +206,17 @@ impl CopyState {
 
     fn remove_created(&mut self) {
         for entry in self.created.drain(..).rev() {
-            if entry.directory {
-                let _ = entry.parent.remove_dir(&entry.name);
+            let removed = if entry.directory {
+                entry.parent.remove_dir(&entry.name)
             } else {
-                let _ = entry.parent.remove_file(&entry.name);
+                entry.parent.remove_file(&entry.name)
+            };
+            if let Err(error) = removed {
+                tracing::warn!(
+                    path = %entry.name.display(),
+                    %error,
+                    "could not remove a partially copied entry"
+                );
             }
         }
     }
@@ -223,23 +245,23 @@ fn copy_entry(paths: CopyPaths<'_>, depth: usize, state: &mut CopyState) -> Resu
     } = paths;
     let metadata = source_parent
         .symlink_metadata(source_name)
-        .map_err(|error| io_error(source_label.display().to_string(), error))?;
+        .map_err(|error| io_error(source_label.display().to_string(), &error))?;
     if metadata.file_type().is_symlink() {
         return Err(JailError::FinalSymlink(source_label.display().to_string()));
     }
 
     if metadata.is_dir() {
-        if depth > state.limits.max_depth {
+        if depth > state.limits.depth {
             return Err(JailError::CopyLimit {
                 kind: "depth",
-                limit: state.limits.max_depth as u64,
+                limit: u64::try_from(state.limits.depth).unwrap_or(u64::MAX),
                 path: source_label.display().to_string(),
             });
         }
         state.count_entry(source_label)?;
         destination_parent
             .create_dir(destination_name)
-            .map_err(|error| io_error(destination_label.display().to_string(), error))?;
+            .map_err(|error| io_error(destination_label.display().to_string(), &error))?;
         state.created.push(CreatedEntry {
             parent: destination_parent.clone(),
             name: destination_name.to_path_buf(),
@@ -249,20 +271,20 @@ fn copy_entry(paths: CopyPaths<'_>, depth: usize, state: &mut CopyState) -> Resu
 
         let source_directory = source_parent
             .open_dir_nofollow(source_name)
-            .map_err(|error| io_error(source_label.display().to_string(), error))?;
+            .map_err(|error| io_error(source_label.display().to_string(), &error))?;
         let destination_directory = destination_parent
             .open_dir_nofollow(destination_name)
-            .map_err(|error| io_error(destination_label.display().to_string(), error))?;
+            .map_err(|error| io_error(destination_label.display().to_string(), &error))?;
         let source_directory = Arc::new(source_directory);
         let destination_directory = Arc::new(destination_directory);
 
         let mut names = Vec::new();
         let entries = source_directory
             .read_dir(".")
-            .map_err(|error| io_error(source_label.display().to_string(), error))?;
+            .map_err(|error| io_error(source_label.display().to_string(), &error))?;
         for entry in entries {
             let entry =
-                entry.map_err(|error| io_error(source_label.display().to_string(), error))?;
+                entry.map_err(|error| io_error(source_label.display().to_string(), &error))?;
             names.push(entry.file_name());
         }
         names.sort_by(|left, right| natural_cmp(&left.to_string_lossy(), &right.to_string_lossy()));
@@ -284,7 +306,7 @@ fn copy_entry(paths: CopyPaths<'_>, depth: usize, state: &mut CopyState) -> Resu
 
         destination_parent
             .set_permissions(destination_name, metadata.permissions())
-            .map_err(|error| io_error(destination_label.display().to_string(), error))?;
+            .map_err(|error| io_error(destination_label.display().to_string(), &error))?;
         return Ok(());
     }
 
@@ -323,17 +345,17 @@ fn copy_file(
         .read(true)
         .follow(FollowSymlinks::No)
         .nonblock(true);
-    let mut source = source_parent
+    let source = source_parent
         .open_with(source_name, &read_options)
-        .map_err(|error| io_error(source_label.display().to_string(), error))?;
+        .map_err(|error| io_error(source_label.display().to_string(), &error))?;
     let metadata = source
         .metadata()
-        .map_err(|error| io_error(source_label.display().to_string(), error))?;
+        .map_err(|error| io_error(source_label.display().to_string(), &error))?;
     ensure_regular_single_link(&metadata, source_label.to_string_lossy().as_ref())?;
     if metadata.len() != expected_bytes {
         return Err(io_error(
             source_label.display().to_string(),
-            std::io::Error::other("source changed while it was being copied"),
+            &std::io::Error::other("source changed while it was being copied"),
         ));
     }
 
@@ -345,7 +367,7 @@ fn copy_file(
         .nonblock(true);
     let mut destination = destination_parent
         .open_with(destination_name, &write_options)
-        .map_err(|error| io_error(destination_label.display().to_string(), error))?;
+        .map_err(|error| io_error(destination_label.display().to_string(), &error))?;
     state.created.push(CreatedEntry {
         parent: destination_parent.clone(),
         name: destination_name.to_path_buf(),
@@ -353,33 +375,39 @@ fn copy_file(
     });
 
     let mut remaining = expected_bytes;
-    let mut buffer = [0u8; 64 * 1024];
+    let mut buffer = vec![0u8; 64 * 1024].into_boxed_slice();
+    let mut source = source.take(expected_bytes);
     while remaining > 0 {
-        let wanted = remaining.min(buffer.len() as u64) as usize;
         let read = source
-            .read(&mut buffer[..wanted])
-            .map_err(|error| io_error(source_label.display().to_string(), error))?;
+            .read(&mut buffer)
+            .map_err(|error| io_error(source_label.display().to_string(), &error))?;
         if read == 0 {
             return Err(io_error(
                 source_label.display().to_string(),
-                std::io::Error::new(
+                &std::io::Error::new(
                     std::io::ErrorKind::UnexpectedEof,
                     "source shrank while it was being copied",
                 ),
             ));
         }
+        let Some(chunk) = buffer.get(..read) else {
+            return Err(io_error(
+                source_label.display().to_string(),
+                &std::io::Error::other("the source returned more bytes than the buffer holds"),
+            ));
+        };
         destination
-            .write_all(&buffer[..read])
-            .map_err(|error| io_error(destination_label.display().to_string(), error))?;
-        remaining -= read as u64;
+            .write_all(chunk)
+            .map_err(|error| io_error(destination_label.display().to_string(), &error))?;
+        remaining = remaining.saturating_sub(u64::try_from(read).unwrap_or(u64::MAX));
     }
 
     destination
         .flush()
-        .map_err(|error| io_error(destination_label.display().to_string(), error))?;
+        .map_err(|error| io_error(destination_label.display().to_string(), &error))?;
     destination
         .set_permissions(permissions)
-        .map_err(|error| io_error(destination_label.display().to_string(), error))?;
+        .map_err(|error| io_error(destination_label.display().to_string(), &error))?;
     Ok(())
 }
 
@@ -466,7 +494,7 @@ mod tests {
         let (dir, jail) = jail();
         std::fs::write(dir.path().join("source.txt"), b"0123456789").unwrap();
         let limits = CopyLimits {
-            max_bytes: 4,
+            bytes: 4,
             ..CopyLimits::default()
         };
         assert!(matches!(
@@ -486,7 +514,7 @@ mod tests {
         std::fs::write(dir.path().join("keep/other.txt"), "other").unwrap();
 
         let limits = CopyLimits {
-            max_bytes: 15,
+            bytes: 15,
             ..CopyLimits::default()
         };
         assert!(matches!(

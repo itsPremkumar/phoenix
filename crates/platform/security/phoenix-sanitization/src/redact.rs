@@ -271,6 +271,7 @@ fn key_is_sensitive(raw: &str) -> bool {
             .any(|hint| key_matches_sensitive_hint(&key_norm, hint))
 }
 
+#[must_use]
 pub fn normalize_sensitive_key(raw: &str) -> String {
     let mut normalized = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
@@ -292,6 +293,8 @@ pub fn normalize_sensitive_key(raw: &str) -> String {
             normalized.push(ch.to_ascii_lowercase());
         } else if !normalized.is_empty() && !normalized.ends_with('_') {
             normalized.push('_');
+        } else {
+            // The separator is already present or the key is still empty.
         }
         previous = Some(ch);
     }
@@ -384,6 +387,7 @@ fn strip_value_quotes(value: &str) -> (&str, &str) {
     (value, "")
 }
 
+#[must_use]
 pub fn value_looks_like_credential(value: &str) -> bool {
     let value = value
         .trim()

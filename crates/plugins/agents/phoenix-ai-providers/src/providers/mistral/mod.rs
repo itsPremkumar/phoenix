@@ -30,6 +30,7 @@ pub enum MistralReasoningEffort {
 }
 
 impl MistralReasoningEffort {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             MistralReasoningEffort::None => "none",
@@ -44,6 +45,7 @@ pub enum MistralPromptMode {
 }
 
 impl MistralPromptMode {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             MistralPromptMode::Reasoning => "reasoning",
@@ -75,7 +77,7 @@ impl MistralToolChoice {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct MistralOptions {
     pub base: StreamOptions,
     pub tool_choice: Option<MistralToolChoice>,
@@ -84,6 +86,7 @@ pub struct MistralOptions {
 }
 
 impl MistralOptions {
+    #[must_use]
     pub fn from_base(base: StreamOptions) -> Self {
         Self {
             base,
@@ -134,13 +137,15 @@ fn map_reasoning_effort(model: &Model, level: ModelThinkingLevel) -> MistralReas
         .thinking_level_map
         .as_ref()
         .and_then(|map| map.get(&level))
-        .and_then(std::clone::Clone::clone);
+        .cloned()
+        .flatten();
     match mapped.as_deref() {
         Some("none") => MistralReasoningEffort::None,
         _ => MistralReasoningEffort::High,
     }
 }
 
+#[must_use]
 pub fn stream_simple_mistral(
     model: &Model,
     context: &Context,
@@ -202,6 +207,7 @@ pub fn stream_simple_mistral(
     stream_mistral(model, context, Some(&stream_options))
 }
 
+#[derive(Debug)]
 pub struct MistralConversationsProvider;
 
 impl Provider for MistralConversationsProvider {

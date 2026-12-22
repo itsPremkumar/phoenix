@@ -12,7 +12,8 @@ pub enum EffectiveTrustClass {
 }
 
 impl EffectiveTrustClass {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             EffectiveTrustClass::System => "system",
             EffectiveTrustClass::FirstParty => "first_party",
@@ -21,8 +22,9 @@ impl EffectiveTrustClass {
         }
     }
 
-    pub fn satisfies(&self, required: EffectiveTrustClass) -> bool {
-        *self >= required
+    #[must_use]
+    pub fn satisfies(self, required: EffectiveTrustClass) -> bool {
+        self >= required
     }
 }
 
@@ -47,6 +49,7 @@ pub struct HostTrustPolicy {
 }
 
 impl HostTrustPolicy {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -58,21 +61,24 @@ impl HostTrustPolicy {
         );
     }
 
+    #[must_use]
     pub fn effective(&self, capability: &str) -> EffectiveTrustClass {
         self.assignments
             .get(capability)
-            .map(|assignment| assignment.class)
-            .unwrap_or(EffectiveTrustClass::External)
+            .map_or(EffectiveTrustClass::External, |assignment| assignment.class)
     }
 
+    #[must_use]
     pub fn assignment(&self, capability: &str) -> Option<&HostTrustAssignment> {
         self.assignments.get(capability)
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.assignments.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.assignments.is_empty()
     }
@@ -98,6 +104,7 @@ pub struct InvalidationBus {
 }
 
 impl InvalidationBus {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -106,14 +113,14 @@ impl InvalidationBus {
         let mut changes = self
             .changes
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         changes.push(change);
     }
 
     pub fn changes(&self) -> Vec<TrustChange> {
         self.changes
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 }
@@ -131,6 +138,7 @@ impl StagedPolicy {
         );
     }
 
+    #[must_use]
     pub fn staged(&self) -> &BTreeMap<String, HostTrustAssignment> {
         &self.staged
     }
@@ -229,6 +237,7 @@ mod tests {
             PolicySource::AdminEntry,
         );
         staged.commit(&mut policy, &bus);
-        assert!(bus.changes().is_empty());
+        let changes = bus.changes();
+        assert!(changes.is_empty(), "unexpected trust changes: {changes:?}");
     }
 }

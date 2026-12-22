@@ -40,6 +40,7 @@ pub struct SeamStatus {
 }
 
 impl SeamStatus {
+    #[must_use]
     pub fn is_dangling(&self) -> bool {
         !self.consumers.is_empty() && self.provider.is_none()
     }
@@ -64,11 +65,22 @@ pub struct SeamRegistry {
     state: RwLock<State>,
 }
 
+impl std::fmt::Debug for SeamRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SeamRegistry").finish_non_exhaustive()
+    }
+}
+
 impl SeamRegistry {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the definition is invalid or duplicated, or when
+    /// the seam limit is reached.
     pub fn define(&self, definition: SeamDefinition) -> Result<(), PluginError> {
         validate_seam_name(&definition.name)?;
         if definition.version != SEAM_SCHEMA_VERSION {
@@ -86,7 +98,7 @@ impl SeamRegistry {
         let mut state = self
             .state
             .write()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.definitions.contains_key(&definition.name) {
             return Err(PluginError::DuplicateSeam(definition.name));
         }
@@ -101,12 +113,16 @@ impl SeamRegistry {
         Ok(())
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the plugin id is invalid, the seam is unknown, or
+    /// another plugin already provides it.
     pub fn provide(&self, seam: &str, plugin: &str) -> Result<(), PluginError> {
         require_plugin_id(plugin)?;
         let mut state = self
             .state
             .write()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !state.definitions.contains_key(seam) {
             return Err(PluginError::UnknownSeam(seam.to_owned()));
         }
@@ -124,12 +140,15 @@ impl SeamRegistry {
         }
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the plugin id is invalid or the seam is unknown.
     pub fn consume(&self, seam: &str, plugin: &str) -> Result<(), PluginError> {
         require_plugin_id(plugin)?;
         let mut state = self
             .state
             .write()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !state.definitions.contains_key(seam) {
             return Err(PluginError::UnknownSeam(seam.to_owned()));
         }
@@ -141,8 +160,11 @@ impl SeamRegistry {
         Ok(())
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the seam is unknown or has no provider.
     pub fn resolve(&self, seam: &str) -> Result<SeamBinding, PluginError> {
-        let state = self.state.read().unwrap_or_else(|error| error.into_inner());
+        let state = self.state.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let definition = state
             .definitions
             .get(seam)
@@ -162,7 +184,7 @@ impl SeamRegistry {
         let mut state = self
             .state
             .write()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut touched = BTreeSet::new();
         state.providers.retain(|seam, provider| {
             if provider == plugin {
@@ -173,7 +195,7 @@ impl SeamRegistry {
             }
         });
         let mut emptied = Vec::new();
-        for (seam, consumers) in state.consumers.iter_mut() {
+        for (seam, consumers) in &mut state.consumers {
             if consumers.remove(plugin) {
                 touched.insert(seam.clone());
             }
@@ -188,7 +210,7 @@ impl SeamRegistry {
     }
 
     pub fn inventory(&self) -> Vec<SeamStatus> {
-        let state = self.state.read().unwrap_or_else(|error| error.into_inner());
+        let state = self.state.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         state
             .definitions
             .values()
@@ -221,7 +243,7 @@ impl SeamRegistry {
     pub fn len(&self) -> usize {
         self.state
             .read()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .definitions
             .len()
     }
@@ -241,6 +263,10 @@ fn require_plugin_id(plugin: &str) -> Result<(), PluginError> {
     }
 }
 
+/// # Errors
+///
+/// Returns an error when the seam name is empty, too long, or not a
+/// dot-separated lowercase identifier.
 pub fn validate_seam_name(name: &str) -> Result<(), PluginError> {
     let valid = !name.trim().is_empty()
         && name.len() <= MAX_SEAM_NAME_CHARS

@@ -86,96 +86,7 @@ pub(crate) fn build_params(
     }
 
     if supports_thinking(model) {
-        match compat.thinking_format {
-            crate::types::ThinkingFormat::Zai | crate::types::ThinkingFormat::Qwen => {
-                params.insert(
-                    "enable_thinking".into(),
-                    json!(options.reasoning_effort.is_some()),
-                );
-            }
-            crate::types::ThinkingFormat::QwenChatTemplate => {
-                params.insert(
-                    "chat_template_kwargs".into(),
-                    json!({
-                        "enable_thinking": options.reasoning_effort.is_some(),
-                        "preserve_thinking": true,
-                    }),
-                );
-            }
-            crate::types::ThinkingFormat::Deepseek => {
-                params.insert(
-                    "thinking".into(),
-                    json!({
-                        "type": if options.reasoning_effort.is_some() { "enabled" } else { "disabled" },
-                    }),
-                );
-                if let Some(effort) = options.reasoning_effort {
-                    let mapped = model
-                        .thinking_level_map_value(effort)
-                        .flatten()
-                        .cloned()
-                        .unwrap_or_else(|| effort.wire_name().to_string());
-                    params.insert("reasoning_effort".into(), json!(mapped));
-                }
-            }
-            crate::types::ThinkingFormat::Openrouter => {
-                let declared_effort = options
-                    .reasoning_effort
-                    .filter(|_| compat.supports_reasoning_effort);
-                if let Some(effort) = declared_effort {
-                    let mapped = model
-                        .thinking_level_map_value(effort)
-                        .flatten()
-                        .cloned()
-                        .unwrap_or_else(|| effort.wire_name().to_string());
-                    params.insert("reasoning".into(), json!({ "effort": mapped }));
-                } else if options.reasoning_enabled == Some(true) {
-                    params.insert("reasoning".into(), json!({ "enabled": true }));
-                } else if options.reasoning_enabled == Some(false) {
-                    let off = model
-                        .thinking_level_map
-                        .as_ref()
-                        .and_then(|map| map.get(&ModelThinkingLevel::Off));
-                    if !off.is_some_and(std::option::Option::is_none) {
-                        if compat.supports_reasoning_effort {
-                            let off_value = off
-                                .and_then(|value| value.as_deref())
-                                .unwrap_or("none")
-                                .to_string();
-                            params.insert("reasoning".into(), json!({ "effort": off_value }));
-                        } else {
-                            params.insert("reasoning".into(), json!({ "enabled": false }));
-                        }
-                    }
-                }
-            }
-            crate::types::ThinkingFormat::Openai => {
-                if let Some(effort) = options.reasoning_effort {
-                    if compat.supports_reasoning_effort {
-                        let mapped = model
-                            .thinking_level_map_value(effort)
-                            .flatten()
-                            .cloned()
-                            .unwrap_or_else(|| effort.wire_name().to_string());
-                        params.insert("reasoning_effort".into(), json!(mapped));
-                    }
-                } else if options.reasoning_enabled == Some(false)
-                    && compat.supports_reasoning_effort
-                {
-                    let off = model
-                        .thinking_level_map
-                        .as_ref()
-                        .and_then(|map| map.get(&ModelThinkingLevel::Off));
-                    if !off.is_some_and(std::option::Option::is_none) {
-                        let off_value = off
-                            .and_then(|value| value.as_deref())
-                            .unwrap_or("none")
-                            .to_string();
-                        params.insert("reasoning_effort".into(), json!(off_value));
-                    }
-                }
-            }
-        }
+        apply_thinking_params(&mut params, model, &options, compat);
     }
 
     if let Some(service_tier) = options.base.service_tier {
@@ -187,6 +98,12 @@ pub(crate) fn build_params(
         }
     }
 
+    apply_provider_routing(&mut params, model);
+
+    Value::Object(params)
+}
+
+fn apply_provider_routing(params: &mut Map<String, Value>, model: &Model) {
     if model.base_url.contains("openrouter.ai") {
         if let Some(crate::types::CompatKind::OpenAiCompletions(compat)) = model.compat_kind() {
             if let Some(routing) = &compat.as_ref().open_router_routing {
@@ -217,8 +134,114 @@ pub(crate) fn build_params(
             }
         }
     }
+}
 
-    Value::Object(params)
+fn apply_thinking_params(
+    params: &mut Map<String, Value>,
+    model: &Model,
+    options: &OpenAICompletionsOptions,
+    compat: &ResolvedCompat,
+) {
+    match compat.thinking_format {
+        crate::types::ThinkingFormat::Zai | crate::types::ThinkingFormat::Qwen => {
+            params.insert(
+                "enable_thinking".into(),
+                json!(options.reasoning_effort.is_some()),
+            );
+        }
+        crate::types::ThinkingFormat::QwenChatTemplate => {
+            params.insert(
+                "chat_template_kwargs".into(),
+                json!({
+                    "enable_thinking": options.reasoning_effort.is_some(),
+                    "preserve_thinking": true,
+                }),
+            );
+        }
+        crate::types::ThinkingFormat::Deepseek => {
+            params.insert(
+                "thinking".into(),
+                json!({
+                    "type": if options.reasoning_effort.is_some() { "enabled" } else { "disabled" },
+                }),
+            );
+            if let Some(effort) = options.reasoning_effort {
+                let mapped = model
+                    .thinking_level_map_value(effort)
+                    .flatten()
+                    .cloned()
+                    .unwrap_or_else(|| effort.wire_name().to_string());
+                params.insert("reasoning_effort".into(), json!(mapped));
+            }
+        }
+        crate::types::ThinkingFormat::Openrouter => {
+            let declared_effort = options
+                .reasoning_effort
+                .filter(|_| compat.supports_reasoning_effort);
+            if let Some(effort) = declared_effort {
+                let mapped = model
+                    .thinking_level_map_value(effort)
+                    .flatten()
+                    .cloned()
+                    .unwrap_or_else(|| effort.wire_name().to_string());
+                params.insert("reasoning".into(), json!({ "effort": mapped }));
+            } else {
+                match options.reasoning_enabled {
+                    Some(true) => {
+                        params.insert("reasoning".into(), json!({ "enabled": true }));
+                    }
+                    Some(false) => {
+                        let off = model
+                            .thinking_level_map
+                            .as_ref()
+                            .and_then(|map| map.get(&ModelThinkingLevel::Off));
+                        if !off.is_some_and(Option::is_none) {
+                            if compat.supports_reasoning_effort {
+                                let off_value = off
+                                    .and_then(|value| value.as_deref())
+                                    .unwrap_or("none")
+                                    .to_string();
+                                params
+                                    .insert("reasoning".into(), json!({ "effort": off_value }));
+                            } else {
+                                params.insert("reasoning".into(), json!({ "enabled": false }));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        crate::types::ThinkingFormat::Openai => match (
+            options.reasoning_effort,
+            options.reasoning_enabled,
+        ) {
+            (Some(effort), _) => {
+                if compat.supports_reasoning_effort {
+                    let mapped = model
+                        .thinking_level_map_value(effort)
+                        .flatten()
+                        .cloned()
+                        .unwrap_or_else(|| effort.wire_name().to_string());
+                    params.insert("reasoning_effort".into(), json!(mapped));
+                }
+            }
+            (None, Some(false)) if compat.supports_reasoning_effort => {
+                let off = model
+                    .thinking_level_map
+                    .as_ref()
+                    .and_then(|map| map.get(&ModelThinkingLevel::Off));
+                if !off.is_some_and(Option::is_none) {
+                    let off_value = off
+                        .and_then(|value| value.as_deref())
+                        .unwrap_or("none")
+                        .to_string();
+                    params.insert("reasoning_effort".into(), json!(off_value));
+                }
+            }
+            _ => {}
+        },
+    }
 }
 
 fn apply_anthropic_cache_control(
@@ -230,10 +253,9 @@ fn apply_anthropic_cache_control(
         .and_then(|value| value.as_array_mut())
     {
         if let Some(last_tool) = tools.last_mut() {
-            last_tool
-                .as_object_mut()
-                .expect("tools entries are objects")
-                .insert("cache_control".into(), cache_control.to_json());
+            if let Some(object) = last_tool.as_object_mut() {
+                object.insert("cache_control".into(), cache_control.to_json());
+            }
         }
     }
     let Some(messages) = params
@@ -273,10 +295,8 @@ fn add_cache_control_to_message(
                 return false;
             }
             let text = content.clone();
-            message
-                .as_object_mut()
-                .expect("messages are objects")
-                .insert(
+            if let Some(object) = message.as_object_mut() {
+                object.insert(
                     "content".into(),
                     json!([{
                         "type": "text",
@@ -284,14 +304,16 @@ fn add_cache_control_to_message(
                         "cache_control": cache_json,
                     }]),
                 );
+            }
             true
         }
         Some(Value::Array(content)) => {
             for part in content.iter_mut().rev() {
                 if part.get("type").and_then(|value| value.as_str()) == Some("text") {
-                    part.as_object_mut()
-                        .expect("text parts are objects")
-                        .insert("cache_control".into(), cache_json);
+                    let Some(object) = part.as_object_mut() else {
+                        return false;
+                    };
+                    object.insert("cache_control".into(), cache_json);
                     return true;
                 }
             }
@@ -357,7 +379,7 @@ mod tests {
             "the provider must not inject a team header: {headers:?}"
         );
 
-        let caller = std::collections::HashMap::from([(
+        let caller = HashMap::from([(
             "X-Prime-Team-ID".to_string(),
             "auth-owner-team".to_string(),
         )]);

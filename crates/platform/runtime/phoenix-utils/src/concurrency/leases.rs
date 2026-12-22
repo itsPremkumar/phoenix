@@ -26,6 +26,7 @@ impl Default for LeaseManager {
 }
 
 impl LeaseManager {
+    #[must_use]
     pub fn new(lease_duration_secs: i64) -> Self {
         Self {
             leases: Arc::new(RwLock::new(HashMap::new())),
@@ -33,17 +34,22 @@ impl LeaseManager {
         }
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the task is already leased to another worker for
+    /// a time that has not expired.
     pub async fn try_acquire(&self, task_id: &str, worker_id: &str) -> Result<WorkerLease, String> {
         let mut map = self.leases.write().await;
         let now = Utc::now();
 
-        if let Some(existing) = map.get(task_id) {
-            if existing.expires_at > now && existing.worker_id != worker_id {
-                return Err(format!(
-                    "Task {} is already leased to worker {} until {}",
-                    task_id, existing.worker_id, existing.expires_at
-                ));
-            }
+        if let Some(existing) = map.get(task_id)
+            && existing.expires_at > now
+            && existing.worker_id != worker_id
+        {
+            return Err(format!(
+                "Task {} is already leased to worker {} until {}",
+                task_id, existing.worker_id, existing.expires_at
+            ));
         }
 
         let lease = WorkerLease {
@@ -58,6 +64,10 @@ impl LeaseManager {
         Ok(lease)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when no lease exists for the task or the worker does
+    /// not own it.
     pub async fn heartbeat(&self, task_id: &str, worker_id: &str) -> Result<DateTime<Utc>, String> {
         let mut map = self.leases.write().await;
         let now = Utc::now();
@@ -79,11 +89,11 @@ impl LeaseManager {
 
     pub async fn release(&self, task_id: &str, worker_id: &str) -> bool {
         let mut map = self.leases.write().await;
-        if let Some(l) = map.get(task_id) {
-            if l.worker_id == worker_id {
-                map.remove(task_id);
-                return true;
-            }
+        if let Some(l) = map.get(task_id)
+            && l.worker_id == worker_id
+        {
+            map.remove(task_id);
+            return true;
         }
         false
     }

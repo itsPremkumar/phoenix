@@ -174,7 +174,7 @@ fn update_baselines(
         baseline.names.len()
     );
 
-    let reachability = gates::bot_reachability_findings(&root);
+    let reachability = gates::bot_reachability_findings(root);
     let reachability_baseline = gates::BotReachabilityBaseline {
         names: reachability
             .iter()
@@ -192,7 +192,7 @@ fn update_baselines(
         reachability_baseline.names.len()
     );
 
-    let stores = gates::concern_store_findings(&root);
+    let stores = gates::concern_store_findings(root);
     let store_baseline = gates::StoreBaseline {
         findings: stores.clone(),
     };
@@ -204,7 +204,7 @@ fn update_baselines(
         store_baseline.findings.len()
     );
 
-    let vocabularies = gates::concern_vocabulary_findings(&root);
+    let vocabularies = gates::concern_vocabulary_findings(root);
     let vocabulary_baseline = gates::VocabularyOfStoresBaseline {
         findings: vocabularies.clone(),
     };
@@ -238,7 +238,7 @@ fn update_baselines(
 
 fn write_crate_index(
     root: &std::path::Path,
-    declared: &[phoenix_arch_tests::gates::CrateDeclaration],
+    declared: &[gates::CrateDeclaration],
 ) -> bool {
     let mut out = String::from("# The crates\n\n");
     out.push_str("Generated from `crates/OWNERS.toml` by `phoenix-arch-gates --update-baselines`.\n");
@@ -259,10 +259,11 @@ fn write_crate_index(
         } else {
             entry.owner.clone()
         };
-        out.push_str(&format!(
+        let row = format!(
             "| `{}` | {} | {} | {} | {} |\n",
             entry.name, entry.role, entry.status, entry.concern, owner
-        ));
+        );
+        out.push_str(&row);
     }
     let path = root.join("crates").join("CRATE_INDEX.md");
     if let Err(error) = std::fs::write(&path, out) {
@@ -368,10 +369,10 @@ fn check_baselines(
     let owners = root.join("crates").join("OWNERS.toml");
     match gates::declared_crates(&owners) {
         Ok(declared) => {
-            for finding in gates::crate_declaration_findings(&root, &declared) {
+            for finding in gates::crate_declaration_findings(root, &declared) {
                 violations.push(finding.to_string());
             }
-            for finding in gates::shadow_description_findings(&root, &declared) {
+            for finding in gates::shadow_description_findings(root, &declared) {
                 violations.push(finding.to_string());
             }
         }
@@ -397,58 +398,27 @@ fn check_baselines(
         violations.push(finding.to_string());
     }
 
-    for finding in gates::bot_vocabulary_findings(&root) {
+    for finding in gates::bot_vocabulary_findings(root) {
         violations.push(finding.to_string());
     }
 
-    for finding in gates::bot_fact_findings(&root) {
+    for finding in gates::bot_fact_findings(root) {
         violations.push(finding.to_string());
     }
 
-    for finding in gates::bot_capability_findings(&root) {
+    for finding in gates::bot_capability_findings(root) {
         violations.push(finding.to_string());
     }
 
-    for finding in gates::owner_label_findings(&root) {
+    for finding in gates::owner_label_findings(root) {
         violations.push(finding.to_string());
     }
 
-    let reachability = gates::bot_reachability_findings(&root);
-    let Ok(reachability_baseline) = load_baseline::<gates::BotReachabilityBaseline>(
-        &baselines.join("g15-bot-reachability.json"),
-        "G15",
-    ) else {
+    if !check_bot_gates(root, &baselines, &mut violations) {
         return ExitCode::from(2);
-    };
-    for finding in gates::bot_reachability_new_findings(&reachability_baseline, &reachability) {
-        violations.push(finding.to_string());
     }
-
-    let stores = gates::concern_store_findings(&root);
-    let Ok(store_baseline) = load_baseline::<gates::StoreBaseline>(
-        &baselines.join("g18-concern-stores.json"),
-        "G18",
-    ) else {
+    if !check_store_gates(root, &baselines, &mut violations) {
         return ExitCode::from(2);
-    };
-    let vocabularies = gates::concern_vocabulary_findings(&root);
-    let Ok(vocabulary_baseline) = load_baseline::<gates::VocabularyOfStoresBaseline>(
-        &baselines.join("g19-concern-vocabularies.json"),
-        "G19",
-    ) else {
-        return ExitCode::from(2);
-    };
-    for finding in gates::concern_store_new_findings(&store_baseline, &stores) {
-        violations.push(finding);
-    }
-    for finding in gates::concern_vocabulary_new_findings(&vocabulary_baseline, &vocabularies) {
-        violations.push(finding);
-    }
-    for finding in gates::concern_store_new_findings(&store_baseline, &stores) {
-        violations.push(finding);
-    }
-    for finding in gates::concern_vocabulary_new_findings(&vocabulary_baseline, &vocabularies) {
-        violations.push(finding);
     }
 
     if violations.is_empty() {
@@ -467,4 +437,70 @@ fn check_baselines(
          baseline deliberately with --update-baselines."
     );
     ExitCode::from(1)
+}
+
+/// Runs the bot-facing gates. Returns false when a baseline cannot be loaded.
+fn check_bot_gates(
+    root: &std::path::Path,
+    baselines: &std::path::Path,
+    violations: &mut Vec<String>,
+) -> bool {
+    for finding in gates::bot_vocabulary_findings(root) {
+        violations.push(finding.to_string());
+    }
+    for finding in gates::bot_fact_findings(root) {
+        violations.push(finding.to_string());
+    }
+    for finding in gates::bot_capability_findings(root) {
+        violations.push(finding.to_string());
+    }
+    for finding in gates::owner_label_findings(root) {
+        violations.push(finding.to_string());
+    }
+    let reachability = gates::bot_reachability_findings(root);
+    let Ok(reachability_baseline) = load_baseline::<gates::BotReachabilityBaseline>(
+        &baselines.join("g15-bot-reachability.json"),
+        "G15",
+    ) else {
+        return false;
+    };
+    for finding in gates::bot_reachability_new_findings(&reachability_baseline, &reachability) {
+        violations.push(finding.to_string());
+    }
+    true
+}
+
+/// Runs the concern-store gates. Returns false when a baseline cannot be loaded.
+fn check_store_gates(
+    root: &std::path::Path,
+    baselines: &std::path::Path,
+    violations: &mut Vec<String>,
+) -> bool {
+    let stores = gates::concern_store_findings(root);
+    let Ok(store_baseline) = load_baseline::<gates::StoreBaseline>(
+        &baselines.join("g18-concern-stores.json"),
+        "G18",
+    ) else {
+        return false;
+    };
+    let vocabularies = gates::concern_vocabulary_findings(root);
+    let Ok(vocabulary_baseline) = load_baseline::<gates::VocabularyOfStoresBaseline>(
+        &baselines.join("g19-concern-vocabularies.json"),
+        "G19",
+    ) else {
+        return false;
+    };
+    for finding in gates::concern_store_new_findings(&store_baseline, &stores) {
+        violations.push(finding);
+    }
+    for finding in gates::concern_vocabulary_new_findings(&vocabulary_baseline, &vocabularies) {
+        violations.push(finding);
+    }
+    for finding in gates::concern_store_new_findings(&store_baseline, &stores) {
+        violations.push(finding);
+    }
+    for finding in gates::concern_vocabulary_new_findings(&vocabulary_baseline, &vocabularies) {
+        violations.push(finding);
+    }
+    true
 }

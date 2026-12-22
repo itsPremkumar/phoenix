@@ -27,6 +27,7 @@ pub struct ProxyConfig {
 }
 
 impl ProxyConfig {
+    #[must_use]
     pub fn disabled() -> Self {
         Self {
             enabled: false,
@@ -43,6 +44,15 @@ pub struct ProxyServer {
     matcher: NetworkHosts,
 }
 
+impl std::fmt::Debug for ProxyServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxyServer")
+            .field("config", &self.config)
+            .field("matcher", &self.matcher)
+            .finish_non_exhaustive()
+    }
+}
+
 pub struct ProxyHandle {
     pub http_url: String,
     pub addr: SocketAddr,
@@ -50,16 +60,29 @@ pub struct ProxyHandle {
     task: tokio::task::JoinHandle<()>,
 }
 
+impl std::fmt::Debug for ProxyHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxyHandle")
+            .field("http_url", &self.http_url)
+            .field("addr", &self.addr)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ProxyHandle {
     pub async fn shutdown(mut self) {
         if let Some(sender) = self.shutdown.take() {
             let _ = sender.send(());
         }
-        let _ = self.task.await;
+        drop(self.task.await);
     }
 }
 
 impl ProxyServer {
+    /// # Errors
+    ///
+    /// Returns an error when the host patterns are invalid or the loopback
+    /// listener cannot be bound.
     pub async fn bind(config: ProxyConfig) -> Result<(Self, SocketAddr), std::io::Error> {
         let matcher = NetworkHosts::new(&config.allowed_hosts, &config.denied_hosts)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
@@ -94,6 +117,9 @@ impl ProxyServer {
     }
 }
 
+/// # Errors
+///
+/// Returns an error when the proxy cannot bind its loopback listener.
 pub async fn start_proxy(config: ProxyConfig) -> Result<ProxyHandle, std::io::Error> {
     let (server, addr) = ProxyServer::bind(config).await?;
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -250,20 +276,17 @@ async fn handle_connection(
     if let Err(denied) = authorize(&host, config, matcher) {
         return deny(&mut stream, &host, denied, accepts_json(&head_text)).await;
     }
-    let mut upstream = match connect(&host, port).await {
-        Ok(upstream) => upstream,
-        Err(_) => {
-            respond_text(
-                &mut stream,
-                502,
-                "BAD GATEWAY",
-                "blocked-by-policy",
-                "upstream failure",
-                false,
-            )
-            .await?;
-            return Ok(());
-        }
+    let Ok(mut upstream) = connect(&host, port).await else {
+        respond_text(
+            &mut stream,
+            502,
+            "BAD GATEWAY",
+            "blocked-by-policy",
+            "upstream failure",
+            false,
+        )
+        .await?;
+        return Ok(());
     };
     let (_, tail) = head_text
         .split_once("\r\n")
@@ -368,7 +391,7 @@ async fn deny(
             host.replace('"', ""),
             denied.reason()
         );
-        let _ = stream.write_all(body.as_bytes()).await;
+        drop(stream.write_all(body.as_bytes()).await);
     }
     Ok(())
 }
@@ -410,7 +433,10 @@ async fn read_head_with_first(
         if read == 0 {
             return Ok(None);
         }
-        buffer.extend_from_slice(&chunk[..read]);
+        let Some(chunk) = chunk.get(..read) else {
+            return Ok(None);
+        };
+        buffer.extend_from_slice(chunk);
         if let Some(index) = find_head_end(&buffer) {
             let tail = buffer.split_off(index + 4);
             return Ok(Some((buffer, tail)));
@@ -419,6 +445,72 @@ async fn read_head_with_first(
             return Ok(None);
         }
     }
+}
+
+/// Performs the SOCKS5 greeting. Returns false when the client must be dropped.
+async fn socks5_greeting(stream: &mut TcpStream) -> std::io::Result<bool> {
+    let mut count_byte = [0u8; 1];
+    if stream.read_exact(&mut count_byte).await.is_err() {
+        tracing::warn!("socks5: no greeting");
+        return Ok(false);
+    }
+    let method_count = count_byte.first().copied().map_or(0, usize::from);
+    let mut methods = vec![0u8; method_count.min(16)];
+    if !methods.is_empty() && stream.read_exact(&mut methods).await.is_err() {
+        tracing::warn!("socks5: truncated methods");
+        return Ok(false);
+    }
+    if !methods.contains(&SOCKS5_NO_AUTH) {
+        stream.write_all(&[SOCKS5_VERSION, 0xFF]).await?;
+        stream.flush().await?;
+        return Ok(false);
+    }
+    stream.write_all(&[SOCKS5_VERSION, SOCKS5_NO_AUTH]).await?;
+    stream.flush().await?;
+    Ok(true)
+}
+
+/// Reads the SOCKS5 CONNECT target. Returns None when the request is
+/// unsupported or malformed.
+async fn socks5_target(stream: &mut TcpStream) -> std::io::Result<Option<(String, u16)>> {
+    let mut request = [0u8; 4];
+    if stream.read_exact(&mut request).await.is_err() {
+        return Ok(None);
+    }
+    let [version, command, _, address_type] = request;
+    if version != SOCKS5_VERSION || command != SOCKS5_CONNECT {
+        socks5_reply(stream, SOCKS5_COMMAND_NOT_SUPPORTED).await?;
+        return Ok(None);
+    }
+    let host = match address_type {
+        SOCKS5_DOMAIN => {
+            let mut length = [0u8; 1];
+            if stream.read_exact(&mut length).await.is_err() {
+                return Ok(None);
+            }
+            let mut buffer = vec![0u8; length.first().copied().map_or(0, usize::from)];
+            if stream.read_exact(&mut buffer).await.is_err() {
+                return Ok(None);
+            }
+            String::from_utf8_lossy(&buffer).into_owned()
+        }
+        SOCKS5_IPV4 => {
+            let mut buffer = [0u8; 4];
+            if stream.read_exact(&mut buffer).await.is_err() {
+                return Ok(None);
+            }
+            IpAddr::from(buffer).to_string()
+        }
+        _ => {
+            socks5_reply(stream, SOCKS5_COMMAND_NOT_SUPPORTED).await?;
+            return Ok(None);
+        }
+    };
+    let mut port_bytes = [0u8; 2];
+    if stream.read_exact(&mut port_bytes).await.is_err() {
+        return Ok(None);
+    }
+    Ok(Some((host, u16::from_be_bytes(port_bytes))))
 }
 
 async fn handle_socks5(
@@ -430,67 +522,12 @@ async fn handle_socks5(
         stream.write_all(&[SOCKS5_VERSION, 0x00]).await?;
         return stream.flush().await;
     }
-    let mut count_byte = [0u8; 1];
-    if stream.read_exact(&mut count_byte).await.is_err() {
-        eprintln!("socks5: no greeting");
+    if !socks5_greeting(&mut stream).await? {
         return Ok(());
     }
-    let method_count = count_byte[0] as usize;
-    let mut methods = vec![0u8; method_count.min(16)];
-    if !methods.is_empty() && stream.read_exact(&mut methods).await.is_err() {
-        eprintln!("socks5: truncated methods");
+    let Some((host, port)) = socks5_target(&mut stream).await? else {
         return Ok(());
-    }
-    if !methods.contains(&SOCKS5_NO_AUTH) {
-        stream.write_all(&[SOCKS5_VERSION, 0xFF]).await?;
-        return stream.flush().await;
-    }
-    stream.write_all(&[SOCKS5_VERSION, SOCKS5_NO_AUTH]).await?;
-    stream.flush().await?;
-
-    let mut request = [0u8; 4];
-    if stream.read_exact(&mut request).await.is_err() {
-        return Ok(());
-    }
-    if request[0] != SOCKS5_VERSION {
-        return Ok(());
-    }
-    let command = request[1];
-    let address_type = request[3];
-    let host = match address_type {
-        SOCKS5_DOMAIN => {
-            let mut length = [0u8; 1];
-            if stream.read_exact(&mut length).await.is_err() {
-                return Ok(());
-            }
-            let mut buffer = vec![0u8; length[0] as usize];
-            if stream.read_exact(&mut buffer).await.is_err() {
-                return Ok(());
-            }
-            String::from_utf8_lossy(&buffer).into_owned()
-        }
-        SOCKS5_IPV4 => {
-            let mut buffer = [0u8; 4];
-            if stream.read_exact(&mut buffer).await.is_err() {
-                return Ok(());
-            }
-            IpAddr::from([buffer[0], buffer[1], buffer[2], buffer[3]]).to_string()
-        }
-        _ => {
-            socks5_reply(&mut stream, SOCKS5_COMMAND_NOT_SUPPORTED).await?;
-            return Ok(());
-        }
     };
-    let mut port_bytes = [0u8; 2];
-    if stream.read_exact(&mut port_bytes).await.is_err() {
-        return Ok(());
-    }
-    let port = u16::from_be_bytes(port_bytes);
-
-    if command != SOCKS5_CONNECT {
-        socks5_reply(&mut stream, SOCKS5_COMMAND_NOT_SUPPORTED).await?;
-        return Ok(());
-    }
     if let Err(denied) = authorize(&host, config, matcher) {
         tracing::debug!(
             "socks5 request denied for {host}: {port}: {}",
@@ -508,8 +545,7 @@ async fn handle_socks5(
         }
     };
     socks5_reply(&mut stream, SOCKS5_GRANTED).await?;
-    let mut client = stream;
-    let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+    drop(tokio::io::copy_bidirectional(&mut stream, &mut upstream).await);
     Ok(())
 }
 
@@ -533,7 +569,7 @@ mod tests {
         let mut stream = std::net::TcpStream::connect(addr).unwrap();
         stream.write_all(raw.as_bytes()).unwrap();
         let mut response = String::new();
-        let _ = stream.read_to_string(&mut response);
+        drop(stream.read_to_string(&mut response));
         response
     }
 
@@ -588,7 +624,7 @@ mod tests {
         let reply = tokio::task::spawn_blocking(move || {
             let mut stream = std::net::TcpStream::connect(addr).unwrap();
             stream
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
             stream.write_all(&[0x05, 0x01, 0x00]).unwrap();
             let mut greeting = [0u8; 2];
@@ -596,7 +632,7 @@ mod tests {
             assert_eq!(greeting, [0x05, 0x00], "the proxy must accept the greeting");
 
             let host = b"blocked.example";
-            let mut request = vec![0x05, 0x01, 0x00, SOCKS5_DOMAIN, host.len() as u8];
+            let mut request = vec![0x05, 0x01, 0x00, SOCKS5_DOMAIN, u8::try_from(host.len()).unwrap()];
             request.extend_from_slice(host);
             request.extend_from_slice(&443u16.to_be_bytes());
             stream.write_all(&request).unwrap();
@@ -662,7 +698,7 @@ mod tests {
         let upstream_addr = upstream.local_addr().unwrap();
         std::thread::spawn(move || {
             if let Ok((mut socket, _)) = upstream.accept() {
-                let _ = socket.write_all(b"hello-from-upstream");
+                drop(socket.write_all(b"hello-from-upstream"));
             }
         });
 

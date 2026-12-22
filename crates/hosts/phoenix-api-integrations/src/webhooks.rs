@@ -138,7 +138,7 @@ async fn github_webhook(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let Some(secret) = state.config.webhooks.github_secret.as_ref() else {
+    let Some(secret) = state.config.webhooks.secret.as_ref() else {
         return crate::api_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "the GitHub webhook is not configured",
@@ -163,7 +163,7 @@ async fn github_webhook(
     if event.is_empty() {
         return crate::api_error(StatusCode::BAD_REQUEST, "the event header is missing");
     }
-    let allowed = &state.config.webhooks.github_events;
+    let allowed = &state.config.webhooks.events;
     if !allowed.is_empty() && !allowed.iter().any(|name| name.trim() == event) {
         return Json(json!({"accepted": true, "event": event, "started": false})).into_response();
     }
@@ -187,7 +187,7 @@ async fn github_webhook(
     let workspace = state
         .config
         .webhooks
-        .github_workspace
+        .workspace
         .clone()
         .or_else(|| state.config.security.workspace_roots.first().cloned());
     let title = format!("GitHub {event}");

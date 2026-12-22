@@ -1,5 +1,9 @@
 use super::*;
 
+fn micros(count: usize) -> Duration {
+    Duration::from_micros(u64::try_from(count).unwrap())
+}
+
 #[test]
 fn join_replaces_overlapping_work_with_the_full_winning_branch() {
     let turn_start = Instant::now();
@@ -117,12 +121,12 @@ fn path_retention_exhaustion_marks_unknown_instead_of_claiming_zero() {
     let mut critical_path = CriticalPath::default();
     for segment_index in 0..=MAX_PATH_DEPTH {
         critical_path = critical_path.work(
-            turn_start + Duration::from_micros(segment_index as u64),
-            turn_start + Duration::from_micros(segment_index as u64 + 1),
+            turn_start + micros(segment_index),
+            turn_start + micros(segment_index + 1),
             WorkKind::Inference,
         );
     }
-    let turn_end = turn_start + Duration::from_micros(MAX_PATH_DEPTH as u64 + 1);
+    let turn_end = turn_start + micros(MAX_PATH_DEPTH + 1);
     assert_eq!(
         critical_path.durations(turn_start, turn_end),
         PathDurations {
@@ -288,8 +292,8 @@ fn retained_prefixes_can_be_released_concurrently_on_small_stacks() {
         let mut prefixes = [Vec::new(), Vec::new()];
         for index in 0..MAX_PATH_DEPTH {
             path = path.work(
-                start + Duration::from_micros(index as u64),
-                start + Duration::from_micros(index as u64 + 1),
+                start + micros(index),
+                start + micros(index + 1),
                 WorkKind::Inference,
             );
             prefixes[index % 2].push(path.clone());

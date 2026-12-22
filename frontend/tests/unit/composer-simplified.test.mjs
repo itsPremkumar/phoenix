@@ -57,8 +57,8 @@ test("the core row is message, attach, voice and send", () => {
   assert.match(composer, /<ComposerVoice\b/, "voice stays on the core row");
   assert.match(
     composer,
-    /aria-label=\{swarmModeEnabled \? "Send as swarm" : "Send message"\}/,
-    "the send button names the send mode",
+    /aria-label=\{\s*!input\.trim\(\)\s*\?\s*"Send message \(type a message first\)"\s*:\s*swarmModeEnabled\s*\?\s*"Send as swarm"\s*:\s*"Send message"\s*\}/,
+    "the disabled send button explains why it cannot be used, and active sends name their mode",
   );
   assert.match(composer, /aria-label="Stop generating"/, "stop stays reachable while a run is in flight");
 });
@@ -133,7 +133,7 @@ test("swarm is a send mode, not a permanent standalone button", () => {
   assert.match(modes, /<SwarmModeControl/, "...and is rendered by the modes sheet");
   assert.match(
     composer,
-    /swarmModeEnabled \? "Send as swarm" : "Send message"/,
+    /swarmModeEnabled\s*\?\s*"Send as swarm"\s*:\s*"Send message"/,
     "the send button reads Send as swarm only while swarm is selected",
   );
   // Picking any other mode leaves swarm; picking a swarm mode enters it.

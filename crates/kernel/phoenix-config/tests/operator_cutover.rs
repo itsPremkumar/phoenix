@@ -13,12 +13,12 @@ use std::sync::Mutex;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-fn fixture_path(name: &str, contents: &str) -> PathBuf {
+fn fixture_path(name: &str, contents: &str) -> std::io::Result<PathBuf> {
     let dir = std::env::temp_dir().join("phoenix-operator-cutover");
-    fs::create_dir_all(&dir).expect("create fixture dir");
+    fs::create_dir_all(&dir)?;
     let path = dir.join(name);
-    fs::write(&path, contents).expect("write fixture");
-    path
+    fs::write(&path, contents)?;
+    Ok(path)
 }
 
 const MODELS: &str = r#"
@@ -81,11 +81,14 @@ fn set_env(name: &str, value: &str) {
 }
 
 #[test]
-fn operator_profile_default_bridges_into_the_legacy_shapes() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let models = fixture_path("models.toml", MODELS);
-    let providers = fixture_path("providers.toml", PROVIDERS);
-    let operator = fixture_path("operator.toml", OPERATOR);
+fn operator_profile_default_bridges_into_the_legacy_shapes(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let models = fixture_path("models.toml", MODELS)?;
+    let providers = fixture_path("providers.toml", PROVIDERS)?;
+    let operator = fixture_path("operator.toml", OPERATOR)?;
     set_env("PHOENIX_MODELS_CONFIG_FILE", models.to_str().unwrap());
     set_env("PHOENIX_PROVIDERS_CONFIG_FILE", providers.to_str().unwrap());
     set_env("PHOENIX_OPERATOR_CONFIG_FILE", operator.to_str().unwrap());
@@ -152,19 +155,12 @@ fn operator_profile_default_bridges_into_the_legacy_shapes() {
     config
         .validate_model_id("test/model-a")
         .expect("the bridged model validates");
+    Ok(())
 }
 
 #[test]
-fn an_invalid_operator_authority_leaves_the_legacy_shapes_untouched() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    // The operator schema requires the active profile to exist and to declare
-    // a default_model (phoenix-model-config validate.rs), so "a valid operator
-    // profile with no default" is unreachable. What remains is the documented
-    // last-good rule: an authority that cannot be loaded is ignored and the
-    // legacy shapes stay exactly as they were - no invented default and no
-    // half-bridged provider.
-    let models = fixture_path("models-legacy.toml", MODELS);
-    let providers = fixture_path("providers-legacy.toml", PROVIDERS);
+fn an_invalid_operator_authority_leaves_the_legacy_shapes_untouched(
+) -> Result<(), Box<dyn std::error::Error>> {
     const OPERATOR_NO_DEFAULT: &str = r#"
 schema_version = 1
 profile = "default"
@@ -172,7 +168,18 @@ profile = "default"
 [defaults]
 default_provider = "test"
 "#;
-    let operator = fixture_path("operator-no-default.toml", OPERATOR_NO_DEFAULT);
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The operator schema requires the active profile to exist and to declare
+    // a default_model (phoenix-model-config validate.rs), so "a valid operator
+    // profile with no default" is unreachable. What remains is the documented
+    // last-good rule: an authority that cannot be loaded is ignored and the
+    // legacy shapes stay exactly as they were - no invented default and no
+    // half-bridged provider.
+    let models = fixture_path("models-legacy.toml", MODELS)?;
+    let providers = fixture_path("providers-legacy.toml", PROVIDERS)?;
+    let operator = fixture_path("operator-no-default.toml", OPERATOR_NO_DEFAULT)?;
     set_env("PHOENIX_MODELS_CONFIG_FILE", models.to_str().unwrap());
     set_env("PHOENIX_PROVIDERS_CONFIG_FILE", providers.to_str().unwrap());
     set_env("PHOENIX_OPERATOR_CONFIG_FILE", operator.to_str().unwrap());
@@ -193,4 +200,5 @@ default_provider = "test"
         !config.providers.iter().any(|p| p.id == "test"),
         "an unloadable authority must not be half-bridged into the legacy shapes"
     );
+    Ok(())
 }

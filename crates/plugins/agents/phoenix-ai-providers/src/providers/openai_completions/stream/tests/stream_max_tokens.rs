@@ -83,7 +83,7 @@ async fn wire_body_for(model: Value) -> Value {
     model["baseUrl"] = json!(format!("http://{addr}"));
     let model: Model = serde_json::from_value(model).unwrap();
     let simple = crate::types::SimpleStreamOptions {
-        base: crate::types::StreamOptions {
+        base: StreamOptions {
             api_key: Some("test".into()),
             ..Default::default()
         },

@@ -12,14 +12,17 @@ impl ActorBinding {
         }
     }
 
+    #[must_use]
     pub fn anonymous() -> Self {
         Self { user_id: None }
     }
 
+    #[must_use]
     pub fn matches(&self, other: &ActorBinding) -> bool {
         self.user_id == other.user_id
     }
 
+    #[must_use]
     pub fn may_resume(&self, resuming: &ActorBinding) -> bool {
         self.matches(resuming)
     }

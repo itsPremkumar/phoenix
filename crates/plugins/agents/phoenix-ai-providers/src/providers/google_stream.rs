@@ -18,12 +18,18 @@ use crate::types::{
     Usage, UsageCost,
 };
 
+#[derive(Debug)]
 pub struct GoogleStreamState {
     current_kind: Option<&'static str>,
     tool_call_counter: u64,
 }
 
+fn content_index_u64(index: usize) -> u64 {
+    u64::try_from(index).unwrap_or(u64::MAX)
+}
+
 impl GoogleStreamState {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             current_kind: None,
@@ -44,17 +50,17 @@ impl GoogleStreamState {
         };
         match kind {
             "text" => writer.push(AssistantMessageEvent::TextEnd {
-                content_index: index as u64,
-                content: match &output.content[index] {
-                    AssistantContent::Text(text) => text.text.clone(),
+                content_index: content_index_u64(index),
+                content: match output.content.get(index) {
+                    Some(AssistantContent::Text(text)) => text.text.clone(),
                     _ => String::new(),
                 },
                 partial: output.clone(),
             }),
             _ => writer.push(AssistantMessageEvent::ThinkingEnd {
-                content_index: index as u64,
-                content: match &output.content[index] {
-                    AssistantContent::Thinking(thinking) => thinking.thinking.clone(),
+                content_index: content_index_u64(index),
+                content: match output.content.get(index) {
+                    Some(AssistantContent::Thinking(thinking)) => thinking.thinking.clone(),
                     _ => String::new(),
                 },
                 partial: output.clone(),
@@ -62,6 +68,11 @@ impl GoogleStreamState {
         }
     }
 
+    /// Handles one parsed Google stream chunk.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the chunk reports an unrecognized finish reason.
     #[allow(clippy::too_many_lines)]
     pub fn handle_chunk(
         &mut self,
@@ -111,7 +122,9 @@ impl GoogleStreamState {
                                     }));
                                 self.current_kind = Some("thinking");
                                 writer.push(AssistantMessageEvent::ThinkingStart {
-                                    content_index: (output.content.len() - 1) as u64,
+                                    content_index: content_index_u64(
+                                        output.content.len().saturating_sub(1),
+                                    ),
                                     partial: output.clone(),
                                 });
                             } else {
@@ -122,12 +135,14 @@ impl GoogleStreamState {
                                 }));
                                 self.current_kind = Some("text");
                                 writer.push(AssistantMessageEvent::TextStart {
-                                    content_index: (output.content.len() - 1) as u64,
+                                    content_index: content_index_u64(
+                                        output.content.len().saturating_sub(1),
+                                    ),
                                     partial: output.clone(),
                                 });
                             }
                         }
-                        let index = output.content.len() - 1;
+                        let index = output.content.len().saturating_sub(1);
                         let signature = part
                             .get("thoughtSignature")
                             .and_then(|value| value.as_str());
@@ -142,7 +157,7 @@ impl GoogleStreamState {
                                 );
                             }
                             writer.push(AssistantMessageEvent::ThinkingDelta {
-                                content_index: index as u64,
+                                content_index: content_index_u64(index),
                                 delta: text.to_string(),
                                 partial: output.clone(),
                             });
@@ -157,7 +172,7 @@ impl GoogleStreamState {
                                 );
                             }
                             writer.push(AssistantMessageEvent::TextDelta {
-                                content_index: index as u64,
+                                content_index: content_index_u64(index),
                                 delta: text.to_string(),
                                 partial: output.clone(),
                             });
@@ -205,7 +220,7 @@ impl GoogleStreamState {
                             thought_signature: part
                                 .get("thoughtSignature")
                                 .and_then(|value| value.as_str())
-                                .map(std::string::ToString::to_string),
+                                .map(ToString::to_string),
                             rest: Map::default(),
                         };
 
@@ -213,7 +228,7 @@ impl GoogleStreamState {
                         output
                             .content
                             .push(AssistantContent::ToolCall(tool_call.clone()));
-                        let index = (output.content.len() - 1) as u64;
+                        let index = content_index_u64(output.content.len().saturating_sub(1));
                         writer.push(AssistantMessageEvent::ToolcallStart {
                             content_index: index,
                             partial: output.clone(),
@@ -264,7 +279,7 @@ impl GoogleStreamState {
             let get = |field: &str| {
                 usage_metadata
                     .get(field)
-                    .and_then(serde_json::Value::as_u64)
+                    .and_then(Value::as_u64)
                     .unwrap_or(0)
             };
             let prompt_tokens = get("promptTokenCount");

@@ -67,7 +67,7 @@ impl Default for PluginActivation {
             order: 0,
             grants: BTreeSet::new(),
             accessible_services: BTreeSet::new(),
-            settings: Value::Object(Default::default()),
+            settings: Value::Object(serde_json::Map::default()),
         }
     }
 }

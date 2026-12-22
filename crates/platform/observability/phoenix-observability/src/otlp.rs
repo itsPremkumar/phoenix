@@ -18,6 +18,7 @@ impl ExportRecord {
         }
     }
 
+    #[must_use]
     pub fn with_attribute(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.attributes.push((key.into(), value.into()));
         self
@@ -40,10 +41,12 @@ impl Exporter {
         }
     }
 
+    #[must_use]
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
 
+    #[must_use]
     pub fn payload(&self, records: &[ExportRecord]) -> Value {
         let metrics: Vec<Value> = records
             .iter()
@@ -78,6 +81,10 @@ impl Exporter {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns an error message when the HTTP client cannot be built, the
+    /// export request fails, or the endpoint answers with a non-success status.
     pub async fn export(&self, records: &[ExportRecord]) -> Result<(), String> {
         if records.is_empty() {
             return Ok(());
@@ -110,9 +117,9 @@ mod tests {
     #[test]
     fn the_payload_is_otlp_shaped_and_bounded() {
         let exporter = Exporter::new("http://127.0.0.1:4318/v1/metrics");
-        let records: Vec<ExportRecord> = (0..5)
+        let records: Vec<ExportRecord> = (0..5u32)
             .map(|index| {
-                ExportRecord::new("phoenix.runs", index as f64)
+                ExportRecord::new("phoenix.runs", f64::from(index))
                     .with_attribute("run", format!("run_{index}"))
             })
             .collect();

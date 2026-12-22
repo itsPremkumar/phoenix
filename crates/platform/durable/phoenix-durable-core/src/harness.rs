@@ -70,13 +70,24 @@ impl Default for HarnessOptions {
     }
 }
 
+impl std::fmt::Debug for HarnessOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HarnessOptions")
+            .field("settings", &self.settings)
+            .field("read_only", &self.read_only)
+            .field("takeover", &self.takeover)
+            .field("owner_id", &self.owner_id)
+            .finish_non_exhaustive()
+    }
+}
+
 impl HarnessOptions {
     fn doc_spec(&self, kind: &str) -> Option<DocSpec> {
         self.doc_specs.iter().find(|s| s.kind == kind).cloned()
     }
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Debug)]
 pub struct RootOptions {
     pub agent: Option<AgentConfig>,
 }
@@ -155,12 +166,19 @@ impl Default for DurableSettings {
 }
 
 impl DurableSettings {
+    #[must_use]
     pub fn get(&self) -> Settings {
-        self.inner.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn update(&self, f: impl FnOnce(&mut Settings)) {
-        f(&mut self.inner.write().unwrap_or_else(|e| e.into_inner()));
+        f(&mut self
+            .inner
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner));
     }
 }
 
@@ -249,10 +267,25 @@ pub struct Harness {
     stream_seq: AtomicU64,
     scheduler_running: AtomicBool,
     progress_dirty: Mutex<HashMap<String, Value>>,
-    weak: Mutex<Option<Weak<Harness>>>,
+}
+
+impl std::fmt::Debug for Harness {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Harness")
+            .field("options", &self.options)
+            .field("last_seq", &self.last_seq())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Harness {
+    /// Opens a harness over `storage`, loading its snapshot and recovering
+    /// interrupted tasks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError`] when the snapshot cannot be loaded, the storage
+    /// lease cannot be acquired, or recovery cannot be persisted.
     pub async fn open(
         storage: Arc<dyn StorageBackend>,
         options: HarnessOptions,
@@ -314,10 +347,7 @@ impl Harness {
             stream_seq: AtomicU64::new(0),
             scheduler_running: AtomicBool::new(false),
             progress_dirty: Mutex::new(HashMap::new()),
-            weak: Mutex::new(None),
         });
-
-        *harness.weak.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(&harness));
 
         if !harness.options.read_only {
             match harness
@@ -341,7 +371,10 @@ impl Harness {
     async fn recover(&self, ctx: &Ctx) -> Result<(), HarnessError> {
         let settings = self.options.settings.get();
         let cut_off: Vec<TaskRecord> = {
-            let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+            let state = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state
                 .tasks
                 .values()
@@ -369,7 +402,7 @@ impl Harness {
                 task.status = TaskStatus::Pending;
             }
             let parked = matches!(task.status, TaskStatus::Parked { .. });
-            let (tid, tkind, tcid, restarts) = (
+            let (task_id, task_kind, conversation_id, restarts) = (
                 task.id.clone(),
                 task.kind.clone(),
                 task.conversation_id.clone(),
@@ -379,10 +412,10 @@ impl Harness {
             if parked {
                 self.report(Report {
                     kind: ReportKind::TaskParked,
-                    message: format!("task `{tid}` parked after {restarts} restarts"),
-                    task_id: Some(tid),
-                    task_kind: Some(tkind),
-                    conversation_id: tcid,
+                    message: format!("task `{task_id}` parked after {restarts} restarts"),
+                    task_id: Some(task_id),
+                    task_kind: Some(task_kind),
+                    conversation_id,
                     extension: None,
                 });
             }
@@ -415,7 +448,7 @@ impl Harness {
     pub fn last_seq(&self) -> Seq {
         self.state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .last_seq
     }
 
@@ -434,10 +467,12 @@ impl Harness {
             .map(|(cid, kind, _)| (cid.clone(), kind.clone()))
             .collect();
         {
-            let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+            let state = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let batch = tx.batch_mut();
-            for (i, row) in batch.doc_sets.iter_mut().enumerate() {
-                let (cid, kind) = &pending[i];
+            for (row, (cid, kind)) in batch.doc_sets.iter_mut().zip(&pending) {
                 let history_mode = match self.options.doc_spec(kind).map(|s| s.history) {
                     Some(crate::doc::History::Rewindable) | None if is_rewindable_kind(kind) => {
                         crate::storage::HistoryMode::Rewindable
@@ -448,8 +483,7 @@ impl Harness {
                 let next = state
                     .docs
                     .get(&(cid.clone(), kind.clone()))
-                    .map(|d| d.version + 1)
-                    .unwrap_or(1);
+                    .map_or(1, |d| d.version + 1);
                 row.version = next;
                 if history_mode == crate::storage::HistoryMode::Rewindable {
                     batch.doc_history.push(DocumentHistoryRow {
@@ -461,7 +495,7 @@ impl Harness {
                     });
                 }
             }
-            for row in batch.doc_inits.iter_mut() {
+            for row in &mut batch.doc_inits {
                 row.history_mode = if is_rewindable_kind(&row.kind) {
                     crate::storage::HistoryMode::Rewindable
                 } else {
@@ -472,6 +506,13 @@ impl Harness {
         tx.into_batch()
     }
 
+    /// Builds a transaction with `build`, resolves it and commits it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError::Closed`] when the harness is closed,
+    /// [`HarnessError::ReadOnly`] on a read-only harness, or the commit or
+    /// storage error when the batch cannot be built or written.
     pub async fn commit(&self, build: CommitBuild, ctx: &Ctx) -> Result<Seq, HarnessError> {
         if self.closed.is_cancelled() {
             return Err(HarnessError::Closed);
@@ -504,7 +545,10 @@ impl Harness {
         let mut settled_tasks: Vec<String> = Vec::new();
         let mut settled_submissions: Vec<String> = Vec::new();
         {
-            let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
+            let mut state = self
+                .state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for conv in &batch.conversations {
                 state.conversations.insert(conv.id.clone(), conv.clone());
             }
@@ -562,7 +606,7 @@ impl Harness {
             let waiters = self
                 .task_waiters
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get_mut(&id)
                 .map(std::mem::take);
             if let Some(waiters) = waiters {
@@ -575,7 +619,7 @@ impl Harness {
             let waiters = self
                 .submission_waiters
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get_mut(&id)
                 .map(std::mem::take);
             if let Some(waiters) = waiters {
@@ -588,31 +632,54 @@ impl Harness {
 
     fn publish(&self, batch: &CommitBatch) {
         for row in &batch.entries {
-            let _ = self.doc_tx.send(WatchEvent::Entry {
-                conversation_id: row.conversation_id.clone(),
-                entry: row.entry.clone(),
-            });
+            if self
+                .doc_tx
+                .send(WatchEvent::Entry {
+                    conversation_id: row.conversation_id.clone(),
+                    entry: row.entry.clone(),
+                })
+                .is_err()
+            {
+                // A broadcast send fails only when no subscriber is listening.
+            }
         }
         for doc in &batch.doc_sets {
-            let _ = self.doc_tx.send(WatchEvent::Doc {
-                conversation_id: doc.conversation_id.clone(),
-                kind: doc.kind.clone(),
-                version: doc.version,
-                data: doc.data.clone(),
-            });
+            if self
+                .doc_tx
+                .send(WatchEvent::Doc {
+                    conversation_id: doc.conversation_id.clone(),
+                    kind: doc.kind.clone(),
+                    version: doc.version,
+                    data: doc.data.clone(),
+                })
+                .is_err()
+            {
+                // A broadcast send fails only when no subscriber is listening.
+            }
         }
     }
 
     pub fn emit_stream_event(&self, conversation_id: &str, kind: StreamEventKind, payload: Value) {
         let seq = self.stream_seq.fetch_add(1, Ordering::Relaxed);
-        let _ = self.stream_tx.send(StreamEvent {
-            seq,
-            conversation_id: conversation_id.to_string(),
-            kind,
-            payload,
-        });
+        if self
+            .stream_tx
+            .send(StreamEvent {
+                seq,
+                conversation_id: conversation_id.to_string(),
+                kind,
+                payload,
+            })
+            .is_err()
+        {
+            // A broadcast send fails only when no subscriber is listening.
+        }
     }
 
+    /// Ensures the root conversation exists and returns a handle to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError`] when the root conversation cannot be created.
     pub async fn root(
         self: &Arc<Self>,
         ctx: &Ctx,
@@ -633,6 +700,12 @@ impl Harness {
         }
     }
 
+    /// Creates a new conversation and returns a handle to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError`] when the conversation document cannot be
+    /// initialized or committed.
     pub async fn create_conversation(
         self: &Arc<Self>,
         ownership: Ownership,
@@ -645,6 +718,12 @@ impl Harness {
         Ok(self.conversation(id))
     }
 
+    /// Creates conversation `id` if it does not exist yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError`] when the conversation document cannot be
+    /// initialized or committed.
     pub async fn ensure_conversation(
         self: &Arc<Self>,
         id: &str,
@@ -670,7 +749,7 @@ impl Harness {
         let exists = self
             .state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .conversations
             .contains_key(id);
         if exists {
@@ -681,27 +760,21 @@ impl Harness {
             id.to_string(),
             ownership.unwrap_or_else(|| Ownership::Conversation { id: id.to_string() }),
         );
-        tx.doc_init(
-            id,
-            DOC_AGENT,
-            serde_json::to_value(agent.unwrap_or_default()).expect("agent doc"),
-        );
+        let agent_doc = serde_json::to_value(agent.unwrap_or_default())
+            .map_err(|error| HarnessError::Commit(format!("agent doc: {error}")))?;
+        tx.doc_init(id, DOC_AGENT, agent_doc);
         tx.doc_init(
             id,
             DOC_PROVIDER,
             serde_json::json!({ "session_id": new_id() }),
         );
         tx.doc_init(id, DOC_LIVE, serde_json::json!({}));
-        tx.doc_init(
-            id,
-            DOC_INBOX,
-            serde_json::to_value(InboxDoc::default()).expect("inbox doc"),
-        );
-        tx.doc_init(
-            id,
-            DOC_USAGE,
-            serde_json::to_value(UsageDoc::default()).expect("usage doc"),
-        );
+        let inbox_doc = serde_json::to_value(InboxDoc::default())
+            .map_err(|error| HarnessError::Commit(format!("inbox doc: {error}")))?;
+        tx.doc_init(id, DOC_INBOX, inbox_doc);
+        let usage_doc = serde_json::to_value(UsageDoc::default())
+            .map_err(|error| HarnessError::Commit(format!("usage doc: {error}")))?;
+        tx.doc_init(id, DOC_USAGE, usage_doc);
         if let Some(hook) = &self.options.conversation_created {
             hook(&mut tx, id)?;
         }
@@ -713,7 +786,7 @@ impl Harness {
     pub fn doc(&self, conversation_id: &str, kind: &str) -> Option<Value> {
         self.state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .docs
             .get(&(conversation_id.to_string(), kind.to_string()))
             .map(|d| d.data.clone())
@@ -722,7 +795,7 @@ impl Harness {
     pub fn doc_row(&self, conversation_id: &str, kind: &str) -> Option<DocumentRow> {
         self.state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .docs
             .get(&(conversation_id.to_string(), kind.to_string()))
             .cloned()
@@ -734,7 +807,10 @@ impl Harness {
         kind: &str,
         at_seq: Seq,
     ) -> Option<Value> {
-        let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+        let state = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state
             .doc_history
             .iter()
@@ -744,7 +820,10 @@ impl Harness {
     }
 
     pub fn entries_since_reset(&self, conversation_id: &str) -> Vec<entry::Entry> {
-        let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+        let state = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let rows = state
             .entries
             .get(conversation_id)
@@ -753,15 +832,14 @@ impl Harness {
         let start = rows
             .iter()
             .rposition(|r| r.entry.kind == entry::Entry::RESET)
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        rows[start..].iter().map(|r| r.entry.clone()).collect()
+            .map_or(0, |i| i + 1);
+        rows.iter().skip(start).map(|r| r.entry.clone()).collect()
     }
 
     pub fn all_entries(&self, conversation_id: &str) -> Vec<entry::Entry> {
         self.state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entries
             .get(conversation_id)
             .map(|rows| rows.iter().map(|r| r.entry.clone()).collect())
@@ -771,7 +849,7 @@ impl Harness {
     pub fn task(&self, task_id: &str) -> Option<TaskRecord> {
         self.state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .tasks
             .get(task_id)
             .cloned()
@@ -780,7 +858,7 @@ impl Harness {
     pub fn tasks(&self) -> Vec<TaskRecord> {
         self.state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .tasks
             .values()
             .cloned()
@@ -790,7 +868,7 @@ impl Harness {
     pub fn submission(&self, submission_id: &str) -> Option<Submission> {
         self.state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .submissions
             .get(submission_id)
             .cloned()
@@ -803,7 +881,7 @@ impl Harness {
     ) -> Option<Submission> {
         self.state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .submissions
             .values()
             .find(|s| {
@@ -815,7 +893,7 @@ impl Harness {
     pub fn memo(&self, task_id: &str, key: &str) -> Option<Value> {
         self.state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .memos
             .get(&(task_id.to_string(), key.to_string()))
             .cloned()
@@ -834,7 +912,7 @@ impl Harness {
     pub fn active_generation_task(&self, conversation_id: &str) -> Option<TaskRecord> {
         self.state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .tasks
             .values()
             .find(|t| {
@@ -848,13 +926,19 @@ impl Harness {
     pub fn conversation_ids(&self) -> Vec<String> {
         self.state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .conversations
             .keys()
             .cloned()
             .collect()
     }
 
+    /// Queues a generation task for `submission_id` and returns its task id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError::UnknownTaskKind`] when no generation task spec
+    /// is registered, or the commit error when the task cannot be persisted.
     pub async fn start_run(
         self: &Arc<Self>,
         conversation_id: &str,
@@ -880,6 +964,11 @@ impl Harness {
         Ok(task_id)
     }
 
+    /// Persists a pending task record and returns its id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError`] when the task record cannot be committed.
     pub async fn spawn_task_record(
         &self,
         kind: &str,
@@ -893,8 +982,7 @@ impl Harness {
             .options
             .registry
             .task_spec(kind)
-            .map(|s| s.version)
-            .unwrap_or(1);
+            .map_or(1, |s| s.version);
         let now = self.clock.now();
         let record = TaskRecord {
             id: new_id(),
@@ -927,7 +1015,7 @@ impl Harness {
         let notify = Arc::new(Notify::new());
         self.submission_waiters
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(submission_id.to_string())
             .or_default()
             .push(notify.clone());
@@ -938,7 +1026,7 @@ impl Harness {
         let notify = Arc::new(Notify::new());
         self.task_waiters
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(task_id.to_string())
             .or_default()
             .push(notify.clone());
@@ -954,12 +1042,18 @@ impl Harness {
             }
             let notify = self.register_task_waiter(task_id);
             tokio::select! {
-                _ = cancel.cancelled() => return None,
-                _ = notify.notified() => {},
+                () = cancel.cancelled() => return None,
+                () = notify.notified() => {},
             }
         }
     }
 
+    /// Persists a new status for a submission.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError::SubmissionNotFound`] when the submission is
+    /// unknown, or the commit error when the update cannot be persisted.
     pub async fn settle_submission(
         &self,
         submission_id: &str,
@@ -979,6 +1073,12 @@ impl Harness {
         Ok(())
     }
 
+    /// Moves inbox submissions matching `mode` into conversation entries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError`] when the inbox document cannot be serialized
+    /// or the resulting batch cannot be committed.
     pub async fn drain_inbox(
         &self,
         conversation_id: &str,
@@ -1019,11 +1119,9 @@ impl Harness {
         if drained.is_empty() {
             return Ok(drained);
         }
-        tx.doc_set(
-            conversation_id,
-            DOC_INBOX,
-            serde_json::to_value(InboxDoc { items: kept }).expect("inbox doc"),
-        );
+        let inbox_doc = serde_json::to_value(InboxDoc { items: kept })
+            .map_err(|error| HarnessError::Commit(format!("inbox doc: {error}")))?;
+        tx.doc_set(conversation_id, DOC_INBOX, inbox_doc);
         let batch = self.resolve_batch(tx)?;
         self.write_batch(batch, ctx).await?;
         Ok(drained)
@@ -1036,29 +1134,16 @@ impl Harness {
         outcome: &TaskOutcome,
     ) {
         let settings = self.options.settings.get();
-        let submission_id: Option<String> = generation_task
+        let submission_id = generation_task
             .checkpoint
             .get("submission_id")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
+            .and_then(Value::as_str);
 
         let mut tx = Tx::new(self.clock.now());
 
-        if let Some(sid) = &submission_id {
+        if let Some(sid) = submission_id {
             if let Some(mut submission) = self.submission(sid) {
-                submission.status = match outcome {
-                    TaskOutcome::Completed { value } => SubmissionStatus::Done {
-                        answer: value.clone(),
-                    },
-                    TaskOutcome::Failed { error } => SubmissionStatus::Unanswered {
-                        reason: UnansweredReason::RunFailed,
-                        detail: Some(error.clone()),
-                    },
-                    TaskOutcome::Aborted { .. } => SubmissionStatus::Unanswered {
-                        reason: UnansweredReason::RunFailed,
-                        detail: Some("run aborted".into()),
-                    },
-                };
+                submission.status = submission_status_for_outcome(outcome);
                 tx.upsert_submission(submission);
             }
         }
@@ -1069,26 +1154,29 @@ impl Harness {
             .unwrap_or_default();
 
         let failed = !matches!(outcome, TaskOutcome::Completed { .. });
-        let mut remaining: Vec<InboxItem> = Vec::new();
-        let mut withdrawn: Vec<String> = Vec::new();
-        let mut next_runs: Vec<String> = Vec::new();
+        let disposition = inbox_disposition(&settings, failed, &inbox);
 
-        if failed && settings.after_failed_run == AfterFailedRun::Withdraw {
-            for item in &inbox.items {
-                withdrawn.push(item.submission_id.clone());
-            }
-        } else if !failed {
-            for item in &inbox.items {
-                if item.submission_id.is_empty() {
-                    continue;
-                }
-                next_runs.push(item.submission_id.clone());
-            }
-        } else {
-            remaining = inbox.items.clone();
+        self.queue_next_runs(&mut tx, conversation_id, &disposition.next_runs);
+        if (!disposition.next_runs.is_empty() || failed)
+            && !queue_inbox_rewrite(&mut tx, conversation_id, disposition.remaining)
+        {
+            return;
         }
+        self.queue_withdrawn(&mut tx, &disposition.withdrawn);
 
-        for sid in &next_runs {
+        let Ok(batch) = self.resolve_batch(tx) else {
+            warn!("durable: settle run batch resolution failed");
+            return;
+        };
+        if let Err(error) = self.write_batch(batch, &Ctx::background()).await {
+            warn!(%error, "durable: settle run write failed");
+        }
+    }
+
+    /// Queues an entry and a follow-up generation task for each submission
+    /// that starts its own run next.
+    fn queue_next_runs(&self, tx: &mut Tx, conversation_id: &str, next_runs: &[String]) {
+        for sid in next_runs {
             if let Some(submission) = self.submission(sid) {
                 if let SubmissionPayload::Input {
                     content,
@@ -1112,15 +1200,12 @@ impl Harness {
                 }
             }
         }
-        if !next_runs.is_empty() || failed {
-            tx.doc_set(
-                conversation_id,
-                DOC_INBOX,
-                serde_json::to_value(InboxDoc { items: remaining }).expect("inbox doc"),
-            );
-        }
+    }
+
+    /// Marks withdrawn submissions as unanswered after a failed run.
+    fn queue_withdrawn(&self, tx: &mut Tx, withdrawn: &[String]) {
         for sid in withdrawn {
-            if let Some(mut submission) = self.submission(&sid) {
+            if let Some(mut submission) = self.submission(sid) {
                 submission.status = SubmissionStatus::Unanswered {
                     reason: UnansweredReason::RunFailed,
                     detail: Some("withdrawn after failed run".into()),
@@ -1128,12 +1213,6 @@ impl Harness {
                 tx.upsert_submission(submission);
             }
         }
-
-        let batch = match self.resolve_batch(tx) {
-            Ok(batch) => batch,
-            Err(_) => return,
-        };
-        let _ = self.write_batch(batch, &Ctx::background()).await;
     }
 
     pub fn resume(self: &Arc<Self>) {
@@ -1156,7 +1235,7 @@ impl Harness {
             if self
                 .running
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .is_empty()
             {
                 break;
@@ -1165,34 +1244,45 @@ impl Harness {
         }
         self.close_reason
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .unwrap_or(CloseReason::Settled)
     }
 
+    /// Cancels the harness, flushes pending progress and releases the storage
+    /// lease.
+    ///
+    /// # Errors
+    ///
+    /// Returns the storage error when the ownership lease cannot be released.
     pub async fn close(&self, ctx: &Ctx) -> Result<(), HarnessError> {
         if self
             .close_reason
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_some()
         {
             return Ok(());
         }
-        *self.close_reason.lock().unwrap_or_else(|e| e.into_inner()) = Some(CloseReason::Settled);
+        *self
+            .close_reason
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CloseReason::Settled);
         self.closed.cancel();
         self.flush_progress(ctx).await;
         if !self.options.read_only {
-            let _ = self
-                .storage
+            self.storage
                 .release_ownership(&self.options.owner_id, ctx)
-                .await;
+                .await?;
         }
         info!("durable: harness closed");
         Ok(())
     }
 
     fn fail(&self, message: String) {
-        *self.close_reason.lock().unwrap_or_else(|e| e.into_inner()) = Some(CloseReason::Failed);
+        *self
+            .close_reason
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CloseReason::Failed);
         self.report(Report {
             kind: ReportKind::SessionFailed,
             message,
@@ -1210,25 +1300,31 @@ impl Harness {
         let mut last_refresh = std::time::Instant::now();
         loop {
             tokio::select! {
-                _ = self.closed.cancelled() => break,
-                _ = self.wake.notified() => {},
+                () = self.closed.cancelled() => break,
+                () = self.wake.notified() => {},
                 _ = ticker.tick() => {},
             }
-            if last_refresh.elapsed().as_millis() > (LEASE_TTL_MS / 3) as u128 {
-                let _ = self
+            if last_refresh.elapsed() > std::time::Duration::from_millis(LEASE_TTL_MS) / 3 {
+                if let Err(error) = self
                     .storage
                     .refresh_ownership(&self.options.owner_id, LEASE_TTL_MS, &Ctx::background())
-                    .await;
+                    .await
+                {
+                    warn!(%error, "durable: ownership refresh failed");
+                }
                 last_refresh = std::time::Instant::now();
             }
-            self.drive_due().await;
+            self.drive_due();
         }
     }
 
-    async fn drive_due(self: &Arc<Self>) {
+    fn drive_due(self: &Arc<Self>) {
         let now = self.clock.now();
         let ready: Vec<TaskRecord> = {
-            let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+            let state = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state
                 .tasks
                 .values()
@@ -1239,8 +1335,7 @@ impl Harness {
                         state
                             .tasks
                             .get(id)
-                            .map(|c| c.status == TaskStatus::Terminal)
-                            .unwrap_or(false)
+                            .is_some_and(|c| c.status == TaskStatus::Terminal)
                     }),
                     _ => false,
                 })
@@ -1251,7 +1346,7 @@ impl Harness {
             if self
                 .running
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .contains_key(&task.id)
             {
                 continue;
@@ -1265,7 +1360,7 @@ impl Harness {
             });
             self.running
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(task.id.clone(), runtime.clone());
             let harness = self.clone();
             tokio::spawn(async move {
@@ -1274,15 +1369,9 @@ impl Harness {
         }
     }
 
-    fn build_task_ctx(&self, task: &TaskRecord, runtime: &Arc<TaskRuntime>) -> TaskCtx {
-        let weak = self
-            .weak
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .expect("harness weak reference installed");
+    fn build_task_ctx(self: &Arc<Self>, task: &TaskRecord, runtime: &Arc<TaskRuntime>) -> TaskCtx {
         let durable: Arc<dyn DurableRuntime> = Arc::new(BoundRuntime {
-            harness: weak,
+            harness: Arc::downgrade(self),
             task_id: task.id.clone(),
             conversation_id: task.conversation_id.clone(),
         });
@@ -1306,6 +1395,13 @@ impl Harness {
         self.write_batch(batch, &Ctx::background()).await
     }
 
+    /// Commits a task update, logging a warning instead of failing the caller.
+    async fn commit_task_update_logged(&self, task: TaskRecord) {
+        if let Err(error) = self.commit_task_update(task).await {
+            warn!(%error, "durable: task update commit failed");
+        }
+    }
+
     async fn drive_task(self: Arc<Self>, task: TaskRecord, runtime: Arc<TaskRuntime>) {
         let Some(spec) = self.options.registry.task_spec(&task.kind) else {
             let mut failed = task.clone();
@@ -1313,7 +1409,7 @@ impl Harness {
             failed.outcome = Some(TaskOutcome::Failed {
                 error: format!("unknown task kind `{}`", task.kind),
             });
-            let _ = self.commit_task_update(failed.clone()).await;
+            self.commit_task_update_logged(failed.clone()).await;
             self.report(Report {
                 kind: ReportKind::TaskError,
                 message: format!("unknown task kind `{}`", task.kind),
@@ -1322,7 +1418,7 @@ impl Harness {
                 conversation_id: task.conversation_id.clone(),
                 extension: None,
             });
-            self.finish_drive(&task.id).await;
+            self.finish_drive(&task.id);
             return;
         };
 
@@ -1335,7 +1431,7 @@ impl Harness {
                     task.kind_version, spec.version
                 ),
             });
-            let _ = self.commit_task_update(failed).await;
+            self.commit_task_update_logged(failed).await;
             self.report(Report {
                 kind: ReportKind::MigrationFailed,
                 message: format!("task `{}` checkpoint/version mismatch", task.id),
@@ -1344,7 +1440,7 @@ impl Harness {
                 conversation_id: task.conversation_id.clone(),
                 extension: None,
             });
-            self.finish_drive(&task.id).await;
+            self.finish_drive(&task.id);
             return;
         }
 
@@ -1356,10 +1452,12 @@ impl Harness {
 
         while let Some(latest) = self.task(&task.id) {
             let ctx = self.build_task_ctx(&latest, &runtime);
-            let phase = &spec.phases[idx];
+            let Some(phase) = spec.phases.get(idx) else {
+                break;
+            };
 
             let result: Result<PhaseResult, TaskFailure> = tokio::select! {
-                _ = runtime.cancel.cancelled() => Err(TaskFailure::cancelled()),
+                () = runtime.cancel.cancelled() => Err(TaskFailure::cancelled()),
                 result = (phase.run)(ctx.clone()) => result,
             };
 
@@ -1368,9 +1466,12 @@ impl Harness {
             match result {
                 Ok(PhaseResult::Continue { checkpoint }) => {
                     idx = (idx + 1) % spec.phases.len();
+                    let Some(next_phase) = spec.phases.get(idx) else {
+                        break;
+                    };
                     let mut updated = self.task(&task.id).unwrap_or_else(|| task.clone());
                     updated.status = TaskStatus::Running;
-                    updated.current_phase = Some(spec.phases[idx].name.to_string());
+                    updated.current_phase = Some(next_phase.name.to_string());
                     updated.checkpoint = checkpoint;
                     updated.restarts = 0;
                     updated.updated_at = self.clock.now();
@@ -1386,10 +1487,10 @@ impl Harness {
                 Ok(PhaseResult::Sleep { until, checkpoint }) => {
                     let mut updated = self.task(&task.id).unwrap_or_else(|| task.clone());
                     updated.status = TaskStatus::Sleeping { until };
-                    updated.current_phase = Some(spec.phases[idx].name.to_string());
+                    updated.current_phase = spec.phases.get(idx).map(|p| p.name.to_string());
                     updated.checkpoint = checkpoint;
                     updated.updated_at = self.clock.now();
-                    let _ = self.commit_task_update(updated).await;
+                    self.commit_task_update_logged(updated).await;
                     if let Some(wake) = &self.options.on_wake {
                         wake.on_wake(Wake {
                             active: false,
@@ -1403,48 +1504,35 @@ impl Harness {
                     let next = (idx + 1) % spec.phases.len();
                     let mut updated = self.task(&task.id).unwrap_or_else(|| task.clone());
                     updated.status = TaskStatus::Waiting { on };
-                    updated.current_phase = Some(spec.phases[next].name.to_string());
+                    updated.current_phase = spec.phases.get(next).map(|p| p.name.to_string());
                     updated.checkpoint = checkpoint;
                     updated.updated_at = self.clock.now();
-                    let _ = self.commit_task_update(updated).await;
+                    self.commit_task_update_logged(updated).await;
                     break;
                 }
                 Err(_) if cancelled => {
                     let reason = runtime
                         .abort_kind
                         .lock()
-                        .unwrap_or_else(|e| e.into_inner())
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .unwrap_or(AbortReason::Requested);
                     if let Some(abort) = &spec.abort {
                         let latest = self.task(&task.id).unwrap_or_else(|| task.clone());
                         let ctx = self.build_task_ctx(&latest, &runtime);
                         abort(ctx).await;
                     }
-                    let mut updated = self.task(&task.id).unwrap_or_else(|| task.clone());
-                    updated.status = TaskStatus::Terminal;
-                    updated.outcome = Some(TaskOutcome::Aborted { reason });
-                    updated.updated_at = self.clock.now();
-                    let is_generation = updated.kind == TASK_KIND_GENERATION;
-                    let cid = updated.conversation_id.clone();
-                    let _ = self.commit_task_update(updated.clone()).await;
-                    if is_generation {
-                        if let Some(cid) = &cid {
-                            self.settle_run(cid, &updated, &TaskOutcome::Aborted { reason })
-                                .await;
-                        }
-                    }
+                    let updated = self.task(&task.id).unwrap_or_else(|| task.clone());
+                    let outcome = TaskOutcome::Aborted { reason };
+                    let updated = self.persist_terminal(updated, &outcome).await;
+                    self.settle_generation(&updated, &outcome).await;
                     break;
                 }
                 Err(failure) => {
-                    let mut updated = self.task(&task.id).unwrap_or_else(|| task.clone());
-                    updated.status = TaskStatus::Terminal;
-                    updated.outcome = Some(TaskOutcome::Failed {
+                    let updated = self.task(&task.id).unwrap_or_else(|| task.clone());
+                    let outcome = TaskOutcome::Failed {
                         error: failure.message.clone(),
-                    });
-                    updated.updated_at = self.clock.now();
-                    let is_generation = updated.kind == TASK_KIND_GENERATION;
-                    let cid = updated.conversation_id.clone();
-                    let _ = self.commit_task_update(updated.clone()).await;
+                    };
+                    let updated = self.persist_terminal(updated, &outcome).await;
                     self.report(Report {
                         kind: ReportKind::TaskFaulted,
                         message: format!(
@@ -1456,45 +1544,43 @@ impl Harness {
                         conversation_id: task.conversation_id.clone(),
                         extension: None,
                     });
-                    if is_generation {
-                        if let Some(cid) = &cid {
-                            self.settle_run(
-                                cid,
-                                &updated,
-                                &TaskOutcome::Failed {
-                                    error: failure.message.clone(),
-                                },
-                            )
-                            .await;
-                        }
-                    }
+                    self.settle_generation(&updated, &outcome).await;
                     break;
                 }
             }
         }
-        self.finish_drive(&task.id).await;
+        self.finish_drive(&task.id);
     }
 
-    async fn finish_task(&self, task: &TaskRecord, outcome: TaskOutcome) {
-        let mut updated = self.task(&task.id).unwrap_or_else(|| task.clone());
-        updated.status = TaskStatus::Terminal;
-        updated.outcome = Some(outcome.clone());
-        updated.updated_at = self.clock.now();
-        let is_generation = updated.kind == TASK_KIND_GENERATION;
-        let conversation_id = updated.conversation_id.clone();
-        let _ = self.commit_task_update(updated.clone()).await;
-        if is_generation {
-            if let Some(cid) = &conversation_id {
-                self.settle_run(cid, &updated, &outcome).await;
+    /// Marks a task terminal, persists it and returns the persisted record.
+    async fn persist_terminal(&self, mut task: TaskRecord, outcome: &TaskOutcome) -> TaskRecord {
+        task.status = TaskStatus::Terminal;
+        task.outcome = Some(outcome.clone());
+        task.updated_at = self.clock.now();
+        self.commit_task_update_logged(task.clone()).await;
+        task
+    }
+
+    /// Settles the run bound to a generation task once it reached a terminal state.
+    async fn settle_generation(&self, task: &TaskRecord, outcome: &TaskOutcome) {
+        if task.kind == TASK_KIND_GENERATION {
+            if let Some(conversation_id) = &task.conversation_id {
+                self.settle_run(conversation_id, task, outcome).await;
             }
         }
     }
 
-    async fn finish_drive(&self, task_id: &str) {
+    async fn finish_task(&self, task: &TaskRecord, outcome: TaskOutcome) {
+        let updated = self.task(&task.id).unwrap_or_else(|| task.clone());
+        let updated = self.persist_terminal(updated, &outcome).await;
+        self.settle_generation(&updated, &outcome).await;
+    }
+
+    fn finish_drive(&self, task_id: &str) {
         if let Some(waiters) = self
             .task_waiters
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get_mut(task_id)
         {
             for waiter in waiters.drain(..) {
@@ -1503,11 +1589,17 @@ impl Harness {
         }
         self.running
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(task_id);
         self.wake.notify_one();
     }
 
+    /// Aborts a task and cascades the abort to its children.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError::TaskNotFound`] when the task is unknown, or the
+    /// commit error when the abort state cannot be persisted.
     pub async fn abort_task(&self, task_id: &str) -> Result<(), HarnessError> {
         let task = self
             .task(task_id)
@@ -1519,13 +1611,15 @@ impl Harness {
         let runtime = {
             self.running
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(task_id)
                 .cloned()
         };
         if let Some(runtime) = runtime {
-            *runtime.abort_kind.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(AbortReason::Requested);
+            *runtime
+                .abort_kind
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(AbortReason::Requested);
             runtime.cancel.cancel();
         } else {
             let mut updated = task.clone();
@@ -1555,7 +1649,10 @@ impl Harness {
 
     async fn cascade_abort_children(&self, parent_task_id: &str) {
         let children: Vec<TaskRecord> = {
-            let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+            let state = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state
                 .tasks
                 .values()
@@ -1571,11 +1668,14 @@ impl Harness {
             let live = self
                 .running
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&child.id)
                 .cloned();
             if let Some(runtime) = live {
-                *runtime.abort_kind.lock().unwrap_or_else(|e| e.into_inner()) =
+                *runtime
+                    .abort_kind
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
                     Some(AbortReason::ParentAborted);
                 runtime.cancel.cancel();
             } else {
@@ -1585,11 +1685,17 @@ impl Harness {
                     reason: AbortReason::ParentAborted,
                 });
                 updated.updated_at = self.clock.now();
-                let _ = self.commit_task_update(updated).await;
+                self.commit_task_update_logged(updated).await;
             }
         }
     }
 
+    /// Re-queues a parked task.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError::TaskNotFound`] when the task is unknown, or the
+    /// commit error when the new state cannot be persisted.
     pub async fn retry_task(&self, task_id: &str) -> Result<(), HarnessError> {
         let mut task = self
             .task(task_id)
@@ -1621,7 +1727,7 @@ impl Harness {
         let docs: HashMap<String, Value> = self
             .state
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .docs
             .iter()
             .filter(|((cid, _), _)| cid == conversation_id)
@@ -1634,11 +1740,11 @@ impl Harness {
         self.stream_tx.subscribe()
     }
 
-    pub async fn emit_progress(&self, conversation_id: &str, chunk: Value) {
+    pub fn emit_progress(&self, conversation_id: &str, chunk: Value) {
         let mut dirty = self
             .progress_dirty
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = dirty
             .entry(conversation_id.to_string())
             .or_insert_with(|| serde_json::json!({ "chunks": [] }));
@@ -1652,7 +1758,7 @@ impl Harness {
             let mut dirty = self
                 .progress_dirty
                 .lock()
-                .unwrap_or_else(|e| e.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             dirty.drain().collect()
         };
         for (cid, data) in pending {
@@ -1664,7 +1770,9 @@ impl Harness {
                     Err(_) => continue,
                 }
             };
-            let _ = self.write_batch(batch, ctx).await;
+            if let Err(error) = self.write_batch(batch, ctx).await {
+                warn!(%error, "durable: progress flush failed");
+            }
         }
     }
 
@@ -1679,13 +1787,13 @@ impl Harness {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
-                _ = self.closed.cancelled() => break,
+                () = self.closed.cancelled() => break,
                 _ = ticker.tick() => {},
             }
             let dirty = !self
                 .progress_dirty
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .is_empty();
             if dirty {
                 self.flush_progress(&Ctx::background()).await;
@@ -1693,6 +1801,11 @@ impl Harness {
         }
     }
 
+    /// Reads committed records after `since`, up to `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the storage error when the journal cannot be read.
     pub async fn journal_tail(
         &self,
         since: Seq,
@@ -1729,6 +1842,73 @@ fn generation_task_record(conversation_id: &str, submission_id: &str, now: i64) 
     }
 }
 
+/// How a settled run redistributes the inbox items.
+struct InboxDisposition {
+    /// Items left in the inbox (kept when a failed run continues).
+    remaining: Vec<InboxItem>,
+    /// Submission ids withdrawn after a failed run.
+    withdrawn: Vec<String>,
+    /// Submission ids that start their own run next.
+    next_runs: Vec<String>,
+}
+
+fn inbox_disposition(settings: &Settings, failed: bool, inbox: &InboxDoc) -> InboxDisposition {
+    let mut disposition = InboxDisposition {
+        remaining: Vec::new(),
+        withdrawn: Vec::new(),
+        next_runs: Vec::new(),
+    };
+    if failed && settings.after_failed_run == AfterFailedRun::Withdraw {
+        disposition.withdrawn = inbox
+            .items
+            .iter()
+            .map(|item| item.submission_id.clone())
+            .collect();
+    } else if !failed {
+        disposition.next_runs = inbox
+            .items
+            .iter()
+            .filter(|item| !item.submission_id.is_empty())
+            .map(|item| item.submission_id.clone())
+            .collect();
+    } else {
+        disposition.remaining.clone_from(&inbox.items);
+    }
+    disposition
+}
+
+fn submission_status_for_outcome(outcome: &TaskOutcome) -> SubmissionStatus {
+    match outcome {
+        TaskOutcome::Completed { value } => SubmissionStatus::Done {
+            answer: value.clone(),
+        },
+        TaskOutcome::Failed { error } => SubmissionStatus::Unanswered {
+            reason: UnansweredReason::RunFailed,
+            detail: Some(error.clone()),
+        },
+        TaskOutcome::Aborted { .. } => SubmissionStatus::Unanswered {
+            reason: UnansweredReason::RunFailed,
+            detail: Some("run aborted".into()),
+        },
+    }
+}
+
+/// Queues the inbox rewrite. Returns `false`, after logging, when the inbox
+/// document cannot be serialized.
+fn queue_inbox_rewrite(tx: &mut Tx, conversation_id: &str, remaining: Vec<InboxItem>) -> bool {
+    match serde_json::to_value(InboxDoc { items: remaining }) {
+        Ok(inbox_doc) => {
+            tx.doc_set(conversation_id, DOC_INBOX, inbox_doc);
+            true
+        }
+        Err(error) => {
+            warn!(%error, "durable: inbox doc serialization failed");
+            false
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct BoundRuntime {
     harness: Weak<Harness>,
     task_id: String,
@@ -1736,17 +1916,18 @@ pub struct BoundRuntime {
 }
 
 impl BoundRuntime {
-    fn harness(&self) -> Arc<Harness> {
-        self.harness
-            .upgrade()
-            .expect("harness dropped while tasks still run")
+    fn harness(&self) -> Option<Arc<Harness>> {
+        self.harness.upgrade()
     }
 }
 
 #[async_trait::async_trait]
 impl DurableRuntime for BoundRuntime {
     async fn commit_fn(&self, build: CommitBuild, ctx: &Ctx) -> Result<Seq, HarnessError> {
-        self.harness().commit(build, ctx).await
+        self.harness()
+            .ok_or(HarnessError::Closed)?
+            .commit(build, ctx)
+            .await
     }
 
     async fn execute_nested_tool(
@@ -1756,14 +1937,17 @@ impl DurableRuntime for BoundRuntime {
         key: Option<String>,
         ctx: &Ctx,
     ) -> Result<Value, HarnessError> {
-        let harness = self.harness();
+        let harness = self.harness().ok_or(HarnessError::Closed)?;
         let parent_task_id = self.task_id.clone();
         let conversation_id = self.conversation_id.clone().ok_or_else(|| {
             HarnessError::Commit("nested tool call without a conversation".into())
         })?;
 
         let existing = {
-            let state = harness.state.read().unwrap_or_else(|e| e.into_inner());
+            let state = harness
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(key) = &key {
                 state.tasks.values().find(|t| {
                     t.kind == "px.tool"
@@ -1777,49 +1961,47 @@ impl DurableRuntime for BoundRuntime {
             .cloned()
         };
 
-        let task_id = match existing {
-            Some(existing) => existing.id,
-            None => {
-                let spec_version = harness
-                    .options
-                    .registry
-                    .task_spec("px.tool")
-                    .map(|s| s.version)
-                    .unwrap_or(1);
-                let now = harness.clock.now();
-                let record = TaskRecord {
-                    id: new_id(),
-                    kind: "px.tool".to_string(),
-                    kind_version: spec_version,
-                    owner: Ownership::Task {
-                        id: parent_task_id.clone(),
-                    },
-                    conversation_id: Some(conversation_id.clone()),
-                    status: TaskStatus::Pending,
-                    checkpoint: serde_json::json!({
-                        "name": name,
-                        "arguments": arguments,
-                        "key": key,
-                        "by_model": false,
-                    }),
-                    current_phase: None,
-                    background: false,
-                    abandon_on_restart: false,
-                    restarts: 0,
-                    outcome: None,
-                    trace: None,
-                    created_at: now,
-                    updated_at: now,
-                };
-                let id = record.id.clone();
-                let batch = {
-                    let mut tx = Tx::new(now);
-                    tx.upsert_task(record);
-                    harness.resolve_batch(tx)?
-                };
-                harness.write_batch(batch, ctx).await?;
-                id
-            }
+        let task_id = if let Some(existing) = existing {
+            existing.id
+        } else {
+            let spec_version = harness
+                .options
+                .registry
+                .task_spec("px.tool")
+                .map_or(1, |s| s.version);
+            let now = harness.clock.now();
+            let record = TaskRecord {
+                id: new_id(),
+                kind: "px.tool".to_string(),
+                kind_version: spec_version,
+                owner: Ownership::Task {
+                    id: parent_task_id.clone(),
+                },
+                conversation_id: Some(conversation_id.clone()),
+                status: TaskStatus::Pending,
+                checkpoint: serde_json::json!({
+                    "name": name,
+                    "arguments": arguments,
+                    "key": key,
+                    "by_model": false,
+                }),
+                current_phase: None,
+                background: false,
+                abandon_on_restart: false,
+                restarts: 0,
+                outcome: None,
+                trace: None,
+                created_at: now,
+                updated_at: now,
+            };
+            let id = record.id.clone();
+            let batch = {
+                let mut tx = Tx::new(now);
+                tx.upsert_task(record);
+                harness.resolve_batch(tx)?
+            };
+            harness.write_batch(batch, ctx).await?;
+            id
         };
 
         let outcome = harness.wait_task(&task_id, &ctx.cancel).await;
@@ -1839,24 +2021,20 @@ impl DurableRuntime for BoundRuntime {
     }
 
     async fn emit_progress(&self, chunk: Value, _ctx: &Ctx) {
-        if let Some(cid) = &self.conversation_id {
-            self.harness().emit_progress(cid, chunk).await;
+        if let (Some(cid), Some(harness)) = (&self.conversation_id, self.harness()) {
+            harness.emit_progress(cid, chunk);
         }
     }
 
-    fn emit_stream_event(&self, kind: crate::watch::StreamEventKind, payload: Value) {
-        if let Some(cid) = &self.conversation_id {
-            self.harness().emit_stream_event(cid, kind, payload);
+    fn emit_stream_event(&self, kind: StreamEventKind, payload: Value) {
+        if let (Some(cid), Some(harness)) = (&self.conversation_id, self.harness()) {
+            harness.emit_stream_event(cid, kind, payload);
         }
     }
 
     async fn emit_details(&self, details: Value, _ctx: &Ctx) {
-        if let Some(cid) = &self.conversation_id {
-            self.harness().emit_stream_event(
-                cid,
-                crate::watch::StreamEventKind::ToolExecutionStart,
-                details,
-            );
+        if let (Some(cid), Some(harness)) = (&self.conversation_id, self.harness()) {
+            harness.emit_stream_event(cid, StreamEventKind::ToolExecutionStart, details);
         }
     }
 
@@ -1869,41 +2047,42 @@ impl DurableRuntime for BoundRuntime {
     }
 
     fn registry(&self) -> Option<Arc<Registry>> {
-        Some(self.harness().options.registry.clone())
+        self.harness()
+            .map(|harness| harness.options.registry.clone())
     }
 
     fn retained_output(&self) -> Option<Value> {
-        self.harness()
+        self.harness()?
             .task(&self.task_id)
             .and_then(|t| t.checkpoint.get("retained").cloned())
     }
 
     fn doc(&self, kind: &str) -> Option<Value> {
-        let cid = self.conversation_id.clone()?;
-        self.harness().doc(&cid, kind)
+        let cid = self.conversation_id.as_deref()?;
+        self.harness()?.doc(cid, kind)
     }
 
     fn entries_since_reset(&self) -> Vec<entry::Entry> {
-        let Some(cid) = self.conversation_id.clone() else {
+        let (Some(cid), Some(harness)) = (self.conversation_id.as_deref(), self.harness()) else {
             return Vec::new();
         };
-        self.harness().entries_since_reset(&cid)
+        harness.entries_since_reset(cid)
     }
 
     fn current_task(&self) -> Option<TaskRecord> {
-        self.harness().task(&self.task_id)
+        self.harness()?.task(&self.task_id)
     }
 
     fn lookup_task(&self, task_id: &str) -> Option<TaskRecord> {
-        self.harness().task(task_id)
+        self.harness()?.task(task_id)
     }
 
     fn lookup_submission(&self, submission_id: &str) -> Option<Submission> {
-        self.harness().submission(submission_id)
+        self.harness()?.submission(submission_id)
     }
 
     fn lookup_memo(&self, task_id: &str, key: &str) -> Option<Value> {
-        self.harness().memo(task_id, key)
+        self.harness()?.memo(task_id, key)
     }
 
     async fn spawn_task(
@@ -1915,13 +2094,12 @@ impl DurableRuntime for BoundRuntime {
         options: TaskOptions,
         ctx: &Ctx,
     ) -> Result<String, HarnessError> {
-        let harness = self.harness();
+        let harness = self.harness().ok_or(HarnessError::Closed)?;
         let spec_version = harness
             .options
             .registry
             .task_spec(kind)
-            .map(|s| s.version)
-            .unwrap_or(1);
+            .map_or(1, |s| s.version);
         let now = harness.clock.now();
         let record = TaskRecord {
             id: new_id(),
@@ -1951,10 +2129,13 @@ impl DurableRuntime for BoundRuntime {
     }
 
     async fn drain_inbox(&self, mode: &str, ctx: &Ctx) -> Result<Vec<Submission>, HarnessError> {
-        let Some(cid) = self.conversation_id.clone() else {
+        let Some(cid) = self.conversation_id.as_deref() else {
             return Ok(Vec::new());
         };
-        self.harness().drain_inbox(&cid, mode, ctx).await
+        self.harness()
+            .ok_or(HarnessError::Closed)?
+            .drain_inbox(cid, mode, ctx)
+            .await
     }
 
     async fn set_submission_status(
@@ -1964,6 +2145,7 @@ impl DurableRuntime for BoundRuntime {
         ctx: &Ctx,
     ) -> Result<(), HarnessError> {
         self.harness()
+            .ok_or(HarnessError::Closed)?
             .settle_submission(submission_id, status, ctx)
             .await
     }

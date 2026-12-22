@@ -47,7 +47,7 @@ impl ToolChoice {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct OpenAICompletionsOptions {
     pub base: StreamOptions,
     pub tool_choice: Option<ToolChoice>,
@@ -56,6 +56,7 @@ pub struct OpenAICompletionsOptions {
 }
 
 impl OpenAICompletionsOptions {
+    #[must_use]
     pub fn from_base(base: StreamOptions) -> Self {
         Self {
             base,
@@ -99,6 +100,7 @@ pub struct ResolvedCompat {
     pub vercel_gateway_routing: Option<phoenix_agent_types::ai::VercelGatewayRouting>,
 }
 
+#[must_use]
 pub fn detect_compat(model: &Model) -> ResolvedCompat {
     let provider = model.provider.as_str();
     let base_url = model.base_url.as_str();
@@ -176,6 +178,7 @@ pub fn detect_compat(model: &Model) -> ResolvedCompat {
     }
 }
 
+#[must_use]
 pub fn get_compat(model: &Model) -> ResolvedCompat {
     let detected = detect_compat(model);
     let Some(compat) = model.compat_kind() else {
@@ -296,6 +299,7 @@ pub(crate) fn decode_reasoning_details(signature: Option<&str>) -> Option<Vec<Va
     Some(details.clone())
 }
 
+#[must_use]
 pub fn stream_simple_openai_completions(
     model: &Model,
     context: &Context,
@@ -350,6 +354,7 @@ pub fn stream_simple_openai_completions(
     stream_openai_completions(model, context, Some(&stream_options))
 }
 
+#[derive(Debug)]
 pub struct OpenAICompletionsProvider;
 
 impl Provider for OpenAICompletionsProvider {

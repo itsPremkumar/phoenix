@@ -25,15 +25,24 @@ const MENU_PANELS = [
   "../../src/components/chat-shell/ProjectDropdownMenu.tsx",
   "../../src/components/chat-shell/BotWorkspaceRail.tsx",
 ];
+const FLOATING_MENU_DIALOG = stripComments(
+  read("../../src/components/chat-shell/FloatingMenuDialog.tsx"),
+);
 
 test("mixed-content popovers are labelled dialogs, not menus", () => {
   for (const relative of MENU_PANELS) {
     const source = stripComments(read(relative));
     assert.doesNotMatch(source, /role="menu"/, `${relative}: the panel holds non-menuitem rows`);
     assert.doesNotMatch(source, /role="menuitem"/, `${relative}: a plain button is not a menu item`);
-    assert.match(source, /<dialog/, `${relative}: the popover needs an honest dialog element`);
+    const usesSharedDialog = /<FloatingMenuDialog\b/.test(source);
+    if (usesSharedDialog) {
+      assert.match(source, /<FloatingMenuDialog\b/, `${relative}: the picker uses the shared panel`);
+      assert.match(FLOATING_MENU_DIALOG, /createPortal\(/, "the shared panel is portalled out of clipped ancestors");
+    }
+    const dialogSource = usesSharedDialog ? FLOATING_MENU_DIALOG : source;
+    assert.match(dialogSource, /<dialog/, `${relative}: the popover needs an honest dialog element`);
     assert.match(
-      source,
+      dialogSource,
       /<dialog[\s\S]{0,120}?aria-label=/,
       `${relative}: a dialog must be named`,
     );

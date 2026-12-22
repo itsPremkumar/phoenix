@@ -264,9 +264,9 @@ export function ChatInspector({
               tabIndex={selected ? 0 : -1}
               onClick={() => onTabChange(id)}
               onKeyDown={(event) => onTabKeyDown(event, index)}
-              className={`flex flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-xs font-medium motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${
+              className={`relative flex flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-xs font-medium motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${
                 selected
-                  ? "bg-agent-surface-raised text-agent-ink-primary"
+                  ? "bg-primary/5 text-primary after:absolute after:inset-x-2 after:bottom-0.5 after:h-0.5 after:rounded-full after:bg-primary"
                   : "text-agent-ink-tertiary hover:bg-agent-surface-raised/60 hover:text-agent-ink-primary"
               }`}
             >

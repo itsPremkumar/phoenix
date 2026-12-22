@@ -114,7 +114,7 @@ test("counted nouns are singular at one and plural otherwise", () => {
   assert.equal(pluralCount(1, "conversation", "conversations"), "1 conversation");
 });
 
-test("the header and project menu render counts through the shared helper", () => {
+test("the project menu renders readable counts without another header selector", () => {
   const header = readFileSync(
     new URL("../../src/components/chat/ChatHeader.tsx", import.meta.url),
     "utf8"
@@ -123,11 +123,6 @@ test("the header and project menu render counts through the shared helper", () =
     new URL("../../src/components/chat-shell/ProjectDropdownMenu.tsx", import.meta.url),
     "utf8"
   );
-  assert.match(header, /pluralCount\(projectThreadCount, "chat"\)/);
   assert.match(menu, /pluralCount\(threadCount, "chat"\)/);
-  assert.doesNotMatch(
-    header,
-    /\{projectThreadCount\} chats/,
-    "the raw template is exactly the '1 chats' defect"
-  );
+  assert.doesNotMatch(header, /pluralCount|projectThreadCount|ProjectDropdownMenu/);
 });

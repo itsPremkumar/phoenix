@@ -34,10 +34,10 @@ fn bundle_executable_preserves_package_layout_and_install_method() -> std::io::R
                 platform: standalone_platform(),
             },
             package_layout: Some(CodexPackageLayout {
-                package_dir: package,
-                bin_dir,
-                resources_dir: Some(resources_dir),
-                path_dir: Some(path_dir),
+                package,
+                bin: bin_dir,
+                resources: Some(resources_dir),
+                path: Some(path_dir),
             }),
         }
     );
@@ -62,10 +62,10 @@ fn winget_root_requires_metadata_for_the_actual_executable() -> std::io::Result<
             serde_json::json!({"layoutVersion": 1, "entrypoint": entrypoint}).to_string(),
         )?;
         let expected = (entrypoint == name).then(|| CodexPackageLayout {
-            package_dir: package.clone(),
-            bin_dir: package.clone(),
-            resources_dir: Some(package.join(RESOURCES_DIRNAME)),
-            path_dir: Some(package.join(PATH_DIRNAME)),
+            package: package.clone(),
+            bin: package.clone(),
+            resources: Some(package.join(RESOURCES_DIRNAME)),
+            path: Some(package.join(PATH_DIRNAME)),
         });
         assert_eq!(CodexPackageLayout::from_exe(executable.as_path()), expected);
     }

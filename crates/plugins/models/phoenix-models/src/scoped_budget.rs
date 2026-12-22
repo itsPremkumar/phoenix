@@ -382,4 +382,183 @@ mod tests {
         assert!(budget.cost_is_indeterminate());
         assert_eq!(budget.snapshot().cost_micros, 120);
     }
+
+    #[derive(Default)]
+    struct AccountingSink(std::sync::Mutex<Vec<crate::UsageRecord>>);
+
+    #[async_trait::async_trait]
+    impl crate::UsageSink for AccountingSink {
+        async fn record(&self, record: crate::UsageRecord) -> phoenix_core::Result<()> {
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(record);
+            Ok(())
+        }
+    }
+
+    fn priced_stream_router(
+        provider: Arc<dyn crate::ChatProvider>,
+        sink: Arc<AccountingSink>,
+        budget: Arc<BudgetTracker>,
+    ) -> ModelRouter {
+        let models = [phoenix_config::ModelConfig {
+            id: "priced".into(),
+            provider: "provider".into(),
+            model: "test".into(),
+            pricing: phoenix_core::Pricing {
+                input_per_million: 1.0,
+                output_per_million: 2.0,
+                ..Default::default()
+            },
+            context_window: Some(100),
+            max_output_tokens: Some(10),
+            ..Default::default()
+        }];
+        ModelRouter::new(
+            vec![provider],
+            crate::ModelRegistry::build(&models, &[]),
+            Some(sink),
+            None,
+        )
+        .with_scoped_budget(budget, "accounting-run".into())
+    }
+
+    /// Yields one usage-bearing chunk and then fails.
+    struct FailingAfterUsageProvider;
+
+    #[async_trait::async_trait]
+    impl crate::ChatProvider for FailingAfterUsageProvider {
+        fn id(&self) -> &str {
+            "provider"
+        }
+        fn kind(&self) -> phoenix_core::ProviderKind {
+            phoenix_core::ProviderKind::OpenAiCompatible
+        }
+        async fn complete(&self, _request: &ChatRequest) -> PResult<ChatResponse> {
+            Err(PhoenixError::Internal(
+                "the stream path must be used".into(),
+            ))
+        }
+        async fn stream(&self, _request: ChatRequest) -> PResult<ChatStream> {
+            Ok(Box::pin(futures_util::stream::iter([
+                Ok(crate::ChatChunk {
+                    delta_text: "partial".into(),
+                    usage: Some(Usage {
+                        input_tokens: 1,
+                        output_tokens: 2,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                Err(PhoenixError::provider("provider", "the stream broke")),
+            ])))
+        }
+        async fn list_models(&self) -> PResult<Vec<crate::UpstreamModel>> {
+            Ok(Vec::new())
+        }
+        async fn embeddings(&self, _model: &str, _texts: &[String]) -> PResult<Vec<Vec<f32>>> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// Yields one usage-bearing chunk and then stays pending forever.
+    struct DroppableAfterUsageProvider;
+
+    #[async_trait::async_trait]
+    impl crate::ChatProvider for DroppableAfterUsageProvider {
+        fn id(&self) -> &str {
+            "provider"
+        }
+        fn kind(&self) -> phoenix_core::ProviderKind {
+            phoenix_core::ProviderKind::OpenAiCompatible
+        }
+        async fn complete(&self, _request: &ChatRequest) -> PResult<ChatResponse> {
+            Err(PhoenixError::Internal(
+                "the stream path must be used".into(),
+            ))
+        }
+        async fn stream(&self, _request: ChatRequest) -> PResult<ChatStream> {
+            Ok(Box::pin(async_stream::stream! {
+                yield Ok(crate::ChatChunk {
+                    usage: Some(Usage {
+                        input_tokens: 1,
+                        output_tokens: 2,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
+                std::future::pending::<()>().await;
+            }))
+        }
+        async fn list_models(&self) -> PResult<Vec<crate::UpstreamModel>> {
+            Ok(Vec::new())
+        }
+        async fn embeddings(&self, _model: &str, _texts: &[String]) -> PResult<Vec<Vec<f32>>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_stream_settles_its_reservation_from_the_last_usage() {
+        let sink = Arc::new(AccountingSink::default());
+        let budget = Arc::new(BudgetTracker::new(phoenix_core::Budget::interactive()));
+        let router = priced_stream_router(
+            Arc::new(FailingAfterUsageProvider),
+            sink.clone(),
+            budget.clone(),
+        );
+        let mut stream = router
+            .stream(ChatRequest::new("priced", Vec::new()))
+            .await
+            .unwrap();
+        let first = stream.next().await.unwrap().unwrap();
+        assert_eq!(first.delta_text, "partial");
+        let second = stream.next().await.expect("the provider error is yielded");
+        assert!(second.is_err());
+
+        assert_eq!(
+            budget.snapshot().cost_micros,
+            5,
+            "the measured usage replaces the upper-bound reservation"
+        );
+        assert!(!budget.cost_is_indeterminate());
+        let records = sink
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(records.len(), 1);
+        assert!(!records[0].ok);
+        assert!(records[0].error_kind.is_some());
+    }
+
+    #[tokio::test]
+    async fn dropping_a_stream_after_usage_settles_the_measured_cost() {
+        let sink = Arc::new(AccountingSink::default());
+        let budget = Arc::new(BudgetTracker::new(phoenix_core::Budget::interactive()));
+        let router = priced_stream_router(
+            Arc::new(DroppableAfterUsageProvider),
+            sink.clone(),
+            budget.clone(),
+        );
+        let mut stream = router
+            .stream(ChatRequest::new("priced", Vec::new()))
+            .await
+            .unwrap();
+        let first = stream.next().await.unwrap().unwrap();
+        assert!(first.usage.is_some());
+        drop(stream);
+
+        // The observation write is spawned from `Drop`; one yield lets the
+        // immediate sink task run to completion.
+        tokio::task::yield_now().await;
+        assert_eq!(budget.snapshot().cost_micros, 5);
+        assert!(!budget.cost_is_indeterminate());
+        let records = sink
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].error_kind.as_deref(), Some("stream_dropped"));
+    }
 }

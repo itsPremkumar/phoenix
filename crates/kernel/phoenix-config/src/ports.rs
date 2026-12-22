@@ -1,7 +1,7 @@
 //! Product endpoint defaults, loaded from `config/endpoints.json` at runtime.
 //!
 //! This is the single source of truth for the ports used by the backend, dev UI,
-//! SurrealDB, Ollama and the other local services. Nothing is embedded at compile
+//! `SurrealDB`, Ollama and the other local services. Nothing is embedded at compile
 //! time: the file is discovered at startup and cached. Built-in constants are used
 //! only if no configuration file can be found.
 
@@ -13,15 +13,15 @@ use serde::Deserialize;
 
 /// Fallback values used only when `config/endpoints.json` is unavailable.
 mod fallback {
-    pub const HOST: &str = "127.0.0.1";
-    pub const PHOENIX: u16 = 8181;
-    pub const DEV_UI: u16 = 3000;
-    pub const SURREAL: u16 = 8000;
-    pub const OLLAMA: u16 = 11434;
-    pub const LM_STUDIO: u16 = 1234;
-    pub const VLLM: u16 = 8000;
-    pub const PEER_HINTS: u16 = 8001;
-    pub const OTLP: u16 = 4318;
+    pub(super) const HOST: &str = "127.0.0.1";
+    pub(super) const PHOENIX: u16 = 8181;
+    pub(super) const DEV_UI: u16 = 3000;
+    pub(super) const SURREAL: u16 = 8000;
+    pub(super) const OLLAMA: u16 = 11434;
+    pub(super) const LM_STUDIO: u16 = 1234;
+    pub(super) const VLLM: u16 = 8000;
+    pub(super) const PEER_HINTS: u16 = 8001;
+    pub(super) const OTLP: u16 = 4318;
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -153,52 +153,68 @@ fn load() -> &'static Endpoints {
     })
 }
 
+#[must_use]
 pub fn host() -> &'static str {
     &load().host
 }
+#[must_use]
 pub fn phoenix_port() -> u16 {
     load().phoenix
 }
+#[must_use]
 pub fn dev_ui_port() -> u16 {
     load().dev_ui
 }
+#[must_use]
 pub fn surreal_port() -> u16 {
     load().surreal
 }
+#[must_use]
 pub fn ollama_port() -> u16 {
     load().ollama
 }
+#[must_use]
 pub fn lm_studio_port() -> u16 {
     load().lm_studio
 }
+#[must_use]
 pub fn vllm_port() -> u16 {
     load().vllm
 }
+#[must_use]
 pub fn peer_hints_port() -> u16 {
     load().peer_hints
 }
+#[must_use]
 pub fn otlp_port() -> u16 {
     load().otlp
 }
 
+#[must_use]
 pub fn phoenix_base_url() -> String {
     format!("http://{}:{}", host(), phoenix_port())
 }
+#[must_use]
 pub fn dev_ui_url() -> String {
     format!("http://{}:{}", host(), dev_ui_port())
 }
+#[must_use]
 pub fn surreal_endpoint() -> String {
     format!("ws://{}:{}", host(), surreal_port())
 }
+#[must_use]
 pub fn service_store_bind() -> String {
     format!("{}:{}", host(), surreal_port())
 }
+#[must_use]
 pub fn ollama_base_url() -> String {
     format!("http://{}:{}", host(), ollama_port())
 }
+#[must_use]
 pub fn lm_studio_base_url() -> String {
     format!("http://{}:{}", host(), lm_studio_port())
 }
+#[must_use]
 pub fn vllm_base_url() -> String {
     format!("http://{}:{}", host(), vllm_port())
 }

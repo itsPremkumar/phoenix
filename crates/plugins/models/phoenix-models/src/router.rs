@@ -939,7 +939,14 @@ impl ModelRouter {
         let free = scoped_budget::cost_is_free(&desc);
         let s = stream! {
             let mut b = base;
-            let mut last_usage: Option<Usage> = None;
+            let mut accounting = StreamAccounting::new(
+                reservations,
+                sink,
+                provider,
+                upstream_model,
+                rid,
+                self_metrics,
+            );
             while let Some(mut item) = b.next().await {
                 if let Ok(ref mut c) = item {
                     if let Some(mut usage) = c.usage {
@@ -947,37 +954,18 @@ impl ModelRouter {
                             usage.estimated_cost_usd = registry.estimate_cost(&requested_model, &usage).or(free.then_some(0.0));
                         }
                         c.usage = Some(usage);
-                        last_usage = Some(usage);
+                        accounting.observe(usage);
                     }
+                }
+                if let Err(error) = &item {
+                    accounting.fail(error.class().as_str().to_string()).await;
+                    yield item;
+                    return;
                 }
                 yield item;
             }
-            if let Some(mut u) = last_usage {
-                if u.estimated_cost_usd.is_none() {
-                    if let Some(est) = registry.estimate_cost(&requested_model, &u) {
-                        u.estimated_cost_usd = Some(est);
-                    }
-                }
-                for reservation in reservations {
-                    if let Err(error) = reservation.settle(&u) { yield Err(error); return; }
-                }
-                if let Some(sink) = sink.as_ref() {
-                    if let Err(error) = sink.record(UsageRecord {
-                        provider: provider.clone(),
-                        model: upstream_model.clone(),
-                        run_id: rid.clone(),
-                        latency_ms: 0,
-                        ok: true,
-                        error_kind: None,
-                        usage: u,
-                    }).await {
-                        yield Err(error);
-                        return;
-                    }
-                }
-                if let Some(m) = self_metrics.as_ref() {
-                    m.incr(phoenix_observability::names::MODEL_REQUESTS, 1);
-                }
+            if let Some(error) = accounting.finish().await {
+                yield Err(error);
             }
         };
         Ok(Box::pin(s))
@@ -1071,6 +1059,143 @@ impl ModelRouter {
 
     pub fn classify(error: &PhoenixError) -> ErrorClass {
         error.class()
+    }
+}
+
+/// Budget and usage accounting for one streamed model response.
+///
+/// Reservations settle when the stream ends normally or fails mid-stream. A
+/// consumer can also drop the stream (cancel or disconnect); the guard then
+/// settles from the last observed usage instead of leaving every reservation
+/// to book its whole upper bound as indeterminate, and records the dropped
+/// observation on a best-effort basis.
+struct StreamAccounting {
+    reservations: Vec<phoenix_core::CostReservation>,
+    last_usage: Option<Usage>,
+    sink: Option<Arc<dyn UsageSink>>,
+    provider: String,
+    upstream_model: String,
+    run_id: Option<String>,
+    metrics: Option<Arc<Metrics>>,
+    finished: bool,
+}
+
+impl StreamAccounting {
+    fn new(
+        reservations: Vec<phoenix_core::CostReservation>,
+        sink: Option<Arc<dyn UsageSink>>,
+        provider: String,
+        upstream_model: String,
+        run_id: Option<String>,
+        metrics: Option<Arc<Metrics>>,
+    ) -> Self {
+        Self {
+            reservations,
+            last_usage: None,
+            sink,
+            provider,
+            upstream_model,
+            run_id,
+            metrics,
+            finished: false,
+        }
+    }
+
+    fn observe(&mut self, usage: Usage) {
+        self.last_usage = Some(usage);
+    }
+
+    fn usage_record(&self, usage: Usage, ok: bool, error_kind: Option<String>) -> UsageRecord {
+        UsageRecord {
+            provider: self.provider.clone(),
+            model: self.upstream_model.clone(),
+            run_id: self.run_id.clone(),
+            latency_ms: 0,
+            ok,
+            error_kind,
+            usage,
+        }
+    }
+
+    /// Settle after the provider stream ended normally. Returns an accounting
+    /// failure for the caller to yield after the content.
+    async fn finish(&mut self) -> Option<PhoenixError> {
+        self.finished = true;
+        let usage = self.last_usage.take()?;
+        let mut failure = None;
+        for reservation in self.reservations.drain(..) {
+            if let Err(error) = reservation.settle(&usage) {
+                failure = failure.or(Some(error));
+            }
+        }
+        if let Some(sink) = self.sink.take() {
+            if let Err(error) = sink.record(self.usage_record(usage, true, None)).await {
+                failure = failure.or(Some(error));
+            }
+        }
+        if let Some(metrics) = self.metrics.take() {
+            metrics.incr(phoenix_observability::names::MODEL_REQUESTS, 1);
+        }
+        failure
+    }
+
+    /// Settle after the provider stream yielded an error item.
+    async fn fail(&mut self, error_kind: String) {
+        self.finished = true;
+        if let Some(metrics) = self.metrics.take() {
+            metrics.incr(phoenix_observability::names::MODEL_FAILURES, 1);
+        }
+        let Some(usage) = self.last_usage.take() else {
+            return;
+        };
+        for reservation in self.reservations.drain(..) {
+            if let Err(error) = reservation.settle(&usage) {
+                tracing::warn!(%error, "a failed stream's reservation could not be settled");
+            }
+        }
+        if let Some(sink) = self.sink.take() {
+            if let Err(error) = sink
+                .record(self.usage_record(usage, false, Some(error_kind)))
+                .await
+            {
+                tracing::error!(%error, "a failed stream's usage could not be recorded");
+            }
+        }
+    }
+}
+
+impl Drop for StreamAccounting {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        if let Some(metrics) = self.metrics.take() {
+            metrics.incr(phoenix_observability::names::MODEL_FAILURES, 1);
+        }
+        let Some(usage) = self.last_usage.take() else {
+            return;
+        };
+        for reservation in self.reservations.drain(..) {
+            if let Err(error) = reservation.settle(&usage) {
+                tracing::warn!(%error, "a dropped stream's reservation could not be settled");
+            }
+        }
+        let Some(sink) = self.sink.take() else {
+            return;
+        };
+        let record = self.usage_record(usage, false, Some("stream_dropped".to_string()));
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            tracing::warn!(
+                "a dropped stream's usage could not be recorded: no async runtime is active"
+            );
+            return;
+        };
+        drop(handle.spawn(async move {
+            if let Err(error) = sink.record(record).await {
+                tracing::warn!(%error, "a dropped stream's usage could not be recorded");
+            }
+        }));
     }
 }
 
@@ -1464,6 +1589,25 @@ mod tests {
         assert!(matches!(error, PhoenixError::UnsupportedCapability { .. }));
         assert_eq!(provider.complete_calls.load(Ordering::SeqCst), 0);
         assert_eq!(ModelRouter::classify(&error), ErrorClass::Validation);
+    }
+
+    #[tokio::test]
+    async fn a_streaming_request_is_refused_before_dispatch_when_streaming_is_unsupported() {
+        let mut cfg = test_config();
+        cfg.models[0].capabilities = Some(Capabilities {
+            streaming: CapabilityState::Unsupported,
+            ..Capabilities::default()
+        });
+        let reg = ModelRegistry::build(&cfg.models, &cfg.providers);
+        let provider = Arc::new(EchoProvider::new("echo"));
+        let router = ModelRouter::new(vec![provider], reg, None, None);
+        let request = ChatRequest::new("m1", vec![Message::user("hello")]).streaming();
+        let result = router.stream(request).await;
+        assert!(
+            matches!(&result, Err(PhoenixError::UnsupportedCapability { .. })),
+            "the capability gate must refuse before the adapter is called: {:?}",
+            result.as_ref().err()
+        );
     }
 
     #[test]

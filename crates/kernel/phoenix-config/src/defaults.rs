@@ -28,8 +28,9 @@ const DEFAULTS_DIR_ENV: &str = "PHOENIX_DEFAULTS_DIR";
 /// Cached parsed maps, keyed by the directory they were loaded from. Keying by
 /// path (rather than a single global map) keeps tests with temporary override
 /// directories deterministic while still using `OnceLock` for the hot path.
-static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<HashMap<String, toml::Value>>>>> =
-    OnceLock::new();
+type DirectoryCache = Mutex<HashMap<PathBuf, Arc<HashMap<String, toml::Value>>>>;
+
+static CACHE: OnceLock<DirectoryCache> = OnceLock::new();
 
 /// Resolve the directory that supplies default values.
 fn source_dir() -> Option<PathBuf> {
@@ -97,25 +98,30 @@ fn load_from_dir(dir: &Path) -> HashMap<String, toml::Value> {
     files.sort();
 
     for path in files {
-        let contents = match fs::read_to_string(&path) {
-            Ok(contents) => contents,
-            Err(error) => {
-                tracing::warn!(%error, file = %path.display(), "skipping unreadable default file");
-                continue;
-            }
-        };
-        match toml::from_str::<toml::Value>(&contents) {
-            Ok(toml::Value::Table(table)) => flatten("", &table, &mut values),
-            Ok(_) => {
-                tracing::warn!(file = %path.display(), "default file is not a TOML table; skipping")
-            }
-            Err(error) => {
-                tracing::warn!(%error, file = %path.display(), "invalid TOML in default file; skipping")
-            }
-        }
+        load_file(&path, &mut values);
     }
 
     values
+}
+
+/// Parse one default TOML file into `values`, warning and skipping on failure.
+fn load_file(path: &Path, values: &mut HashMap<String, toml::Value>) {
+    let contents = match fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) => {
+            tracing::warn!(%error, file = %path.display(), "skipping unreadable default file");
+            return;
+        }
+    };
+    match toml::from_str::<toml::Value>(&contents) {
+        Ok(toml::Value::Table(table)) => flatten("", &table, values),
+        Ok(_) => {
+            tracing::warn!(file = %path.display(), "default file is not a TOML table; skipping");
+        }
+        Err(error) => {
+            tracing::warn!(%error, file = %path.display(), "invalid TOML in default file; skipping");
+        }
+    }
 }
 
 /// Return the cached map for a directory, populating it on first use.
@@ -148,6 +154,7 @@ fn configured_from_map<T: DeserializeOwned>(
 }
 
 /// Read a configured default of type `T`, or `None` when it is not configured.
+#[must_use]
 pub fn get<'de, T: Deserialize<'de>>(key: &str) -> Option<T> {
     let dir = source_dir()?;
     let values = cached(&dir);
@@ -158,9 +165,8 @@ pub fn get<'de, T: Deserialize<'de>>(key: &str) -> Option<T> {
 /// value is configured. This is the function used by the generated
 /// `#[serde(default = ...)]` bodies in `lib.rs`.
 pub fn configured<T: DeserializeOwned>(key: &str, fallback: T) -> T {
-    let dir = match source_dir() {
-        Some(dir) => dir,
-        None => return fallback,
+    let Some(dir) = source_dir() else {
+        return fallback;
     };
     let values = cached(&dir);
     configured_from_map(&values, key, fallback)
@@ -200,10 +206,11 @@ memory_retrieval_limit = 9
             configured_from_map(&values, "defaults.max_steps", 60usize),
             60
         );
-        assert_eq!(
-            configured_from_map(&values, "defaults.python_enabled", true),
+        assert!(configured_from_map(
+            &values,
+            "defaults.python_enabled",
             true
-        );
+        ));
         assert_eq!(
             configured_from_map(&values, "defaults.harness_split", "all".to_string()),
             "all"
@@ -331,7 +338,7 @@ memory_retrieval_limit = 9
                 continue;
             }
             let text = fs::read_to_string(&path).unwrap();
-            let parsed: toml::Value = text.parse().unwrap();
+            let parsed: toml::Value = toml::from_str(&text).unwrap();
             let Some(table) = parsed.get("defaults").and_then(toml::Value::as_table) else {
                 panic!("{} has no [defaults] table", path.display());
             };
@@ -356,9 +363,9 @@ memory_retrieval_limit = 9
         assert!(from_lib.len() >= 190, "expected ~199 externalized defaults");
 
         // The intentionally-unconverted defaults must remain untouched.
-        assert!(lib.contains("fn default_port() -> u16 {\n    crate::ports::phoenix_port()"));
+        assert!(lib.contains("fn default_port() -> u16 {\n    ports::phoenix_port()"));
         assert!(lib.contains(
-            "fn default_service_store_bind() -> String {\n    crate::ports::service_store_bind()"
+            "fn default_service_store_bind() -> String {\n    ports::service_store_bind()"
         ));
         assert!(lib.contains("const fn default_voice_max_sessions()"));
     }
@@ -379,7 +386,7 @@ memory_retrieval_limit = 9
 
     fn canon_toml(value: &toml::Value) -> Canon {
         match value {
-            toml::Value::Integer(value) => Canon::Int(*value as i128),
+            toml::Value::Integer(value) => Canon::Int(i128::from(*value)),
             toml::Value::Float(value) => Canon::Float(value.to_string()),
             toml::Value::Boolean(value) => Canon::Bool(*value),
             toml::Value::String(value) => Canon::Str(value.clone()),
@@ -399,15 +406,17 @@ memory_retrieval_limit = 9
                 out.push(ch);
                 if escaped {
                     escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
                 } else if ch == '"' {
                     in_string = false;
+                } else {
+                    escaped = ch == '\\';
                 }
-            } else if ch == '"' {
+                continue;
+            }
+            if ch == '"' {
                 in_string = true;
-                out.push(ch);
-            } else if !ch.is_whitespace() {
+            }
+            if !ch.is_whitespace() {
                 out.push(ch);
             }
         }
@@ -453,10 +462,10 @@ memory_retrieval_limit = 9
             if in_string {
                 if escaped {
                     escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
                 } else if ch == '"' {
                     in_string = false;
+                } else {
+                    escaped = ch == '\\';
                 }
                 continue;
             }
@@ -530,6 +539,12 @@ memory_retrieval_limit = 9
     }
 
     fn canon_rust(expr: &str) -> Canon {
+        // One fallback is a symbolic constant from another crate; evaluate it
+        // with the real constant rather than treating the identifier as a value.
+        const SYMBOLIC_VALUES: &[(&str, &str)] = &[(
+            "phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE",
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )];
         let compact = compact_rust_expr(expr);
         let expr = strip_conversions(&compact);
 
@@ -541,8 +556,7 @@ memory_retrieval_limit = 9
         }
         if expr.starts_with('"') && expr.ends_with('"') {
             return serde_json::from_str::<String>(expr)
-                .map(Canon::Str)
-                .unwrap_or_else(|_| Canon::Unknown(expr.to_string()));
+                .map_or_else(|_| Canon::Unknown(expr.to_string()), Canon::Str);
         }
         match expr {
             "true" => return Canon::Bool(true),
@@ -552,14 +566,15 @@ memory_retrieval_limit = 9
 
         // One fallback is a symbolic constant from another crate; evaluate it
         // with the real constant rather than treating the identifier as a value.
-        const SYMBOLIC_VALUES: &[(&str, &str)] = &[(
-            "phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE",
-            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-        )];
         for (name, value) in SYMBOLIC_VALUES {
             if expr == *name {
                 return Canon::Str((*value).to_string());
             }
+        }
+        if expr == "phoenix_security::credential_pool::UNAUTHORIZED_COOLDOWN.as_secs()" {
+            return Canon::Int(i128::from(
+                phoenix_security::credential_pool::UNAUTHORIZED_COOLDOWN.as_secs(),
+            ));
         }
         if let Some((_, variant)) = expr.rsplit_once("::") {
             // serde renames enum variants with `rename_all = "snake_case"`.
@@ -575,9 +590,9 @@ memory_retrieval_limit = 9
     }
 
     /// Extract `(key, fallback expression)` from every
-    /// `crate::defaults::configured("defaults.key", <literal>)` call site.
+    /// `defaults::configured("defaults.key", <literal>)` call site.
     fn extract_default_calls(source: &str, out: &mut Vec<(String, String)>) {
-        const MARKER: &str = "crate::defaults::configured(";
+        const MARKER: &str = "defaults::configured(";
         let mut rest = source;
         while let Some(position) = rest.find(MARKER) {
             // rustfmt may put the key on the line after the call's `(`, so
@@ -606,10 +621,10 @@ memory_retrieval_limit = 9
                 if in_string {
                     if escaped {
                         escaped = false;
-                    } else if ch == '\\' {
-                        escaped = true;
                     } else if ch == '"' {
                         in_string = false;
+                    } else {
+                        escaped = ch == '\\';
                     }
                     continue;
                 }
@@ -671,10 +686,9 @@ memory_retrieval_limit = 9
             if path.extension().and_then(|ext| ext.to_str()) != Some("toml") {
                 continue;
             }
-            let parsed: toml::Value = fs::read_to_string(&path)
-                .expect("read default file")
-                .parse()
-                .expect("parse default file");
+            let parsed: toml::Value =
+                toml::from_str(&fs::read_to_string(&path).expect("read default file"))
+                    .expect("parse default file");
             let table = parsed
                 .get("defaults")
                 .and_then(toml::Value::as_table)

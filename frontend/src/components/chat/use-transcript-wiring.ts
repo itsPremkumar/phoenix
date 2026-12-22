@@ -69,15 +69,17 @@ export function useTranscriptWiring({
    * fallbacks are the same seven rungs; a degraded read must still render a
    * working picker, so this is never left empty.
    */
-  const [effortLadder, setEffortLadder] =
-    useState<readonly string[]>(FALLBACK_LADDER);
+  const [effortLadder, setEffortLadder] = useState<readonly string[]>(FALLBACK_LADDER);
   const [effortLabels, setEffortLabels] =
     useState<Readonly<Record<string, string>>>(FALLBACK_LABELS);
   // Auto-follow and the "Latest" pill are wired in their own module: following
   // is armed on mount, disarmed only by a real scroll away from the bottom, and
   // re-armed by the pill.
-  const { scrolledUp, handleTranscriptScroll, jumpToLatest } =
-    useTranscriptFollow({ transcriptRef, messagesEndRef });
+  const { scrolledUp, handleTranscriptScroll, jumpToLatest } = useTranscriptFollow({
+    transcriptRef,
+    messagesEndRef,
+    messages,
+  });
 
   // The current hit's index in the message list, for the transcript window.
   const hitIndex = search.current

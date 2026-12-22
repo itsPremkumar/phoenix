@@ -11,7 +11,7 @@ use crate::{scan_text, EgressPolicy, Redactor};
 
 /// Route state for the security API: the egress policy every SSRF check
 /// applies. The plugin host builds it from the operator's configuration.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct SecurityApiState {
     egress: EgressPolicy,
 }
@@ -89,7 +89,7 @@ async fn ssrf_check_handler(
     };
 
     match policy.check_url(&parsed) {
-        Ok(_) => Ok(Json(json!({
+        Ok(()) => Ok(Json(json!({
             "allowed": true,
             "url": payload.url
         }))),

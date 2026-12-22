@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::commit::{Seq, Tx};
 use crate::doc::{AgentConfig, InboxDoc, InboxItem, DOC_AGENT, DOC_INBOX};
 use crate::entry::{Entry, EntryData};
-use crate::error::HarnessError;
+use crate::error::{CommitError, HarnessError};
 use crate::harness::Harness;
 use crate::task::{
     Ownership, Submission, SubmissionPayload, SubmissionStatus, TaskOptions, TaskRecord,
@@ -29,21 +29,31 @@ pub struct SubmitInput {
     pub when_busy: Option<WhenBusy>,
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct ConversationHandle {
     pub(crate) harness: Arc<Harness>,
     pub(crate) id: String,
 }
 
 impl ConversationHandle {
+    #[must_use]
     pub fn id(&self) -> &str {
         &self.id
     }
 
+    #[must_use]
     pub fn harness(&self) -> &Arc<Harness> {
         &self.harness
     }
 
+    /// Admits a user submission, queueing it when a run is already active.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError::ReadOnly`] or [`HarnessError::Closed`] on a
+    /// read-only or closed harness, [`HarnessError::ConversationBusy`] when the
+    /// conversation rejects while busy, or the commit error when the
+    /// submission cannot be persisted.
     pub async fn submit(
         &self,
         input: SubmitInput,
@@ -83,6 +93,12 @@ impl ConversationHandle {
         self.admit(submission, input.when_busy, ctx).await
     }
 
+    /// Appends a custom entry to this conversation and returns its id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError::Commit`] for a reserved entry kind, or when the
+    /// entry cannot be committed.
     pub async fn write_entry(
         &self,
         kind: &str,
@@ -158,11 +174,9 @@ impl ConversationHandle {
                         _ => "follow_up".to_string(),
                     },
                 });
-                tx.doc_set(
-                    &self.id,
-                    DOC_INBOX,
-                    serde_json::to_value(inbox).expect("inbox"),
-                );
+                let inbox_doc = serde_json::to_value(inbox)
+                    .map_err(|error| HarnessError::Commit(format!("inbox doc: {error}")))?;
+                tx.doc_set(&self.id, DOC_INBOX, inbox_doc);
                 let batch = self.harness.resolve_batch(tx)?;
                 self.harness.write_batch(batch, ctx).await?;
                 Ok(SubmissionHandle {
@@ -173,16 +187,20 @@ impl ConversationHandle {
         }
     }
 
+    /// Replaces the agent configuration document of this conversation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError`] when the configuration cannot be serialized
+    /// or committed.
     pub async fn configure(&self, config: AgentConfig, ctx: &Ctx) -> Result<Seq, HarnessError> {
         let id = self.id.clone();
         self.harness
             .commit(
                 Box::new(move |tx: &mut Tx| {
-                    tx.doc_set(
-                        &id,
-                        DOC_AGENT,
-                        serde_json::to_value(&config).expect("agent"),
-                    );
+                    let agent_doc = serde_json::to_value(&config)
+                        .map_err(|error| CommitError::Rejected(format!("agent doc: {error}")))?;
+                    tx.doc_set(&id, DOC_AGENT, agent_doc);
                     Ok(())
                 }),
                 ctx,
@@ -190,6 +208,13 @@ impl ConversationHandle {
             .await
     }
 
+    /// Aborts the active run, writes a reset entry and settles queued inbox
+    /// submissions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError`] when the active run cannot be aborted or the
+    /// reset entry cannot be committed.
     pub async fn reset(&self, note: Option<String>, ctx: &Ctx) -> Result<Seq, HarnessError> {
         if let Some(run) = self.harness.active_generation_task(&self.id) {
             self.harness.abort_task(&run.id).await?;
@@ -226,9 +251,8 @@ impl ConversationHandle {
                 )
                 .await
             {
-                Ok(()) => {}
                 // A submission that no longer exists cannot be stranded Pending.
-                Err(HarnessError::SubmissionNotFound(_)) => {}
+                Ok(()) | Err(HarnessError::SubmissionNotFound(_)) => {}
                 Err(_) => unsettled.push(item),
             }
         }
@@ -240,11 +264,11 @@ impl ConversationHandle {
                 Box::new({
                     let id = self.id.clone();
                     move |tx: &mut Tx| {
-                        tx.doc_set(
-                            &id,
-                            DOC_INBOX,
-                            serde_json::to_value(InboxDoc { items: unsettled }).expect("inbox"),
-                        );
+                        let inbox_doc = serde_json::to_value(InboxDoc { items: unsettled })
+                            .map_err(|error| {
+                                CommitError::Rejected(format!("inbox doc: {error}"))
+                            })?;
+                        tx.doc_set(&id, DOC_INBOX, inbox_doc);
                         Ok(())
                     }
                 }),
@@ -254,6 +278,11 @@ impl ConversationHandle {
         Ok(seq)
     }
 
+    /// Aborts the active generation run of this conversation, if any.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError`] when the run cannot be aborted.
     pub async fn abort(&self, ctx: &Ctx) -> Result<(), HarnessError> {
         let _ = ctx;
         if let Some(run) = self.harness.active_generation_task(&self.id) {
@@ -262,6 +291,11 @@ impl ConversationHandle {
         Ok(())
     }
 
+    /// Spawns a compaction task for this conversation and returns its id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError`] when the compaction task cannot be persisted.
     pub async fn compact(
         &self,
         instructions: Option<String>,
@@ -279,6 +313,13 @@ impl ConversationHandle {
             .await
     }
 
+    /// Forks this conversation at `entry_id` into a new conversation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError::Commit`] when `entry_id` is unknown, or the
+    /// error when the fork conversation or its copied entries cannot be
+    /// committed.
     pub async fn fork(
         &self,
         entry_id: &str,
@@ -294,7 +335,7 @@ impl ConversationHandle {
             .create_conversation(Ownership::conversation(self.id.clone()), None, ctx)
             .await?;
         let target = forked.id.clone();
-        let copy: Vec<Entry> = entries[..=cut].to_vec();
+        let copy: Vec<Entry> = entries.iter().take(cut + 1).cloned().collect();
         self.harness
             .commit(
                 Box::new(move |tx: &mut Tx| {
@@ -310,6 +351,7 @@ impl ConversationHandle {
         Ok(forked)
     }
 
+    #[must_use]
     pub fn view(&self) -> (Vec<Entry>, HashMap<String, Value>) {
         let (entries, docs, _rx) = self.harness.watch(&self.id);
         (entries, docs)
@@ -334,11 +376,10 @@ impl ConversationHandle {
                         Ok(event) if event.conversation_id() == conversation_id => {
                             return Some((event, (rx, conversation_id)));
                         }
-                        // Another conversation's event is never this subscriber's.
-                        Ok(_) => continue,
-                        // A lagged receiver missed events; the next delivered event
-                        // still belongs to this conversation, so keep draining.
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        // Another conversation's event is never this subscriber's;
+                        // a lagged receiver missed events, but the next delivered
+                        // event still belongs to this conversation, so keep draining.
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
                     }
                 }
@@ -346,20 +387,23 @@ impl ConversationHandle {
         )
     }
 
+    #[must_use]
     pub fn usage(&self) -> crate::doc::UsageDoc {
         self.harness.usage(&self.id)
     }
 
+    #[must_use]
     pub fn active_run(&self) -> Option<TaskRecord> {
         self.harness.active_generation_task(&self.id)
     }
 
+    #[must_use]
     pub fn run_status(&self) -> Option<TaskStatus> {
         self.active_run().map(|t| t.status)
     }
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct SubmissionHandle {
     harness: Arc<Harness>,
     id: String,
@@ -370,10 +414,17 @@ impl SubmissionHandle {
         Self { harness, id }
     }
 
+    #[must_use]
     pub fn id(&self) -> &str {
         &self.id
     }
 
+    /// Waits until the submission is no longer pending.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError::Commit`] when the wait is cancelled; the work
+    /// itself keeps running.
     pub async fn wait(&self, ctx: &Ctx) -> Result<Submission, HarnessError> {
         loop {
             if let Some(submission) = self.harness.submission(&self.id) {
@@ -383,14 +434,20 @@ impl SubmissionHandle {
             }
             let notify = self.harness.register_submission_waiter(&self.id);
             tokio::select! {
-                _ = ctx.cancel.cancelled() => {
+                () = ctx.cancel.cancelled() => {
                     return Err(HarnessError::Commit("wait cancelled (the work continues)".into()));
                 }
-                _ = notify.notified() => {},
+                () = notify.notified() => {},
             }
         }
     }
 
+    /// Withdraws the submission while it is still pending.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError::SubmissionNotFound`] when the submission is
+    /// unknown, or the commit error when the withdrawal cannot be persisted.
     pub async fn abort(&self, ctx: &Ctx) -> Result<(), HarnessError> {
         let submission = self
             .harness
@@ -411,6 +468,7 @@ impl SubmissionHandle {
             .await
     }
 
+    #[must_use]
     pub fn state(&self) -> Option<Submission> {
         self.harness.submission(&self.id)
     }

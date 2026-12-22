@@ -38,6 +38,7 @@ pub struct CompositionEntry {
 }
 
 impl CompiledComposition {
+    #[must_use]
     pub fn inspection(&self) -> CompositionInspection {
         let plugins = self
             .manifests

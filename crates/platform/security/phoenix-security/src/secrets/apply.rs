@@ -33,6 +33,7 @@ pub struct ApplyReport {
 }
 
 impl ApplyReport {
+    #[must_use]
     pub fn written(&self) -> usize {
         self.outcomes
             .iter()
@@ -46,6 +47,14 @@ struct Snapshot {
     contents: Option<String>,
 }
 
+/// Apply a validated plan to the credential store and dotenv files.
+///
+/// # Errors
+///
+/// Returns [`SecretPlanError::Invalid`] when the plan or a reference is
+/// invalid, [`SecretPlanError::Store`] when the store cannot be read or
+/// serialized, and [`SecretPlanError::Write`] / [`SecretPlanError::RolledBack`]
+/// when a write fails (the machine is restored first when it does).
 pub fn apply(
     plan: &Plan,
     store_path: &std::path::Path,
@@ -59,17 +68,9 @@ pub fn apply(
     let mut snapshots: Vec<Snapshot> = Vec::new();
     let mut scrubbed: Vec<PathBuf> = Vec::new();
 
-    let mut resolved: Vec<(usize, String)> = Vec::with_capacity(plan.targets.len());
-    for (index, target) in plan.targets.iter().enumerate() {
-        let value = target
-            .reference
-            .resolve()
-            .map_err(|error| SecretPlanError::Invalid(error.to_string()))?;
-        resolved.push((index, value));
-    }
+    let resolved = resolve_targets(plan)?;
 
-    let store = read_store(store_path)?;
-    let mut store_value = store;
+    let mut store_value = read_store(store_path)?;
 
     let mut dotenvs: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for target in plan.dotenv_targets() {
@@ -83,40 +84,7 @@ pub fn apply(
     }
 
     if dry_run {
-        for (index, target) in plan.targets.iter().enumerate() {
-            let value = &resolved[index].1;
-            let unchanged = match target.target_type {
-                TargetType::AuthStoreApiKey => {
-                    let provider = provider_of(target);
-                    store_value
-                        .get("providers")
-                        .and_then(Value::as_object)
-                        .and_then(|providers| providers.get(&provider))
-                        .and_then(Value::as_str)
-                        == Some(value.as_str())
-                }
-                TargetType::DotenvValue => {
-                    let name = target.segments()[1].clone();
-                    let file = target.file.clone().unwrap_or_default();
-                    dotenvs
-                        .get(&file)
-                        .and_then(|entries| entries.get(&name))
-                        .map(|current| current == value)
-                        .unwrap_or(false)
-                }
-            };
-            outcomes.push(if unchanged {
-                ApplyOutcome::Unchanged
-            } else {
-                ApplyOutcome::Written
-            });
-        }
-        return Ok(ApplyReport {
-            outcomes,
-            restored: Vec::new(),
-            scrubbed: Vec::new(),
-            dry_run: true,
-        });
+        return dry_run_report(plan, &resolved, &store_value, &dotenvs);
     }
 
     for target in &plan.targets {
@@ -142,21 +110,17 @@ pub fn apply(
         }
     }
 
-    for (index, target) in plan.targets.iter().enumerate() {
-        let value = &resolved[index].1;
+    for (target, value) in plan.targets.iter().zip(&resolved) {
         let outcome = match target.target_type {
             TargetType::AuthStoreApiKey => {
                 let provider = provider_of(target);
                 set_store_value(&mut store_value, &provider, value)
             }
             TargetType::DotenvValue => {
-                let name = target.segments()[1].clone();
+                let name = dotenv_entry_name(target)?;
                 let file = target.file.clone().unwrap_or_default();
                 let entries = dotenvs.entry(file).or_default();
-                let changed = entries
-                    .get(&name)
-                    .map(|current| current != value)
-                    .unwrap_or(true);
+                let changed = entries.get(&name).is_none_or(|current| current != value);
                 entries.insert(name, value.clone());
                 changed
             }
@@ -188,7 +152,7 @@ pub fn apply(
             if !path.exists() {
                 continue;
             }
-            let name = &target.segments()[1];
+            let name = dotenv_entry_name(target)?;
             let Ok(contents) = std::fs::read_to_string(&path) else {
                 continue;
             };
@@ -222,6 +186,65 @@ pub fn apply(
             .collect(),
         scrubbed,
         dry_run: false,
+    })
+}
+
+fn resolve_targets(plan: &Plan) -> Result<Vec<String>, SecretPlanError> {
+    let mut resolved = Vec::with_capacity(plan.targets.len());
+    for target in &plan.targets {
+        let value = target
+            .reference
+            .resolve()
+            .map_err(|error| SecretPlanError::Invalid(error.to_string()))?;
+        resolved.push(value);
+    }
+    Ok(resolved)
+}
+
+fn dotenv_entry_name(target: &PlanTarget) -> Result<String, SecretPlanError> {
+    target.segments().get(1).cloned().ok_or_else(|| {
+        SecretPlanError::Invalid(format!("target `{}` has no value segment", target.path))
+    })
+}
+
+fn dry_run_report(
+    plan: &Plan,
+    resolved: &[String],
+    store_value: &Value,
+    dotenvs: &BTreeMap<String, BTreeMap<String, String>>,
+) -> Result<ApplyReport, SecretPlanError> {
+    let mut outcomes = Vec::with_capacity(plan.targets.len());
+    for (target, value) in plan.targets.iter().zip(resolved) {
+        let unchanged = match target.target_type {
+            TargetType::AuthStoreApiKey => {
+                let provider = provider_of(target);
+                store_value
+                    .get("providers")
+                    .and_then(Value::as_object)
+                    .and_then(|providers| providers.get(&provider))
+                    .and_then(Value::as_str)
+                    == Some(value.as_str())
+            }
+            TargetType::DotenvValue => {
+                let name = dotenv_entry_name(target)?;
+                let file = target.file.clone().unwrap_or_default();
+                dotenvs
+                    .get(&file)
+                    .and_then(|entries| entries.get(&name))
+                    .is_some_and(|current| current == value)
+            }
+        };
+        outcomes.push(if unchanged {
+            ApplyOutcome::Unchanged
+        } else {
+            ApplyOutcome::Written
+        });
+    }
+    Ok(ApplyReport {
+        outcomes,
+        restored: Vec::new(),
+        scrubbed: Vec::new(),
+        dry_run: true,
     })
 }
 
@@ -259,8 +282,7 @@ fn set_store_value(store: &mut Value, provider: &str, value: &str) -> bool {
     let changed = providers
         .get(provider)
         .and_then(Value::as_str)
-        .map(|current| current != value)
-        .unwrap_or(true);
+        .is_none_or(|current| current != value);
     providers.insert(provider.to_string(), Value::String(value.to_string()));
     changed
 }
@@ -321,13 +343,16 @@ fn render_dotenv(entries: &BTreeMap<String, String>) -> String {
 
 fn restore(snapshots: &[Snapshot]) {
     for snapshot in snapshots {
-        match &snapshot.contents {
-            Some(contents) => {
-                let _ = std::fs::write(&snapshot.path, contents);
-            }
-            None => {
-                let _ = std::fs::remove_file(&snapshot.path);
-            }
+        let restored = match &snapshot.contents {
+            Some(contents) => std::fs::write(&snapshot.path, contents),
+            None => std::fs::remove_file(&snapshot.path),
+        };
+        if let Err(error) = restored {
+            tracing::warn!(
+                path = %snapshot.path.display(),
+                %error,
+                "could not restore a credential file after a failed plan"
+            );
         }
     }
 }

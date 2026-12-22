@@ -83,10 +83,12 @@ pub enum ModelSource<'a> {
 }
 
 impl<'a> ModelSource<'a> {
+    #[must_use]
     pub fn is_snapshot(&self) -> bool {
         matches!(self, ModelSource::Snapshot(_))
     }
 
+    #[must_use]
     pub fn snapshot(&self) -> Option<&Arc<ModelsConfig>> {
         match self {
             ModelSource::Snapshot(models) => Some(models),
@@ -94,6 +96,7 @@ impl<'a> ModelSource<'a> {
         }
     }
 
+    #[must_use]
     pub fn boot(&self) -> Option<&'a [LegacyModel]> {
         match self {
             ModelSource::Boot(models) => Some(*models),
@@ -115,16 +118,19 @@ pub struct PluginSource<'a> {
 
 impl<'a> PluginSource<'a> {
     /// The snapshot plugin section, when one is installed.
+    #[must_use]
     pub fn snapshot(&self) -> Option<&'a PluginEnablement> {
         self.snapshot
     }
 
     /// The boot plugin table.
+    #[must_use]
     pub fn boot(&self) -> &'a BTreeMap<String, PluginActivation> {
         self.boot
     }
 
     /// Activation for `id`: snapshot first, then boot, per key.
+    #[must_use]
     pub fn activation(&self, id: &str) -> Option<&'a PluginActivation> {
         if let Some(snapshot) = self.snapshot {
             if let Some(activation) = snapshot.plugins.get(id) {
@@ -136,6 +142,7 @@ impl<'a> PluginSource<'a> {
 
     /// Enabled flag with the same per-key merge; a missing id is disabled,
     /// matching [`PluginEnablement::enabled`].
+    #[must_use]
     pub fn enabled(&self, id: &str) -> bool {
         self.activation(id)
             .is_some_and(|activation| activation.enabled)
@@ -152,7 +159,7 @@ impl<'a> PluginSource<'a> {
         let boot_entries = self
             .boot
             .iter()
-            .filter(move |(id, _)| snapshot.map_or(true, |plugins| !plugins.contains_key(*id)))
+            .filter(move |(id, _)| snapshot.is_none_or(|plugins| !plugins.contains_key(*id)))
             .map(|(id, activation)| (id.as_str(), activation));
         snapshot_entries.chain(boot_entries)
     }
@@ -168,6 +175,7 @@ pub struct ConfigView<'a> {
 
 impl<'a> ConfigView<'a> {
     /// Build a view over an optional snapshot and the boot config.
+    #[must_use]
     pub fn new(snapshot: Option<Arc<RuntimeConfig>>, boot: &'a Config) -> Self {
         Self {
             snapshot,
@@ -185,17 +193,20 @@ impl<'a> ConfigView<'a> {
     }
 
     /// The installed snapshot, if any.
+    #[must_use]
     pub fn snapshot(&self) -> Option<&RuntimeConfig> {
         self.snapshot.as_deref()
     }
 
     /// Provenance of `section`, when the caller supplied a source map.
+    #[must_use]
     pub fn section_source(&self, section: Section) -> Option<LayerSource> {
         self.sources
             .and_then(|sources| sources.get(&section).copied())
     }
 
     /// The model catalog section, when a snapshot is installed.
+    #[must_use]
     pub fn model_catalog(&self) -> Option<&ModelCatalogSection> {
         self.snapshot
             .as_deref()
@@ -203,18 +214,21 @@ impl<'a> ConfigView<'a> {
     }
 
     /// The raw model table: the snapshot's `Arc` when present, never a default.
+    #[must_use]
     pub fn models(&self) -> Option<Arc<ModelsConfig>> {
         self.model_catalog()
             .map(|section| Arc::clone(&section.models))
     }
 
     /// The raw provider table: the snapshot's `Arc` when present.
+    #[must_use]
     pub fn providers(&self) -> Option<Arc<ProvidersConfig>> {
         self.model_catalog()
             .map(|section| Arc::clone(&section.providers))
     }
 
     /// The resolved catalog: the snapshot's `Arc` when present.
+    #[must_use]
     pub fn catalog(&self) -> Option<Arc<ResolvedCatalog>> {
         self.model_catalog()
             .map(|section| Arc::clone(&section.catalog))
@@ -222,6 +236,7 @@ impl<'a> ConfigView<'a> {
 
     /// Model table with the boot fallback, for call sites that have not
     /// migrated yet.
+    #[must_use]
     pub fn model_source(&self) -> ModelSource<'a> {
         match self.models() {
             Some(models) => ModelSource::Snapshot(models),
@@ -230,16 +245,19 @@ impl<'a> ConfigView<'a> {
     }
 
     /// The operator selections section, when a snapshot is installed.
+    #[must_use]
     pub fn operator(&self) -> Option<&OperatorSelections> {
         self.snapshot.as_deref().map(|snapshot| &snapshot.operator)
     }
 
     /// The raw operator config: the snapshot's `Arc` when present.
+    #[must_use]
     pub fn operator_config(&self) -> Option<&OperatorConfig> {
         self.operator().map(|operator| operator.config.as_ref())
     }
 
     /// Per-plugin activation, merged snapshot-first over the boot table.
+    #[must_use]
     pub fn plugins(&self) -> PluginSource<'_> {
         PluginSource {
             snapshot: self.snapshot.as_deref().map(|snapshot| &snapshot.plugins),
@@ -248,6 +266,7 @@ impl<'a> ConfigView<'a> {
     }
 
     /// The workspace settings section, when a snapshot is installed.
+    #[must_use]
     pub fn workspace(&self) -> Option<&WorkspaceSettings> {
         self.snapshot.as_deref().map(|snapshot| &snapshot.workspace)
     }
@@ -279,6 +298,7 @@ impl<'a> ConfigView<'a> {
     }
 
     /// Plugin composition: the snapshot value when installed, else boot.
+    #[must_use]
     pub fn plugin_composition(&self) -> SectionSource<'_, PluginComposition> {
         match self.workspace() {
             Some(workspace) => SectionSource::Snapshot(workspace.plugin_composition.clone()),
@@ -287,6 +307,7 @@ impl<'a> ConfigView<'a> {
     }
 
     /// Toolset table: the snapshot value when installed, else boot.
+    #[must_use]
     pub fn toolsets(&self) -> SectionSource<'_, BTreeMap<String, ToolsetConfig>> {
         match self.workspace() {
             Some(workspace) => SectionSource::Snapshot(workspace.toolsets.clone()),
@@ -340,11 +361,11 @@ mod tests {
         assert!(Arc::ptr_eq(&catalog, &snapshot.model_catalog.catalog));
         assert!(std::ptr::eq(
             view.operator().expect("snapshot operator"),
-            &snapshot.operator
+            &raw const snapshot.operator
         ));
         assert!(std::ptr::eq(
             view.workspace().expect("snapshot workspace"),
-            &snapshot.workspace
+            &raw const snapshot.workspace
         ));
     }
 
@@ -409,11 +430,15 @@ mod tests {
 
     #[test]
     fn default_model_prefers_workspace_then_operator_then_boot() {
-        let mut boot = Config::default();
-        boot.default_model = Some("boot/model".into());
+        let boot = Config {
+            default_model: Some("boot/model".into()),
+            ..Config::default()
+        };
 
-        let mut snapshot = RuntimeConfig::default();
-        snapshot.operator = operator("operator/model");
+        let mut snapshot = RuntimeConfig {
+            operator: operator("operator/model"),
+            ..RuntimeConfig::default()
+        };
         let view = ConfigView::new(Some(Arc::new(snapshot.clone())), &boot);
         assert_eq!(view.default_model().as_deref(), Some("operator/model"));
 

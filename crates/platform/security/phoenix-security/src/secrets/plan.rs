@@ -51,7 +51,8 @@ pub enum RefSource {
 }
 
 impl RefSource {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             RefSource::Env => "env",
             RefSource::File => "file",
@@ -88,6 +89,7 @@ impl SecretRef {
         }
     }
 
+    #[must_use]
     pub fn describe(&self) -> String {
         match self.source {
             RefSource::Env => format!("env:{}", self.id),
@@ -96,6 +98,12 @@ impl SecretRef {
         }
     }
 
+    /// Resolve this reference to its value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlanError::EmptyRefValue`] when the resolved value is empty
+    /// or the reference cannot be read.
     pub fn resolve(&self) -> Result<String, PlanError> {
         let value = match self.source {
             RefSource::Env => std::env::var(&self.id).unwrap_or_default(),
@@ -111,6 +119,9 @@ impl SecretRef {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns the same errors as [`SecretRef::resolve`].
     pub fn check(&self) -> Result<(), PlanError> {
         self.resolve().map(|_| ())
     }
@@ -125,24 +136,25 @@ pub enum TargetType {
 }
 
 impl TargetType {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             TargetType::AuthStoreApiKey => "auth-store.apiKey",
             TargetType::DotenvValue => "dotenv.value",
         }
     }
 
-    fn accepts_path(&self, segments: &[&str]) -> bool {
+    fn accepts_path(self, segments: &[&str]) -> bool {
         match self {
-            TargetType::AuthStoreApiKey => segments.len() == 2 && segments[0] == "providers",
-            TargetType::DotenvValue => segments.len() == 2 && segments[0] == "dotenv",
+            TargetType::AuthStoreApiKey => matches!(segments, ["providers", _]),
+            TargetType::DotenvValue => matches!(segments, ["dotenv", _]),
         }
     }
 
-    fn provider_from_path(&self, segments: &[&str]) -> Option<String> {
-        match self {
-            TargetType::AuthStoreApiKey if segments.len() == 2 => Some(segments[1].to_string()),
-            _ => None,
+    fn provider_from_path(self, segments: &[&str]) -> Option<String> {
+        match (self, segments) {
+            (TargetType::AuthStoreApiKey, [_, provider]) => Some((*provider).to_string()),
+            (TargetType::AuthStoreApiKey | TargetType::DotenvValue, _) => None,
         }
     }
 }
@@ -163,17 +175,25 @@ pub struct PlanTarget {
 }
 
 impl PlanTarget {
+    #[must_use]
     pub fn segments(&self) -> Vec<String> {
         match &self.path_segments {
             Some(segments) => segments.clone(),
             None => self
                 .path
                 .split('.')
-                .map(|segment| segment.to_string())
+                .map(ToString::to_string)
                 .collect(),
         }
     }
 
+    /// Check the target's path and provider against its type.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlanError`] when the path is empty or has an empty or
+    /// forbidden segment, the path shape does not fit the target type, or the
+    /// provider is missing or mismatched.
     pub fn validate(&self) -> Result<(), PlanError> {
         if self.path.trim().is_empty() {
             return Err(PlanError::EmptyPath(self.path.clone()));
@@ -255,10 +275,16 @@ fn default_protocol_version() -> u32 {
 use std::collections::BTreeMap;
 
 impl Plan {
+    /// Read and parse a plan file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlanError::NotAPlan`] when the file cannot be read, exceeds
+    /// [`crate::secrets::MAX_PLAN_BYTES`], or is not valid plan JSON.
     pub fn read(path: &std::path::Path) -> Result<Self, PlanError> {
         let metadata = std::fs::metadata(path)
             .map_err(|error| PlanError::NotAPlan(format!("{}: {error}", path.display())))?;
-        if metadata.len() as usize > crate::secrets::MAX_PLAN_BYTES {
+        if usize::try_from(metadata.len()).unwrap_or(usize::MAX) > crate::secrets::MAX_PLAN_BYTES {
             return Err(PlanError::NotAPlan(format!(
                 "{} is larger than {} bytes",
                 path.display(),
@@ -272,11 +298,23 @@ impl Plan {
         })
     }
 
+    /// Parse a plan from JSON text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlanError::NotAPlan`] when `text` is not valid plan JSON.
     pub fn parse(text: &str) -> Result<Self, PlanError> {
         serde_json::from_str(text)
             .map_err(|error| PlanError::NotAPlan(format!("not a valid plan: {error}")))
     }
 
+    /// Check the plan's version, protocol, target count and every target.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PlanError`] describing the first unsupported version,
+    /// malformed target, conflicting provider operation, or unresolved
+    /// reference.
     pub fn validate(&self) -> Result<(), PlanError> {
         if self.version != 1 {
             return Err(PlanError::UnsupportedVersion(self.version));
@@ -306,6 +344,7 @@ impl Plan {
         Ok(())
     }
 
+    #[must_use]
     pub fn auth_store_targets(&self) -> Vec<&PlanTarget> {
         self.targets
             .iter()
@@ -313,6 +352,7 @@ impl Plan {
             .collect()
     }
 
+    #[must_use]
     pub fn dotenv_targets(&self) -> Vec<&PlanTarget> {
         self.targets
             .iter()

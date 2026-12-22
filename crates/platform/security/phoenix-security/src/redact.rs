@@ -10,6 +10,16 @@ pub struct Redactor {
     patterns: Vec<Regex>,
 }
 
+impl std::fmt::Debug for Redactor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never render the registered secrets themselves.
+        f.debug_struct("Redactor")
+            .field("registered_secrets", &self.secrets.len())
+            .field("patterns", &self.patterns.len())
+            .finish()
+    }
+}
+
 impl Default for Redactor {
     fn default() -> Self {
         Self::new()
@@ -17,6 +27,7 @@ impl Default for Redactor {
 }
 
 impl Redactor {
+    #[must_use]
     pub fn new() -> Self {
         // These regexes are the credential-shaped half of the redaction policy;
         // the plain prefix lists live in config/security-redaction.json and are
@@ -51,6 +62,7 @@ impl Redactor {
         }
     }
 
+    #[must_use]
     pub fn with_secrets(mut self, secrets: &[&str]) -> Self {
         for secret in secrets {
             self.register_secret(secret);
@@ -58,6 +70,7 @@ impl Redactor {
         self
     }
 
+    #[must_use]
     pub fn redact(&self, input: &str) -> String {
         if input.is_empty() {
             return String::new();
@@ -70,7 +83,7 @@ impl Redactor {
         }
         for pattern in &self.patterns {
             if pattern.as_str().contains("BEGIN") {
-                output = self.redact_pem(&output);
+                output = Self::redact_pem(&output);
                 continue;
             }
             output = pattern.replace_all(&output, REDACTED).to_string();
@@ -78,10 +91,9 @@ impl Redactor {
         output
     }
 
-    fn redact_pem(&self, input: &str) -> String {
-        let begin = match input.find("-----BEGIN") {
-            Some(idx) => idx,
-            None => return input.to_string(),
+    fn redact_pem(input: &str) -> String {
+        let Some(begin) = input.find("-----BEGIN") else {
+            return input.to_string();
         };
         let end_marker = match input[begin..].find("-----END") {
             Some(rel) => begin + rel,
@@ -89,11 +101,11 @@ impl Redactor {
         };
         let closing = input[end_marker + 5..]
             .find("-----")
-            .map(|offset| end_marker + 5 + offset + 5)
-            .unwrap_or(input.len());
+            .map_or(input.len(), |offset| end_marker + 5 + offset + 5);
         format!("{}{}{}", &input[..begin], REDACTED, &input[closing..])
     }
 
+    #[must_use]
     pub fn redact_json(&self, value: &Value) -> Value {
         match value {
             Value::String(s) => Value::String(self.redact(s)),

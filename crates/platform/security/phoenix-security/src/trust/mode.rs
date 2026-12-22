@@ -23,6 +23,7 @@ pub enum SessionMode {
 }
 
 impl SessionMode {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             SessionMode::Default => "default",
@@ -34,6 +35,7 @@ impl SessionMode {
         }
     }
 
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             SessionMode::Default => "Ask before edits",
@@ -45,6 +47,7 @@ impl SessionMode {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         let normalized = value.trim().to_ascii_lowercase().replace(['-', ' '], "_");
         Some(match normalized.as_str() {
@@ -58,18 +61,22 @@ impl SessionMode {
         })
     }
 
+    #[must_use]
     pub fn settable_from_settings(self) -> bool {
         !matches!(self, SessionMode::Auto | SessionMode::BypassPermissions)
     }
 
+    #[must_use]
     pub fn bypasses_prompts(self) -> bool {
         matches!(self, SessionMode::BypassPermissions)
     }
 
+    #[must_use]
     pub fn is_read_only(self) -> bool {
         matches!(self, SessionMode::Plan)
     }
 
+    #[must_use]
     pub fn cycle(self) -> Self {
         match self {
             SessionMode::Default => SessionMode::AcceptEdits,
@@ -81,6 +88,7 @@ impl SessionMode {
         }
     }
 
+    #[must_use]
     pub fn all() -> &'static [SessionMode] {
         &[
             SessionMode::Default,
@@ -92,6 +100,7 @@ impl SessionMode {
         ]
     }
 
+    #[must_use]
     pub fn authority(self) -> u8 {
         match self {
             SessionMode::Plan => 0,
@@ -103,6 +112,7 @@ impl SessionMode {
         }
     }
 
+    #[must_use]
     pub fn may_switch_to(self, next: SessionMode) -> bool {
         next.authority() <= self.authority()
     }
@@ -117,6 +127,7 @@ pub enum ModeSource {
 }
 
 impl ModeSource {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             ModeSource::Flag => "flag",
@@ -139,6 +150,7 @@ pub struct RejectedMode {
     pub reason: String,
 }
 
+#[must_use]
 pub fn resolve_mode(
     flag: Option<SessionMode>,
     settings: Option<SessionMode>,
@@ -191,6 +203,7 @@ pub enum CapabilityClass {
 }
 
 impl CapabilityClass {
+    #[must_use]
     pub fn is_mutating(self) -> bool {
         matches!(
             self,
@@ -199,6 +212,7 @@ impl CapabilityClass {
     }
 }
 
+#[must_use]
 pub fn classify_capability(name: &str) -> CapabilityClass {
     let name = name.trim();
     let bare = name.rsplit("__").next().unwrap_or(name);
@@ -242,6 +256,7 @@ pub fn classify_capability(name: &str) -> CapabilityClass {
     CapabilityClass::Other
 }
 
+#[must_use]
 pub fn fold_mode(
     mode: SessionMode,
     base: ToolDecision,

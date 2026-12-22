@@ -67,7 +67,7 @@ fn resolve_deployment_name(model: &Model, options: Option<&AzureOpenAIResponsesO
     mapped.unwrap_or_else(|| model.id.clone())
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct AzureOpenAIResponsesOptions {
     pub base: StreamOptions,
     pub reasoning_effort: Option<ModelThinkingLevel>,
@@ -79,6 +79,7 @@ pub struct AzureOpenAIResponsesOptions {
 }
 
 impl AzureOpenAIResponsesOptions {
+    #[must_use]
     pub fn from_base(base: StreamOptions) -> Self {
         Self {
             base,
@@ -237,6 +238,7 @@ fn build_params(
     Value::Object(params)
 }
 
+#[must_use]
 pub fn stream_azure_openai_responses(
     model: &Model,
     context: &Context,
@@ -437,6 +439,7 @@ async fn run_stream(
     Ok(())
 }
 
+#[must_use]
 pub fn stream_simple_azure_openai_responses(
     model: &Model,
     context: &Context,
@@ -486,6 +489,7 @@ pub fn stream_simple_azure_openai_responses(
     stream_azure_openai_responses(model, context, Some(&stream_options))
 }
 
+#[derive(Debug)]
 pub struct AzureOpenAIResponsesProvider;
 
 impl Provider for AzureOpenAIResponsesProvider {

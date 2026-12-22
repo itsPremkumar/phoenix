@@ -29,6 +29,7 @@ impl WatchEvent {
     /// so a subscriber watching one conversation must drop the events whose id
     /// does not match its own - otherwise it receives other conversations'
     /// document contents.
+    #[must_use]
     pub fn conversation_id(&self) -> &str {
         match self {
             Self::Doc {

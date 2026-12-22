@@ -3,68 +3,85 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 
 #[derive(Debug, Clone)]
 pub struct WorkerPoolConfig {
-    pub max_cpu_workers: usize,
-    pub max_io_concurrency: usize,
-    pub max_model_concurrency_openai: usize,
-    pub max_model_concurrency_anthropic: usize,
-    pub max_model_concurrency_local: usize,
+    pub cpu_workers: usize,
+    pub io_concurrency: usize,
+    pub openai_concurrency: usize,
+    pub anthropic_concurrency: usize,
+    pub local_concurrency: usize,
 }
 
 impl Default for WorkerPoolConfig {
     fn default() -> Self {
         let num_cpus = num_cpus();
         Self {
-            max_cpu_workers: num_cpus.saturating_sub(1).max(1),
-            max_io_concurrency: 128,
-            max_model_concurrency_openai: 10,
-            max_model_concurrency_anthropic: 8,
-            max_model_concurrency_local: 2,
+            cpu_workers: num_cpus.saturating_sub(1).max(1),
+            io_concurrency: 128,
+            openai_concurrency: 10,
+            anthropic_concurrency: 8,
+            local_concurrency: 2,
         }
     }
 }
 
 fn num_cpus() -> usize {
-    std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
+    std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get)
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct WorkerPoolManager {
-    cpu_semaphore: Arc<Semaphore>,
-    io_semaphore: Arc<Semaphore>,
-    openai_semaphore: Arc<Semaphore>,
-    anthropic_semaphore: Arc<Semaphore>,
-    local_model_semaphore: Arc<Semaphore>,
+    cpu: Arc<Semaphore>,
+    io: Arc<Semaphore>,
+    openai: Arc<Semaphore>,
+    anthropic: Arc<Semaphore>,
+    local_model: Arc<Semaphore>,
 }
 
 impl WorkerPoolManager {
+    #[expect(clippy::needless_pass_by_value, reason = "public API; by-reference constructor ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn new(config: WorkerPoolConfig) -> Self {
         Self {
-            cpu_semaphore: Arc::new(Semaphore::new(config.max_cpu_workers)),
-            io_semaphore: Arc::new(Semaphore::new(config.max_io_concurrency)),
-            openai_semaphore: Arc::new(Semaphore::new(config.max_model_concurrency_openai)),
-            anthropic_semaphore: Arc::new(Semaphore::new(config.max_model_concurrency_anthropic)),
-            local_model_semaphore: Arc::new(Semaphore::new(config.max_model_concurrency_local)),
+            cpu: Arc::new(Semaphore::new(config.cpu_workers)),
+            io: Arc::new(Semaphore::new(config.io_concurrency)),
+            openai: Arc::new(Semaphore::new(config.openai_concurrency)),
+            anthropic: Arc::new(Semaphore::new(config.anthropic_concurrency)),
+            local_model: Arc::new(Semaphore::new(config.local_concurrency)),
         }
     }
 
+    /// # Panics
+    ///
+    /// Panics if the CPU semaphore has been closed.
+    #[expect(clippy::expect_used, reason = "the semaphore is owned here and never closed; a Result return would ripple across the workspace and is tracked as a follow-up")]
     pub async fn acquire_cpu_permit(&self) -> SemaphorePermit<'_> {
-        self.cpu_semaphore.acquire().await.expect("Semaphore valid")
+        self.cpu.acquire().await.expect("Semaphore valid")
     }
 
+    /// # Panics
+    ///
+    /// Panics if the I/O semaphore has been closed.
+    #[expect(clippy::expect_used, reason = "the semaphore is owned here and never closed; a Result return would ripple across the workspace and is tracked as a follow-up")]
     pub async fn acquire_io_permit(&self) -> SemaphorePermit<'_> {
-        self.io_semaphore.acquire().await.expect("Semaphore valid")
+        self.io.acquire().await.expect("Semaphore valid")
     }
 
+    /// # Panics
+    ///
+    /// Panics if the model semaphore has been closed.
+    #[expect(clippy::expect_used, reason = "the semaphore is owned here and never closed; a Result return would ripple across the workspace and is tracked as a follow-up")]
     pub async fn acquire_model_permit(&self, provider: &str) -> SemaphorePermit<'_> {
         match provider {
-            "anthropic" => self.anthropic_semaphore.acquire().await.expect("Valid"),
-            "local" => self.local_model_semaphore.acquire().await.expect("Valid"),
-            _ => self.openai_semaphore.acquire().await.expect("Valid"),
+            "anthropic" => self.anthropic.acquire().await.expect("Valid"),
+            "local" => self.local_model.acquire().await.expect("Valid"),
+            _ => self.openai.acquire().await.expect("Valid"),
         }
     }
 
+    /// # Panics
+    ///
+    /// Panics if the blocking task is cancelled because the runtime is shutting
+    /// down or the CPU semaphore has been closed.
+    #[expect(clippy::expect_used, reason = "spawn_blocking only fails when the runtime is shutting down; a Result return would ripple across the workspace and is tracked as a follow-up")]
     pub async fn run_cpu<F, T>(&self, task: F) -> T
     where
         F: FnOnce() -> T + Send + 'static,
@@ -76,22 +93,28 @@ impl WorkerPoolManager {
             .expect("spawn_blocking succeeded")
     }
 
+    #[must_use]
     pub fn stats(&self) -> WorkerPoolStats {
         WorkerPoolStats {
-            available_cpu: self.cpu_semaphore.available_permits(),
-            available_io: self.io_semaphore.available_permits(),
-            available_openai: self.openai_semaphore.available_permits(),
-            available_anthropic: self.anthropic_semaphore.available_permits(),
-            available_local_model: self.local_model_semaphore.available_permits(),
+            cpu: self.cpu.available_permits(),
+            io: self.io.available_permits(),
+            openai: self.openai.available_permits(),
+            anthropic: self.anthropic.available_permits(),
+            local_model: self.local_model.available_permits(),
         }
     }
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct WorkerPoolStats {
-    pub available_cpu: usize,
-    pub available_io: usize,
-    pub available_openai: usize,
-    pub available_anthropic: usize,
-    pub available_local_model: usize,
+    #[serde(rename = "available_cpu")]
+    pub cpu: usize,
+    #[serde(rename = "available_io")]
+    pub io: usize,
+    #[serde(rename = "available_openai")]
+    pub openai: usize,
+    #[serde(rename = "available_anthropic")]
+    pub anthropic: usize,
+    #[serde(rename = "available_local_model")]
+    pub local_model: usize,
 }

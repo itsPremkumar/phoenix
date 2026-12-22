@@ -82,11 +82,11 @@ pub enum WebSocketTransportError {
     Runtime { message: String },
 }
 
-pub const WEBSOCKET_CLOSE_CODE_STATUS: u16 = 1005;
-pub const WEBSOCKET_CLOSE_CODE_ABNORMAL: u16 = 1006;
-pub const WEBSOCKET_CLOSE_CODE_PROTOCOL: u16 = 1002;
-pub const WEBSOCKET_CLOSE_CODE_TOO_BIG: u16 = 1009;
-pub const WEBSOCKET_CONNECTION_ENDED_REASON: &str = "Connection ended";
+pub(crate) const WEBSOCKET_CLOSE_CODE_STATUS: u16 = 1005;
+pub(crate) const WEBSOCKET_CLOSE_CODE_ABNORMAL: u16 = 1006;
+pub(crate) const WEBSOCKET_CLOSE_CODE_PROTOCOL: u16 = 1002;
+pub(crate) const WEBSOCKET_CLOSE_CODE_TOO_BIG: u16 = 1009;
+pub(crate) const WEBSOCKET_CONNECTION_ENDED_REASON: &str = "Connection ended";
 
 impl WebSocketTransportError {
     pub fn close(code: u16, reason: &str) -> Self {
@@ -194,7 +194,7 @@ impl std::fmt::Display for CodexStreamError {
     }
 }
 
-pub fn is_stale_codex_continuation_error(error: &CodexStreamError) -> bool {
+pub(crate) fn is_stale_codex_continuation_error(error: &CodexStreamError) -> bool {
     match error {
         CodexStreamError::Api(api) => api
             .code
@@ -236,30 +236,21 @@ fn codex_usage_limit_message(
     }
     let plan = error
         .plan_type
-        .map(|plan| format!(" ({plan} plan)"))
-        .unwrap_or_default();
-    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
+        .map_or_else(String::new, |plan| format!(" ({plan} plan)"));
     let retry_after_ms = error
         .resets_at
         .map(|resets_at| {
             resets_at
                 .saturating_mul(1000)
-                .saturating_sub(now_ms() as i64)
+                .saturating_sub(i64::try_from(now_ms()).unwrap_or(i64::MAX))
         })
-        .map(|ms| ms.max(0) as u64);
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
-    let when = retry_after_ms
-        .map(|ms| {
-            format!(
-                " Try again in ~{} min.",
-                (ms as f64 / 60_000.0).round() as u64
-            )
-        })
-        .unwrap_or_default();
+        .map(|ms| u64::try_from(ms.max(0)).unwrap_or(0));
+    let when = retry_after_ms.map_or_else(String::new, |ms| {
+        format!(
+            " Try again in ~{} min.",
+            ms.saturating_add(30_000).div_euclid(60_000)
+        )
+    });
     let friendly = format!("You have hit your ChatGPT usage limit{plan}.{when}")
         .trim()
         .to_string();
@@ -272,7 +263,7 @@ fn code_regex_match(code: &str) -> bool {
         || code.contains("rate_limit_exceeded")
 }
 
-pub async fn parse_error_response(response: &mut HttpResponse) -> CodexApiError {
+pub(crate) async fn parse_error_response(response: &mut HttpResponse) -> CodexApiError {
     let status = response.status;
     let mut message;
     let mut code: Option<String> = None;
@@ -293,15 +284,19 @@ pub async fn parse_error_response(response: &mut HttpResponse) -> CodexApiError 
         if let Some(err) = parsed.get("error") {
             let payload = error_payload(err);
             code = payload.code.or(payload.type_).map(str::to_string);
-            if let Some((friendly, body_retry_after_ms)) =
-                codex_usage_limit_message(&payload, Some(status))
-            {
-                message = friendly;
-                if let Some(body_retry_after_ms) = body_retry_after_ms {
-                    retry_after_ms = Some(retry_after_ms.unwrap_or(0).max(body_retry_after_ms));
+            match codex_usage_limit_message(&payload, Some(status)) {
+                Some((friendly, body_retry_after_ms)) => {
+                    message = friendly;
+                    if let Some(body_retry_after_ms) = body_retry_after_ms {
+                        retry_after_ms =
+                            Some(retry_after_ms.unwrap_or(0).max(body_retry_after_ms));
+                    }
                 }
-            } else if let Some(err_message) = payload.message {
-                message = err_message.to_string();
+                None => {
+                    if let Some(err_message) = payload.message {
+                        message = err_message.to_string();
+                    }
+                }
             }
         }
     }
@@ -316,12 +311,12 @@ pub async fn parse_error_response(response: &mut HttpResponse) -> CodexApiError 
 }
 
 #[derive(Debug)]
-pub struct MappedCodexEvent {
+pub(crate) struct MappedCodexEvent {
     pub event: Value,
     pub done: bool,
 }
 
-pub fn map_codex_event(event: Value) -> Result<MappedCodexEvent, CodexStreamError> {
+pub(crate) fn map_codex_event(event: Value) -> Result<MappedCodexEvent, CodexStreamError> {
     let Some(event_type) = event.get("type").and_then(Value::as_str) else {
         return Ok(MappedCodexEvent { event, done: false });
     };
@@ -330,11 +325,10 @@ pub fn map_codex_event(event: Value) -> Result<MappedCodexEvent, CodexStreamErro
         let flat_code = event.get("code").and_then(Value::as_str).unwrap_or("");
         let flat_message = event.get("message").and_then(Value::as_str).unwrap_or("");
         let nested = event.get("error").filter(|error| error.is_object());
-        #[allow(clippy::cast_possible_truncation)]
         let status = event
             .get("status_code")
             .and_then(Value::as_u64)
-            .map(|s| s as u16);
+            .map(|s| u16::try_from(s).unwrap_or(u16::MAX));
         let code = if flat_code.is_empty() {
             nested
                 .and_then(|nested| {
@@ -407,14 +401,21 @@ pub fn map_codex_event(event: Value) -> Result<MappedCodexEvent, CodexStreamErro
             let mut response = response.clone();
             if let Some(status) = response.get("status") {
                 let normalized_status = normalize_codex_status(status);
-                response["status"] = match normalized_status {
+                let value = match normalized_status {
                     Some(status) => json!(status),
                     None => Value::Null,
                 };
+                if let Some(object) = response.as_object_mut() {
+                    object.insert("status".to_string(), value);
+                }
             }
-            normalized["response"] = response;
+            if let Some(object) = normalized.as_object_mut() {
+                object.insert("response".to_string(), response);
+            }
         }
-        normalized["type"] = json!("response.completed");
+        if let Some(object) = normalized.as_object_mut() {
+            object.insert("type".to_string(), json!("response.completed"));
+        }
         return Ok(MappedCodexEvent {
             event: normalized,
             done: true,
@@ -436,7 +437,7 @@ fn normalize_codex_status(status: &Value) -> Option<&'static str> {
     }
 }
 
-pub fn get_codex_service_tier_cost_multiplier(model_id: &str, service_tier: Option<&str>) -> f64 {
+pub(crate) fn get_codex_service_tier_cost_multiplier(model_id: &str, service_tier: Option<&str>) -> f64 {
     match service_tier {
         Some("flex") => 0.5,
         Some("priority") => {
@@ -450,7 +451,7 @@ pub fn get_codex_service_tier_cost_multiplier(model_id: &str, service_tier: Opti
     }
 }
 
-pub fn apply_codex_service_tier_pricing(
+pub(crate) fn apply_codex_service_tier_pricing(
     usage: &mut Usage,
     service_tier: Option<&str>,
     model_id: &str,
@@ -471,7 +472,7 @@ pub fn apply_codex_service_tier_pricing(
     .into();
 }
 
-pub fn resolve_codex_service_tier(
+pub(crate) fn resolve_codex_service_tier(
     response_service_tier: Option<String>,
     request_service_tier: Option<String>,
 ) -> Option<String> {
@@ -483,7 +484,7 @@ pub fn resolve_codex_service_tier(
     response_service_tier.or(request_service_tier)
 }
 
-pub fn append_transport_failure_diagnostic(
+pub(crate) fn append_transport_failure_diagnostic(
     output: &mut AssistantMessage,
     error: &WebSocketTransportError,
     configured_transport: &str,
@@ -515,7 +516,7 @@ fn transport_failure_details(
     events_emitted: bool,
     request_bytes: usize,
 ) -> Value {
-    let mut details = serde_json::Map::new();
+    let mut details = Map::new();
     details.insert(
         "configuredTransport".to_string(),
         Value::String(configured_transport.to_string()),
@@ -758,7 +759,7 @@ mod tests {
             response_model: None,
             response_id: None,
             diagnostics: None,
-            usage: crate::types::Usage::default(),
+            usage: Usage::default(),
             stop_reason: crate::types::StopReason::Stop,
             stop_reason_raw: None,
             error_message: None,
@@ -822,7 +823,7 @@ mod tests {
             response_model: None,
             response_id: None,
             diagnostics: None,
-            usage: crate::types::Usage::default(),
+            usage: Usage::default(),
             stop_reason: crate::types::StopReason::Error,
             stop_reason_raw: None,
             error_message: Some(error.to_string()),

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub const STORAGE_PROVIDER: &str = "phoenix-storage-surrealdb";
 
+#[must_use]
 pub fn baselines_dir() -> std::path::PathBuf {
     // Kept inside the crate so the baseline files travel with the library that
     // reads them. They used to live in config/arch-baselines, which was deleted
@@ -28,10 +29,12 @@ pub struct DependencySpec {
 }
 
 impl DependencySpec {
+    #[must_use]
     pub fn package_name(&self, key: &str) -> String {
         self.package.clone().unwrap_or_else(|| key.to_string())
     }
 
+    #[must_use]
     pub fn keeps_default_features(&self, workspace_default_features: Option<bool>) -> bool {
         self.default_features.unwrap_or_else(|| {
             if self.workspace {
@@ -59,6 +62,7 @@ pub struct MemberManifest {
 }
 
 impl MemberManifest {
+    #[must_use]
     pub fn all_dependencies(&self) -> Vec<(DependencySection, String, DependencySpec)> {
         let mut all = Vec::new();
         for (section, deps) in [
@@ -89,6 +93,9 @@ pub enum GateError {
     Parse(String, String),
 }
 
+/// # Errors
+///
+/// Returns an error when the manifest TOML is invalid.
 pub fn parse_manifest(contents: &str, label: &str) -> Result<MemberManifest, GateError> {
     #[derive(Deserialize)]
     struct Raw {
@@ -137,6 +144,9 @@ pub fn parse_manifest(contents: &str, label: &str) -> Result<MemberManifest, Gat
     })
 }
 
+/// # Errors
+///
+/// Returns an error when the manifest cannot be read or parsed.
 pub fn load_manifest(path: &Path) -> Result<MemberManifest, GateError> {
     let contents = std::fs::read_to_string(path)
         .map_err(|error| GateError::Io(path.display().to_string(), error.to_string()))?;
@@ -146,7 +156,7 @@ pub fn load_manifest(path: &Path) -> Result<MemberManifest, GateError> {
 #[derive(Debug, Clone)]
 pub struct Member {
     pub package: String,
-    pub member_path: String,
+    pub path: String,
     pub manifest: MemberManifest,
 }
 
@@ -164,6 +174,7 @@ pub struct WorkspaceDependency {
     pub package: Option<String>,
 }
 
+#[must_use]
 pub fn tree_crates(repo_root: &Path) -> Vec<Member> {
     let mut crates = Vec::new();
     for path in crates_in_the_tree(repo_root) {
@@ -173,13 +184,16 @@ pub fn tree_crates(repo_root: &Path) -> Vec<Member> {
         };
         crates.push(Member {
             package: manifest.package.clone(),
-            member_path: path,
+            path,
             manifest,
         });
     }
     crates
 }
 
+/// # Errors
+///
+/// Returns an error when the workspace manifest cannot be read or parsed.
 pub fn workspace_members(workspace_manifest: &Path) -> Result<Vec<Member>, GateError> {
     #[derive(Deserialize, Default)]
     struct Raw {
@@ -202,21 +216,24 @@ pub fn workspace_members(workspace_manifest: &Path) -> Result<Vec<Member>, GateE
         .parent()
         .unwrap_or_else(|| Path::new("."));
     let mut members = Vec::new();
-    for member_path in raw.workspace.members {
-        let manifest_path = root.join(&member_path).join("Cargo.toml");
+    for path in raw.workspace.members {
+        let manifest_path = root.join(&path).join("Cargo.toml");
         if !manifest_path.is_file() {
             continue;
         }
         let manifest = load_manifest(&manifest_path)?;
         members.push(Member {
             package: manifest.package.clone(),
-            member_path: member_path.replace('\\', "/"),
+            path: path.replace('\\', "/"),
             manifest,
         });
     }
     Ok(members)
 }
 
+/// # Errors
+///
+/// Returns an error when the workspace manifest cannot be read or parsed.
 pub fn workspace_dependencies(
     workspace_manifest: &Path,
 ) -> Result<BTreeMap<String, WorkspaceDependency>, GateError> {
@@ -294,6 +311,7 @@ impl std::fmt::Display for EngineDepViolation {
     }
 }
 
+#[must_use]
 pub fn engine_dep_crates(
     members: &[Member],
     workspace: &BTreeMap<String, WorkspaceDependency>,
@@ -316,6 +334,7 @@ pub fn engine_dep_crates(
     crates
 }
 
+#[must_use]
 pub fn engine_dep_findings(
     baseline: &EngineDepBaseline,
     current: &BTreeSet<String>,
@@ -351,6 +370,7 @@ impl std::fmt::Display for SurrealFileViolation {
     }
 }
 
+#[must_use]
 pub fn surreal_patterns() -> Vec<Regex> {
     [
         r"\.query\(",
@@ -359,10 +379,11 @@ pub fn surreal_patterns() -> Vec<Regex> {
         r"RELATE ",
     ]
     .iter()
-    .map(|pattern| Regex::new(pattern).expect("the SurrealQL pattern is valid"))
+    .filter_map(|pattern| Regex::new(pattern).ok())
     .collect()
 }
 
+#[must_use]
 pub fn file_touches_surreal(contents: &str, patterns: &[Regex]) -> bool {
     contents
         .lines()
@@ -376,7 +397,7 @@ pub fn surreal_files(repo_root: &Path, members: &[Member]) -> BTreeMap<String, B
         if member.package == STORAGE_PROVIDER {
             continue;
         }
-        let root = repo_root.join(&member.member_path);
+        let root = repo_root.join(&member.path);
         for entry in walkdir::WalkDir::new(&root)
             .into_iter()
             .filter_map(Result::ok)
@@ -410,6 +431,7 @@ pub fn surreal_files(repo_root: &Path, members: &[Member]) -> BTreeMap<String, B
     files
 }
 
+#[must_use]
 pub fn surreal_file_findings(
     baseline: &SurrealFilesBaseline,
     current: &BTreeMap<String, BTreeSet<String>>,
@@ -418,9 +440,7 @@ pub fn surreal_file_findings(
     for (crate_name, files) in current {
         let recorded = baseline.files.get(crate_name);
         for file in files {
-            let known = recorded
-                .map(|recorded| recorded.contains(file))
-                .unwrap_or(false);
+            let known = recorded.is_some_and(|recorded| recorded.contains(file));
             if !known {
                 found.push(SurrealFileViolation {
                     crate_name: crate_name.clone(),
@@ -455,10 +475,12 @@ impl std::fmt::Display for UnusedDepViolation {
     }
 }
 
+#[must_use]
 pub fn lib_name(crate_name: &str) -> String {
     crate_name.replace('-', "_")
 }
 
+#[must_use]
 pub fn source_uses_crate(contents: &str, lib: &str) -> bool {
     let path_use = format!("{lib}::");
     let root_use = format!("use {lib};");
@@ -498,7 +520,7 @@ pub fn unused_workspace_deps(
                 continue;
             }
             let lib = lib_name(&name);
-            let member_root = repo_root.join(&member.member_path);
+            let member_root = repo_root.join(&member.path);
             let mut used = false;
             for entry in walkdir::WalkDir::new(&member_root)
                 .into_iter()
@@ -541,6 +563,7 @@ pub fn unused_workspace_deps(
     unused
 }
 
+#[must_use]
 pub fn unused_dep_findings(
     baseline: &UnusedDepsBaseline,
     current: &BTreeMap<String, BTreeSet<String>>,
@@ -549,9 +572,7 @@ pub fn unused_dep_findings(
     for (crate_name, deps) in current {
         let recorded = baseline.unused.get(crate_name);
         for dependency in deps {
-            let known = recorded
-                .map(|recorded| recorded.contains(dependency))
-                .unwrap_or(false);
+            let known = recorded.is_some_and(|recorded| recorded.contains(dependency));
             if !known {
                 found.push(UnusedDepViolation {
                     crate_name: crate_name.clone(),
@@ -586,6 +607,7 @@ impl std::fmt::Display for SurrealVersionViolation {
     }
 }
 
+#[must_use]
 pub fn surrealdb_requirements(
     members: &[Member],
     workspace: &BTreeMap<String, WorkspaceDependency>,
@@ -620,6 +642,7 @@ pub fn surrealdb_requirements(
     requirements
 }
 
+#[must_use]
 pub fn surreal_version_findings(
     baseline: &SurrealVersionsBaseline,
     current: &BTreeMap<String, BTreeSet<String>>,
@@ -628,9 +651,7 @@ pub fn surreal_version_findings(
     for (requirement, crates) in current {
         let recorded = baseline.requirements.get(requirement);
         for crate_name in crates {
-            let known = recorded
-                .map(|recorded| recorded.contains(crate_name))
-                .unwrap_or(false);
+            let known = recorded.is_some_and(|recorded| recorded.contains(crate_name));
             if !known {
                 found.push(SurrealVersionViolation {
                     requirement: requirement.clone(),
@@ -650,7 +671,7 @@ pub struct CompatCountBaseline {
 }
 
 pub fn count_compat_shims(compat_dir: &Path) -> u64 {
-    walkdir::WalkDir::new(compat_dir)
+    let count = walkdir::WalkDir::new(compat_dir)
         .into_iter()
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_dir())
@@ -661,7 +682,8 @@ pub fn count_compat_shims(compat_dir: &Path) -> u64 {
                 .components()
                 .any(|component| component.as_os_str() == "target")
         })
-        .count() as u64
+        .count();
+    u64::try_from(count).unwrap_or(u64::MAX)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -680,6 +702,7 @@ impl std::fmt::Display for CompatCountViolation {
     }
 }
 
+#[must_use]
 pub fn compat_count_finding(
     baseline: &CompatCountBaseline,
     current: u64,
@@ -831,12 +854,12 @@ impl std::fmt::Display for ConcernViolation {
     }
 }
 
-fn marker_pattern(marker: &str) -> Regex {
+fn marker_pattern(marker: &str) -> Option<Regex> {
     Regex::new(&format!(
         r"\b(?:pub(?:\([^)]*\))?\s+)?(?:default\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|struct|enum|trait|type|union|const)\s+{}\b",
         regex::escape(marker)
     ))
-    .expect("a marker pattern compiles")
+    .ok()
 }
 
 pub fn concern_owners(
@@ -848,11 +871,11 @@ pub fn concern_owners(
         let patterns = concern
             .markers
             .iter()
-            .map(|marker| marker_pattern(marker))
+            .filter_map(|marker| marker_pattern(marker))
             .collect::<Vec<_>>();
         let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for member in members {
-            let member_root = root.join(&member.member_path);
+            let member_root = root.join(&member.path);
             for entry in walkdir::WalkDir::new(&member_root)
                 .into_iter()
                 .filter_map(Result::ok)
@@ -892,6 +915,7 @@ pub fn concern_owners(
     owners
 }
 
+#[must_use]
 pub fn concern_findings(
     baseline: &ConcernBaseline,
     current: &BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
@@ -959,6 +983,7 @@ impl std::fmt::Display for UnreachableCrateViolation {
     }
 }
 
+#[must_use]
 pub fn unreachable_crates(members: &[Member]) -> BTreeSet<String> {
     let mut depended_on: BTreeSet<String> = BTreeSet::new();
     for member in members {
@@ -976,6 +1001,7 @@ pub fn unreachable_crates(members: &[Member]) -> BTreeSet<String> {
         .collect()
 }
 
+#[must_use]
 pub fn unreachable_crate_findings(
     baseline: &UnreachableCrateBaseline,
     current: &BTreeSet<String>,
@@ -1001,6 +1027,9 @@ pub struct UnwiredDeclaration {
 
 pub const UNWIRED_MANIFEST: &str = "unwired-crates.toml";
 
+/// # Errors
+///
+/// Returns an error when the unwired-crate manifest cannot be read or parsed.
 pub fn declared_unwired(manifest_path: &Path) -> Result<Vec<UnwiredDeclaration>, GateError> {
     #[derive(Deserialize)]
     struct Raw {
@@ -1038,6 +1067,7 @@ pub fn declared_unwired(manifest_path: &Path) -> Result<Vec<UnwiredDeclaration>,
         .collect())
 }
 
+#[must_use]
 pub fn undeclared_unwired_findings(
     current: &BTreeSet<String>,
     declared: &[UnwiredDeclaration],
@@ -1085,6 +1115,10 @@ pub fn compat_shim_targets(
     members: &[Member],
 ) -> Vec<ShimTarget> {
     let compat = repo_root.join("crates").join("compat");
+    let Ok(shim_pattern) = Regex::new(r"pub\s+use\s+([a-z0-9_]+)(?:::([a-z0-9_]+))?\s*::\*;")
+    else {
+        return Vec::new();
+    };
     let mut targets = Vec::new();
     for entry in walkdir::WalkDir::new(&compat)
         .into_iter()
@@ -1101,10 +1135,7 @@ pub fn compat_shim_targets(
         let Some(name) = member_package_name(&manifest) else {
             continue;
         };
-        for found in Regex::new(r"pub\s+use\s+([a-z0-9_]+)(?:::([a-z0-9_]+))?\s*::\*;")
-            .expect("the shim pattern compiles")
-            .captures_iter(&contents)
-        {
+        for found in shim_pattern.captures_iter(&contents) {
             targets.push(ShimTarget {
                 shim: name.clone(),
                 target_crate: found.get(1).map(|value| value.as_str().to_string()).unwrap_or_default(),
@@ -1125,6 +1156,7 @@ fn member_package_name(manifest: &Path) -> Option<String> {
         .and_then(|found| found.get(1).map(|value| value.as_str().to_string()))
 }
 
+#[must_use]
 pub fn unresolved_shim_findings(
     repo_root: &Path,
     members: &[Member],
@@ -1137,7 +1169,7 @@ pub fn unresolved_shim_findings(
         else {
             continue;
         };
-        let root = repo_root.join(&member.member_path).join("src");
+        let root = repo_root.join(&member.path).join("src");
         let Some(module) = target.module.as_deref() else {
             if !root.join("lib.rs").is_file() {
                 found.push(UnresolvedShim {
@@ -1159,11 +1191,8 @@ pub fn unresolved_shim_findings(
             });
             continue;
         };
-        let declared = Regex::new(&format!(
-            r"(?m)^\s*pub\s+mod\s+{module}\b"
-        ))
-        .expect("a module pattern compiles")
-        .is_match(&root_contents);
+        let declared = Regex::new(&format!(r"(?m)^\s*pub\s+mod\s+{module}\b"))
+            .is_ok_and(|pattern| pattern.is_match(&root_contents));
         if !declared {
             found.push(UnresolvedShim {
                 shim: target.shim.clone(),
@@ -1213,6 +1242,9 @@ impl std::fmt::Display for CrateDeclarationViolation {
     }
 }
 
+/// # Errors
+///
+/// Returns an error when the ownership manifest cannot be read or parsed.
 pub fn declared_crates(manifest_path: &Path) -> Result<Vec<CrateDeclaration>, GateError> {
     #[derive(Deserialize)]
     struct Raw {
@@ -1367,10 +1399,12 @@ pub fn crate_declaration_findings(
     found
 }
 
+#[must_use]
 pub fn shadow_description_findings(
     repo_root: &Path,
     declared: &[CrateDeclaration],
 ) -> Vec<CrateDeclarationViolation> {
+    let description_pattern = Regex::new(r#"(?m)^description\s*=\s*"([^"]*)""#).ok();
     let mut found = Vec::new();
     for entry in declared {
         if entry.shadows.is_empty() || entry.owner == entry.name {
@@ -1380,8 +1414,8 @@ pub fn shadow_description_findings(
         let Ok(contents) = std::fs::read_to_string(&manifest) else {
             continue;
         };
-        let description = Regex::new(r#"(?m)^description\s*=\s*"([^"]*)""#)
-            .ok()
+        let description = description_pattern
+            .as_ref()
             .and_then(|pattern| pattern.captures(&contents))
             .and_then(|found| found.get(1).map(|value| value.as_str().to_string()))
             .unwrap_or_default();
@@ -1426,6 +1460,10 @@ impl std::fmt::Display for VocabularyViolation {
     }
 }
 
+/// # Errors
+///
+/// Returns an error when the shared-vocabulary manifest cannot be read or
+/// parsed.
 pub fn vocabulary_decisions(manifest_path: &Path) -> Result<Vec<VocabularyDecision>, GateError> {
     #[derive(Deserialize)]
     struct Raw {
@@ -1471,13 +1509,14 @@ pub fn vocabulary_decisions(manifest_path: &Path) -> Result<Vec<VocabularyDecisi
 }
 
 pub fn declared_type_names(repo_root: &Path) -> BTreeMap<String, BTreeSet<String>> {
-    let pattern = Regex::new(
+    let Ok(pattern) = Regex::new(
         r"(?m)^\s*pub(?:\([^)]*\))?\s+(?:struct|enum|trait|union)\s+([A-Z][A-Za-z0-9_]*)",
-    )
-    .expect("the type pattern compiles");
+    ) else {
+        return BTreeMap::new();
+    };
     let mut declared: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for member in tree_crates(repo_root) {
-        let member_root = repo_root.join(&member.member_path);
+        let member_root = repo_root.join(&member.path);
         for entry in walkdir::WalkDir::new(&member_root)
             .into_iter()
             .filter_map(Result::ok)
@@ -1515,6 +1554,7 @@ pub struct VocabularyBaseline {
     pub names: BTreeSet<String>,
 }
 
+#[must_use]
 pub fn vocabulary_findings(
     repo_root: &Path,
     decisions: &[VocabularyDecision],
@@ -1525,7 +1565,7 @@ pub fn vocabulary_findings(
     let decided = decisions
         .iter()
         .map(|decision| decision.name.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
+        .collect::<BTreeSet<_>>();
 
     for (name, crates) in &declared {
         if crates.len() < 2 {
@@ -1586,6 +1626,7 @@ pub fn vocabulary_findings(
     found
 }
 
+#[must_use]
 pub fn vocabulary_new_findings(
     baseline: &VocabularyBaseline,
     current: &[VocabularyViolation],
@@ -1647,6 +1688,7 @@ impl std::fmt::Display for BotVocabularyViolation {
     }
 }
 
+#[must_use]
 pub fn bot_vocabulary_findings(repo_root: &Path) -> Vec<BotVocabularyViolation> {
     let declared = declared_type_names(repo_root);
     let mut found = Vec::new();
@@ -1724,6 +1766,7 @@ impl std::fmt::Display for BotFactViolation {
     }
 }
 
+#[must_use]
 pub fn bot_fact_findings(repo_root: &Path) -> Vec<BotFactViolation> {
     let mut found = Vec::new();
     for (file, contents) in bot_crate_files(repo_root) {
@@ -1759,11 +1802,13 @@ impl std::fmt::Display for BotReachabilityViolation {
     }
 }
 
+#[must_use]
 pub fn bot_public_symbols(repo_root: &Path) -> Vec<(String, String)> {
-    let pattern = Regex::new(
+    let Ok(pattern) = Regex::new(
         r"(?m)^\s*pub\s+(?:async\s+)?(?:fn|struct|enum|trait|const|static|type)\s+([A-Za-z_][A-Za-z0-9_]*)",
-    )
-    .expect("the public-symbol pattern compiles");
+    ) else {
+        return Vec::new();
+    };
     let mut symbols = Vec::new();
     for (file, contents) in bot_crate_files(repo_root) {
         for found in pattern.captures_iter(&contents) {
@@ -1833,6 +1878,7 @@ pub struct BotReachabilityBaseline {
     pub names: BTreeSet<String>,
 }
 
+#[must_use]
 pub fn bot_reachability_new_findings(
     baseline: &BotReachabilityBaseline,
     current: &[BotReachabilityViolation],
@@ -1871,6 +1917,7 @@ impl std::fmt::Display for BotCapabilityViolation {
     }
 }
 
+#[must_use]
 pub fn bot_capability_findings(repo_root: &Path) -> Vec<BotCapabilityViolation> {
     let router = repo_root
         .join("crates")
@@ -1916,10 +1963,11 @@ impl std::fmt::Display for OwnerLabelViolation {
 }
 
 pub fn owner_label_findings(repo_root: &Path) -> Vec<OwnerLabelViolation> {
-    let literal = Regex::new(
+    let Ok(literal) = Regex::new(
         r#"(?:open_isolated|store_for_owner|scoped_to)\(\s*"(local(?:-user)?)""#,
-    )
-    .expect("the owner pattern compiles");
+    ) else {
+        return Vec::new();
+    };
     let mut found = Vec::new();
     for entry in walkdir::WalkDir::new(repo_root.join("crates"))
         .into_iter()
@@ -2028,13 +2076,15 @@ pub fn schema_tables(path: &Path) -> BTreeMap<String, BTreeSet<String>> {
         }
     } else if let Ok(contents) = std::fs::read_to_string(path) {
         collect_schema_fields(&contents, &mut tables);
+    } else {
+        // A path that is neither a directory nor readable contributes nothing.
     }
     tables
 }
 
 fn state_key(raw: &str) -> String {
     raw.chars()
-        .filter(|character| character.is_ascii_alphanumeric())
+        .filter(char::is_ascii_alphanumeric)
         .flat_map(char::to_lowercase)
         .collect()
 }
@@ -2063,7 +2113,7 @@ fn enum_variants(body: &str) -> BTreeSet<String> {
             .split([' ', '{', '(', ':'])
             .next()
             .unwrap_or_default();
-        if !name.is_empty() && name.chars().all(|character| character.is_alphanumeric()) {
+        if !name.is_empty() && name.chars().all(char::is_alphanumeric) {
             variants.insert(state_key(name));
         }
     }
@@ -2073,7 +2123,7 @@ fn enum_variants(body: &str) -> BTreeSet<String> {
 pub fn enum_vocabulary(root: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let mut enums: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for member in tree_crates(root) {
-        let member_root = root.join(&member.member_path);
+        let member_root = root.join(&member.path);
         for entry in walkdir::WalkDir::new(&member_root)
             .into_iter()
             .filter_map(Result::ok)
@@ -2082,9 +2132,8 @@ pub fn enum_vocabulary(root: &Path) -> BTreeMap<String, BTreeSet<String>> {
             if path.extension().and_then(|value| value.to_str()) != Some("rs") {
                 continue;
             }
-            let contents = match std::fs::read_to_string(path) {
-                Ok(contents) => contents,
-                Err(_) => continue,
+            let Ok(contents) = std::fs::read_to_string(path) else {
+                continue;
             };
             let mut cursor = 0;
             while let Some(found) = contents[cursor..].find("enum ") {
@@ -2115,6 +2164,7 @@ pub fn enum_vocabulary(root: &Path) -> BTreeMap<String, BTreeSet<String>> {
     enums
 }
 
+#[must_use]
 pub fn concern_store_findings(repo_root: &Path) -> Vec<String> {
     let tables = schema_tables(&repo_root.join(SCHEMA_MANIFEST));
     let mut found = Vec::new();
@@ -2134,6 +2184,7 @@ pub fn concern_store_findings(repo_root: &Path) -> Vec<String> {
     found
 }
 
+#[must_use]
 pub fn concern_vocabulary_findings(repo_root: &Path) -> Vec<String> {
     let enums = enum_vocabulary(repo_root);
     let mut found = Vec::new();
@@ -2167,6 +2218,7 @@ pub struct VocabularyOfStoresBaseline {
     pub findings: Vec<String>,
 }
 
+#[must_use]
 pub fn concern_store_new_findings(baseline: &StoreBaseline, current: &[String]) -> Vec<String> {
     current
         .iter()
@@ -2175,6 +2227,7 @@ pub fn concern_store_new_findings(baseline: &StoreBaseline, current: &[String]) 
         .collect()
 }
 
+#[must_use]
 pub fn concern_vocabulary_new_findings(
     baseline: &VocabularyOfStoresBaseline,
     current: &[String],
@@ -2260,12 +2313,16 @@ plain = { path = \"vendor/plain\" }
             default_features: Some(false),
             package: None,
         };
-        let mut inherited = DependencySpec::default();
-        inherited.workspace = true;
+        let inherited = DependencySpec {
+            workspace: true,
+            ..DependencySpec::default()
+        };
         assert!(!inherited.keeps_default_features(workspace_entry.default_features));
-        let mut overridden = DependencySpec::default();
-        overridden.workspace = true;
-        overridden.default_features = Some(true);
+        let overridden = DependencySpec {
+            workspace: true,
+            default_features: Some(true),
+            ..DependencySpec::default()
+        };
         assert!(overridden.keeps_default_features(Some(false)));
         let direct = DependencySpec {
             version: Some("1".to_string()),
@@ -2395,7 +2452,7 @@ phoenix-storage-surrealdb.workspace = true
         .unwrap();
         let members = vec![Member {
             package: manifest.package.clone(),
-            member_path: "crates/x/phoenix-plugin".to_string(),
+            path: "crates/x/phoenix-plugin".to_string(),
             manifest,
         }];
         let current = engine_dep_crates(&members, &workspace_with_storage(None));
@@ -2419,7 +2476,7 @@ phoenix-storage-surrealdb = { workspace = true, default-features = false, featur
         .unwrap();
         let members = vec![Member {
             package: manifest.package.clone(),
-            member_path: "crates/x/phoenix-plugin".to_string(),
+            path: "crates/x/phoenix-plugin".to_string(),
             manifest,
         }];
         let current = engine_dep_crates(&members, &workspace_with_storage(None));
@@ -2551,7 +2608,7 @@ surrealdb = { version = \"3.3.4\", optional = true, default-features = false }
         .unwrap();
         let members = vec![Member {
             package: manifest.package.clone(),
-            member_path: "crates/x/phoenix-member".to_string(),
+            path: "crates/x/phoenix-member".to_string(),
             manifest,
         }];
         let workspace = BTreeMap::from([(

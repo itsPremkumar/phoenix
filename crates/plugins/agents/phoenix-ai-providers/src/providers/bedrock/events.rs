@@ -32,6 +32,10 @@ pub(crate) struct BedrockStreamState {
     slots: HashMap<u64, BlockSlot>,
 }
 
+fn content_index_u64(index: usize) -> u64 {
+    u64::try_from(index).unwrap_or(u64::MAX)
+}
+
 enum BlockSlot {
     Text {
         index: usize,
@@ -193,7 +197,7 @@ fn handle_content_block_start(
             thought_signature: None,
             rest: Map::default(),
         }));
-        let index = output.content.len() - 1;
+        let index = output.content.len().saturating_sub(1);
         state.slots.insert(
             content_block_index,
             BlockSlot::ToolUse {
@@ -202,7 +206,7 @@ fn handle_content_block_start(
             },
         );
         writer.push(AssistantMessageEvent::ToolcallStart {
-            content_index: index as u64,
+            content_index: content_index_u64(index),
             partial: output.clone(),
         });
     }
@@ -232,36 +236,32 @@ fn handle_content_block_delta(
     let reasoning = delta.and_then(|delta| delta.get("reasoningContent"));
 
     if let Some(text) = text {
-        let slot = if let Some(slot) = state.slots.get(&content_block_index) {
-            slot
+        let index = if let Some(slot) = state.slots.get(&content_block_index) {
+            match slot {
+                BlockSlot::Text { index } => *index,
+                _ => return,
+            }
         } else {
             output.content.push(AssistantContent::Text(TextContent {
                 text: String::new(),
                 text_signature: None,
                 rest: Map::default(),
             }));
-            let index = output.content.len() - 1;
+            let index = output.content.len().saturating_sub(1);
             state
                 .slots
                 .insert(content_block_index, BlockSlot::Text { index });
             writer.push(AssistantMessageEvent::TextStart {
-                content_index: index as u64,
+                content_index: content_index_u64(index),
                 partial: output.clone(),
             });
-            state
-                .slots
-                .get(&content_block_index)
-                .expect("just inserted")
+            index
         };
-        let index = match slot {
-            BlockSlot::Text { index } => *index,
-            _ => return,
-        };
-        if let AssistantContent::Text(block) = &mut output.content[index] {
+        if let Some(AssistantContent::Text(block)) = output.content.get_mut(index) {
             block.text.push_str(text);
         }
         writer.push(AssistantMessageEvent::TextDelta {
-            content_index: index as u64,
+            content_index: content_index_u64(index),
             delta: text.to_string(),
             partial: output.clone(),
         });
@@ -283,7 +283,7 @@ fn handle_content_block_delta(
             }
             let partial = output.clone();
             writer.push(AssistantMessageEvent::ToolcallDelta {
-                content_index: index as u64,
+                content_index: content_index_u64(index),
                 delta: tool_input.to_string(),
                 partial,
             });
@@ -292,8 +292,11 @@ fn handle_content_block_delta(
     }
 
     if let Some(reasoning) = reasoning {
-        let slot = if let Some(slot) = state.slots.get(&content_block_index) {
-            slot
+        let index = if let Some(slot) = state.slots.get(&content_block_index) {
+            match slot {
+                BlockSlot::Thinking { index } => *index,
+                _ => return,
+            }
         } else {
             output
                 .content
@@ -303,42 +306,32 @@ fn handle_content_block_delta(
                     redacted: None,
                     rest: Map::default(),
                 }));
-            let index = output.content.len() - 1;
+            let index = output.content.len().saturating_sub(1);
             state
                 .slots
                 .insert(content_block_index, BlockSlot::Thinking { index });
             writer.push(AssistantMessageEvent::ThinkingStart {
-                content_index: index as u64,
+                content_index: content_index_u64(index),
                 partial: output.clone(),
             });
-            state
-                .slots
-                .get(&content_block_index)
-                .expect("just inserted")
+            index
         };
-        let index = match slot {
-            BlockSlot::Thinking { index } => *index,
-            _ => return,
-        };
-        let mut signature_delta = None;
-        if let AssistantContent::Thinking(block) = &mut output.content[index] {
+        if let Some(AssistantContent::Thinking(block)) = output.content.get_mut(index) {
             if let Some(text) = reasoning.get("text").and_then(Value::as_str) {
                 block.thinking.push_str(text);
             }
             if let Some(signature) = reasoning.get("signature").and_then(Value::as_str) {
-                signature_delta = Some(signature.to_string());
                 block.thinking_signature =
                     Some(block.thinking_signature.take().unwrap_or_default() + signature);
             }
         }
         if let Some(text) = reasoning.get("text").and_then(Value::as_str) {
             writer.push(AssistantMessageEvent::ThinkingDelta {
-                content_index: index as u64,
+                content_index: content_index_u64(index),
                 delta: text.to_string(),
                 partial: output.clone(),
             });
         }
-        let _ = signature_delta;
     }
 }
 
@@ -357,23 +350,23 @@ fn handle_content_block_stop(
     };
     match slot {
         BlockSlot::Text { index } => {
-            let content = match &output.content[index] {
-                AssistantContent::Text(text) => text.text.clone(),
+            let content = match output.content.get(index) {
+                Some(AssistantContent::Text(text)) => text.text.clone(),
                 _ => String::new(),
             };
             writer.push(AssistantMessageEvent::TextEnd {
-                content_index: index as u64,
+                content_index: content_index_u64(index),
                 content,
                 partial: output.clone(),
             });
         }
         BlockSlot::Thinking { index } => {
-            let content = match &output.content[index] {
-                AssistantContent::Thinking(thinking) => thinking.thinking.clone(),
+            let content = match output.content.get(index) {
+                Some(AssistantContent::Thinking(thinking)) => thinking.thinking.clone(),
                 _ => String::new(),
             };
             writer.push(AssistantMessageEvent::ThinkingEnd {
-                content_index: index as u64,
+                content_index: content_index_u64(index),
                 content,
                 partial: output.clone(),
             });
@@ -383,16 +376,15 @@ fn handle_content_block_stop(
             partial_json,
         } => {
             let parsed = parse_streaming_json(Some(partial_json.text()));
-            let call = if let AssistantContent::ToolCall(block) = &mut output.content[index] {
-                if let Value::Object(map) = parsed {
-                    block.arguments = map;
-                }
-                block.clone()
-            } else {
+            let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(index) else {
                 return;
             };
+            if let Value::Object(map) = parsed {
+                block.arguments = map;
+            }
+            let call = block.clone();
             writer.push(AssistantMessageEvent::ToolcallEnd {
-                content_index: index as u64,
+                content_index: content_index_u64(index),
                 tool_call: call,
                 partial: output.clone(),
             });

@@ -19,6 +19,7 @@ pub struct SkillCatalogue {
 }
 
 impl Skill {
+    #[must_use]
     pub fn from_row(
         name: &str,
         description: &str,
@@ -30,8 +31,8 @@ impl Skill {
             name: name.to_string(),
             description: description.to_string(),
             enabled: installed,
-            version: version.map(|value| value.to_string()),
-            source: source.map(|value| value.to_string()),
+            version: version.map(ToString::to_string),
+            source: source.map(ToString::to_string),
         }
     }
 }

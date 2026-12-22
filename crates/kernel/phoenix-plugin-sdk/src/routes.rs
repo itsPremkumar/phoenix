@@ -16,7 +16,21 @@ pub struct ApiRouteContribution {
     router: Arc<dyn Any + Send + Sync>,
 }
 
+impl std::fmt::Debug for ApiRouteContribution {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApiRouteContribution")
+            .field("plugin_id", &self.plugin_id)
+            .field("namespace", &self.namespace)
+            .field("required", &self.required)
+            .field("router_type", &self.router_type)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ApiRouteContribution {
+    /// # Errors
+    ///
+    /// Returns an error message when the plugin id or namespace is invalid.
     pub fn new<T: Any + Send + Sync>(
         plugin_id: impl Into<String>,
         namespace: impl Into<String>,
@@ -25,6 +39,9 @@ impl ApiRouteContribution {
         Self::describe(plugin_id, namespace, router, false)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error message when the plugin id or namespace is invalid.
     pub fn new_required<T: Any + Send + Sync>(
         plugin_id: impl Into<String>,
         namespace: impl Into<String>,
@@ -47,7 +64,7 @@ impl ApiRouteContribution {
         if !crate::validation::is_valid_plugin_namespace(&namespace) {
             return Err(format!("invalid plugin API namespace `{namespace}`"));
         }
-        let bound = format!("{}{}", PLUGIN_NAMESPACE_PREFIX, plugin_id);
+        let bound = format!("{PLUGIN_NAMESPACE_PREFIX}{plugin_id}");
         let legacy_core_namespace = plugin_id
             .strip_suffix(".core")
             .is_some_and(|base| namespace == format!("{PLUGIN_NAMESPACE_PREFIX}{base}/v1"));
@@ -69,18 +86,22 @@ impl ApiRouteContribution {
         })
     }
 
+    #[must_use]
     pub fn plugin_id(&self) -> &str {
         &self.plugin_id
     }
 
+    #[must_use]
     pub fn namespace(&self) -> &str {
         &self.namespace
     }
 
+    #[must_use]
     pub fn required(&self) -> bool {
         self.required
     }
 
+    #[must_use]
     pub fn downcast_router<R: Any + Send + Sync>(&self) -> Option<Arc<R>> {
         if self.router_type != TypeId::of::<R>() {
             return None;

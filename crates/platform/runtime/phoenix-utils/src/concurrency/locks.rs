@@ -14,6 +14,7 @@ impl Default for ResourceLockManager {
 }
 
 impl ResourceLockManager {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             locks: Arc::new(Mutex::new(HashMap::new())),

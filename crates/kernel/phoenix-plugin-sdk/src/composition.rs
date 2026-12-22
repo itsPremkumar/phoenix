@@ -56,6 +56,7 @@ pub enum PluginPatch {
 }
 
 impl PluginPatch {
+    #[must_use]
     pub fn id(&self) -> &str {
         match self {
             Self::Enable { id }
@@ -82,6 +83,10 @@ impl PluginPatch {
 }
 
 impl PluginComposition {
+    /// # Errors
+    ///
+    /// Returns an error when the composition exceeds its limits or a bundle,
+    /// overlay or patch fails validation.
     pub fn validate(&self) -> Result<(), PluginError> {
         if self.bundles.len() > MAX_BUNDLES {
             return Err(invalid("too many bundles"));

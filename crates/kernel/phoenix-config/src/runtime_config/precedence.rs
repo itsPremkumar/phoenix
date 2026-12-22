@@ -44,6 +44,7 @@ pub enum LayerSource {
 }
 
 impl LayerSource {
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             LayerSource::RepoDefaults => "repo_defaults",
@@ -85,6 +86,7 @@ pub struct WorkspaceOverrides {
 impl Layer {
     /// Environment layer from the real process environment. Non-Unicode
     /// entries are read lossily rather than panicking.
+    #[must_use]
     pub fn from_env() -> Layer {
         Self::from_vars(std::env::vars_os().map(|(key, value)| {
             (
@@ -150,6 +152,7 @@ pub struct ConfigLayers {
 
 impl ConfigLayers {
     /// All layers, highest precedence first.
+    #[must_use]
     pub fn in_precedence_order(&self) -> [(LayerSource, &Layer); 5] {
         [
             (LayerSource::AdminApi, &self.admin),
@@ -179,6 +182,11 @@ impl fmt::Display for LayerError {
 ///
 /// On success the returned snapshot has `version = 0`; the coordinator stamps
 /// the monotonic version when it publishes it.
+///
+/// # Errors
+///
+/// Returns one [`LayerError`] per validation issue, attributed to the layer
+/// that supplied the offending value.
 pub fn resolve_layers(layers: &ConfigLayers) -> Result<RuntimeConfig, Vec<LayerError>> {
     let mut merged = Merged::default();
     // Lowest precedence first so each higher layer overwrites only its fields.
@@ -265,7 +273,9 @@ impl Merged {
             self.sources.insert(Section::PluginEnablement, source);
         }
         if layer.workspace.default_model.is_some() {
-            self.workspace.default_model = layer.workspace.default_model.clone();
+            self.workspace
+                .default_model
+                .clone_from(&layer.workspace.default_model);
             self.sources.insert(Section::WorkspaceSettings, source);
         }
         if let Some(composition) = &layer.workspace.plugin_composition {
@@ -294,7 +304,7 @@ impl Merged {
 mod tests {
     use super::*;
     use phoenix_model_config::schema::{
-        CostPerMillion, Defaults, ModelEntry, Profile, ProviderEntry,
+        Capabilities, CostPerMillion, Defaults, ModelEntry, Profile, ProviderEntry,
     };
 
     fn models_with_aliases(aliases: &[&str]) -> ModelsConfig {
@@ -308,7 +318,7 @@ mod tests {
                 context_window: 1,
                 max_output_tokens: 1,
                 cost_per_million: CostPerMillion::default(),
-                capabilities: Default::default(),
+                capabilities: Capabilities::default(),
                 tags: Vec::new(),
                 tiers: Vec::new(),
                 enabled: true,

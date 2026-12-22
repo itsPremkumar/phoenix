@@ -39,3 +39,6 @@ serde_json.workspace = true
 # Used by async_utils tests; the former phoenix-async-utils crate used it
 # without declaring it, which broke `cargo test -p phoenix-async-utils`.
 pretty_assertions = "1"
+
+[lints]
+workspace = true

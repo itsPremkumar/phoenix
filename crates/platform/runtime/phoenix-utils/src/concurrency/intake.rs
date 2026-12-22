@@ -12,6 +12,18 @@ pub enum PriorityLevel {
     P2Batch = 20,
 }
 
+impl PriorityLevel {
+    /// The numeric rank of the level, mirroring its declared discriminant.
+    #[must_use]
+    pub const fn rank(self) -> i64 {
+        match self {
+            PriorityLevel::P0Interactive => 0,
+            PriorityLevel::P1Standard => 10,
+            PriorityLevel::P2Batch => 20,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueuedTask {
     pub task_id: String,
@@ -57,6 +69,7 @@ impl Default for TaskIntakeQueue {
 }
 
 impl TaskIntakeQueue {
+    #[must_use]
     pub fn new(aging_interval_secs: i64) -> Self {
         Self {
             heap: Arc::new(Mutex::new(BinaryHeap::new())),
@@ -76,8 +89,8 @@ impl TaskIntakeQueue {
         let mut tasks: Vec<QueuedTask> = heap.drain().collect();
         for t in &mut tasks {
             let wait_secs = (now - t.queued_at).num_seconds().max(0);
-            let age_boost = wait_secs / self.aging_interval_secs;
-            t.effective_priority = (t.base_priority as i64) - age_boost;
+            let age_boost = wait_secs.div_euclid(self.aging_interval_secs);
+            t.effective_priority = t.base_priority.rank() - age_boost;
         }
 
         heap.extend(tasks);

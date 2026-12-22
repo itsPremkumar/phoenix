@@ -11,13 +11,15 @@ pub enum Origin {
 }
 
 impl Origin {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Origin::LoopRun => "loop_run",
             Origin::Product => "product",
             Origin::Automation => "automation",
         }
     }
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "loop_run" => Origin::LoopRun,
@@ -27,6 +29,7 @@ impl Origin {
         })
     }
 
+    #[must_use]
     pub fn all() -> [Origin; 3] {
         [Origin::LoopRun, Origin::Product, Origin::Automation]
     }
@@ -49,7 +52,8 @@ pub enum GateRequirement {
 }
 
 impl GateRequirement {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             GateRequirement::Ungated => "ungated",
             GateRequirement::GatedUnlessGranted => "gated_unless_granted",
@@ -59,15 +63,18 @@ impl GateRequirement {
         }
     }
 
-    pub fn is_forbidden(&self) -> bool {
+    #[must_use]
+    pub fn is_forbidden(self) -> bool {
         matches!(self, GateRequirement::Forbidden)
     }
 
-    pub fn needs_approval(&self) -> bool {
+    #[must_use]
+    pub fn needs_approval(self) -> bool {
         matches!(self, GateRequirement::Ask)
     }
 
-    pub fn accepts_grant(&self) -> bool {
+    #[must_use]
+    pub fn accepts_grant(self) -> bool {
         matches!(
             self,
             GateRequirement::GatedUnlessGranted | GateRequirement::Allow | GateRequirement::Ungated
@@ -81,6 +88,7 @@ pub struct OriginGateMatrix {
 }
 
 impl OriginGateMatrix {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -98,6 +106,7 @@ impl OriginGateMatrix {
         }
     }
 
+    #[must_use]
     pub fn requirement(&self, capability: &str, origin: Origin) -> GateRequirement {
         self.entries
             .get(capability)
@@ -106,6 +115,7 @@ impl OriginGateMatrix {
             .unwrap_or(GateRequirement::Forbidden)
     }
 
+    #[must_use]
     pub fn is_permitted(&self, capability: &str, origin: Origin) -> bool {
         !self.requirement(capability, origin).is_forbidden()
     }

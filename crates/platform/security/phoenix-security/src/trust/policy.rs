@@ -13,7 +13,8 @@ pub enum PermissionMode {
 }
 
 impl PermissionMode {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             PermissionMode::Ask => "ask",
             PermissionMode::Allow => "allow",
@@ -21,6 +22,7 @@ impl PermissionMode {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "ask" => PermissionMode::Ask,
@@ -54,6 +56,7 @@ impl PersistentApproval {
         }
     }
 
+    #[must_use]
     pub fn covers(&self, capability: &str, fingerprint: &str, origin: Origin) -> bool {
         if self.capability != capability {
             return false;
@@ -78,6 +81,7 @@ pub struct PersistentApprovalPolicy {
 }
 
 impl PersistentApprovalPolicy {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -92,12 +96,14 @@ impl PersistentApprovalPolicy {
         before - self.grants.len()
     }
 
+    #[must_use]
     pub fn allows(&self, capability: &str, fingerprint: &str, origin: Origin) -> bool {
         self.grants
             .iter()
             .any(|grant| grant.covers(capability, fingerprint, origin))
     }
 
+    #[must_use]
     pub fn grants(&self) -> &[PersistentApproval] {
         &self.grants
     }
@@ -115,6 +121,7 @@ pub struct CapabilityOverridePolicy {
 }
 
 impl CapabilityOverridePolicy {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -127,10 +134,12 @@ impl CapabilityOverridePolicy {
         self.overrides.remove(capability).is_some()
     }
 
+    #[must_use]
     pub fn get(&self, capability: &str) -> Option<GateRequirement> {
         self.overrides.get(capability).copied()
     }
 
+    #[must_use]
     pub fn resolve(
         &self,
         matrix: &crate::trust::origin::OriginGateMatrix,
@@ -148,7 +157,8 @@ pub struct AutoApproveSetting {
     pub max_risk: Option<phoenix_core::RiskLevel>,
 }
 impl AutoApproveSetting {
-    pub fn allows(&self, risk: phoenix_core::RiskLevel) -> bool {
+    #[must_use]
+    pub fn allows(self, risk: phoenix_core::RiskLevel) -> bool {
         if !self.enabled {
             return false;
         }

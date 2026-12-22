@@ -103,5 +103,9 @@ Notes:
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    panic!("bwrap is only supported on Linux");
+    use std::io::Write as _;
+    if let Err(error) = std::io::stderr().write_all(b"bwrap is only supported on Linux\n") {
+        std::process::exit(error.raw_os_error().unwrap_or(1));
+    }
+    std::process::exit(1);
 }

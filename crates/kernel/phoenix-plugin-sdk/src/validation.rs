@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::{PluginError, PluginManifest, PLUGIN_API_VERSION};
 
+#[must_use]
 pub fn is_valid_plugin_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
@@ -16,6 +17,7 @@ pub fn is_valid_plugin_id(id: &str) -> bool {
         })
 }
 
+#[must_use]
 pub fn is_valid_plugin_namespace(namespace: &str) -> bool {
     namespace.starts_with(crate::routes::PLUGIN_NAMESPACE_PREFIX)
         && namespace.len() <= 256
@@ -35,6 +37,7 @@ pub fn is_valid_plugin_namespace(namespace: &str) -> bool {
         })
 }
 
+#[must_use]
 pub fn risk_level(value: &str) -> Option<phoenix_core::RiskLevel> {
     use phoenix_core::RiskLevel;
     match value {
@@ -47,6 +50,9 @@ pub fn risk_level(value: &str) -> Option<phoenix_core::RiskLevel> {
     }
 }
 
+/// # Errors
+///
+/// Returns an error when the manifest fields are invalid.
 pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), PluginError> {
     if !is_valid_plugin_id(&manifest.id) {
         return Err(PluginError::InvalidManifest(format!(
@@ -104,6 +110,9 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), PluginError> {
     Ok(())
 }
 
+/// # Errors
+///
+/// Returns an error when the name is empty, too long, or contains whitespace.
 pub fn validate_service_name(name: &str) -> Result<(), PluginError> {
     if name.is_empty() || name.len() > 128 || name.contains(char::is_whitespace) {
         Err(PluginError::InvalidManifest(format!(
@@ -114,6 +123,9 @@ pub fn validate_service_name(name: &str) -> Result<(), PluginError> {
     }
 }
 
+/// # Errors
+///
+/// Returns an error when the tool name or schema is invalid.
 pub fn validate_tool_spec(spec: &phoenix_core::ToolSpec) -> Result<(), PluginError> {
     if spec.name.is_empty()
         || spec.name.len() > 128

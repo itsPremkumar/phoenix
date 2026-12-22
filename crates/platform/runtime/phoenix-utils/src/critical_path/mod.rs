@@ -72,10 +72,12 @@ impl PathDurations {
 }
 
 impl CriticalPath {
+    #[must_use]
     pub fn end(&self) -> Option<Instant> {
         self.0.as_ref().map(|node| node.end)
     }
 
+    #[must_use]
     pub fn latest(self, other: Self) -> Self {
         if other.end() > self.end() {
             other
@@ -84,6 +86,7 @@ impl CriticalPath {
         }
     }
 
+    #[must_use]
     pub fn work(self, start: Instant, end: Instant, kind: WorkKind) -> Self {
         let start = self.end().map_or(start, |previous| previous.max(start));
         if start >= end {
@@ -105,12 +108,14 @@ impl CriticalPath {
         })))
     }
 
+    #[must_use]
     pub fn join(self, start: Instant, end: Instant, dependency: Self) -> Self {
         let path = self.latest(dependency);
         let resumed_at = path.end().unwrap_or(start).max(start);
         path.work(resumed_at, end, WorkKind::Tools)
     }
 
+    #[must_use]
     pub fn durations(&self, start: Instant, end: Instant) -> PathDurations {
         let mut totals = PathDurations::default();
         let mut path = self;

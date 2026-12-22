@@ -162,7 +162,7 @@ async fn serve_sse_capturing_head(
                 break;
             }
         }
-        let _ = head_tx.send(captured);
+        drop(head_tx.send(captured));
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{sse}",
             sse.len()

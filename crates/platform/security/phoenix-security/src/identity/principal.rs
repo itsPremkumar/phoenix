@@ -116,7 +116,8 @@ pub enum PrincipalKind {
 }
 
 impl PrincipalKind {
-    pub fn is_human(&self) -> bool {
+    #[must_use]
+    pub fn is_human(self) -> bool {
         matches!(
             self,
             PrincipalKind::Session | PrincipalKind::PersonalAccessToken
@@ -140,6 +141,7 @@ pub struct Principal {
 }
 
 impl Principal {
+    #[must_use]
     pub fn anonymous() -> Self {
         Self {
             id: UserId::from_uuid(Uuid::nil()),
@@ -152,6 +154,7 @@ impl Principal {
         }
     }
 
+    #[must_use]
     pub fn service() -> Self {
         let mut roles = BTreeSet::new();
         roles.insert(Role::Owner);
@@ -166,6 +169,7 @@ impl Principal {
         }
     }
 
+    #[must_use]
     pub fn local_operator() -> Self {
         let mut roles = BTreeSet::new();
         roles.insert(Role::Owner);
@@ -192,10 +196,12 @@ impl Principal {
         }
     }
 
+    #[must_use]
     pub fn is_authenticated(&self) -> bool {
         self.kind != PrincipalKind::Anonymous
     }
 
+    #[must_use]
     pub fn can_own_resources(&self) -> bool {
         matches!(
             self.kind,
@@ -203,6 +209,7 @@ impl Principal {
         )
     }
 
+    #[must_use]
     pub fn has_role(&self, role: Role) -> bool {
         self.roles.contains(&role)
     }

@@ -190,6 +190,7 @@ pub fn validate_manifest(
     Ok(())
 }
 
+#[must_use]
 pub fn discover(directory: &Path) -> (Vec<ExternalPluginManifest>, Vec<ManifestError>) {
     let (plugins, issues) = discover_report(directory);
     (
@@ -198,6 +199,7 @@ pub fn discover(directory: &Path) -> (Vec<ExternalPluginManifest>, Vec<ManifestE
     )
 }
 
+#[must_use]
 pub fn discover_report(
     directory: &Path,
 ) -> (Vec<ExternalPluginManifest>, Vec<PluginDiscoveryIssue>) {

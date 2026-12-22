@@ -3,6 +3,10 @@ use std::io;
 use std::path::Path;
 
 impl AbsolutePathBuf {
+    /// # Errors
+    ///
+    /// Returns an error when the top-level path or the canonical path cannot be
+    /// resolved.
     pub fn normalize_system_aliases(&self) -> io::Result<Self> {
         let Some(top_level) = self.as_path().ancestors().find(|ancestor| {
             ancestor.parent().is_some() && ancestor.parent().and_then(Path::parent).is_none()

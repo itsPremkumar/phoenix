@@ -105,7 +105,9 @@ pub enum SubmissionPayload {
         #[serde(default)]
         attachments: Vec<Value>,
     },
-    Write { entry: Entry },
+    Write {
+        entry: Entry,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

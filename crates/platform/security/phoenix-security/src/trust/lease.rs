@@ -13,7 +13,8 @@ pub enum LeaseState {
 }
 
 impl LeaseState {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             LeaseState::Active => "active",
             LeaseState::Claimed => "claimed",
@@ -55,6 +56,7 @@ pub struct LeaseStore {
 }
 
 impl LeaseStore {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -88,22 +90,53 @@ impl LeaseStore {
         self.lock().values().cloned().collect()
     }
 
+    /// Claim an active lease.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LeaseError::NotFound`] for an unknown lease,
+    /// [`LeaseError::AlreadyClaimed`] when another caller holds it, and
+    /// [`LeaseError::InvalidTransition`] when it is not active.
     pub fn claim(&self, id: &str) -> Result<CapabilityLease, LeaseError> {
         self.transition(id, LeaseState::Active, LeaseState::Claimed)
     }
 
+    /// Mark a claimed lease as being dispatched.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LeaseError::NotFound`] for an unknown lease and
+    /// [`LeaseError::InvalidTransition`] when it is not claimed.
     pub fn begin_dispatch(&self, id: &str) -> Result<CapabilityLease, LeaseError> {
         self.transition(id, LeaseState::Claimed, LeaseState::Dispatching)
     }
 
+    /// Mark a dispatching lease as consumed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LeaseError::NotFound`] for an unknown lease and
+    /// [`LeaseError::InvalidTransition`] when it is not dispatching.
     pub fn consume(&self, id: &str) -> Result<CapabilityLease, LeaseError> {
         self.transition(id, LeaseState::Dispatching, LeaseState::Consumed)
     }
 
+    /// Return a dispatching lease to the claimed state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LeaseError::NotFound`] for an unknown lease and
+    /// [`LeaseError::InvalidTransition`] when it is not dispatching.
     pub fn abort_dispatch(&self, id: &str) -> Result<CapabilityLease, LeaseError> {
         self.transition(id, LeaseState::Dispatching, LeaseState::Claimed)
     }
 
+    /// Return a claimed lease to the active state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LeaseError::NotFound`] for an unknown lease and
+    /// [`LeaseError::InvalidTransition`] when it is not claimed.
     pub fn abort_claim(&self, id: &str) -> Result<CapabilityLease, LeaseError> {
         self.transition(id, LeaseState::Claimed, LeaseState::Active)
     }
@@ -111,8 +144,7 @@ impl LeaseStore {
     pub fn covers(&self, id: &str, fingerprint: &str) -> bool {
         self.lock()
             .get(id)
-            .map(|lease| lease.fingerprint == fingerprint)
-            .unwrap_or(false)
+            .is_some_and(|lease| lease.fingerprint == fingerprint)
     }
 
     fn transition(
@@ -141,7 +173,7 @@ impl LeaseStore {
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, CapabilityLease>> {
         self.leases
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -181,7 +213,7 @@ mod tests {
         assert!(store.claim(&id).is_ok());
         assert!(matches!(
             store.claim(&id),
-            Err(LeaseError::AlreadyClaimed(_)) | Err(LeaseError::InvalidTransition(_, _))
+            Err(LeaseError::AlreadyClaimed(_) | LeaseError::InvalidTransition(_, _))
         ));
     }
 

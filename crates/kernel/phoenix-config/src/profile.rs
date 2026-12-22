@@ -24,7 +24,8 @@ pub enum AuthType {
 }
 
 impl AuthType {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             AuthType::ApiKey => "api_key",
             AuthType::OAuthDeviceCode => "oauth_device_code",
@@ -47,7 +48,8 @@ pub enum ProfileWireApi {
 }
 
 impl ProfileWireApi {
-    pub fn kind(&self) -> ProviderKind {
+    #[must_use]
+    pub fn kind(self) -> ProviderKind {
         match self {
             ProfileWireApi::ChatCompletions | ProfileWireApi::Responses => {
                 ProviderKind::OpenAiCompatible
@@ -58,7 +60,8 @@ impl ProfileWireApi {
         }
     }
 
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             ProfileWireApi::ChatCompletions => "chat_completions",
             ProfileWireApi::Responses => "responses",
@@ -70,6 +73,10 @@ impl ProfileWireApi {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema"
+)]
 pub struct ProviderProfile {
     pub name: String,
     #[serde(default)]
@@ -141,6 +148,7 @@ fn profile_wire_api(protocol: WireProtocol) -> ProfileWireApi {
 }
 
 impl ProviderProfile {
+    #[must_use]
     pub fn label(&self) -> &str {
         if self.display_name.is_empty() {
             &self.name
@@ -156,6 +164,7 @@ pub struct ProviderProfileRegistry {
 }
 
 impl ProviderProfileRegistry {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -164,6 +173,7 @@ impl ProviderProfileRegistry {
     /// authority (`config/providers.toml`), read through the one model-config
     /// loader. Only when the authority is unavailable does the legacy
     /// `profiles.toml` rollback catalogue apply.
+    #[must_use]
     pub fn builtin() -> Self {
         let mut registry = Self::new();
         if let Ok(snapshot) = crate::model_config::load() {
@@ -197,7 +207,9 @@ impl ProviderProfileRegistry {
             // profiles, so fall back to the packaged blob.
             if registry.load_toml(provider_profiles_text()).is_err() {
                 registry = Self::new();
-                let _ = registry.load_toml(BUILTIN_PROFILES);
+                if let Err(error) = registry.load_toml(BUILTIN_PROFILES) {
+                    tracing::warn!(%error, "failed to load builtin provider profiles");
+                }
             }
         }
         registry
@@ -207,6 +219,13 @@ impl ProviderProfileRegistry {
         self.profiles.insert(profile.name.clone(), profile);
     }
 
+    /// Merge every provider profile in a TOML `[[provider]]` document into the
+    /// registry, returning how many were registered.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of the parse failure when `document` is not valid
+    /// TOML or does not match the provider profile schema.
     pub fn load_toml(&mut self, document: &str) -> Result<usize, String> {
         #[derive(Deserialize)]
         struct Document {
@@ -222,6 +241,7 @@ impl ProviderProfileRegistry {
         Ok(count)
     }
 
+    #[must_use]
     pub fn get(&self, name: &str) -> Option<&ProviderProfile> {
         if let Some(profile) = self.profiles.get(name) {
             return Some(profile);
@@ -231,10 +251,12 @@ impl ProviderProfileRegistry {
             .find(|profile| profile.aliases.iter().any(|alias| alias == name))
     }
 
+    #[must_use]
     pub fn all(&self) -> Vec<ProviderProfile> {
         self.profiles.values().cloned().collect()
     }
 
+    #[must_use]
     pub fn visible(&self) -> Vec<ProviderProfile> {
         self.profiles
             .values()
@@ -243,30 +265,34 @@ impl ProviderProfileRegistry {
             .collect()
     }
 
+    #[must_use]
     pub fn names(&self) -> Vec<String> {
         self.profiles.keys().cloned().collect()
     }
 }
 
+#[must_use]
 pub fn builtin_profiles() -> Vec<ProviderProfile> {
     ProviderProfileRegistry::builtin().all()
 }
 
 pub type ProviderProfileConfig = ProviderProfile;
 
-pub fn apply_profile(
-    provider: &mut crate::ProviderConfig,
-    profile: &ProviderProfile,
-) -> Result<(), String> {
+/// Apply a profile's base URL, provider kind and wire API to `provider`.
+///
+/// The profile only fills fields the provider has not configured itself: an
+/// existing base URL is kept, and kind/wire API are only adopted when the
+/// provider is still on the OpenAI-compatible default and the profile is not.
+pub fn apply_profile(provider: &mut crate::ProviderConfig, profile: &ProviderProfile) {
     if provider.base_url.trim().is_empty() {
         if let Some(base_url) = &profile.base_url {
-            provider.base_url = base_url.clone();
+            provider.base_url.clone_from(base_url);
         }
     }
     let profile_kind = profile.wire_api.kind();
-    if provider.kind == phoenix_core::ProviderKind::OpenAiCompatible
+    if provider.kind == ProviderKind::OpenAiCompatible
         && provider.wire_api == crate::WireApi::ChatCompletions
-        && profile_kind != phoenix_core::ProviderKind::OpenAiCompatible
+        && profile_kind != ProviderKind::OpenAiCompatible
     {
         provider.kind = profile_kind;
         provider.wire_api = match profile.wire_api {
@@ -277,7 +303,6 @@ pub fn apply_profile(
             | ProfileWireApi::OllamaChat => crate::WireApi::ChatCompletions,
         };
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -298,14 +323,14 @@ mod tests {
                 "{} has no base URL",
                 profile.name
             );
-            assert!(!profile.name.is_empty());
+            assert_ne!(profile.name, "");
         }
     }
 
     #[test]
     fn the_builtin_catalogue_parses() {
         let registry = ProviderProfileRegistry::builtin();
-        assert!(!registry.names().is_empty());
+        assert_ne!(registry.names(), Vec::<String>::new());
     }
 
     #[test]
@@ -314,7 +339,7 @@ mod tests {
         let openai = registry.get("openai").expect("openai should be profiled");
         assert!(openai.base_url.is_some());
         assert_eq!(openai.auth_type, AuthType::ApiKey);
-        assert!(!openai.env_vars.is_empty());
+        assert_ne!(openai.env_vars, Vec::<String>::new());
     }
 
     #[test]
@@ -395,7 +420,7 @@ mod tests {
             supports_vision: false,
             default_model: None,
         });
-        assert!(registry.visible().is_empty());
+        assert_eq!(registry.visible(), Vec::<ProviderProfile>::new());
         assert!(registry.get("internal").is_some());
     }
 }

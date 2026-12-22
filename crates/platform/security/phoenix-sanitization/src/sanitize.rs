@@ -36,28 +36,33 @@ pub fn hidden_chars(text: &str) -> Vec<(usize, char)> {
     let chars: Vec<char> = text.chars().collect();
     let mut hidden = Vec::new();
     let mut index = 0;
-    while index < chars.len() {
-        let ch = chars[index];
+    while let Some(&ch) = chars.get(index) {
         if matches!(ch, '\t' | '\n' | '\r' | ' '..='~') {
             index += 1;
             continue;
         }
-        let previous = index.checked_sub(1).map(|at| chars[at]);
+        let previous = index.checked_sub(1).and_then(|at| chars.get(at).copied());
         let next = chars.get(index + 1).copied();
         if is_tag(ch) {
-            let end = chars[index..]
+            let end = chars
+                .get(index..)
+                .unwrap_or_default()
                 .iter()
                 .position(|&ch| !is_tag(ch))
                 .map_or(chars.len(), |len| index + len);
-            let run = &chars[index..end];
+            let run = chars.get(index..end).unwrap_or_default();
             let flag = previous == Some('\u{1f3f4}')
                 && run.len() > 1
                 && run.last() == Some(&'\u{e007f}')
-                && run[..run.len() - 1]
+                && run
+                    .get(..run.len() - 1)
+                    .unwrap_or_default()
                     .iter()
                     .all(|ch| matches!(ch, '\u{e0030}'..='\u{e0039}' | '\u{e0061}'..='\u{e007a}'));
             if !flag {
-                hidden.extend((index..end).map(|at| (at, chars[at])));
+                hidden.extend(
+                    (index..end).filter_map(|at| chars.get(at).map(|ch| (at, *ch))),
+                );
             }
             index = end;
             continue;
@@ -90,6 +95,7 @@ pub fn strip_ansi_keep_sgr_into(s: &str, out: &mut String) {
     strip_ansi_impl(s, out, true);
 }
 
+#[must_use]
 pub fn utf8_seq_len(lead: u8) -> usize {
     if lead < 0xc0 {
         1
@@ -105,25 +111,26 @@ pub fn utf8_seq_len(lead: u8) -> usize {
 fn strip_ansi_impl(s: &str, out: &mut String, keep_sgr: bool) {
     let bytes = s.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == 0x1b && i + 1 < bytes.len() {
-            let next = bytes[i + 1];
+    while let Some(&byte) = bytes.get(i) {
+        if byte == 0x1b
+            && let Some(&next) = bytes.get(i + 1)
+        {
             match next {
                 b'[' => {
                     let mut j = i + 2;
                     let mut final_byte = 0u8;
-                    while j < bytes.len() {
-                        let b = bytes[j];
+                    while let Some(&b) = bytes.get(j) {
+                        j += 1;
                         if (0x40..=0x7e).contains(&b) {
                             final_byte = b;
-                            j += 1;
                             break;
                         }
-                        j += 1;
                     }
                     if keep_sgr
                         && final_byte == b'm'
-                        && let Ok(seq) = std::str::from_utf8(&bytes[i..j])
+                        && let Some(seq) = bytes
+                            .get(i..j)
+                            .and_then(|sequence| std::str::from_utf8(sequence).ok())
                     {
                         out.push_str(seq);
                     }
@@ -132,12 +139,12 @@ fn strip_ansi_impl(s: &str, out: &mut String, keep_sgr: bool) {
                 }
                 b']' | b'P' | b'X' | b'^' | b'_' => {
                     let mut j = i + 2;
-                    while j < bytes.len() {
-                        if bytes[j] == 0x07 {
+                    while let Some(&b) = bytes.get(j) {
+                        if b == 0x07 {
                             j += 1;
                             break;
                         }
-                        if bytes[j] == 0x1b && j + 1 < bytes.len() && bytes[j + 1] == b'\\' {
+                        if b == 0x1b && bytes.get(j + 1) == Some(&b'\\') {
                             j += 2;
                             break;
                         }
@@ -152,18 +159,20 @@ fn strip_ansi_impl(s: &str, out: &mut String, keep_sgr: bool) {
                 }
             }
         }
-        let b = bytes[i];
-        if b < 0x80 {
-            if b < 0x20 && b != b'\n' && b != b'\r' && b != b'\t' {
+        if byte < 0x80 {
+            if byte < 0x20 && byte != b'\n' && byte != b'\r' && byte != b'\t' {
                 i += 1;
                 continue;
             }
-            out.push(b as char);
+            out.push(char::from(byte));
             i += 1;
         } else {
-            let len = utf8_seq_len(b);
+            let len = utf8_seq_len(byte);
             let end = (i + len).min(bytes.len());
-            if let Ok(chunk) = std::str::from_utf8(&bytes[i..end]) {
+            if let Some(chunk) = bytes
+                .get(i..end)
+                .and_then(|chunk| std::str::from_utf8(chunk).ok())
+            {
                 out.push_str(chunk);
             }
             i = end;
@@ -171,6 +180,7 @@ fn strip_ansi_impl(s: &str, out: &mut String, keep_sgr: bool) {
     }
 }
 
+#[must_use]
 pub fn redact_url_for_display(url: &str) -> String {
     let Ok(mut parsed) = url::Url::parse(url) else {
         return url.to_string();
@@ -206,6 +216,7 @@ fn is_sensitive_url_query_key(key: &str) -> bool {
     is_sensitive_key_name(key)
 }
 
+#[must_use]
 pub fn is_internal_role(role: &str) -> bool {
     matches!(
         role.trim().to_ascii_lowercase().as_str(),
@@ -285,6 +296,7 @@ pub fn is_sensitive_key(key: &str) -> bool {
         })
 }
 
+#[must_use]
 pub fn sanitize_text(input: &str) -> String {
     let mut visible = String::with_capacity(input.len());
     strip_ansi_into(input, &mut visible);
@@ -293,12 +305,17 @@ pub fn sanitize_text(input: &str) -> String {
         .chars()
         .filter(|ch| *ch == '\n' || *ch == '\t' || !ch.is_control())
         .collect();
-    let private_keys = private_key_regex().replace_all(&visible, "[redacted private key]");
-    let bearer = bearer_regex().replace_all(&private_keys, "Bearer [redacted]");
-    let jwt = jwt_regex().replace_all(&bearer, "[redacted token]");
-    let urls = url_regex().replace_all(&jwt, |captures: &regex::Captures<'_>| {
-        redact_url_match(captures.get(0).map_or("", |value| value.as_str()))
-    });
+    let private_keys = replace_all(private_key_regex(), &visible, "[redacted private key]");
+    let bearer = replace_all(bearer_regex(), &private_keys, "Bearer [redacted]");
+    let jwt = replace_all(jwt_regex(), &bearer, "[redacted token]");
+    let urls = match url_regex() {
+        Some(regex) => regex
+            .replace_all(&jwt, |captures: &regex::Captures<'_>| {
+                redact_url_match(captures.get(0).map_or("", |value| value.as_str()))
+            })
+            .into_owned(),
+        None => jwt,
+    };
     redact_secrets(&urls)
 }
 
@@ -306,18 +323,29 @@ pub fn sanitize_text(input: &str) -> String {
 pub fn contains_secret(input: &str) -> bool {
     let mut visible = String::with_capacity(input.len());
     strip_ansi_into(input, &mut visible);
-    private_key_regex().is_match(&visible)
-        || bearer_regex().is_match(&visible)
-        || jwt_regex().is_match(&visible)
+    // Fail closed: without every redaction layer a credential could slip
+    // through undetected, so report a possible secret instead.
+    if private_key_regex().is_none()
+        || bearer_regex().is_none()
+        || jwt_regex().is_none()
+        || url_regex().is_none()
+    {
+        return true;
+    }
+    is_match(private_key_regex(), &visible)
+        || is_match(bearer_regex(), &visible)
+        || is_match(jwt_regex(), &visible)
         || redact_secrets(&visible) != visible
-        || url_regex().find_iter(&visible).any(|matched| {
-            let raw = matched.as_str().trim_end_matches(['.', ',', ';', '!']);
-            url::Url::parse(raw).is_ok_and(|url| {
-                !url.username().is_empty()
-                    || url.password().is_some()
-                    || url
-                        .query_pairs()
-                        .any(|(key, _)| is_sensitive_url_query_key(&key))
+        || url_regex().is_some_and(|regex| {
+            regex.find_iter(&visible).any(|matched| {
+                let raw = matched.as_str().trim_end_matches(['.', ',', ';', '!']);
+                url::Url::parse(raw).is_ok_and(|url| {
+                    !url.username().is_empty()
+                        || url.password().is_some()
+                        || url
+                            .query_pairs()
+                            .any(|(key, _)| is_sensitive_url_query_key(&key))
+                })
             })
         })
 }
@@ -343,6 +371,7 @@ pub fn redact_json(value: &mut Value, key: Option<&str>) {
     }
 }
 
+#[must_use]
 pub fn inline_text(input: &str) -> String {
     sanitize_text(input)
         .split_whitespace()
@@ -357,36 +386,46 @@ fn redact_url_match(raw: &str) -> String {
     format!("{}{}", redact_url_for_display(trimmed), suffix)
 }
 
-fn private_key_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
+fn is_match(pattern: Option<&Regex>, haystack: &str) -> bool {
+    pattern.is_some_and(|regex| regex.is_match(haystack))
+}
+
+fn replace_all(pattern: Option<&Regex>, haystack: &str, replacement: &str) -> String {
+    pattern.map_or_else(
+        || haystack.to_string(),
+        |regex| regex.replace_all(haystack, replacement).into_owned(),
+    )
+}
+
+fn private_key_regex() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
             r"(?is)-----BEGIN [^-\r\n]*PRIVATE KEY-----.*?-----END [^-\r\n]*PRIVATE KEY-----",
         )
-        .expect("private-key redaction regex")
+        .ok()
     })
+    .as_ref()
 }
 
-fn bearer_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?i)\bbearer\s+[a-z0-9._~+/=-]{6,}").expect("bearer redaction regex")
-    })
+fn bearer_regex() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)\bbearer\s+[a-z0-9._~+/=-]{6,}").ok())
+        .as_ref()
 }
 
-fn jwt_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
+fn jwt_regex() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"\beyJ[a-zA-Z0-9_-]{5,}\.[a-zA-Z0-9_-]{5,}(?:\.[a-zA-Z0-9_-]{5,})?\b")
-            .expect("JWT redaction regex")
+        Regex::new(r"\beyJ[a-zA-Z0-9_-]{5,}\.[a-zA-Z0-9_-]{5,}(?:\.[a-zA-Z0-9_-]{5,})?\b").ok()
     })
+    .as_ref()
 }
 
-fn url_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r#"https?://[^\s<>\"'`\]\[\)\(\}\{]+"#).expect("URL redaction regex")
-    })
+fn url_regex() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"https?://[^\s<>\"'`\]\[\)\(\}\{]+"#).ok())
+        .as_ref()
 }
 
 #[cfg(test)]
@@ -477,6 +516,14 @@ mod tests {
         assert!(is_sensitive_key("API-KEY"));
         assert!(is_sensitive_key("\"client secret\""));
         assert!(!is_sensitive_key("monkey"));
+    }
+
+    #[test]
+    fn every_redaction_pattern_compiles() {
+        assert!(private_key_regex().is_some(), "private-key pattern");
+        assert!(bearer_regex().is_some(), "bearer pattern");
+        assert!(jwt_regex().is_some(), "JWT pattern");
+        assert!(url_regex().is_some(), "URL pattern");
     }
 
     #[test]

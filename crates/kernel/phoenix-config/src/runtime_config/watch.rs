@@ -70,6 +70,7 @@ pub struct WatchTargets {
 
 impl WatchTargets {
     /// Resolve the model-config sources, leaving plugin enablement unwatched.
+    #[must_use]
     pub fn from_sources(sources: &SourceSet) -> Self {
         Self {
             models: sources.models.clone(),
@@ -79,6 +80,7 @@ impl WatchTargets {
         }
     }
 
+    #[must_use]
     pub fn paths(&self) -> Vec<PathBuf> {
         let mut paths = vec![
             self.models.clone(),
@@ -96,6 +98,7 @@ impl WatchTargets {
     /// Existing paths are always kept, so injected targets (tests, explicit
     /// operator paths) are never second-guessed. An absent optional plugin
     /// overlay is dropped instead of being polled forever.
+    #[must_use]
     pub fn resolved(&self) -> Self {
         if self.is_fully_present() {
             return self.clone();
@@ -124,10 +127,7 @@ impl WatchTargets {
         self.models.is_file()
             && self.providers.is_file()
             && self.operator.is_file()
-            && self
-                .plugin_enablement
-                .as_deref()
-                .is_none_or(|path| path.is_file())
+            && self.plugin_enablement.as_deref().is_none_or(Path::is_file)
     }
 
     /// Pure resolution core: keep every configured path that exists and fall
@@ -224,11 +224,11 @@ fn read_bounded(path: &Path, layer: LayerSource, section: Section) -> Result<Str
             error(TargetErrorKind::Io, format!("cannot open file: {source}"))
         }
     })?;
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
     file.take(MAX_CONFIG_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|source| error(TargetErrorKind::Io, format!("cannot read file: {source}")))?;
-    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_CONFIG_BYTES {
         return Err(error(
             TargetErrorKind::Parse,
             format!("file exceeds the config size cap of {MAX_CONFIG_BYTES} bytes"),
@@ -281,6 +281,11 @@ fn record_target<T>(
 /// Read every target and fold it into `base` (which may already carry admin
 /// or workspace layers). The environment layer is re-read separately on every
 /// reload by [`reload_from_targets`].
+///
+/// # Errors
+///
+/// Returns one [`TargetError`] per target that cannot be read or parsed; the
+/// remaining targets are still folded into the returned layers.
 pub fn read_target_layers(
     targets: &WatchTargets,
     base: &ConfigLayers,
@@ -355,6 +360,7 @@ pub enum ReloadOutcome {
 impl ReloadOutcome {
     /// The version live after this attempt: the new one when applied, the
     /// last good one otherwise.
+    #[must_use]
     pub fn current_version(&self) -> u64 {
         match self {
             ReloadOutcome::Applied { version } => *version,
@@ -515,6 +521,7 @@ impl Debouncer {
 }
 
 /// Exponential backoff for retrying an unreadable target.
+#[must_use]
 pub fn backoff_delay(attempt: u32, base: Duration, max: Duration) -> Duration {
     let factor = 1u32.checked_shl(attempt.min(16)).unwrap_or(u32::MAX);
     base.saturating_mul(factor).min(max)
@@ -540,6 +547,7 @@ impl Default for WatchParams {
 }
 
 /// Owns the watcher thread. Dropping it cancels and joins.
+#[derive(Debug)]
 pub struct RuntimeWatchHandle {
     cancel: CancellationToken,
     thread: Option<JoinHandle<()>>,
@@ -550,10 +558,9 @@ impl RuntimeWatchHandle {
         self.cancel.cancel();
     }
 
+    #[must_use]
     pub fn is_finished(&self) -> bool {
-        self.thread
-            .as_ref()
-            .is_some_and(|handle| handle.is_finished())
+        self.thread.as_ref().is_some_and(JoinHandle::is_finished)
     }
 }
 
@@ -561,16 +568,18 @@ impl Drop for RuntimeWatchHandle {
     fn drop(&mut self) {
         self.cancel.cancel();
         if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
+            if handle.join().is_err() {
+                tracing::warn!("runtime config watcher thread panicked");
+            }
         }
     }
 }
 
 fn watch_loop(
-    targets: WatchTargets,
-    base: ConfigLayers,
-    coordinator: Arc<ConfigCoordinator>,
-    cancel: CancellationToken,
+    targets: &WatchTargets,
+    base: &ConfigLayers,
+    coordinator: &ConfigCoordinator,
+    cancel: &CancellationToken,
     params: WatchParams,
     initial_baseline: Option<Signature>,
 ) {
@@ -601,7 +610,7 @@ fn watch_loop(
             continue;
         }
 
-        match reload_from_targets(&targets, &base, &coordinator) {
+        match reload_from_targets(targets, base, coordinator) {
             ReloadOutcome::Applied { .. } | ReloadOutcome::Rejected { .. } => {
                 // Content is stable and was handled: wait for the next change
                 // instead of retrying the same bytes.
@@ -655,6 +664,10 @@ pub fn spawn_watcher(
 /// the signature was sampled is still observed (the poll compares against the
 /// live files), and `None` keeps the historical "apply the first stable
 /// sample" behavior.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "public API; by-reference change ripples across the workspace and is tracked as a follow-up"
+)]
 pub fn spawn_watcher_with_baseline(
     targets: WatchTargets,
     base: ConfigLayers,
@@ -665,14 +678,25 @@ pub fn spawn_watcher_with_baseline(
 ) -> RuntimeWatchHandle {
     let targets = targets.resolved();
     let thread_cancel = cancel.clone();
-    let handle = thread::Builder::new()
+    let thread = match thread::Builder::new()
         .name("phoenix-runtime-config-watch".to_string())
-        .spawn(move || watch_loop(targets, base, coordinator, thread_cancel, params, baseline))
-        .expect("spawn runtime config watcher");
-    RuntimeWatchHandle {
-        cancel,
-        thread: Some(handle),
-    }
+        .spawn(move || {
+            watch_loop(
+                &targets,
+                &base,
+                &coordinator,
+                &thread_cancel,
+                params,
+                baseline,
+            );
+        }) {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            tracing::error!(%error, "failed to spawn runtime config watcher thread");
+            None
+        }
+    };
+    RuntimeWatchHandle { cancel, thread }
 }
 
 #[cfg(test)]
@@ -726,10 +750,10 @@ default_model = "{default_model}"
         )
     }
 
-    const PLUGINS: &str = r#"
+    const PLUGINS: &str = r"
 [plugins.alpha]
 enabled = true
-"#;
+";
 
     fn seed(dir: &Path) -> WatchTargets {
         std::fs::create_dir_all(dir).expect("create temp dir");

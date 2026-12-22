@@ -14,7 +14,6 @@ import {
   Plus,
   FolderPlus,
   Folder,
-  ChevronDown,
   Code2,
 } from "lucide-react";
 import {
@@ -57,13 +56,12 @@ interface ThreadsRead {
 
 export interface ProjectDetailPanelProps {
   project: Project | null;
+  activeThreadId?: string | null;
   activeBot?: BotProfile | null;
-  projects?: Project[];
   onOpenView: (view: WorkspaceView) => void;
   onOpenThread: (threadId: string) => void;
   onNewConversationInProject: () => void;
   onClose?: () => void;
-  onPickProject?: (projectId: string | null) => void;
   onNewProject?: () => void;
   /**
    * Open this project's *full* read — the Projects view's drill-down.
@@ -80,13 +78,12 @@ export interface ProjectDetailPanelProps {
 export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
   const {
     project,
+    activeThreadId = null,
     activeBot,
-    projects = [],
     onOpenView,
     onOpenThread,
     onNewConversationInProject,
     onClose,
-    onPickProject,
     onNewProject,
     onOpenProjectDetails,
   } = props;
@@ -104,6 +101,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
   // last and overwrite the newer project's rows.
   const [threadsRead, setThreadsRead] = useState<ThreadsRead | null>(null);
   const threadsSeq = useRef(0);
+  const lastActiveThreadContext = useRef({ projectId, activeThreadId });
 
   // Retry-driven re-read: showing the loading claim immediately is an
   // event-caused update (a project switch already derives it from the id).
@@ -154,6 +152,25 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
       threadsSeq.current += 1;
     };
   }, [projectId]);
+
+  // A newly sent message turns the blank project draft into a server thread.
+  // Refresh the project summary when that id changes so its recent list does
+  // not keep claiming the project has no conversations until the panel is
+  // reopened. Project switches already have their own read above.
+  useEffect(() => {
+    const previous = lastActiveThreadContext.current;
+    lastActiveThreadContext.current = { projectId, activeThreadId };
+    if (previous.projectId !== projectId || previous.activeThreadId === activeThreadId) return;
+    if (
+      !projectId ||
+      !activeThreadId ||
+      activeThreadId.startsWith("local-") ||
+      activeThreadId.startsWith("new-")
+    ) {
+      return;
+    }
+    void refreshThreads();
+  }, [activeThreadId, projectId, refreshThreads]);
 
   // Only the read for the project on screen is visible, so switching projects
   // shows the loading claim immediately rather than the previous rows.
@@ -216,28 +233,10 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                 mounts this panel. The classes are unchanged, so the visual
                 density is identical and only the accessibility tree moves. */}
             <h3 className="text-xs font-semibold text-foreground">No Project Selected</h3>
-            <p className="text-[11px] text-muted-foreground max-w-xs mx-auto">
-              Select or create a project to inspect files, team tasks, and conversations.
+            <p className="text-[11px] leading-4 text-muted-foreground max-w-xs mx-auto">
+              Choose a project beside the message box to set this conversation’s scope. Project details will appear here.
             </p>
           </div>
-          {projects.length > 0 && (
-            <div className="pt-2 text-left space-y-1.5">
-              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Select Project</span>
-              <div className="space-y-1 max-h-48 overflow-y-auto">
-                {projects.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => onPickProject?.(p.id)}
-                    className="w-full text-left px-2.5 py-1.5 rounded-lg border border-border/60 hover:border-primary/40 hover:bg-muted/40 text-xs flex items-center gap-2 transition-colors"
-                  >
-                    <Folder className="size-3.5 text-primary shrink-0" />
-                    <span className="truncate flex-1 font-medium">{p.name || p.id}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
           {onNewProject && (
             <Btn variant="ghost" onClick={onNewProject} className="w-full gap-1.5 text-xs mt-2">
               <FolderPlus className="size-3.5" /> Create New Project
@@ -500,30 +499,6 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
               </div>
             </div>
 
-            {/* Switch Project */}
-            {projects.length > 0 && onPickProject && (
-              <div className="space-y-2 pt-1 border-t border-border/50">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Switch Project
-                </p>
-                <div className="relative">
-                  <select
-                    value={project.id}
-                    onChange={(e) => onPickProject(e.target.value || null)}
-                    className="w-full text-xs bg-card border border-border/80 rounded-xl px-3 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 font-medium cursor-pointer appearance-none"
-                    aria-label="Switch project"
-                  >
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name || p.id}
-                      </option>
-                    ))}
-                    <option value="">None (Standalone)</option>
-                  </select>
-                  <ChevronDown className="size-3.5 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-              </div>
-            )}
           </div>
         )}
 

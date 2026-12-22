@@ -53,7 +53,7 @@ impl H2Response {
         if self
             .signal
             .as_ref()
-            .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+            .is_some_and(CancellationToken::is_cancelled)
         {
             return Err(ProviderError::Aborted);
         }
@@ -69,7 +69,7 @@ impl H2Response {
         };
         match chunk {
             Some(Ok(bytes)) => {
-                let _ = self.body.flow_control().release_capacity(bytes.len());
+                drop(self.body.flow_control().release_capacity(bytes.len()));
                 Ok(Some(bytes.to_vec()))
             }
             Some(Err(error)) => Err(self.body_error(&error)),
@@ -152,7 +152,7 @@ pub(crate) async fn send_h2(options: H2RequestOptions) -> Result<H2Response, Pro
 
     if signal
         .as_ref()
-        .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+        .is_some_and(CancellationToken::is_cancelled)
     {
         return Err(ProviderError::Aborted);
     }
@@ -177,7 +177,7 @@ pub(crate) async fn send_h2(options: H2RequestOptions) -> Result<H2Response, Pro
         let tcp = tokio::net::TcpStream::connect(&authority)
             .await
             .map_err(|error| connect_error(&error, &connection))?;
-        let _ = tcp.set_nodelay(true);
+        drop(tcp.set_nodelay(true));
         let (read_half, write_half) = tcp.into_split();
         let (tracked_read, observer) =
             crate::providers::bedrock::goaway::TrackedReadHalf::new(read_half);
@@ -187,7 +187,7 @@ pub(crate) async fn send_h2(options: H2RequestOptions) -> Result<H2Response, Pro
             .await
             .map_err(|error| h2_request_error(&error, &connection))?;
         tokio::spawn(async move {
-            let _ = connection_drive.await;
+            drop(connection_drive.await);
         });
 
         futures::future::poll_fn(|cx| send_request.poll_ready(cx))
@@ -317,8 +317,11 @@ mod h2_wire_tests {
 
     fn frame(ftype: u8, flags: u8, stream_id: u32, payload: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(9 + payload.len());
-        #[allow(clippy::cast_possible_truncation)]
-        out.extend_from_slice(&(payload.len() as u32).to_be_bytes()[1..]);
+        out.extend_from_slice(
+            &u32::try_from(payload.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes()[1..],
+        );
         out.push(ftype);
         out.push(flags);
         out.extend_from_slice(&stream_id.to_be_bytes());
@@ -328,8 +331,12 @@ mod h2_wire_tests {
 
     fn response_headers() -> Vec<u8> {
         let content_type = b"application/vnd.amazon.eventstream";
-        #[allow(clippy::cast_possible_truncation)]
-        let mut block = vec![0x88, 0x0f, 0x10, content_type.len() as u8];
+        let mut block = vec![
+            0x88,
+            0x0f,
+            0x10,
+            u8::try_from(content_type.len()).unwrap_or(u8::MAX),
+        ];
         block.extend_from_slice(content_type);
         block
     }
@@ -347,7 +354,13 @@ mod h2_wire_tests {
         loop {
             let mut header = [0u8; 9];
             socket.read_exact(&mut header).await.unwrap();
-            let length = (u32::from_be_bytes([0, header[0], header[1], header[2]])) as usize;
+            let length = usize::try_from(u32::from_be_bytes([
+                0,
+                header[0],
+                header[1],
+                header[2],
+            ]))
+            .unwrap_or(0);
             let ftype = header[3];
             let flags = header[4];
             let mut payload = vec![0u8; length];
@@ -397,7 +410,7 @@ mod h2_wire_tests {
             }
             socket.shutdown().await.ok();
             socket.shutdown().await.ok();
-            let _ = socket.flush().await;
+            drop(socket.flush().await);
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         });
         let addr = addr.port();
@@ -473,7 +486,7 @@ mod h2_wire_tests {
                 .unwrap();
             socket.shutdown().await.ok();
             let mut rest = Vec::new();
-            let _ = socket.read_to_end(&mut rest).await;
+            drop(socket.read_to_end(&mut rest).await);
         });
         let url = format!("http://{addr_http1}/model/m/converse-stream");
         let error = match send_h2(options(url.clone())).await {

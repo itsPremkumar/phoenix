@@ -6,7 +6,7 @@
 //! Time comes from an injected [`Clock`], so the logic is pure and testable.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -54,12 +54,13 @@ impl FailureKind {
     }
 }
 
+#[derive(Debug)]
 struct Cooldown {
     until: Instant,
     failures: u32,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct PoolState {
     cursor: usize,
     cooldowns: HashMap<SecretRef, Cooldown>,
@@ -74,6 +75,17 @@ pub struct CredentialPool {
     state: Mutex<PoolState>,
 }
 
+impl std::fmt::Debug for CredentialPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CredentialPool")
+            .field("provider", &self.provider)
+            .field("keys", &self.keys)
+            .field("strategy", &self.strategy)
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}
+
 impl CredentialPool {
     pub fn new(provider: impl Into<String>, keys: Vec<SecretRef>) -> Self {
         Self {
@@ -85,11 +97,13 @@ impl CredentialPool {
         }
     }
 
+    #[must_use]
     pub fn with_strategy(mut self, strategy: PoolStrategy) -> Self {
         self.strategy = strategy;
         self
     }
 
+    #[must_use]
     pub fn with_clock(mut self, clock: Clock) -> Self {
         self.clock = clock;
         self
@@ -111,7 +125,7 @@ impl CredentialPool {
     /// pool is empty).
     pub fn next(&self) -> Option<&SecretRef> {
         let now = (self.clock)();
-        let mut state = self.state.lock().expect("credential pool lock poisoned");
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let index = self.select(&mut state, now)?;
         drop(state);
         self.keys.get(index)
@@ -127,7 +141,7 @@ impl CredentialPool {
             return;
         }
         let now = (self.clock)();
-        let mut state = self.state.lock().expect("credential pool lock poisoned");
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let cooldown = state.cooldowns.entry(key.clone()).or_insert(Cooldown {
             until: now,
             failures: 0,
@@ -142,7 +156,7 @@ impl CredentialPool {
     pub fn report_success(&self, key: &SecretRef) {
         self.state
             .lock()
-            .expect("credential pool lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .cooldowns
             .remove(key);
     }
@@ -150,7 +164,7 @@ impl CredentialPool {
     /// How long `key` is still cooling down, if at all.
     pub fn cooldown_remaining(&self, key: &SecretRef) -> Option<Duration> {
         let now = (self.clock)();
-        let state = self.state.lock().expect("credential pool lock poisoned");
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.cooldowns.get(key).and_then(|cooldown| {
             (cooldown.until > now).then(|| cooldown.until.saturating_duration_since(now))
         })
@@ -159,7 +173,7 @@ impl CredentialPool {
     /// Number of keys that are not cooling down right now.
     pub fn available(&self) -> usize {
         let now = (self.clock)();
-        let state = self.state.lock().expect("credential pool lock poisoned");
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         self.keys
             .iter()
             .filter(|key| state.is_available(key, now))
@@ -175,16 +189,21 @@ impl CredentialPool {
             PoolStrategy::RoundRobin => {
                 for step in 0..len {
                     let index = (state.cursor + step) % len;
-                    if state.is_available(&self.keys[index], now) {
+                    let Some(key) = self.keys.get(index) else {
+                        continue;
+                    };
+                    if state.is_available(key, now) {
                         state.cursor = (index + 1) % len;
                         return Some(index);
                     }
                 }
                 None
             }
-            PoolStrategy::Failover => {
-                (0..len).find(|&index| state.is_available(&self.keys[index], now))
-            }
+            PoolStrategy::Failover => (0..len).find(|&index| {
+                self.keys
+                    .get(index)
+                    .is_some_and(|key| state.is_available(key, now))
+            }),
         }
     }
 }
@@ -218,8 +237,10 @@ mod tests {
         }
 
         fn advance(&self, duration: Duration) {
-            self.offset_ms
-                .fetch_add(duration.as_millis() as u64, Ordering::SeqCst);
+            self.offset_ms.fetch_add(
+                u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
+                Ordering::SeqCst,
+            );
         }
 
         fn now(&self) -> Instant {

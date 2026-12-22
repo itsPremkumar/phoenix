@@ -28,6 +28,7 @@ pub enum ReloadSource {
 }
 
 impl ReloadSource {
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             ReloadSource::Boot => "boot",
@@ -76,6 +77,7 @@ impl std::error::Error for ReloadRejected {}
 /// `apply` takes the writer mutex for the whole validate-and-swap sequence, so
 /// two sources can never interleave half-applied states. Readers never take
 /// that mutex.
+#[derive(Debug)]
 pub struct ConfigCoordinator {
     snapshot: RwLock<Arc<RuntimeConfig>>,
     /// Monotonic version of the last published snapshot. Guarded by the
@@ -88,6 +90,7 @@ impl ConfigCoordinator {
     /// Wrap an already-built snapshot (normally [`RuntimeConfig::from_boot`]).
     /// The boot snapshot is trusted: it is the last-good baseline, not a
     /// candidate, so it is not re-validated here.
+    #[must_use]
     pub fn new(initial: RuntimeConfig) -> Self {
         let version = initial.version;
         Self {
@@ -102,7 +105,7 @@ impl ConfigCoordinator {
         let guard = self
             .snapshot
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Arc::clone(&guard)
     }
 
@@ -116,7 +119,7 @@ impl ConfigCoordinator {
         *self
             .last_applied_at
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Validate the whole candidate, then publish it atomically.
@@ -125,6 +128,11 @@ impl ConfigCoordinator {
     /// `config.reload.rejected` warning and the previous snapshot stays live.
     /// On success the version counter increments and
     /// `config.snapshot.loaded` is emitted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReloadRejected`] carrying the kept version and the validation
+    /// failures when the candidate does not validate.
     pub fn apply(
         &self,
         candidate: RuntimeConfig,
@@ -133,7 +141,7 @@ impl ConfigCoordinator {
         let mut published = self
             .published_version
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let kept_version = *published;
 
         let failures = candidate.validate();
@@ -157,20 +165,20 @@ impl ConfigCoordinator {
         let version = kept_version.saturating_add(1);
         let mut candidate = candidate;
         candidate.version = version;
-        let sections = candidate.sections().to_vec();
+        let sections = RuntimeConfig::sections().to_vec();
 
         {
             let mut guard = self
                 .snapshot
                 .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             *guard = Arc::new(candidate);
         }
         *published = version;
         *self
             .last_applied_at
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
 
         let section_list = sections
             .iter()
@@ -194,12 +202,13 @@ impl ConfigCoordinator {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::sync::Mutex as StdMutex;
     use std::time::Duration;
 
     use phoenix_model_config::schema::{
-        CostPerMillion, Defaults, ModelEntry, ModelsConfig, OperatorConfig, Profile, ProviderEntry,
-        ProvidersConfig,
+        Capabilities, CostPerMillion, Defaults, ModelEntry, ModelsConfig, OperatorConfig, Profile,
+        ProviderEntry, ProvidersConfig,
     };
 
     use super::*;
@@ -218,12 +227,12 @@ mod tests {
                 context_window: 1,
                 max_output_tokens: 1,
                 cost_per_million: CostPerMillion::default(),
-                capabilities: Default::default(),
+                capabilities: Capabilities::default(),
                 tags: Vec::new(),
                 tiers: Vec::new(),
                 enabled: true,
             }],
-            aliases: Default::default(),
+            aliases: BTreeMap::default(),
         };
         let providers = ProvidersConfig {
             schema_version: 1,
@@ -232,7 +241,7 @@ mod tests {
                 base_url: "https://example.invalid/v1".into(),
                 ..ProviderEntry::default()
             }],
-            shared_env: Default::default(),
+            shared_env: BTreeMap::default(),
         };
         let operator = OperatorConfig {
             schema_version: 1,
@@ -241,7 +250,7 @@ mod tests {
                 default_provider: "p".into(),
                 ..Defaults::default()
             },
-            profiles: std::collections::BTreeMap::from([(
+            profiles: BTreeMap::from([(
                 "default".into(),
                 Profile {
                     default_model: "p/m".into(),
@@ -294,7 +303,7 @@ mod tests {
             event.record(&mut collector);
             self.events
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(collector.fields.join(" "));
         }
 
@@ -315,7 +324,7 @@ mod tests {
         let output = capture
             .events
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .join("\n");
         (result, output)
     }
@@ -420,7 +429,7 @@ mod tests {
 
         let mut invalid = valid_snapshot();
         invalid.workspace.default_model = Some("missing/model".into());
-        let _ = coordinator.apply(invalid, ReloadSource::AdminApi);
+        assert!(coordinator.apply(invalid, ReloadSource::AdminApi).is_err());
         assert_eq!(
             coordinator.last_applied_at(),
             Some(applied_at),

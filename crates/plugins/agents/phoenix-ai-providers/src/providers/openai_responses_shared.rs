@@ -67,6 +67,7 @@ pub struct ConvertResponsesMessagesOptions {
 }
 
 impl ConvertResponsesMessagesOptions {
+    #[must_use]
     pub fn include_system_prompt() -> Self {
         Self {
             include_system_prompt: true,
@@ -102,13 +103,14 @@ fn build_foreign_responses_item_id(item_id: &str) -> String {
 }
 
 #[allow(clippy::too_many_lines)]
+#[must_use]
 pub fn convert_responses_messages(
     model: &Model,
     context: &Context,
     allowed_tool_call_providers: &[&str],
     options: ConvertResponsesMessagesOptions,
 ) -> Vec<Value> {
-    use crate::types::{Message, UserMessageContent, UserOrToolContent};
+    use crate::types::{Message, UserMessageContent};
     let mut messages: Vec<Value> = Vec::new();
 
     let normalize_tool_call_id = |id: &str, source: &AssistantMessage| -> String {
@@ -189,7 +191,8 @@ pub fn convert_responses_messages(
             },
             Message::Assistant(assistant) => {
                 let mut output: Vec<Value> = Vec::new();
-                let is_different_model = assistant.model != model.id
+                let model_id = model.id.as_str();
+                let is_different_model = assistant.model != model_id
                     && assistant.provider == model.provider
                     && assistant.api == model.api;
 
@@ -276,59 +279,7 @@ pub fn convert_responses_messages(
                 messages.extend(output);
             }
             Message::ToolResult(tool_result) => {
-                let text_result = tool_result
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        UserOrToolContent::Text(text) => Some(text.text.clone()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let has_images = tool_result
-                    .content
-                    .iter()
-                    .any(|block| matches!(block, UserOrToolContent::Image(_)));
-                let has_text = !text_result.is_empty();
-                let call_id = tool_result
-                    .tool_call_id
-                    .split('|')
-                    .next()
-                    .unwrap_or_default();
-
-                let output_value = if has_images && model.supports_image_input() {
-                    let mut content_parts: Vec<Value> = Vec::new();
-                    if has_text {
-                        content_parts.push(json!({
-                            "type": "input_text",
-                            "text": sanitize_surrogates(&text_result),
-                        }));
-                    }
-                    for block in &tool_result.content {
-                        if let UserOrToolContent::Image(image) = block {
-                            content_parts.push(json!({
-                                "type": "input_image",
-                                "detail": "auto",
-                                "image_url": format!("data:{};base64,{}", image.mime_type, image.data),
-                            }));
-                        }
-                    }
-                    json!(content_parts)
-                } else {
-                    json!(sanitize_surrogates(if has_text {
-                        text_result.as_str()
-                    } else if has_images {
-                        "(see attached image)"
-                    } else {
-                        ""
-                    }))
-                };
-
-                messages.push(json!({
-                    "type": "function_call_output",
-                    "call_id": call_id,
-                    "output": output_value,
-                }));
+                messages.push(tool_result_item(tool_result, model));
             }
         }
     }
@@ -336,11 +287,69 @@ pub fn convert_responses_messages(
     messages
 }
 
+fn tool_result_item(tool_result: &crate::types::ToolResultMessage, model: &Model) -> Value {
+    use crate::types::UserOrToolContent;
+    let text_result = tool_result
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            UserOrToolContent::Text(text) => Some(text.text.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let has_images = tool_result
+        .content
+        .iter()
+        .any(|block| matches!(block, UserOrToolContent::Image(_)));
+    let has_text = !text_result.is_empty();
+    let call_id = tool_result
+        .tool_call_id
+        .split('|')
+        .next()
+        .unwrap_or_default();
+
+    let output_value = if has_images && model.supports_image_input() {
+        let mut content_parts: Vec<Value> = Vec::new();
+        if has_text {
+            content_parts.push(json!({
+                "type": "input_text",
+                "text": sanitize_surrogates(&text_result),
+            }));
+        }
+        for block in &tool_result.content {
+            if let UserOrToolContent::Image(image) = block {
+                content_parts.push(json!({
+                    "type": "input_image",
+                    "detail": "auto",
+                    "image_url": format!("data:{};base64,{}", image.mime_type, image.data),
+                }));
+            }
+        }
+        json!(content_parts)
+    } else {
+        json!(sanitize_surrogates(if has_text {
+            text_result.as_str()
+        } else if has_images {
+            "(see attached image)"
+        } else {
+            ""
+        }))
+    };
+
+    json!({
+        "type": "function_call_output",
+        "call_id": call_id,
+        "output": output_value,
+    })
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ConvertResponsesToolsOptions {
     pub strict: Option<bool>,
 }
 
+#[must_use]
 pub fn convert_responses_tools(
     tools: &[Tool],
     options: ConvertResponsesToolsOptions,

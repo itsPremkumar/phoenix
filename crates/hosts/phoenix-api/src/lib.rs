@@ -7054,12 +7054,16 @@ async fn pump_journaled_chat_stream(
                 continue;
             };
             seen = seen.saturating_add(1);
-            if seen <= skip {
-                continue;
-            }
+            // The terminal event is re-delivered even when the resume cursor
+            // already covers it: a resumed observation must still end with a
+            // terminal frame instead of a synthesized "ended without a
+            // terminal event" error.
             if chat_stream_event_is_terminal(&event) {
                 terminal = Some(event);
                 progressed = true;
+                continue;
+            }
+            if seen <= skip {
                 continue;
             }
             let first_text = !first_text_observed
@@ -9546,6 +9550,7 @@ mod tests {
         let resume_from = first_events.len() - 2;
         let last_event_id = first_ids[resume_from - 1].clone();
         let second = app
+            .clone()
             .oneshot(
                 Request::post(format!("/api/threads/{thread_id}/runs/stream"))
                     .header("content-type", "application/json")
@@ -9565,6 +9570,36 @@ mod tests {
         .unwrap();
         let second_events = sse_json_events(&second_body);
         assert_eq!(second_events, first_events[resume_from..], "{second_body}");
+
+        // Reconnecting after the terminal event was already delivered must
+        // still end cleanly with a terminal frame; it must never be reported
+        // as a stream that "ended without a terminal event".
+        let after_terminal = first_ids.last().unwrap().clone();
+        let third = app
+            .oneshot(
+                Request::post(format!("/api/threads/{thread_id}/runs/stream"))
+                    .header("content-type", "application/json")
+                    .header("last-event-id", after_terminal)
+                    .body(Body::from(request_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(third.status(), StatusCode::OK);
+        let third_body = String::from_utf8(
+            to_bytes(third.into_body(), 256 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        let third_events = sse_json_events(&third_body);
+        assert_eq!(third_events.len(), 1, "{third_body}");
+        assert_eq!(third_events[0]["type"], "completed", "{third_body}");
+        assert!(
+            !third_body.contains("ended without a terminal event"),
+            "a reconnect after completion must not synthesize an error: {third_body}"
+        );
 
         // One admitted run, one user turn, one assistant answer.
         let runs = store.list_runs_for_thread(thread_id, 10).await.unwrap();
@@ -12774,8 +12809,8 @@ mod tests {
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let mut config = Config::default();
-        config.webhooks.github_secret = Some(phoenix_security::Secret::new("shared-secret"));
-        config.webhooks.github_events = vec!["pull_request".to_string()];
+        config.webhooks.secret = Some(phoenix_security::Secret::new("shared-secret"));
+        config.webhooks.events = vec!["pull_request".to_string()];
         config.providers.push(phoenix_config::ProviderConfig {
             id: "webhook-test".into(),
             base_url: "http://127.0.0.1:1/v1".into(),

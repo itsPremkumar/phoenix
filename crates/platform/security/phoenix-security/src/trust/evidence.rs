@@ -8,6 +8,7 @@ pub struct MintAuthority {
 }
 
 impl MintAuthority {
+    #[must_use]
     pub fn from_host_config(
         policy: &crate::trust::trust::HostTrustPolicy,
         configured: bool,
@@ -106,6 +107,11 @@ impl Presents for UntrustedInboundRequest {
     }
 }
 
+/// Accept a trusted inbound request after checking it is well formed.
+///
+/// # Errors
+///
+/// Returns a message when the request has no identifier.
 pub fn accept_trusted(request: &TrustedInboundRequest) -> Result<(), String> {
     if request.id.trim().is_empty() {
         return Err("a trusted request needs an identifier".to_string());

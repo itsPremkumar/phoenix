@@ -33,11 +33,11 @@ use crate::{
 /// `true` when the operator tier resolved to a file the operator actually
 /// wrote, rather than the bundled `models.example.toml` template.
 fn operator_file_is_real(snapshot: &Snapshot) -> bool {
-    !snapshot
+    snapshot
         .provenance
         .operator
         .file_name()
-        .is_some_and(|name| name == "models.example.toml")
+        .is_none_or(|name| name != "models.example.toml")
 }
 
 /// R1.7: repair warnings are emitted at most once per distinct pointer (and
@@ -51,7 +51,7 @@ static REPAIR_WARNINGS: LazyLock<Mutex<HashMap<String, usize>>> =
 fn warn_repair_once(key: &str) -> bool {
     let mut counts = REPAIR_WARNINGS
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let emitted = counts.entry(key.to_string()).or_insert(0);
     if *emitted == 0 {
         *emitted = 1;
@@ -65,7 +65,7 @@ fn warn_repair_once(key: &str) -> bool {
 fn repair_warnings_for_test(key: &str) -> usize {
     REPAIR_WARNINGS
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(key)
         .copied()
         .unwrap_or(0)
@@ -135,13 +135,138 @@ pub(crate) fn apply_authority(config: &mut Config) {
     };
     let operator_is_real = operator_file_is_real(&snapshot);
     let catalog = &snapshot.catalog;
+
+    // ---- default-model selection -------------------------------------------
+    let (mut wanted_models, mut wanted_providers, operator_default) =
+        collect_operator_wants(&snapshot);
+
+    // The operator's chosen default provider is constructible even when the
+    // active profile names no default model yet: the provider is a fact the
+    // operator declared, not a default model the bridge would invent.
+    let operator_default_provider = snapshot.operator.defaults.default_provider.as_str();
+    if !operator_default_provider.is_empty() {
+        wanted_providers.insert(operator_default_provider.to_string());
+    }
+
+    // Every enabled authority provider is shipped configuration, not an
+    // operator secret: bridging only the operator-referenced subset left
+    // `/api/models` showing the legacy handful while `config/models.toml`
+    // held thousands, and left the free catalog/router with no keyless
+    // providers at all (none of them are operator-referenced). The model
+    // loop below still bridges only enabled models of connected providers.
+    for entry in catalog.providers().values() {
+        if entry.enabled {
+            wanted_providers.insert(entry.id.clone());
+        }
+    }
+
+    install_operator_default(config, operator_default.as_deref(), operator_is_real);
+    // ---- provider gaps ------------------------------------------------------
+    fill_provider_gaps(config, &snapshot, &wanted_providers);
+
+    // ---- configured providers expose their whole catalog -------------------
+    //
+    // Everything above bridges only the model ids the operator pointed at.
+    // That is enough for `default_model` to resolve, but `/api/models` and the
+    // model router read this same table: a provider with one referenced model
+    // then appears to serve exactly one, which is what empties the composer's
+    // model menu while `config/models.toml` holds the provider's full catalog.
+    // A provider that is already configured can serve every model the
+    // authority lists for it, so bridge them all (the model loop below still
+    // skips anything unreachable).
+    let configured_provider_ids = project_catalog(config, &snapshot, &mut wanted_models);
+
+    // ---- model gaps ---------------------------------------------------------
+    bridge_models(config, &snapshot, &wanted_models, &configured_provider_ids);
+
+    // ---- dangling eval/judge repair ----------------------------------------
+    repair_eval_judge(
+        config,
+        &snapshot,
+        operator_default.as_deref(),
+        operator_is_real,
+    );
+}
+
+/// Keep specialized operator eval/judge choices when they resolve. Legacy
+/// placeholders or stale IDs fall back to the effective configured default
+/// so optional subsystems cannot prevent the main agent from starting.
+fn repair_eval_judge(
+    config: &mut Config,
+    snapshot: &Snapshot,
+    operator_default: Option<&str>,
+    operator_is_real: bool,
+) {
+    let catalog = &snapshot.catalog;
     let active = snapshot
         .operator
         .profiles
         .get(&snapshot.operator.profile)
         .or_else(|| snapshot.operator.profiles.get("default"));
+    let legacy_default_model = config
+        .default_model
+        .as_deref()
+        .and_then(|model| config.resolve_model_id(model));
+    // A real operator profile is authoritative for the effective default.
+    // The legacy file can still contain an obsolete placeholder (for example
+    // `default-chat`) and must not poison eval/judge repair after the operator
+    // default has already been resolved and installed above.
+    let default_model = effective_repair_default(
+        operator_default,
+        legacy_default_model.as_deref(),
+        operator_is_real,
+    );
+    let configured_models: BTreeSet<String> = config
+        .models
+        .iter()
+        .flat_map(|model| {
+            std::iter::once(model.id.as_str()).chain(model.aliases.iter().map(String::as_str))
+        })
+        .map(str::to_owned)
+        .collect();
+    let (eval_slot, judge_slot) = active.map_or((None, None), |profile| {
+        (
+            profile.eval_model.as_deref(),
+            profile.judge_model.as_deref(),
+        )
+    });
 
-    // ---- default-model selection -------------------------------------------
+    for (slot, value) in [
+        (eval_slot, &mut config.evolution.eval_model),
+        (judge_slot, &mut config.evolution.judge_model),
+        (judge_slot, &mut config.harness.judge_model),
+    ] {
+        let preferred = slot
+            .map(str::trim)
+            .filter(|choice| !choice.is_empty())
+            .and_then(|choice| catalog.resolve_alias(choice));
+        if let Some(repaired) = repair_dangling_model(value, preferred, default_model, |model| {
+            configured_models.contains(model)
+        }) {
+            let key = format!("eval-judge-repair:{value}->{repaired}");
+            if warn_repair_once(&key) {
+                tracing::warn!(
+                    from = %value,
+                    to = %repaired,
+                    "a legacy eval/judge pointer does not resolve; repaired from configured model policy"
+                );
+            }
+            *value = repaired;
+        }
+    }
+}
+
+/// The operator's active-profile wants: the canonical default model, the
+/// providers it references, and the models to bridge.
+fn collect_operator_wants(
+    snapshot: &Snapshot,
+) -> (BTreeSet<String>, BTreeSet<String>, Option<String>) {
+    let catalog = &snapshot.catalog;
+    let active = snapshot
+        .operator
+        .profiles
+        .get(&snapshot.operator.profile)
+        .or_else(|| snapshot.operator.profiles.get("default"));
     let mut wanted_models: BTreeSet<String> = BTreeSet::new();
     let mut wanted_providers: BTreeSet<String> = BTreeSet::new();
     let mut operator_default: Option<String> = None;
@@ -182,31 +307,19 @@ pub(crate) fn apply_authority(config: &mut Config) {
             }
         }
     }
+    (wanted_models, wanted_providers, operator_default)
+}
 
-    // The operator's chosen default provider is constructible even when the
-    // active profile names no default model yet: the provider is a fact the
-    // operator declared, not a default model the bridge would invent.
-    let operator_default_provider = snapshot.operator.defaults.default_provider.as_str();
-    if !operator_default_provider.is_empty() {
-        wanted_providers.insert(operator_default_provider.to_string());
-    }
-
-    // Every enabled authority provider is shipped configuration, not an
-    // operator secret: bridging only the operator-referenced subset left
-    // `/api/models` showing the legacy handful while `config/models.toml`
-    // held thousands, and left the free catalog/router with no keyless
-    // providers at all (none of them are operator-referenced). The model
-    // loop below still bridges only enabled models of connected providers.
-    for entry in catalog.providers().values() {
-        if entry.enabled {
-            wanted_providers.insert(entry.id.clone());
-        }
-    }
-
-    match (operator_default.clone(), operator_is_real) {
+/// Install the operator default model over the legacy one.
+fn install_operator_default(
+    config: &mut Config,
+    operator_default: Option<&str>,
+    operator_is_real: bool,
+) {
+    match (operator_default, operator_is_real) {
         (Some(canonical), true) => {
             let overriding = config.default_model.as_deref().is_some_and(|current| {
-                config.resolve_model_id(current).as_deref() != Some(canonical.as_str())
+                config.resolve_model_id(current).as_deref() != Some(canonical)
             });
             if overriding {
                 let key = format!("override-default:{:?}->{canonical}", config.default_model);
@@ -218,7 +331,7 @@ pub(crate) fn apply_authority(config: &mut Config) {
                     );
                 }
             }
-            config.default_model = Some(canonical);
+            config.default_model = Some(canonical.to_string());
         }
         (Some(canonical), false) => {
             // Bundled template: fill an absent default, repair a dangling one;
@@ -238,74 +351,31 @@ pub(crate) fn apply_authority(config: &mut Config) {
                         );
                     }
                 }
-                config.default_model = Some(canonical);
+                config.default_model = Some(canonical.to_string());
             }
         }
         (None, _) => {}
     }
+}
 
-    // ---- provider gaps ------------------------------------------------------
-    for provider_id in &wanted_providers {
-        let exists = config
-            .providers
-            .iter()
-            .any(|legacy| legacy.id == *provider_id);
-        if exists {
-            continue;
-        }
-        let Some(entry) = catalog.provider_for(provider_id) else {
-            continue;
-        };
-        if !entry.enabled {
-            continue;
-        }
-        let api_key = entry
-            .api_key_env
-            .as_deref()
-            .map(|name| Secret::resolve(&format!("env:{name}")).unwrap_or_default())
-            .unwrap_or_default();
-        config.providers.push(ProviderConfig {
-            id: entry.id.clone(),
-            enabled: true,
-            kind: wire_to_kind(entry.wire_protocol),
-            wire_api: Default::default(),
-            profile: None,
-            base_url: entry.base_url.clone(),
-            api_key,
-            timeout_ms: entry.timeout_ms.unwrap_or(crate::default_timeout_ms()),
-            max_retries: crate::default_max_retries(),
-            retry_base_delay_ms: crate::default_retry_base_delay_ms(),
-            retry_max_delay_ms: crate::default_retry_max_delay_ms(),
-            retry_jitter: true,
-            headers: Default::default(),
-            cache_enabled: true,
-            cache_ttl_secs: crate::default_cache_ttl_secs(),
-            context_window: None,
-            vision_model: None,
-            generation_model: None,
-            max_tools: None,
-        });
-    }
-
-    // ---- configured providers expose their whole catalog -------------------
-    //
-    // Everything above bridges only the model ids the operator pointed at.
-    // That is enough for `default_model` to resolve, but `/api/models` and the
-    // model router read this same table: a provider with one referenced model
-    // then appears to serve exactly one, which is what empties the composer's
-    // model menu while `config/models.toml` holds the provider's full catalog.
-    // A provider that is already configured can serve every model the
-    // authority lists for it, so bridge them all (the model loop below still
-    // skips anything unreachable).
+/// Bridge the authority catalog into `config.model_catalog` for every
+/// configured provider, and mark every enabled model of a configured provider
+/// as wanted. Returns the configured provider ids.
+fn project_catalog(
+    config: &mut Config,
+    snapshot: &Snapshot,
+    wanted_models: &mut BTreeSet<String>,
+) -> HashSet<String> {
+    let catalog = &snapshot.catalog;
     let configured_providers: BTreeSet<String> = config
         .providers
         .iter()
         .map(|provider| provider.id.clone())
         .collect();
-    let configured_provider_ids: HashSet<&str> = config
+    let configured_provider_ids: HashSet<String> = config
         .providers
         .iter()
-        .map(|provider| provider.id.as_str())
+        .map(|provider| provider.id.clone())
         .collect();
     for (canonical_id, entry) in catalog.models() {
         if entry.enabled && configured_provider_ids.contains(entry.provider.as_str()) {
@@ -378,8 +448,17 @@ pub(crate) fn apply_authority(config: &mut Config) {
             models: models_by_provider.remove(provider_id).unwrap_or_default(),
         });
     }
+    configured_provider_ids
+}
 
-    // ---- model gaps ---------------------------------------------------------
+/// Add authority models to the legacy table when their provider is configured.
+fn bridge_models(
+    config: &mut Config,
+    snapshot: &Snapshot,
+    wanted_models: &BTreeSet<String>,
+    configured_provider_ids: &HashSet<String>,
+) {
+    let catalog = &snapshot.catalog;
     let mut reachable_model_ids: HashSet<String> = HashSet::new();
     for legacy in &config.models {
         reachable_model_ids.insert(legacy.id.clone());
@@ -393,7 +472,7 @@ pub(crate) fn apply_authority(config: &mut Config) {
             .push(alias.clone());
     }
 
-    for canonical in &wanted_models {
+    for canonical in wanted_models {
         if reachable_model_ids.contains(canonical) {
             continue;
         }
@@ -440,63 +519,55 @@ pub(crate) fn apply_authority(config: &mut Config) {
             fallback_mode: None,
         });
     }
+}
 
-    // ---- dangling eval/judge repair ----------------------------------------
-    // Keep specialized operator eval/judge choices when they resolve. Legacy
-    // placeholders or stale IDs fall back to the effective configured default
-    // so optional subsystems cannot prevent the main agent from starting.
-    let legacy_default_model = config
-        .default_model
-        .as_deref()
-        .and_then(|model| config.resolve_model_id(model));
-    // A real operator profile is authoritative for the effective default.
-    // The legacy file can still contain an obsolete placeholder (for example
-    // `default-chat`) and must not poison eval/judge repair after the operator
-    // default has already been resolved and installed above.
-    let default_model = effective_repair_default(
-        operator_default.as_deref(),
-        legacy_default_model.as_deref(),
-        operator_is_real,
-    );
-    let configured_models: BTreeSet<String> = config
-        .models
-        .iter()
-        .flat_map(|model| {
-            std::iter::once(model.id.as_str()).chain(model.aliases.iter().map(String::as_str))
-        })
-        .map(str::to_owned)
-        .collect();
-    let (eval_slot, judge_slot) = active
-        .map(|profile| {
-            (
-                profile.eval_model.as_deref(),
-                profile.judge_model.as_deref(),
-            )
-        })
-        .unwrap_or((None, None));
-
-    for (slot, value) in [
-        (eval_slot, &mut config.evolution.eval_model),
-        (judge_slot, &mut config.evolution.judge_model),
-        (judge_slot, &mut config.harness.judge_model),
-    ] {
-        let preferred = slot
-            .map(str::trim)
-            .filter(|choice| !choice.is_empty())
-            .and_then(|choice| catalog.resolve_alias(choice));
-        if let Some(repaired) = repair_dangling_model(value, preferred, default_model, |model| {
-            configured_models.contains(model)
-        }) {
-            let key = format!("eval-judge-repair:{value}->{repaired}");
-            if warn_repair_once(&key) {
-                tracing::warn!(
-                    from = %value,
-                    to = %repaired,
-                    "a legacy eval/judge pointer does not resolve; repaired from configured model policy"
-                );
-            }
-            *value = repaired;
+/// Add an authority provider to the legacy table when it is missing.
+fn fill_provider_gaps(
+    config: &mut Config,
+    snapshot: &Snapshot,
+    wanted_providers: &BTreeSet<String>,
+) {
+    let catalog = &snapshot.catalog;
+    for provider_id in wanted_providers {
+        let exists = config
+            .providers
+            .iter()
+            .any(|legacy| legacy.id == *provider_id);
+        if exists {
+            continue;
         }
+        let Some(entry) = catalog.provider_for(provider_id) else {
+            continue;
+        };
+        if !entry.enabled {
+            continue;
+        }
+        let api_key = entry
+            .api_key_env
+            .as_deref()
+            .map(|name| Secret::resolve(&format!("env:{name}")).unwrap_or_default())
+            .unwrap_or_default();
+        config.providers.push(ProviderConfig {
+            id: entry.id.clone(),
+            enabled: true,
+            kind: wire_to_kind(entry.wire_protocol),
+            wire_api: crate::WireApi::default(),
+            profile: None,
+            base_url: entry.base_url.clone(),
+            api_key,
+            timeout_ms: entry.timeout_ms.unwrap_or(crate::default_timeout_ms()),
+            max_retries: crate::default_max_retries(),
+            retry_base_delay_ms: crate::default_retry_base_delay_ms(),
+            retry_max_delay_ms: crate::default_retry_max_delay_ms(),
+            retry_jitter: true,
+            headers: HashMap::default(),
+            cache_enabled: true,
+            cache_ttl_secs: crate::default_cache_ttl_secs(),
+            context_window: None,
+            vision_model: None,
+            generation_model: None,
+            max_tools: None,
+        });
     }
 }
 
@@ -514,13 +585,14 @@ fn map_capability_level(level: CapabilityLevel) -> phoenix_core::CapabilityState
 fn map_capabilities(
     caps: &phoenix_model_config::schema::Capabilities,
 ) -> phoenix_core::Capabilities {
-    let mut mapped = phoenix_core::Capabilities::default();
-    mapped.text_input = map_capability_level(caps.text_input);
-    mapped.tool_calling = map_capability_level(caps.tool_calling);
-    mapped.streaming = map_capability_level(caps.streaming);
-    mapped.image_input = map_capability_level(caps.vision);
-    mapped.reasoning = map_capability_level(caps.reasoning);
-    mapped
+    phoenix_core::Capabilities {
+        text_input: map_capability_level(caps.text_input),
+        tool_calling: map_capability_level(caps.tool_calling),
+        streaming: map_capability_level(caps.streaming),
+        image_input: map_capability_level(caps.vision),
+        reasoning: map_capability_level(caps.reasoning),
+        ..phoenix_core::Capabilities::default()
+    }
 }
 
 /// One enabled keyless (`auth_type: none`) authority provider with its
@@ -578,9 +650,9 @@ mod tests {
             .file_name()
             .is_some_and(|name| name == "models.example.toml"));
         let real = std::path::Path::new("C:\\home\\phoenix\\operator.toml");
-        assert!(!real
+        assert!(real
             .file_name()
-            .is_some_and(|name| name == "models.example.toml"));
+            .is_none_or(|name| name != "models.example.toml"));
     }
 
     /// The wire-protocol mapping is total over the authority's vocabulary.

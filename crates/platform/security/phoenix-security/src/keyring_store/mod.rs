@@ -10,14 +10,17 @@ pub enum CredentialStoreError {
 }
 
 impl CredentialStoreError {
+    #[must_use]
     pub fn new(error: KeyringError) -> Self {
         Self::Other(error)
     }
 
+    #[must_use]
     pub fn message(&self) -> String {
         self.to_string()
     }
 
+    #[must_use]
     pub fn into_error(self) -> KeyringError {
         match self {
             Self::Other(error) => error,
@@ -36,7 +39,7 @@ impl fmt::Display for CredentialStoreError {
     }
 }
 
-impl fmt::Debug for CredentialStoreError {
+impl Debug for CredentialStoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
     }
@@ -60,8 +63,28 @@ impl From<CredentialStoreError> for std::io::Error {
 }
 
 pub trait KeyringStore: Debug + Send + Sync {
+    /// Load a credential, returning `None` when the entry does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CredentialStoreError`] when the backend cannot be opened or
+    /// read.
     fn load(&self, service: &str, account: &str) -> Result<Option<String>, CredentialStoreError>;
+
+    /// Save a credential, overwriting any existing value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CredentialStoreError`] when the backend cannot be opened or
+    /// written.
     fn save(&self, service: &str, account: &str, value: &str) -> Result<(), CredentialStoreError>;
+
+    /// Delete a credential, reporting whether one existed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CredentialStoreError`] when the backend cannot be opened or
+    /// the entry cannot be removed.
     fn delete(&self, service: &str, account: &str) -> Result<bool, CredentialStoreError>;
 }
 
@@ -154,6 +177,12 @@ pub mod tests {
             self.lock_error().take()
         }
 
+        /// Read the mock password.
+        ///
+        /// # Errors
+        ///
+        /// Returns the configured mock error, or [`KeyringError::NoEntry`]
+        /// when no password is stored.
         pub fn get_password(&self) -> Result<String, KeyringError> {
             if let Some(error) = self.take_error() {
                 return Err(error);
@@ -161,6 +190,11 @@ pub mod tests {
             self.lock_password().clone().ok_or(KeyringError::NoEntry)
         }
 
+        /// Store the mock password.
+        ///
+        /// # Errors
+        ///
+        /// Returns the configured mock error.
         pub fn set_password(&self, value: &str) -> Result<(), KeyringError> {
             if let Some(error) = self.take_error() {
                 return Err(error);
@@ -169,6 +203,12 @@ pub mod tests {
             Ok(())
         }
 
+        /// Remove the mock password.
+        ///
+        /// # Errors
+        ///
+        /// Returns the configured mock error, or [`KeyringError::NoEntry`]
+        /// when no password is stored.
         pub fn delete_credential(&self) -> Result<(), KeyringError> {
             if let Some(error) = self.take_error() {
                 return Err(error);

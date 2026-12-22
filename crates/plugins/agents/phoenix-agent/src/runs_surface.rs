@@ -238,6 +238,16 @@ pub async fn run_events_stream_response_with_deadline(
                 "reconnect": true,
             }).to_string())
         };
+        // A run that reached a terminal state ends with an explicit frame, so a
+        // reader can tell completion from a dropped connection. The deadline and
+        // repository-error paths keep their `error` frames instead.
+        let terminal_event = |state: &str, last_seq: i64| {
+            Event::default().event("end").data(json!({
+                "run_id": run_id.to_string(),
+                "state": state,
+                "last_seq": last_seq,
+            }).to_string())
+        };
         'stream: loop {
             // Race every blocking read against the deadline. A reader must
             // always learn that the stream timed out, never just see it close.
@@ -292,6 +302,7 @@ pub async fn run_events_stream_response_with_deadline(
                             Ok(Some(run))
                                 if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") =>
                             {
+                                yield Ok::<Event, std::convert::Infallible>(terminal_event(&run.state, last_sent));
                                 break 'stream;
                             }
                             Ok(_) => {}
@@ -314,6 +325,7 @@ pub async fn run_events_stream_response_with_deadline(
                         Ok(Some(run))
                             if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") =>
                         {
+                            yield Ok::<Event, std::convert::Infallible>(terminal_event(&run.state, last_sent));
                             break 'stream;
                         }
                         Ok(_) => {}
@@ -1777,6 +1789,73 @@ mod tests {
             !body.contains("event: run-state"),
             "an unverified cursor must not produce a terminal run state: {body:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_terminal_run_stream_ends_with_an_explicit_end_frame() {
+        let runs = MockRunRepository::default();
+        let run_id = RunId::new();
+        runs.set_run(run_row(&run_id.to_string(), "completed"));
+        *runs
+            .shared
+            .events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = vec![
+            EventRow {
+                id: "evt_one".to_string(),
+                run_id: run_id.to_string(),
+                seq: 1,
+                kind: "chat.delta".to_string(),
+                severity: "info".to_string(),
+                message: "first".to_string(),
+                payload: "{}".to_string(),
+                created_at: "2026-01-01T00:00:01Z".to_string(),
+            },
+            EventRow {
+                id: "evt_two".to_string(),
+                run_id: run_id.to_string(),
+                seq: 2,
+                kind: "chat.delta".to_string(),
+                severity: "info".to_string(),
+                message: "second".to_string(),
+                payload: "{}".to_string(),
+                created_at: "2026-01-01T00:00:02Z".to_string(),
+            },
+        ];
+        let repository: Arc<dyn RunRepository> = Arc::new(runs);
+
+        let response = run_events_stream_response(repository, run_id, None, None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+
+        assert!(
+            body.contains("event: end"),
+            "a terminal run must close with an explicit frame: {body:?}"
+        );
+        assert!(body.contains("\"state\":\"completed\""), "{body:?}");
+        assert!(body.contains("\"last_seq\":2"), "{body:?}");
+        assert!(
+            body.rfind("event: end").unwrap() > body.rfind("id: ").unwrap(),
+            "the end frame comes after the last journal event: {body:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_terminal_run_without_events_still_ends_with_an_end_frame() {
+        let runs = MockRunRepository::default();
+        let run_id = RunId::new();
+        runs.set_run(run_row(&run_id.to_string(), "failed"));
+        let repository: Arc<dyn RunRepository> = Arc::new(runs);
+
+        let response = run_events_stream_response(repository, run_id, None, None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+
+        assert!(body.contains("event: end"), "{body:?}");
+        assert!(body.contains("\"state\":\"failed\""), "{body:?}");
+        assert!(body.contains("\"last_seq\":0"), "{body:?}");
     }
 
     #[tokio::test]

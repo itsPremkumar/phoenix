@@ -27,11 +27,13 @@ use crate::utils_inner::stream_failure::{stream_failure_from_stop_reason, Provid
 
 pub const API_OPENAI_RESPONSES: &str = "openai-responses";
 
+#[derive(Debug)]
 pub struct ResolvedResponsesCompat {
     pub send_session_id_header: bool,
     pub supports_long_cache_retention: bool,
 }
 
+#[must_use]
 pub fn get_responses_compat(model: &Model) -> ResolvedResponsesCompat {
     let compat = model.compat.as_ref().and_then(|compat| {
         serde_json::from_value::<phoenix_agent_types::ai::OpenAiResponsesCompat>(
@@ -62,7 +64,7 @@ fn get_prompt_cache_retention(
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct OpenAIResponsesOptions {
     pub base: StreamOptions,
     pub reasoning_effort: Option<ModelThinkingLevel>,
@@ -71,6 +73,7 @@ pub struct OpenAIResponsesOptions {
 }
 
 impl OpenAIResponsesOptions {
+    #[must_use]
     pub fn from_base(base: StreamOptions) -> Self {
         Self {
             base,
@@ -81,6 +84,7 @@ impl OpenAIResponsesOptions {
     }
 }
 
+#[must_use]
 pub fn stream_openai_responses(
     model: &Model,
     context: &Context,
@@ -181,34 +185,39 @@ fn build_params(model: &Model, context: &Context, options: &OpenAIResponsesOptio
         }
     }
     if supports_thinking(model) {
-        if options.reasoning_effort.is_some() || options.reasoning_summary.is_some() {
-            let effort = match options.reasoning_effort {
-                Some(effort) => model
-                    .thinking_level_map_value(effort)
-                    .and_then(Option::<&String>::cloned)
-                    .unwrap_or_else(|| effort.wire_name().to_string()),
-                None => "medium".to_string(),
-            };
-            let summary = options.reasoning_summary.map_or(
-                "auto",
-                super::openai_responses_hooks::ReasoningSummary::as_str,
-            );
-            params.insert(
-                "reasoning".into(),
-                json!({ "effort": effort, "summary": summary }),
-            );
-            params.insert("include".into(), json!(["reasoning.encrypted_content"]));
-        } else if model.provider != "github-copilot" {
-            let off_null = model
-                .thinking_level_map_value(ModelThinkingLevel::Off)
-                .is_some_and(|value| value.is_none());
-            if !off_null {
-                let off_value = model
-                    .thinking_level_map_value(ModelThinkingLevel::Off)
-                    .and_then(Option::<&String>::cloned)
-                    .unwrap_or_else(|| "none".to_string());
-                params.insert("reasoning".into(), json!({ "effort": off_value }));
+        let wants_reasoning =
+            options.reasoning_effort.is_some() || options.reasoning_summary.is_some();
+        match (wants_reasoning, model.provider != "github-copilot") {
+            (true, _) => {
+                let effort = match options.reasoning_effort {
+                    Some(effort) => model
+                        .thinking_level_map_value(effort)
+                        .and_then(Option::<&String>::cloned)
+                        .unwrap_or_else(|| effort.wire_name().to_string()),
+                    None => "medium".to_string(),
+                };
+                let summary = options
+                    .reasoning_summary
+                    .map_or("auto", ReasoningSummary::as_str);
+                params.insert(
+                    "reasoning".into(),
+                    json!({ "effort": effort, "summary": summary }),
+                );
+                params.insert("include".into(), json!(["reasoning.encrypted_content"]));
             }
+            (false, true) => {
+                let off_null = model
+                    .thinking_level_map_value(ModelThinkingLevel::Off)
+                    .is_some_and(|value| value.is_none());
+                if !off_null {
+                    let off_value = model
+                        .thinking_level_map_value(ModelThinkingLevel::Off)
+                        .and_then(Option::<&String>::cloned)
+                        .unwrap_or_else(|| "none".to_string());
+                    params.insert("reasoning".into(), json!({ "effort": off_value }));
+                }
+            }
+            (false, false) => {}
         }
         if model.provider == "xai" {
             params.insert("include".into(), json!(["reasoning.encrypted_content"]));
@@ -359,6 +368,7 @@ async fn run_stream(
     Ok(())
 }
 
+#[must_use]
 pub fn stream_simple_openai_responses(
     model: &Model,
     context: &Context,
@@ -405,6 +415,7 @@ pub fn stream_simple_openai_responses(
     stream_openai_responses(model, context, Some(&stream_options))
 }
 
+#[derive(Debug)]
 pub struct OpenAIResponsesProvider;
 
 impl Provider for OpenAIResponsesProvider {
@@ -437,7 +448,7 @@ mod tests {
     use super::*;
 
     #[allow(clippy::needless_pass_by_value)]
-    fn compat_model(raw: serde_json::Value) -> Model {
+    fn compat_model(raw: Value) -> Model {
         serde_json::from_value(serde_json::json!({
             "id": "m", "name": "m", "api": "openai-responses", "provider": "xai",
             "baseUrl": "https://api.x.ai/v1", "reasoning": true, "input": ["text"],

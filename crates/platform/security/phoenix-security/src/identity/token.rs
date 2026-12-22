@@ -45,6 +45,13 @@ pub struct TokenClaims {
 }
 
 impl TokenClaims {
+    /// Check the claims' validity window against `now` (unix seconds).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TokenError::NotYetValid`] when the token was issued in the
+    /// future (60 seconds of clock skew are tolerated), and
+    /// [`TokenError::Expired`] when it is past its expiry.
     pub fn is_valid_at(&self, now: i64) -> Result<(), TokenError> {
         if self.iat > now + 60 {
             return Err(TokenError::NotYetValid);
@@ -56,6 +63,12 @@ impl TokenClaims {
     }
 }
 
+/// Sign `claims` into a compact `phx1.<payload>.<signature>` token.
+///
+/// # Errors
+///
+/// Returns [`TokenError::Payload`] when the claims cannot be serialized or the
+/// signing key is empty.
 pub fn sign(claims: &TokenClaims, key: &[u8]) -> Result<String, TokenError> {
     if key.is_empty() {
         return Err(TokenError::Payload("signing key is empty".into()));
@@ -64,10 +77,19 @@ pub fn sign(claims: &TokenClaims, key: &[u8]) -> Result<String, TokenError> {
         serde_json::to_vec(claims).map_err(|error| TokenError::Payload(error.to_string()))?;
     let payload_b64 = URL_SAFE_NO_PAD.encode(&payload);
     let signed = format!("{TOKEN_PREFIX}.{payload_b64}");
-    let signature = compute_signature(key, &signed);
+    let signature = compute_signature(key, &signed)?;
     Ok(format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature)))
 }
 
+/// Verify `token`'s signature and validity window at `now` (unix seconds).
+///
+/// # Errors
+///
+/// Returns [`TokenError::Malformed`] when the token does not have the expected
+/// shape, [`TokenError::BadSignature`] when the signature does not match,
+/// [`TokenError::Payload`] when the payload cannot be decoded, and
+/// [`TokenError::Expired`] / [`TokenError::NotYetValid`] when the claims are
+/// outside their validity window.
 pub fn verify(token: &str, key: &[u8], now: i64) -> Result<TokenClaims, TokenError> {
     if key.is_empty() {
         return Err(TokenError::Payload("signing key is empty".into()));
@@ -82,7 +104,7 @@ pub fn verify(token: &str, key: &[u8], now: i64) -> Result<TokenClaims, TokenErr
     if prefix != TOKEN_PREFIX {
         return Err(TokenError::Malformed);
     }
-    let expected = compute_signature(key, &format!("{TOKEN_PREFIX}.{payload_b64}"));
+    let expected = compute_signature(key, &format!("{TOKEN_PREFIX}.{payload_b64}"))?;
     let provided = URL_SAFE_NO_PAD
         .decode(signature_b64)
         .map_err(|_| TokenError::Malformed)?;
@@ -100,18 +122,26 @@ pub fn verify(token: &str, key: &[u8], now: i64) -> Result<TokenClaims, TokenErr
     Ok(claims)
 }
 
-fn compute_signature(key: &[u8], message: &str) -> Vec<u8> {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts keys of any length");
+fn compute_signature(key: &[u8], message: &str) -> Result<Vec<u8>, TokenError> {
+    let mut mac = HmacSha256::new_from_slice(key)
+        .map_err(|_| TokenError::Payload("invalid HMAC key length".into()))?;
     mac.update(message.as_bytes());
-    mac.finalize().into_bytes().to_vec()
+    Ok(mac.finalize().into_bytes().to_vec())
 }
 
+#[must_use]
 pub fn generate_signing_key() -> String {
     let mut bytes = [0u8; 32];
     rand::rng().fill(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
+#[expect(
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    reason = "HMAC accepts keys of any length, so the error branch is unreachable"
+)]
+#[must_use]
 pub fn hash_token(token: &str) -> String {
     let mut mac = HmacSha256::new_from_slice(b"phoenix-token-lookup-v1")
         .expect("HMAC accepts keys of any length");
@@ -119,6 +149,7 @@ pub fn hash_token(token: &str) -> String {
     URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
 }
 
+#[must_use]
 pub fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
 }

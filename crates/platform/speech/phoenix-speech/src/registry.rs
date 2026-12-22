@@ -31,7 +31,16 @@ pub struct SpeechRegistry {
     providers: BTreeMap<&'static str, Arc<dyn SpeechProvider>>,
 }
 
+impl std::fmt::Debug for SpeechRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpeechRegistry")
+            .field("provider_ids", &self.providers.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
 impl SpeechRegistry {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -46,23 +55,28 @@ impl SpeechRegistry {
     }
 
     /// Looks a provider up by id.
+    #[must_use]
     pub fn get(&self, id: &str) -> Option<Arc<dyn SpeechProvider>> {
         self.providers.get(id).cloned()
     }
 
+    #[must_use]
     pub fn contains(&self, id: &str) -> bool {
         self.providers.contains_key(id)
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.providers.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.providers.is_empty()
     }
 
     /// Returns every capability row, sorted by provider id.
+    #[must_use]
     pub fn capabilities(&self) -> Vec<ProviderCapability> {
         self.providers
             .values()
@@ -75,6 +89,7 @@ impl SpeechRegistry {
     }
 
     /// Returns capability rows that support `capability`, sorted by id.
+    #[must_use]
     pub fn capabilities_with(&self, capability: SpeechCapability) -> Vec<ProviderCapability> {
         self.capabilities()
             .into_iter()

@@ -44,10 +44,12 @@ impl Catalog {
         Ok(Self { plugins })
     }
 
+    #[must_use]
     pub fn entries(&self) -> Vec<CatalogEntry> {
         self.plugins.values().cloned().collect()
     }
 
+    #[must_use]
     pub fn entry(&self, id: &str) -> Option<&CatalogEntry> {
         self.plugins.get(id)
     }
@@ -131,6 +133,7 @@ impl Catalog {
         })
     }
 
+    #[must_use]
     pub fn unpinned_or_changed(&self, root: &Path) -> Vec<String> {
         let mut problems = Vec::new();
         for (key, entry) in &self.plugins {
@@ -188,6 +191,7 @@ pub fn load_catalog(path: &Path) -> Result<Catalog, CatalogError> {
 
 pub const CATALOG_FILE: &str = "catalog.toml";
 
+#[must_use]
 pub fn default_catalog_path(root: &Path) -> PathBuf {
     root.join(CATALOG_FILE)
 }

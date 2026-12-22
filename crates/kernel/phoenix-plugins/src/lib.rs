@@ -105,16 +105,19 @@ where
         })
     }
 
+    #[must_use]
     pub fn depends_on(mut self, plugin_id: impl Into<String>) -> Self {
         self.manifest.dependencies.push(plugin_id.into());
         self
     }
 
+    #[must_use]
     pub fn provides(mut self, capability: impl Into<String>) -> Self {
         self.manifest.capabilities.push(capability.into());
         self
     }
 
+    #[must_use]
     pub fn manifest_ref(&self) -> &PluginManifest {
         &self.manifest
     }
@@ -174,6 +177,7 @@ impl PluginHealthChecker {
         Ok(self)
     }
 
+    #[must_use]
     pub fn merge(mut self, other: Self) -> Self {
         self.plugins.extend(other.plugins);
         self.external_transports.extend(other.external_transports);
@@ -182,11 +186,13 @@ impl PluginHealthChecker {
         self
     }
 
+    #[must_use]
     pub fn with_seam_inventory(mut self, inventory: Vec<SeamStatus>) -> Self {
         self.seam_inventory = inventory;
         self
     }
 
+    #[must_use]
     pub fn seam_inventory(&self) -> &[SeamStatus] {
         &self.seam_inventory
     }
@@ -314,6 +320,7 @@ pub struct PluginSet {
 }
 
 impl PluginSet {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -383,6 +390,7 @@ impl PluginSet {
         host.mount(self.plugins, &compiled.activation).await
     }
 
+    #[must_use]
     pub fn contains(&self, plugin_id: &str) -> bool {
         self.ids.contains(plugin_id)
     }
@@ -401,6 +409,7 @@ impl PluginSet {
         Ok(())
     }
 
+    #[must_use]
     pub fn manifests(&self) -> Vec<PluginManifest> {
         self.plugins
             .iter()
@@ -461,6 +470,7 @@ impl Default for PluginHost {
 }
 
 impl PluginHost {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             services: Arc::new(RwLock::new(ServiceStore::default())),
@@ -790,7 +800,7 @@ impl PluginHost {
         let store = self
             .services
             .read()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some((_, service)) = store.values.get(&(name.to_owned(), TypeId::of::<T>())) else {
             let exists = store
                 .values
@@ -843,11 +853,11 @@ impl PluginHost {
         let mut host_services = self
             .host_services
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut store = self
             .services
             .write()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((owner, _)) = store.values.get(&key) {
             return Err(PluginError::DuplicateService {
                 service: key.0.clone(),
@@ -904,7 +914,7 @@ impl PluginHost {
     pub fn route_contributions(&self) -> Vec<ApiRouteContribution> {
         self.routes
             .read()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
@@ -1030,11 +1040,11 @@ impl Drop for PluginHost {
         let host_services = self
             .host_services
             .get_mut()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut store = self
             .services
             .write()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for key in std::mem::take(host_services) {
             store.values.remove(&key);
         }
@@ -1438,7 +1448,7 @@ mod tests {
             *self
                 .observed
                 .lock()
-                .unwrap_or_else(|error| error.into_inner()) = Some(observed);
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(observed);
             Ok(())
         }
     }
@@ -1479,12 +1489,12 @@ mod tests {
 
         let granted = granted
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         assert!(matches!(granted, Some(Ok(7))));
         let denied = denied
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         assert!(matches!(
             denied,
@@ -1511,7 +1521,7 @@ mod tests {
         drop(host);
         assert!(services
             .read()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values
             .is_empty());
         Ok(())

@@ -14,12 +14,12 @@ use crate::providers::anthropic::convert::map_stop_reason;
 use crate::providers::anthropic::params::build_params;
 use crate::providers::anthropic::{
     build_request_headers, from_claude_code_name, get_cache_control,
-    should_use_fine_grained_tool_streaming_beta, AnthropicOptions,
+    should_use_fine_grained_tool_streaming_beta, AnthropicOptions, CacheControl,
 };
 use crate::providers::finish_assistant_stream;
 use crate::types::{
-    AssistantContent, AssistantMessage, Context, Model, StopReason, TextContent, ThinkingContent,
-    ToolCall,
+    AssistantContent, AssistantMessage, Context, Model, StopReason, StreamOptions, TextContent,
+    ThinkingContent, ToolCall,
 };
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::json_parse::{
@@ -43,18 +43,18 @@ const ANTHROPIC_MESSAGE_EVENTS: [&str; 6] = [
 fn anthropic_sse_error(data: &str, request_id: Option<&str>) -> StreamFailureError {
     let mut error_type: Option<String> = None;
     let mut detail: Option<String> = None;
-    let mut request_id = request_id.map(std::string::ToString::to_string);
+    let mut request_id = request_id.map(ToString::to_string);
     match parse_json_with_repair(data) {
         Ok(parsed) => {
             if let Some(error) = parsed.get("error") {
                 error_type = error
                     .get("type")
                     .and_then(|value| value.as_str())
-                    .map(std::string::ToString::to_string);
+                    .map(ToString::to_string);
                 detail = error
                     .get("message")
                     .and_then(|value| value.as_str())
-                    .map(std::string::ToString::to_string);
+                    .map(ToString::to_string);
             }
             if let Some(id) = parsed.get("request_id").and_then(|value| value.as_str()) {
                 request_id = Some(id.to_string());
@@ -77,6 +77,10 @@ fn anthropic_sse_error(data: &str, request_id: Option<&str>) -> StreamFailureErr
 }
 
 struct StopReasonError(String);
+
+fn content_index_u64(index: usize) -> u64 {
+    u64::try_from(index).unwrap_or(u64::MAX)
+}
 
 struct IndexedBlocks {
     indices: Vec<u64>,
@@ -112,6 +116,7 @@ impl IndexedBlocks {
     }
 }
 
+#[must_use]
 pub fn stream_anthropic(
     model: &Model,
     context: &Context,
@@ -139,9 +144,7 @@ async fn run_stream(
     output: &mut AssistantMessage,
     writer: &AssistantMessageEventWriter,
 ) -> Result<(), ProviderError> {
-    let base_options = options
-        .map(|options| options.base.clone())
-        .unwrap_or_default();
+    let base_options = options.map_or_else(StreamOptions::default, |options| options.base.clone());
     let api_key = base_options
         .api_key
         .clone()
@@ -162,6 +165,7 @@ async fn run_stream(
     );
 
     let (_retention, cache_control) = get_cache_control(model, base_options.cache_retention);
+    let cache_duration = cache_control.as_ref().map(CacheControl::duration);
     let uses_anthropic_cache_pricing = has_standard_anthropic_cache_pricing(model);
     let mut cache_write_cost: Option<f64> = match (&cache_control, uses_anthropic_cache_pricing) {
         (Some(cache_control), true) => Some(get_anthropic_cache_write_cost(
@@ -253,7 +257,9 @@ async fn run_stream(
                             output.usage.total_tokens =
                                 crate::types::usage_total_tokens(&output.usage);
                             output.usage.usage_reported = true;
-                            if cache_control.is_some() && uses_anthropic_cache_pricing {
+                            if let (Some(duration), true) =
+                                (cache_duration, uses_anthropic_cache_pricing)
+                            {
                                 let creation = message
                                     .get("cache_creation")
                                     .and_then(|value| value.as_object())
@@ -269,7 +275,7 @@ async fn run_stream(
                                     });
                                 cache_write_cost = Some(get_anthropic_cache_write_cost(
                                     model.cost.input.as_f64(),
-                                    cache_control.as_ref().expect("checked").duration(),
+                                    duration,
                                     creation.as_ref(),
                                 ));
                             }
@@ -299,7 +305,7 @@ async fn run_stream(
                                     .partial_json
                                     .push(StreamingJsonAccumulator::default());
                                 writer.push(AssistantMessageEvent::TextStart {
-                                    content_index: (output.content.len() - 1) as u64,
+                                    content_index: content_index_u64(output.content.len().saturating_sub(1)),
                                     partial: output.clone(),
                                 });
                             }
@@ -317,7 +323,7 @@ async fn run_stream(
                                     .partial_json
                                     .push(StreamingJsonAccumulator::default());
                                 writer.push(AssistantMessageEvent::ThinkingStart {
-                                    content_index: (output.content.len() - 1) as u64,
+                                    content_index: content_index_u64(output.content.len().saturating_sub(1)),
                                     partial: output.clone(),
                                 });
                             }
@@ -341,7 +347,7 @@ async fn run_stream(
                                     .partial_json
                                     .push(StreamingJsonAccumulator::default());
                                 writer.push(AssistantMessageEvent::ThinkingStart {
-                                    content_index: (output.content.len() - 1) as u64,
+                                    content_index: content_index_u64(output.content.len().saturating_sub(1)),
                                     partial: output.clone(),
                                 });
                             }
@@ -380,7 +386,7 @@ async fn run_stream(
                                     .partial_json
                                     .push(StreamingJsonAccumulator::default());
                                 writer.push(AssistantMessageEvent::ToolcallStart {
-                                    content_index: (output.content.len() - 1) as u64,
+                                    content_index: content_index_u64(output.content.len().saturating_sub(1)),
                                     partial: output.clone(),
                                 });
                             }
@@ -410,7 +416,7 @@ async fn run_stream(
                                         block.text.push_str(text);
                                     }
                                     writer.push(AssistantMessageEvent::TextDelta {
-                                        content_index: position as u64,
+                                        content_index: content_index_u64(position),
                                         delta: text.to_string(),
                                         partial: output.clone(),
                                     });
@@ -426,7 +432,7 @@ async fn run_stream(
                                         block.thinking.push_str(thinking);
                                     }
                                     writer.push(AssistantMessageEvent::ThinkingDelta {
-                                        content_index: position as u64,
+                                        content_index: content_index_u64(position),
                                         delta: thinking.to_string(),
                                         partial: output.clone(),
                                     });
@@ -449,7 +455,7 @@ async fn run_stream(
                                             parsed.as_object().cloned().unwrap_or_default();
                                     }
                                     writer.push(AssistantMessageEvent::ToolcallDelta {
-                                        content_index: position as u64,
+                                        content_index: content_index_u64(position),
                                         delta: partial_json.to_string(),
                                         partial: output.clone(),
                                     });
@@ -478,22 +484,22 @@ async fn run_stream(
                             .and_then(|value| value.as_u64())
                             .unwrap_or(0);
                         if let Some(position) = blocks.position(index) {
-                            match &output.content[position] {
-                                AssistantContent::Text(text) => {
+                            match output.content.get(position) {
+                                Some(AssistantContent::Text(text)) => {
                                     writer.push(AssistantMessageEvent::TextEnd {
-                                        content_index: position as u64,
+                                        content_index: content_index_u64(position),
                                         content: text.text.clone(),
                                         partial: output.clone(),
                                     })
                                 }
-                                AssistantContent::Thinking(thinking) => {
+                                Some(AssistantContent::Thinking(thinking)) => {
                                     writer.push(AssistantMessageEvent::ThinkingEnd {
-                                        content_index: position as u64,
+                                        content_index: content_index_u64(position),
                                         content: thinking.thinking.clone(),
                                         partial: output.clone(),
                                     })
                                 }
-                                AssistantContent::ToolCall(_) => {
+                                Some(AssistantContent::ToolCall(_)) => {
                                     let parsed = blocks
                                         .partial_json
                                         .get(position)
@@ -505,16 +511,18 @@ async fn run_stream(
                                         tool_call.arguments =
                                             parsed.as_object().cloned().unwrap_or_default();
                                     }
-                                    let tool_call = match &output.content[position] {
-                                        AssistantContent::ToolCall(tool_call) => tool_call.clone(),
-                                        _ => unreachable!("position points at a tool call"),
-                                    };
-                                    writer.push(AssistantMessageEvent::ToolcallEnd {
-                                        content_index: position as u64,
-                                        tool_call,
-                                        partial: output.clone(),
-                                    });
+                                    if let Some(AssistantContent::ToolCall(tool_call)) =
+                                        output.content.get(position)
+                                    {
+                                        let tool_call = tool_call.clone();
+                                        writer.push(AssistantMessageEvent::ToolcallEnd {
+                                            content_index: content_index_u64(position),
+                                            tool_call,
+                                            partial: output.clone(),
+                                        });
+                                    }
                                 }
+                                None => {}
                             }
                         }
                     }
@@ -550,7 +558,9 @@ async fn run_stream(
                                 output.usage.cache_write = cache_write;
                             }
                             output.usage.usage_reported = true;
-                            if cache_control.is_some() && uses_anthropic_cache_pricing {
+                            if let (Some(duration), true) =
+                                (cache_duration, uses_anthropic_cache_pricing)
+                            {
                                 if let Some(creation) = usage
                                     .get("cache_creation")
                                     .and_then(|value| value.as_object())
@@ -567,7 +577,7 @@ async fn run_stream(
                                     };
                                     cache_write_cost = Some(get_anthropic_cache_write_cost(
                                         model.cost.input.as_f64(),
-                                        cache_control.as_ref().expect("checked").duration(),
+                                        duration,
                                         Some(&creation),
                                     ));
                                 }
@@ -630,8 +640,6 @@ async fn run_stream(
                 ),
             ));
         }
-        if output.stop_reason == StopReason::Length {
-        }
 
         Ok(())
     }
@@ -680,7 +688,7 @@ where
                 ),
                 info: StreamFailureInfo {
                     kind: StreamFailureKind::MalformedResponse,
-                    request_id: request_id.map(std::string::ToString::to_string),
+                    request_id: request_id.map(ToString::to_string),
                     raw: Some(truncate_raw_payload(&sse.data)),
                     ..StreamFailureInfo::unknown()
                 },

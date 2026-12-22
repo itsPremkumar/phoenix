@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
+#[derive(Debug)]
 pub struct SecurityPlugin {
     manifest: PluginManifest,
     egress: crate::EgressPolicy,
@@ -15,12 +16,14 @@ impl Default for SecurityPlugin {
 impl SecurityPlugin {
     pub const ID: &'static str = "phoenix.security.core";
 
+    #[must_use]
     pub fn new() -> Self {
         Self::with_egress(crate::EgressPolicy::default())
     }
 
     /// Carries the operator's `[security] egress_*` policy into the SSRF check
     /// route this plugin serves.
+    #[must_use]
     pub fn with_egress(egress: crate::EgressPolicy) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("security", "governance"));

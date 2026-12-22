@@ -1,18 +1,18 @@
 "use client";
 
 /**
- * The composer footer, moved out of `ChatView` unchanged.
+ * The composer footer, split out so the message box and its supporting run
+ * status share one layout boundary.
  *
- * It docks the swarm run card and preflight above the composer, shows the
- * project this conversation belongs to, and wires the composer itself. Every
- * value and setter still belongs to the shell - this module only lays them out,
- * so the send path and its guards stay in `ChatView`.
+ * It docks the swarm run card and preflight above the composer and wires the
+ * project scope control beside the message field. Every value and setter still
+ * belongs to the shell, so the send path and its guards stay in `ChatView`.
  */
 
 import type { Dispatch, SetStateAction } from "react";
-import { ChevronRight, FolderOpen } from "lucide-react";
 import dynamic from "@/lib/dynamic";
 import { Composer } from "@/components/Composer";
+import { ProjectDropdownMenu } from "@/components/chat-shell/ProjectDropdownMenu";
 import { DEFAULT_EFFORT, reconcileEffortForModel, type EffortChoice } from "@/lib/reasoning-effort";
 import { errMsg } from "@/lib/http";
 import { fetchAvailableModels } from "@/lib/api";
@@ -25,7 +25,6 @@ import type { FreeProviderHealth } from "@/lib/freeModels";
 import type { MentionAgent } from "@/lib/agent-mentions";
 import type { QueuedSend } from "@/components/chat/composer/queued-send";
 import type { SlashCommand } from "@/lib/commands";
-import type { InspectorTab } from "@/lib/project-hub";
 
 // Swarm feedback only mounts while a swarm is selected or a dispatched swarm
 // is being followed; the plain chat composer never renders either.
@@ -53,8 +52,10 @@ export interface ComposerFooterProps {
   swarmMode: string;
   swarmConcurrency: number;
   activeProject: Project | null;
-  activeProjectId: string | null;
-  openProjectDetails: (projectId: string, tab?: InspectorTab) => void;
+  projects: Project[];
+  onSwitchProject: (projectId: string | null) => void;
+  onNewConversation: (projectId: string | null) => void;
+  conversationHasMessages: boolean;
   activeBot: BotProfile | null;
   setInput: Dispatch<SetStateAction<string>>;
   handleSubmit: () => void;
@@ -125,8 +126,10 @@ export function ComposerFooter({
   swarmMode,
   swarmConcurrency,
   activeProject,
-  activeProjectId,
-  openProjectDetails,
+  projects,
+  onSwitchProject,
+  onNewConversation,
+  conversationHasMessages,
   activeBot,
   setInput,
   handleSubmit,
@@ -224,37 +227,23 @@ export function ComposerFooter({
                           />
                         )}
                       </div>
-                      {/*
-                        The project this conversation belongs to, with a way out
-                        to the whole of it. It sits at the *bottom*, where the
-                        conversation is being read: the header's project chip
-                        only toggles the inspector beside the transcript, so
-                        from inside a project-scoped chat there was previously no
-                        route to the project's staff, crew, runs or health at
-                        all. The raw id is used when the name could not be
-                        resolved — an unresolved project can still be opened by
-                        id, and hiding the link would be the one case where the
-                        operator most needs it.
-                      */}
-                      {(activeProject || activeProjectId) && (
-                        <div className="flex items-center gap-1.5 flex-wrap pb-2 text-[11px] text-muted-foreground">
-                          <FolderOpen className="size-3 shrink-0" aria-hidden="true" />
-                          <span className="truncate max-w-48" title={activeProjectId ? `Project id: ${activeProjectId}` : undefined}>
-                            {activeProject?.name || activeProjectId}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <button
-                            type="button"
-                            onClick={() => activeProjectId && openProjectDetails(activeProjectId)}
-                            disabled={!activeProjectId}
-                            className="inline-flex items-center gap-1 font-semibold text-primary hover:underline cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                            title="Open this project's staff, crew, runs, memory and health"
-                          >
-                            View full project details <ChevronRight className="size-3" aria-hidden="true" />
-                          </button>
-                        </div>
-                      )}
                       <Composer
+                        projectPicker={
+                          <ProjectDropdownMenu
+                            project={activeProject}
+                            projects={projects}
+                            activeThreadId={activeThreadId}
+                            onSwitchProject={onSwitchProject}
+                            onNewConversation={onNewConversation}
+                            showConversationProjectPicker
+                            scopeOnly
+                            conversationHasMessages={conversationHasMessages}
+                            botName={activeBot?.name ?? null}
+                            botLabel={activeBot?.display_name || activeBot?.name || "Phoenix"}
+                            onNewProject={() => setView("projects")}
+                            triggerClassName="max-w-full px-2.5 py-1.5"
+                          />
+                        }
                         {...(activeBot
                           ? { botDisplayName: activeBot.display_name || activeBot.name }
                           : {})}

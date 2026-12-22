@@ -6,9 +6,9 @@
  * It is the identity half of the old `ProjectContextHeader`, which also owned
  * the Conversation/Files/Tasks/Knowledge/Agent tab row. That row now lives in
  * `ChatInspector`, so the header cannot switch the main column any more; it
- * keeps the agent and project menus, the breadcrumb, the inspector toggle and
- * the new-conversation action. The project menu's Files/Tasks/Knowledge items
- * still route through `onTabChange`, which now selects an inspector tab.
+ * keeps the agent menu, breadcrumb, inspector toggle and new-conversation
+ * action. Project scope is selected beside the message field where the choice
+ * is visible for every new chat.
  *
  * The markup follows `ProjectContextHeader` deliberately: the same identity
  * tile, presence line, breadcrumb and menus, so this is a move of the header's
@@ -30,18 +30,10 @@ import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import type { Project } from "@/lib/projects";
 import type { WorkspaceView } from "@/lib/workspace-view";
-import {
-  botPresence,
-  conversationTitle,
-  pluralCount,
-  presenceLabel,
-  projectStatusText,
-} from "@/lib/chat-shell";
-import { BotGlyph, LeadGlyph, PresenceLine, PresenceDot } from "@/components/chat-shell/Honest";
+import { botPresence, conversationTitle, projectStatusText } from "@/lib/chat-shell";
+import { BotGlyph, LeadGlyph, PresenceLine } from "@/components/chat-shell/Honest";
 import { BotDropdownMenu } from "@/components/chat-shell/BotDropdownMenu";
-import { ProjectDropdownMenu } from "@/components/chat-shell/ProjectDropdownMenu";
 import type { Thread } from "@/types/chat";
-import type { ChatInspectorTab } from "./ChatInspector";
 
 export interface ChatHeaderProps {
   bot: BotProfile | null;
@@ -50,19 +42,10 @@ export interface ChatHeaderProps {
   /** True when a project is selected but its name could not be resolved. */
   projectKnown: boolean;
   thread: Thread | null;
-  threads?: Thread[];
-  projects: Project[];
-  projectThreadCount?: number | null;
-  onSwitchProject: (projectId: string | null) => void;
   onSelectBot: (bot: BotProfile | null) => void;
-  onSelectThread?: (threadId: string) => void;
   onNewConversation: (projectId: string | null) => void;
   onNewProject?: () => void;
   onOpenView: (view: WorkspaceView) => void;
-  /** Open the selected project's full read (Projects → drill-down). */
-  onOpenProjectDetails?: (projectId: string) => void;
-  /** Select an inspector tab from the project menu. */
-  onTabChange?: (tab: ChatInspectorTab) => void;
   onToggleInspector?: () => void;
   inspectorOpen?: boolean;
   /**
@@ -81,17 +64,10 @@ export function ChatHeader(props: ChatHeaderProps) {
     project,
     projectKnown,
     thread,
-    threads = [],
-    projects,
-    projectThreadCount,
-    onSwitchProject,
     onSelectBot,
-    onSelectThread,
     onNewConversation,
     onNewProject,
     onOpenView,
-    onOpenProjectDetails,
-    onTabChange,
     onToggleInspector,
     inspectorOpen = false,
     inspectorBadge = null,
@@ -101,18 +77,15 @@ export function ChatHeader(props: ChatHeaderProps) {
     ? botPresence(bot)
     : { state: "unrecorded" as const, label: `${DEFAULT_AGENT_NAME} auto-routes`, raw: null };
   const title = conversationTitle(thread);
-  const projectThreads = project
-    ? threads.filter((candidate) => candidate.projectId === project.id)
-    : [];
 
   return (
     <div
-      className="border-b border-border/60 bg-card/30 shrink-0 select-none"
+      className="shrink-0 select-none border-b border-border/70 bg-card/75 backdrop-blur-sm"
       data-shell="project-context"
       data-lion-pet-keepout=""
     >
-      {/* ── Top row: agent identity, project chip and actions ─────────── */}
-      <div className="px-4 pt-3 pb-2 flex items-center justify-between gap-4 flex-wrap">
+      {/* ── Top row: agent identity and conversation actions ──────────── */}
+      <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 px-3 pb-2 pt-3 sm:gap-4">
         <BotDropdownMenu
           bots={bots}
           activeBot={bot}
@@ -124,8 +97,8 @@ export function ChatHeader(props: ChatHeaderProps) {
           onOpenSettings={() => onOpenView("bots")}
           onOpenView={onOpenView}
         >
-          <div className="flex items-center gap-3 p-1 rounded-2xl hover:bg-card/80 motion-safe:transition-colors motion-reduce:transition-none cursor-pointer group">
-            <div className="size-10 rounded-2xl bg-gradient-to-br from-agent-accent-1/15 to-agent-accent-2/15 text-primary border border-primary/30 flex items-center justify-center font-bold text-sm elev-1 shrink-0">
+          <div className="group flex min-w-0 max-w-full cursor-pointer items-center gap-3 rounded-2xl p-1.5 motion-safe:transition-colors motion-reduce:transition-none hover:bg-muted/50">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-primary/15 bg-primary/8 text-sm font-bold text-primary elev-1">
               {bot?.avatar ? (
                 <span className="text-base">{bot.avatar}</span>
               ) : bot ? (
@@ -137,7 +110,7 @@ export function ChatHeader(props: ChatHeaderProps) {
                 <img
                   src={DEFAULT_AGENT_AVATAR}
                   alt=""
-                  className="size-10 rounded-md object-cover ring-1 ring-agent-line-subtle"
+                  className="size-11 rounded-2xl object-cover ring-1 ring-agent-line-subtle"
                 />
               )}
             </div>
@@ -147,9 +120,8 @@ export function ChatHeader(props: ChatHeaderProps) {
                   {bot ? botDisplayName(bot) : DEFAULT_AGENT_NAME}
                 </span>
                 <ChevronDown className="size-3 text-muted-foreground group-hover:text-foreground motion-safe:transition-transform motion-reduce:transition-none" />
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-agent-status-online shrink-0">
-                  <PresenceDot view={presence} />
-                  <span className="text-xs">{presenceLabel(presence.state)}</span>
+                <span className="shrink-0">
+                  <PresenceLine view={presence} className="text-xs font-medium" />
                 </span>
               </div>
               <p className="text-xs text-muted-foreground truncate">
@@ -159,29 +131,8 @@ export function ChatHeader(props: ChatHeaderProps) {
           </div>
         </BotDropdownMenu>
 
-        {/* Project selector badge and actions */}
-        <div className="flex items-center gap-2 ml-auto">
-          <ProjectDropdownMenu
-            project={project}
-            projects={projects}
-            projectThreads={projectThreads}
-            activeThreadId={thread?.thread_id}
-            onSwitchProject={onSwitchProject}
-            onNewConversation={onNewConversation}
-            onSelectThread={onSelectThread}
-            onOpenOverview={onToggleInspector || (() => onOpenView("projects"))}
-            /* No fallback here on purpose: a bare view switch would show the
-               "Full project details" item and then open the project *list*,
-               which is not what the label promises. Without a real handler the
-               item is not offered at all. */
-            {...(onOpenProjectDetails ? { onOpenDetails: onOpenProjectDetails } : {})}
-            onOpenFiles={() => onTabChange?.("files")}
-            onOpenTasks={() => onTabChange?.("tasks")}
-            onOpenKnowledge={() => onTabChange?.("knowledge")}
-            onOpenSettings={() => onOpenView("projects")}
-            onOpenView={onOpenView}
-          />
-
+        {/* Conversation actions */}
+        <div className="ml-auto flex max-w-full shrink-0 items-center gap-0.5 sm:gap-2">
           {/* Toggle the one inspector. Always offered: the inspector holds the
               conversation, files, tasks, knowledge and agent panels even when
               no project is selected, so gating it on `project` would hide the
@@ -195,7 +146,7 @@ export function ChatHeader(props: ChatHeaderProps) {
               aria-keyshortcuts="Control+I"
               aria-label="Toggle the chat inspector"
               title="Toggle the chat inspector (Ctrl+I)"
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 elev-1 cursor-pointer ${
+              className={`flex items-center gap-1.5 px-1.5 py-1.5 rounded-xl border text-xs font-medium motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 elev-1 cursor-pointer sm:px-2.5 ${
                 inspectorOpen
                   ? "bg-primary text-primary-foreground border-primary elev-1"
                   : "border-border/70 bg-card/60 hover:bg-muted text-muted-foreground hover:text-foreground"
@@ -215,29 +166,32 @@ export function ChatHeader(props: ChatHeaderProps) {
           <button
             type="button"
             onClick={() => onNewConversation(project?.id ?? null)}
+            aria-label="Start new conversation"
             aria-keyshortcuts="Control+N"
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-border/70 bg-card/60 hover:bg-muted text-foreground text-xs font-medium motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 elev-1 cursor-pointer"
+            className="flex items-center gap-1 px-1.5 py-1.5 rounded-xl border border-border/70 bg-card/60 hover:bg-muted text-foreground text-xs font-medium motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 elev-1 cursor-pointer sm:px-2.5"
             title="Start new conversation (Ctrl+N)"
           >
             <Plus className="size-3.5" />
-            <span>New</span>
+            <span className="hidden sm:inline">New</span>
           </button>
         </div>
       </div>
 
       {/* ── Breadcrumb: agent → project → conversation ─────────────────── */}
-      <div className="px-4 pb-2 text-xs text-muted-foreground flex items-center gap-1.5 overflow-hidden">
+      <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-nowrap items-center gap-1 overflow-hidden px-3 pb-2 text-xs text-muted-foreground sm:gap-1.5">
         {bot ? (
           <span className="flex items-center gap-1.5 min-w-0">
             <BotGlyph initials={botInitials(bot)} avatar={bot.avatar} presence={presence} />
             <span className="text-xs font-semibold truncate max-w-32">{botDisplayName(bot)}</span>
-            <PresenceLine view={presence} />
+            <span className="hidden sm:inline-flex">
+              <PresenceLine view={presence} />
+            </span>
           </span>
         ) : (
           <span className="flex items-center gap-1.5 min-w-0">
             <LeadGlyph />
             <span className="text-xs font-semibold shrink-0">{DEFAULT_AGENT_NAME}</span>
-            <span className="text-xs text-muted-foreground truncate min-w-0">
+            <span className="hidden min-w-0 truncate text-xs text-muted-foreground sm:inline">
               auto-routes, sees every conversation
             </span>
           </span>
@@ -259,11 +213,6 @@ export function ChatHeader(props: ChatHeaderProps) {
           ) : (
             <span className="text-xs text-destructive italic">project not in the loaded list</span>
           )}
-          {typeof projectThreadCount === "number" ? (
-            <span className="text-xs text-muted-foreground/80">
-              · {pluralCount(projectThreadCount, "chat")}
-            </span>
-          ) : null}
         </span>
 
         <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" aria-hidden="true" />
@@ -271,7 +220,7 @@ export function ChatHeader(props: ChatHeaderProps) {
         <span className="flex items-center gap-1 min-w-0">
           <MessageSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           {title ? (
-            <span className="text-xs truncate max-w-56" title={title}>
+            <span className="min-w-0 truncate text-xs sm:max-w-56" title={title}>
               {title}
             </span>
           ) : (

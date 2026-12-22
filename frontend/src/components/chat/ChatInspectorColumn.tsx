@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The chat's right-hand inspector column, moved out of `ChatView` unchanged.
+ * The chat's right-hand inspector column, split out of `ChatView`.
  *
  * One inspector, five tabs: the panels are exactly the surfaces the header
  * switcher and the two old asides rendered. It owns no data - every panel and
@@ -44,12 +44,10 @@ export interface ChatInspectorColumnProps {
   closeInspector: () => void;
   activeProject: Project | null;
   activeBot: BotProfile | null;
-  projects: Project[];
   setView: (next: WorkspaceView, explicit?: Readonly<Record<string, string>>) => void;
   openThread: (id: string) => void;
   activeProjectId: string | null;
   handleNewChat: (projectId?: string | null) => void;
-  handlePickProject: (projectId: string | null) => Promise<void>;
   openProjectDetails: (projectId: string, tab?: InspectorTab) => void;
   activeThreadId: string | null;
   bots: BotProfile[];
@@ -65,12 +63,10 @@ export function ChatInspectorColumn({
   closeInspector,
   activeProject,
   activeBot,
-  projects,
   setView,
   openThread,
   activeProjectId,
   handleNewChat,
-  handlePickProject,
   openProjectDetails,
   activeThreadId,
   bots,
@@ -90,15 +86,14 @@ export function ChatInspectorColumn({
           <aside data-lion-pet-keepout="" className="w-80 shrink-0 h-full hidden lg:block overflow-hidden">
             <ProjectDetailPanel
               project={activeProject}
+              activeThreadId={activeThreadId}
               activeBot={activeBot}
-              projects={projects}
               onOpenView={(target) => setView(target)}
               onOpenThread={(id) => openThread(id)}
               onNewConversationInProject={() => {
                 handleNewChat(activeProjectId);
               }}
               onClose={closeInspector}
-              onPickProject={(id) => void handlePickProject(id)}
               onNewProject={() => setView("projects")}
               onOpenProjectDetails={openProjectDetails}
             />

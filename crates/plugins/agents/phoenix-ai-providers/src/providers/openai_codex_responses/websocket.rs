@@ -20,7 +20,7 @@ use crate::providers::openai_codex_responses::errors::{
 };
 use crate::providers::openai_codex_responses::session::{session_state, CachedConnection};
 
-pub const OPENAI_BETA_RESPONSES_WEBSOCKETS: &str = "responses_websockets=2026-02-06";
+pub(crate) const OPENAI_BETA_RESPONSES_WEBSOCKETS: &str = "responses_websockets=2026-02-06";
 pub(crate) const SESSION_WEBSOCKET_CACHE_TTL_MS: u64 = 5 * 60 * 1000;
 
 use crate::providers::openai_codex_responses::session::{
@@ -38,11 +38,12 @@ pub(crate) enum WorkerCommand {
     Close,
 }
 
-pub enum WorkerEvent {
+pub(crate) enum WorkerEvent {
     Event(Value),
     Terminal(Result<(), CodexStreamError>),
 }
 
+#[derive(Debug)]
 pub struct ContinuationState {
     pub last_request_body: Value,
     pub last_response_id: String,
@@ -167,7 +168,7 @@ async fn spawn_connection_worker(
 
     if signal
         .as_ref()
-        .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+        .is_some_and(CancellationToken::is_cancelled)
     {
         return Err(CodexStreamError::Aborted);
     }
@@ -203,7 +204,7 @@ async fn connection_worker(stream: WsStream, mut commands: mpsc::Receiver<Worker
         };
         match command {
             WorkerCommand::Close => {
-                let _ = sink.close().await;
+                drop(sink.close().await);
                 return;
             }
             WorkerCommand::Send {
@@ -212,24 +213,26 @@ async fn connection_worker(stream: WsStream, mut commands: mpsc::Receiver<Worker
                 signal,
             } => {
                 if sink.send(Message::Text(body.into())).await.is_err() {
-                    let _ = events
-                        .send(WorkerEvent::Terminal(Err(CodexStreamError::Transport(
-                            WebSocketTransportError::close(
-                                WEBSOCKET_CLOSE_CODE_ABNORMAL,
-                                WEBSOCKET_CONNECTION_ENDED_REASON,
-                            ),
-                        ))))
-                        .await;
-                    let _ = sink.close().await;
+                    drop(
+                        events
+                            .send(WorkerEvent::Terminal(Err(CodexStreamError::Transport(
+                                WebSocketTransportError::close(
+                                    WEBSOCKET_CLOSE_CODE_ABNORMAL,
+                                    WEBSOCKET_CONNECTION_ENDED_REASON,
+                                ),
+                            ))))
+                            .await,
+                    );
+                    drop(sink.close().await);
                     return;
                 }
                 let terminal = read_request_events(&mut stream, &events, signal.as_ref()).await;
                 if terminal.is_err() {
-                    let _ = events.send(WorkerEvent::Terminal(terminal)).await;
-                    let _ = sink.close().await;
+                    drop(events.send(WorkerEvent::Terminal(terminal)).await);
+                    drop(sink.close().await);
                     return;
                 }
-                let _ = events.send(WorkerEvent::Terminal(terminal)).await;
+                drop(events.send(WorkerEvent::Terminal(terminal)).await);
             }
         }
     }
@@ -242,7 +245,7 @@ async fn read_request_events(
 ) -> Result<(), CodexStreamError> {
     let mut saw_completion = false;
     loop {
-        if signal.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+        if signal.is_some_and(CancellationToken::is_cancelled) {
             return Err(CodexStreamError::Aborted);
         }
         let next = stream.next();
@@ -328,7 +331,7 @@ async fn read_request_events(
     }
 }
 
-pub struct AcquiredConnection {
+pub(crate) struct AcquiredConnection {
     worker: mpsc::Sender<WorkerCommand>,
     pub session_id: Option<String>,
     pub reused: bool,
@@ -337,19 +340,24 @@ pub struct AcquiredConnection {
 }
 
 impl AcquiredConnection {
-    pub async fn send_request(
+    pub(crate) async fn send_request(
         &self,
         body: &Value,
         signal: Option<CancellationToken>,
     ) -> Result<mpsc::Receiver<WorkerEvent>, CodexStreamError> {
         if signal
             .as_ref()
-            .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+            .is_some_and(CancellationToken::is_cancelled)
         {
             return Err(CodexStreamError::Aborted);
         }
         let mut request = body.clone();
-        request["type"] = Value::String("response.create".to_string());
+        if let Some(object) = request.as_object_mut() {
+            object.insert(
+                "type".to_string(),
+                Value::String("response.create".to_string()),
+            );
+        }
         let (event_tx, event_rx) = mpsc::channel(64);
         self.worker
             .send(WorkerCommand::Send {
@@ -367,12 +375,12 @@ impl AcquiredConnection {
         Ok(event_rx)
     }
 
-    pub async fn close(&self) {
-        let _ = self.worker.send(WorkerCommand::Close).await;
+    pub(crate) async fn close(&self) {
+        drop(self.worker.send(WorkerCommand::Close).await);
     }
 }
 
-pub async fn acquire_websocket(
+pub(crate) async fn acquire_websocket(
     url: &str,
     headers: &[(String, String)],
     session_id: Option<&str>,
@@ -455,7 +463,7 @@ pub async fn acquire_websocket(
     })
 }
 
-pub async fn release_connection(
+pub(crate) async fn release_connection(
     connection: AcquiredConnection,
     keep: bool,
     continuation: Option<ContinuationState>,
@@ -487,7 +495,7 @@ pub async fn release_connection(
     }
 }
 
-pub fn get_cached_websocket_input_delta(
+pub(crate) fn get_cached_websocket_input_delta(
     body: &Value,
     continuation: &ContinuationState,
 ) -> Option<Vec<Value>> {
@@ -514,14 +522,19 @@ pub fn get_cached_websocket_input_delta(
     if current_input.len() < baseline.len() {
         return None;
     }
-    let prefix = &current_input[..baseline.len()];
+    let prefix = current_input.get(..baseline.len()).unwrap_or_default();
     if prefix != baseline.as_slice() {
         return None;
     }
-    Some(current_input[baseline.len()..].to_vec())
+    Some(
+        current_input
+            .get(baseline.len()..)
+            .unwrap_or_default()
+            .to_vec(),
+    )
 }
 
-pub fn build_cached_websocket_request_body(
+pub(crate) fn build_cached_websocket_request_body(
     continuation: Option<&ContinuationState>,
     body: &Value,
     connection_id: u64,
@@ -536,8 +549,13 @@ pub fn build_cached_websocket_request_body(
     match delta {
         Some(delta) if !continuation.last_response_id.is_empty() => {
             let mut request = body.clone();
-            request["previous_response_id"] = json!(continuation.last_response_id);
-            request["input"] = Value::Array(delta);
+            if let Some(object) = request.as_object_mut() {
+                object.insert(
+                    "previous_response_id".to_string(),
+                    json!(continuation.last_response_id),
+                );
+                object.insert("input".to_string(), Value::Array(delta));
+            }
             request
         }
         _ => body.clone(),
@@ -616,10 +634,12 @@ mod ws_wire_tests {
     const OP_TEXT: u8 = 0x1;
     const OP_CLOSE: u8 = 0x8;
 
+    const MOCK_REASON: &str = "mock server reason";
+
     enum MockAction {
         RejectHttp(u16),
         BadAcceptKey,
-        CloseCode { code: u16, reason: &'static str },
+        CloseCode { code: u16, has_reason: bool },
         CloseNoCode,
         Fin,
         ReservedDataOpcode,
@@ -653,8 +673,7 @@ mod ws_wire_tests {
     fn ws_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
         let mut frame = vec![0x80 | opcode];
         assert!(payload.len() < 126, "mock frames are small");
-        #[allow(clippy::cast_possible_truncation)]
-        frame.push(payload.len() as u8);
+        frame.push(u8::try_from(payload.len()).unwrap_or(u8::MAX));
         frame.extend_from_slice(payload);
         frame
     }
@@ -698,7 +717,8 @@ mod ws_wire_tests {
                 .expect("mock write");
             tokio::time::sleep(Duration::from_millis(50)).await;
             match action {
-                MockAction::CloseCode { code, reason } => {
+                MockAction::CloseCode { code, has_reason } => {
+                    let reason = if has_reason { MOCK_REASON } else { "" };
                     let mut payload = code.to_be_bytes().to_vec();
                     payload.extend_from_slice(reason.as_bytes());
                     socket
@@ -815,7 +835,7 @@ mod ws_wire_tests {
     async fn close_frame_with_reason_text() {
         let error = request_terminal_error(MockAction::CloseCode {
             code: 1011,
-            reason: "mock server reason",
+            has_reason: true,
         })
         .await;
         let CodexStreamError::Transport(transport) = &error else {
@@ -833,7 +853,7 @@ mod ws_wire_tests {
     async fn close_1009_no_reason_text() {
         let error = request_terminal_error(MockAction::CloseCode {
             code: WEBSOCKET_CLOSE_CODE_TOO_BIG,
-            reason: "",
+            has_reason: false,
         })
         .await;
         let CodexStreamError::Transport(transport) = &error else {
@@ -908,7 +928,7 @@ mod ws_wire_tests {
         tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.expect("mock accept");
             let mut buf = [0u8; 512];
-            let _ = socket.read(&mut buf).await;
+            drop(socket.read(&mut buf).await);
             socket
                 .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
                 .await

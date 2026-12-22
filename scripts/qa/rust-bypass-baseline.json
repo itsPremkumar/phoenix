@@ -1993,7 +1993,18 @@
     },
     "crates/kernel/phoenix-config/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::ref_option, reason = \"serde serialize_with requires the &Option<T> signature; changing it would break the wire contract\"",
+        "clippy::struct_excessive_bools, reason = \"wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema\"",
+        "clippy::needless_pass_by_value, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::unused_self, reason = \"public API; making this an associated function ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::struct_excessive_bools, reason = \"wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema\"",
+        "clippy::struct_excessive_bools, reason = \"wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema\"",
+        "clippy::struct_excessive_bools, reason = \"wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema\"",
+        "clippy::struct_excessive_bools, reason = \"wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema\"",
+        "clippy::struct_excessive_bools, reason = \"wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema\"",
+        "clippy::struct_excessive_bools, reason = \"wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema\""
+      ]
     },
     "crates/kernel/phoenix-config/src/model_authority.rs": {
       "unsafeSites": [],
@@ -2029,7 +2040,9 @@
     },
     "crates/kernel/phoenix-config/src/profile.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_excessive_bools, reason = \"wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema\""
+      ]
     },
     "crates/kernel/phoenix-config/src/runtime_config/coordinator.rs": {
       "unsafeSites": [],
@@ -2057,7 +2070,9 @@
     },
     "crates/kernel/phoenix-config/src/runtime_config/watch.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::needless_pass_by_value, reason = \"public API; by-reference change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/kernel/phoenix-config/src/validate.rs": {
       "unsafeSites": [],
@@ -2081,7 +2096,10 @@
     },
     "crates/kernel/phoenix-contracts/src/console.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::unnecessary_wraps, reason = \"public API; dropping Option ripples to phoenix-api-execution and is tracked as a follow-up\"",
+        "clippy::cast_precision_loss, clippy::as_conversions, reason = \"micros to f64 has no checked conversion; i64 to f64 is lossy by definition\""
+      ]
     },
     "crates/kernel/phoenix-contracts/src/feedback.rs": {
       "unsafeSites": [],
@@ -2121,7 +2139,10 @@
     },
     "crates/kernel/phoenix-core/src/error.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/kernel/phoenix-core/src/event.rs": {
       "unsafeSites": [],
@@ -2177,11 +2198,16 @@
     },
     "crates/kernel/phoenix-events/src/audit.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/kernel/phoenix-events/src/coalesce.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/kernel/phoenix-events/src/lib.rs": {
       "unsafeSites": [],
@@ -2189,7 +2215,10 @@
     },
     "crates/kernel/phoenix-events/src/log.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/kernel/phoenix-events/src/streams.rs": {
       "unsafeSites": [],
@@ -2461,8 +2490,9 @@
     "crates/platform/network/phoenix-outbound-proxy/src/outbound_proxy/windows.rs": {
       "unsafeSites": [
         "let ok = unsafe {",
-        "let ok = unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut raw) };",
-        "let slice = unsafe {",
+        "let ok = unsafe { WinHttpGetIEProxyConfigForCurrentUser(ptr::from_mut(&mut raw)) };",
+        "let unit = unsafe { *unit_ptr };",
+        "let slice = unsafe { std::slice::from_raw_parts(self.0, len) };",
         "unsafe {",
         "let handle = unsafe {",
         "unsafe {"
@@ -2479,7 +2509,12 @@
     },
     "crates/platform/observability/phoenix-observability/src/dashboard.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::cast_precision_loss, clippy::as_conversions, reason = \"token counts have no exact integer-to-f64 conversion; the ratio is clamped to 0..=1\""
+      ]
     },
     "crates/platform/observability/phoenix-observability/src/lib.rs": {
       "unsafeSites": [],
@@ -2615,7 +2650,9 @@
     },
     "crates/platform/runtime/phoenix-utils/src/async_utils/backoff.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::as_conversions, reason = \"exponential backoff is float math; the duration is clamped positive and fits u64\""
+      ]
     },
     "crates/platform/runtime/phoenix-utils/src/async_utils/mod.rs": {
       "unsafeSites": [],
@@ -2643,7 +2680,13 @@
     },
     "crates/platform/runtime/phoenix-utils/src/concurrency/pools.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::needless_pass_by_value, reason = \"public API; by-reference constructor ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::expect_used, reason = \"the semaphore is owned here and never closed; a Result return would ripple across the workspace and is tracked as a follow-up\"",
+        "clippy::expect_used, reason = \"the semaphore is owned here and never closed; a Result return would ripple across the workspace and is tracked as a follow-up\"",
+        "clippy::expect_used, reason = \"the semaphore is owned here and never closed; a Result return would ripple across the workspace and is tracked as a follow-up\"",
+        "clippy::expect_used, reason = \"spawn_blocking only fails when the runtime is shutting down; a Result return would ripple across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/platform/runtime/phoenix-utils/src/concurrency/resources.rs": {
       "unsafeSites": [],
@@ -2679,7 +2722,9 @@
     },
     "crates/platform/runtime/phoenix-utils/src/rustls_provider/mod.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "deprecated, reason = \"rustls 0.23.49 deprecates ring::default_provider in favour of the aws-lc-rs backend, which this workspace does not enable; tracked as a follow-up\""
+      ]
     },
     "crates/platform/runtime/phoenix-utils/src/text.rs": {
       "unsafeSites": [],
@@ -2872,7 +2917,9 @@
     },
     "crates/platform/security/phoenix-security/src/identity/token.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::expect_used, clippy::missing_panics_doc, reason = \"HMAC accepts keys of any length, so the error branch is unreachable\""
+      ]
     },
     "crates/platform/security/phoenix-security/src/keyring_store/error_kind.rs": {
       "unsafeSites": [],

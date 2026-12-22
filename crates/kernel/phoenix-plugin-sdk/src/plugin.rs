@@ -31,6 +31,7 @@ impl PhoenixToolRuntimeHandle {
         Self(runtime)
     }
 
+    #[must_use]
     pub fn downcast<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
         self.0.clone().downcast::<T>().ok()
     }
@@ -64,6 +65,9 @@ pub struct PhoenixToolContext {
 pub trait PhoenixPlugin: Send + Sync {
     fn manifest(&self) -> PluginManifest;
 
+    /// # Errors
+    ///
+    /// Returns an error message when the settings are invalid for this plugin.
     fn validate_settings(&self, _settings: &Value) -> Result<(), String> {
         Ok(())
     }
@@ -82,6 +86,9 @@ pub trait PhoenixPlugin: Send + Sync {
 #[async_trait]
 pub trait PluginFactory: Send + Sync {
     fn manifest(&self) -> PluginManifest;
+    /// # Errors
+    ///
+    /// Returns an error message when the settings are invalid for this plugin.
     fn validate_settings(&self, _settings: &Value) -> Result<(), String> {
         Ok(())
     }
@@ -107,7 +114,7 @@ mod tests {
         let context = PhoenixToolContext::default();
         assert!(context.runtime.is_none());
         assert!(context.scope_id.is_none());
-        assert!(context.workspace_roots.is_empty());
+        assert_eq!(context.workspace_roots.len(), 0);
         assert_eq!(context, context.clone());
     }
 }

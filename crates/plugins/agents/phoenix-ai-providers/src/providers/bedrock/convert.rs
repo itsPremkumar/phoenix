@@ -27,7 +27,7 @@ pub(crate) fn get_model_match_candidates(model_id: &str, model_name: Option<&str
         .collect()
 }
 
-pub fn supports_adaptive_thinking(model_id: &str, model_name: Option<&str>) -> bool {
+pub(crate) fn supports_adaptive_thinking(model_id: &str, model_name: Option<&str>) -> bool {
     get_model_match_candidates(model_id, model_name)
         .iter()
         .any(|s| {
@@ -44,7 +44,7 @@ pub fn supports_adaptive_thinking(model_id: &str, model_name: Option<&str>) -> b
         })
 }
 
-pub fn supports_always_on_adaptive_thinking(model_id: &str, model_name: Option<&str>) -> bool {
+pub(crate) fn supports_always_on_adaptive_thinking(model_id: &str, model_name: Option<&str>) -> bool {
     get_model_match_candidates(model_id, model_name)
         .iter()
         .any(|s| {
@@ -56,7 +56,7 @@ pub fn supports_always_on_adaptive_thinking(model_id: &str, model_name: Option<&
         })
 }
 
-pub fn is_anthropic_claude_model(model: &Model) -> bool {
+pub(crate) fn is_anthropic_claude_model(model: &Model) -> bool {
     let id = model.id.to_lowercase();
     let name = model.name.to_lowercase();
     id.contains("anthropic.claude")
@@ -66,7 +66,7 @@ pub fn is_anthropic_claude_model(model: &Model) -> bool {
         || name.contains("claude")
 }
 
-pub fn supports_prompt_caching(model: &Model) -> bool {
+pub(crate) fn supports_prompt_caching(model: &Model) -> bool {
     let candidates = get_model_match_candidates(&model.id, Some(&model.name));
     let has_claude_ref = candidates.iter().any(|s| s.contains("claude"));
     if !has_claude_ref {
@@ -94,11 +94,11 @@ fn claude_generation(candidate: &str) -> Option<u32> {
         })
 }
 
-pub fn supports_thinking_signature(model: &Model) -> bool {
+pub(crate) fn supports_thinking_signature(model: &Model) -> bool {
     is_anthropic_claude_model(model)
 }
 
-pub fn normalize_tool_call_id(id: &str) -> String {
+pub(crate) fn normalize_tool_call_id(id: &str) -> String {
     let sanitized: String = id
         .chars()
         .map(|c| {
@@ -116,27 +116,27 @@ pub fn normalize_tool_call_id(id: &str) -> String {
     }
 }
 
-fn create_image_block(mime_type: &str, data: &str) -> Value {
+fn create_image_block(mime_type: &str, data: &str) -> Option<Value> {
     let format = match mime_type {
         "image/jpeg" | "image/jpg" => "jpeg",
         "image/png" => "png",
         "image/gif" => "gif",
         "image/webp" => "webp",
-        other => panic!("Unknown image type: {other}"),
+        _ => return None,
     };
     if base64::engine::general_purpose::STANDARD
         .decode(data)
         .is_err()
     {
-        panic!("Invalid base64 image data for Bedrock image block");
+        return None;
     }
-    json!({
+    Some(json!({
         "format": format,
         "source": { "bytes": data },
-    })
+    }))
 }
 
-pub fn build_system_prompt(
+pub(crate) fn build_system_prompt(
     system_prompt: Option<&str>,
     model: &Model,
     cache_retention: CacheRetention,
@@ -157,7 +157,7 @@ pub fn build_system_prompt(
 }
 
 #[allow(clippy::too_many_lines)]
-pub fn convert_messages(
+pub(crate) fn convert_messages(
     context: &Context,
     model: &Model,
     cache_retention: CacheRetention,
@@ -169,7 +169,10 @@ pub fn convert_messages(
 
     let mut i = 0usize;
     while i < transformed.len() {
-        match &transformed[i] {
+        let Some(message) = transformed.get(i) else {
+            break;
+        };
+        match message {
             Message::User(user) => {
                 let content_blocks: Vec<Value> = match &user.content {
                     UserMessageContent::Text(text) => {
@@ -182,7 +185,10 @@ pub fn convert_messages(
                                 json!({ "text": sanitize_surrogates(text) })
                             }
                             crate::types::UserBlockPayload::Image { data, mime_type } => {
-                                json!({ "image": create_image_block(mime_type, data) })
+                                create_image_block(mime_type, data).map_or_else(
+                                    || json!({ "text": "[image omitted: unsupported type or invalid data]" }),
+                                    |image| json!({ "image": image }),
+                                )
                             }
                             crate::types::UserBlockPayload::Opaque(json) => {
                                 json!({ "text": sanitize_surrogates(&json) })
@@ -261,7 +267,7 @@ pub fn convert_messages(
                 let mut tool_results: Vec<Value> = Vec::new();
                 let mut j = i;
                 while j < transformed.len() {
-                    let Message::ToolResult(current) = &transformed[j] else {
+                    let Some(Message::ToolResult(current)) = transformed.get(j) else {
                         break;
                     };
                     tool_results.push(json!({
@@ -272,7 +278,10 @@ pub fn convert_messages(
                                     json!({ "text": sanitize_surrogates(text) })
                                 }
                                 crate::types::UserBlockPayload::Image { data, mime_type } => {
-                                    json!({ "image": create_image_block(mime_type, data) })
+                                    create_image_block(mime_type, data).map_or_else(
+                                        || json!({ "text": "[image omitted: unsupported type or invalid data]" }),
+                                        |image| json!({ "image": image }),
+                                    )
                                 }
                                 crate::types::UserBlockPayload::Opaque(json) => {
                                     json!({ "text": sanitize_surrogates(&json) })
@@ -289,28 +298,25 @@ pub fn convert_messages(
         }
     }
 
-    if cache_retention != CacheRetention::None
-        && supports_prompt_caching(model)
-        && !result.is_empty()
-    {
-        let last = result.last_mut().expect("checked non-empty");
-        if last.get("role").and_then(Value::as_str) == Some("user") {
-            let mut cache_point = Map::new();
-            cache_point.insert("type".into(), json!("default"));
-            if cache_retention == CacheRetention::Long {
-                cache_point.insert("ttl".into(), json!("1h"));
+    if cache_retention != CacheRetention::None && supports_prompt_caching(model) {
+        if let Some(last) = result.last_mut() {
+            if last.get("role").and_then(Value::as_str) == Some("user") {
+                let mut cache_point = Map::new();
+                cache_point.insert("type".into(), json!("default"));
+                if cache_retention == CacheRetention::Long {
+                    cache_point.insert("ttl".into(), json!("1h"));
+                }
+                if let Some(content) = last.get_mut("content").and_then(Value::as_array_mut) {
+                    content.push(json!({ "cachePoint": Value::Object(cache_point) }));
+                }
             }
-            last.get_mut("content")
-                .and_then(Value::as_array_mut)
-                .expect("user messages always carry content")
-                .push(json!({ "cachePoint": Value::Object(cache_point) }));
         }
     }
 
     result
 }
 
-pub fn convert_tool_config(
+pub(crate) fn convert_tool_config(
     tools: Option<&[Tool]>,
     tool_choice: Option<&BedrockToolChoice>,
 ) -> Option<Value> {
@@ -359,13 +365,14 @@ pub enum BedrockToolChoice {
     Tool { name: String },
 }
 
-pub fn map_thinking_level_to_effort(model: &Model, level: ModelThinkingLevel) -> &'static str {
+pub(crate) fn map_thinking_level_to_effort(model: &Model, level: ModelThinkingLevel) -> &'static str {
     let effective = clamp_thinking_level(model, level);
     let mapped = model
         .thinking_level_map
         .as_ref()
         .and_then(|map| map.get(&effective))
-        .and_then(std::clone::Clone::clone);
+        .cloned()
+        .flatten();
     match mapped.as_deref() {
         Some("low") => return "low",
         Some("medium") => return "medium",
@@ -383,7 +390,7 @@ pub fn map_thinking_level_to_effort(model: &Model, level: ModelThinkingLevel) ->
     }
 }
 
-pub fn map_stop_reason(reason: Option<&str>) -> crate::types::StopReason {
+pub(crate) fn map_stop_reason(reason: Option<&str>) -> crate::types::StopReason {
     use crate::types::StopReason;
     match reason {
         Some("end_turn" | "stop_sequence") => StopReason::Stop,

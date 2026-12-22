@@ -84,33 +84,40 @@ impl PluginRegistration {
         }
     }
 
+    #[must_use]
     pub fn with_tools(mut self, tools: Vec<Arc<dyn PhoenixTool>>) -> Self {
         self.tools = tools;
         self
     }
 
+    #[must_use]
     pub fn with_routes(mut self, routes: Vec<ApiRouteContribution>) -> Self {
         self.routes = routes;
         self
     }
 
+    #[must_use]
     pub fn with_service_names(mut self, service_names: Vec<String>) -> Self {
         self.service_names = service_names;
         self
     }
 
+    #[must_use]
     pub fn plugin(&self) -> &Arc<dyn PhoenixPlugin> {
         &self.plugin
     }
 
+    #[must_use]
     pub fn tools(&self) -> &[Arc<dyn PhoenixTool>] {
         &self.tools
     }
 
+    #[must_use]
     pub fn routes(&self) -> &[ApiRouteContribution] {
         &self.routes
     }
 
+    #[must_use]
     pub fn service_names(&self) -> &[String] {
         &self.service_names
     }
@@ -215,35 +222,43 @@ impl PluginLayer {
         })
     }
 
+    #[must_use]
     pub fn plugin_id(&self) -> &str {
         &self.plugin_id
     }
 
+    #[must_use]
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint
     }
 
     /// The versioned name of this layer: the plugin id plus its fingerprint.
+    #[must_use]
     pub fn layer_name(&self) -> &str {
         &self.layer_name
     }
 
+    #[must_use]
     pub fn manifest(&self) -> &PluginManifest {
         &self.manifest
     }
 
+    #[must_use]
     pub fn plugin(&self) -> &Arc<dyn PhoenixPlugin> {
         &self.plugin
     }
 
+    #[must_use]
     pub fn tools(&self) -> &[Arc<dyn PhoenixTool>] {
         &self.tools
     }
 
+    #[must_use]
     pub fn routes(&self) -> &[ApiRouteContribution] {
         &self.routes
     }
 
+    #[must_use]
     pub fn service_names(&self) -> &[String] {
         &self.service_names
     }
@@ -377,7 +392,7 @@ impl PluginReloader {
 
     /// The layer currently serving `plugin_id`, if any.
     pub fn layer(&self, plugin_id: &str) -> Option<Arc<PluginLayer>> {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let name = state.live.get(plugin_id)?;
         state.layers.get(name).cloned()
     }
@@ -386,20 +401,20 @@ impl PluginReloader {
     /// no longer live. This is how a caller holding only a layer name (rather
     /// than an `Arc`) reaches an old version.
     pub fn layer_by_name(&self, layer_name: &str) -> Option<Arc<PluginLayer>> {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.layers.get(layer_name).cloned()
     }
 
     /// Ids with a live layer, in stable order.
     pub fn live_plugin_ids(&self) -> Vec<String> {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.live.keys().cloned().collect()
     }
 
     /// The number of layers published in this process, including versions
     /// that are no longer live.
     pub fn published_layer_count(&self) -> usize {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.layers.len()
     }
 
@@ -476,7 +491,7 @@ impl PluginReloader {
         }
 
         // Publish: swap the live entry for the complete layer in one step.
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let previous = state
             .live
             .get(plugin_id)
@@ -554,7 +569,7 @@ impl PluginReloader {
         // Hold the lock only while reading the manifests, never across a
         // reload: a reload takes the same lock to publish.
         let dependencies = {
-            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state
                 .live
                 .iter()

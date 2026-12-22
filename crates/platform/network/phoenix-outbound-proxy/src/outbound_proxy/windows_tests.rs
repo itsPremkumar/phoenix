@@ -20,7 +20,7 @@ fn proxy_bypass_matches_whitespace_separated_winhttp_entries() {
 
 #[test]
 fn a_missing_winhttp_string_is_none_and_frees_nothing() {
-    let value = GlobalWideString::from_raw(std::ptr::null_mut());
+    let value = GlobalWideString::from_raw(ptr::null_mut());
     assert_eq!(value.into_string(), None);
 }
 
@@ -39,20 +39,19 @@ fn empty_winhttp_content_is_reported_as_absent() {
 fn proxy_info_without_strings_reports_no_proxy_values() {
     let info = ProxyInfo::from_raw(WINHTTP_PROXY_INFO {
         dwAccessType: WINHTTP_ACCESS_TYPE_NO_PROXY,
-        lpszProxy: std::ptr::null_mut(),
-        lpszProxyBypass: std::ptr::null_mut(),
+        lpszProxy: ptr::null_mut(),
+        lpszProxyBypass: ptr::null_mut(),
     });
     assert_eq!(info.access_type, WINHTTP_ACCESS_TYPE_NO_PROXY);
     assert!(info.proxy.is_none());
-    assert!(info._proxy_bypass.is_none());
 }
 
 #[test]
 fn a_named_proxy_without_a_proxy_string_still_reports_none() {
     let info = ProxyInfo::from_raw(WINHTTP_PROXY_INFO {
         dwAccessType: WINHTTP_ACCESS_TYPE_NAMED_PROXY,
-        lpszProxy: std::ptr::null_mut(),
-        lpszProxyBypass: std::ptr::null_mut(),
+        lpszProxy: ptr::null_mut(),
+        lpszProxyBypass: ptr::null_mut(),
     });
     assert_eq!(info.access_type, WINHTTP_ACCESS_TYPE_NAMED_PROXY);
     assert!(info.proxy.is_none());
@@ -237,8 +236,8 @@ fn an_invalid_autoproxy_configuration_is_reported_unavailable() {
     let options = WINHTTP_AUTOPROXY_OPTIONS {
         dwFlags: WINHTTP_AUTOPROXY_CONFIG_URL,
         dwAutoDetectFlags: 0,
-        lpszAutoConfigUrl: std::ptr::null(),
-        lpvReserved: std::ptr::null_mut(),
+        lpszAutoConfigUrl: ptr::null(),
+        lpvReserved: ptr::null_mut(),
         dwReserved: 0,
         fAutoLogonIfChallenged: FALSE,
     };

@@ -80,14 +80,17 @@ pub enum McpTaskStatus {
 }
 
 impl McpTaskStatus {
+    #[must_use]
     pub fn is_pollable(self) -> bool {
         matches!(self, Self::Submitted | Self::Working | Self::InputRequired)
     }
 
+    #[must_use]
     pub fn is_terminal(self) -> bool {
         matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
     }
 
+    #[must_use]
     pub fn needs_attention(self) -> bool {
         self == Self::InputRequired || self.is_terminal()
     }
@@ -113,14 +116,18 @@ pub struct McpTaskSnapshot {
 }
 
 impl McpTaskSnapshot {
+    /// # Errors
+    ///
+    /// Returns an error when the status and payload disagree or the poll delay
+    /// is not a finite positive number.
     pub fn validate(&self) -> Result<(), String> {
         if self.status == McpTaskStatus::InputRequired && self.input_required.is_none() {
             return Err("input_required status requires an input_required payload".into());
         }
-        if let Some(delay) = self.poll_after_seconds {
-            if !delay.is_finite() || delay <= 0.0 {
-                return Err("poll_after_seconds must be a finite positive number".into());
-            }
+        if let Some(delay) = self.poll_after_seconds
+            && (!delay.is_finite() || delay <= 0.0)
+        {
+            return Err("poll_after_seconds must be a finite positive number".into());
         }
         Ok(())
     }
@@ -138,6 +145,9 @@ pub struct McpTaskReference {
 }
 
 impl McpTaskReference {
+    /// # Errors
+    ///
+    /// Returns an error when a required identifier is empty or too long.
     pub fn validate(&self) -> Result<(), String> {
         for (field, value, limit) in [
             ("local_task_id", self.local_task_id.as_str(), 256),
@@ -170,6 +180,10 @@ pub struct McpTaskSubmitRequest {
 }
 
 impl McpTaskSubmitRequest {
+    /// # Errors
+    ///
+    /// Returns an error when a required field is empty or too long, or the
+    /// arguments are not a JSON object.
     pub fn validate(&self) -> Result<(), String> {
         for (field, value, limit) in [
             ("user_id", self.user_id.as_str(), 256),
@@ -197,6 +211,10 @@ pub struct McpTaskSubmission {
 }
 
 impl McpTaskSubmission {
+    /// # Errors
+    ///
+    /// Returns an error when the remote task id is invalid or the snapshot does
+    /// not validate.
     pub fn validate(&self) -> Result<(), String> {
         if self.remote_task_id.trim().is_empty() || self.remote_task_id.chars().count() > 255 {
             return Err("MCP remote task id must contain 1 to 255 characters".into());
@@ -236,11 +254,23 @@ pub struct McpTaskDriverRegistry {
     drivers: Arc<RwLock<HashMap<String, Arc<dyn McpTaskDriver>>>>,
 }
 
+impl std::fmt::Debug for McpTaskDriverRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpTaskDriverRegistry")
+            .finish_non_exhaustive()
+    }
+}
+
 impl McpTaskDriverRegistry {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the driver name is empty, padded or too long, or
+    /// already registered.
     pub async fn register(
         &self,
         name: impl Into<String>,
@@ -287,24 +317,28 @@ impl McpTaskDriverRegistry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrdinaryMcpTaskToolset {
-    pub submit_tool: String,
-    pub status_tool: String,
-    pub cancel_tool: String,
+    #[serde(rename = "submit_tool")]
+    pub submit: String,
+    #[serde(rename = "status_tool")]
+    pub status: String,
+    #[serde(rename = "cancel_tool")]
+    pub cancel: String,
 }
 
 impl OrdinaryMcpTaskToolset {
+    /// # Errors
+    ///
+    /// Returns an error when a tool name is empty, padded or too long, or the
+    /// three names are not distinct.
     pub fn validate(&self) -> Result<(), String> {
-        let names = [&self.submit_tool, &self.status_tool, &self.cancel_tool];
+        let names = [&self.submit, &self.status, &self.cancel];
         if names.iter().any(|name| {
             let name = name.as_str();
             name.trim().is_empty() || name != name.trim() || name.len() > 256
         }) {
             return Err("MCP task tool names must contain 1 to 256 bytes".into());
         }
-        if self.submit_tool == self.status_tool
-            || self.submit_tool == self.cancel_tool
-            || self.status_tool == self.cancel_tool
-        {
+        if self.submit == self.status || self.submit == self.cancel || self.status == self.cancel {
             return Err("MCP task submit, status and cancel tools must be distinct".into());
         }
         Ok(())
@@ -318,7 +352,20 @@ pub struct OrdinaryMcpTaskDriver {
     caller: Option<Arc<dyn McpTaskToolCaller>>,
 }
 
+impl std::fmt::Debug for OrdinaryMcpTaskDriver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OrdinaryMcpTaskDriver")
+            .field("server_name", &self.server_name)
+            .field("tools", &self.tools)
+            .finish_non_exhaustive()
+    }
+}
+
 impl OrdinaryMcpTaskDriver {
+    /// # Errors
+    ///
+    /// Returns an error when the toolset is invalid or the server name is
+    /// empty, padded or too long.
     pub fn new(
         registry: Arc<dyn McpTaskRegistry>,
         server_name: impl Into<String>,
@@ -340,6 +387,7 @@ impl OrdinaryMcpTaskDriver {
         })
     }
 
+    #[must_use]
     pub fn with_caller(mut self, caller: Arc<dyn McpTaskToolCaller>) -> Self {
         self.caller = Some(caller);
         self
@@ -382,24 +430,24 @@ impl OrdinaryMcpTaskDriver {
     }
 
     fn snapshot(payload: RawTaskStatus) -> Result<McpTaskSnapshot, String> {
-        if let Some(code) = payload.error_code.as_deref() {
-            if code == "task_not_found" {
-                return Ok(McpTaskSnapshot {
-                    status: McpTaskStatus::Failed,
-                    result: None,
-                    result_preview: None,
-                    result_truncated: false,
-                    result_artifact: None,
-                    error: payload
-                        .error
-                        .or_else(|| Some("Remote MCP task was not found".into())),
-                    input_required: None,
-                    poll_after_seconds: None,
-                });
-            }
+        if let Some(code) = payload.error_code.as_deref()
+            && code == "task_not_found"
+        {
+            return Ok(McpTaskSnapshot {
+                status: McpTaskStatus::Failed,
+                result: None,
+                result_preview: None,
+                result_truncated: false,
+                result_artifact: None,
+                error: payload
+                    .error
+                    .or_else(|| Some("Remote MCP task was not found".into())),
+                input_required: None,
+                poll_after_seconds: None,
+            });
         }
         let status = McpTaskStatus::from_str(&payload.status)
-            .map_err(|_| format!("unknown remote MCP task status `{}`", payload.status))?;
+            .map_err(|()| format!("unknown remote MCP task status `{}`", payload.status))?;
         let snapshot = McpTaskSnapshot {
             status,
             result: payload.result,
@@ -469,15 +517,15 @@ impl FromStr for McpTaskStatus {
 #[async_trait]
 impl McpTaskDriver for OrdinaryMcpTaskDriver {
     fn submit_tool_name(&self) -> Option<String> {
-        Some(self.tools.submit_tool.clone())
+        Some(self.tools.submit.clone())
     }
 
     fn poll_tool_name(&self) -> Option<String> {
-        Some(self.tools.status_tool.clone())
+        Some(self.tools.status.clone())
     }
 
     fn cancel_tool_name(&self) -> Option<String> {
-        Some(self.tools.cancel_tool.clone())
+        Some(self.tools.cancel.clone())
     }
 
     async fn submit(&self, request: &McpTaskSubmitRequest) -> Result<McpTaskSubmission, String> {
@@ -486,7 +534,7 @@ impl McpTaskDriver for OrdinaryMcpTaskDriver {
             return Err("MCP task request server does not match its registered driver".into());
         }
         let payload = self
-            .call_json(&self.tools.submit_tool, request.arguments.clone())
+            .call_json(&self.tools.submit, request.arguments.clone())
             .await?;
         let submitted: RawTaskSubmission = serde_json::from_value(payload)
             .map_err(|error| format!("MCP submit response is invalid: {error}"))?;
@@ -515,7 +563,7 @@ impl McpTaskDriver for OrdinaryMcpTaskDriver {
         }
         let payload = self
             .call_json(
-                &self.tools.status_tool,
+                &self.tools.status,
                 serde_json::json!({"task_id": task.remote_task_id}),
             )
             .await?;
@@ -532,7 +580,7 @@ impl McpTaskDriver for OrdinaryMcpTaskDriver {
         }
         let payload = self
             .call_json(
-                &self.tools.cancel_tool,
+                &self.tools.cancel,
                 serde_json::json!({"task_id": task.remote_task_id}),
             )
             .await?;
@@ -546,8 +594,8 @@ impl McpTaskDriver for OrdinaryMcpTaskDriver {
 #[cfg(test)]
 mod tests {
     use super::{
-        McpTaskDriver, McpTaskDriverRegistry, McpTaskReference, McpTaskSnapshot,
-        McpTaskSubmission, McpTaskSubmitRequest,
+        McpTaskDriver, McpTaskDriverRegistry, McpTaskReference, McpTaskSnapshot, McpTaskSubmission,
+        McpTaskSubmitRequest, OrdinaryMcpTaskToolset,
     };
     use async_trait::async_trait;
     use std::sync::Arc;
@@ -559,7 +607,10 @@ mod tests {
 
     #[async_trait]
     impl McpTaskDriver for ProbeDriver {
-        async fn submit(&self, _request: &McpTaskSubmitRequest) -> Result<McpTaskSubmission, String> {
+        async fn submit(
+            &self,
+            _request: &McpTaskSubmitRequest,
+        ) -> Result<McpTaskSubmission, String> {
             Err("the probe driver never submits".into())
         }
 
@@ -620,5 +671,26 @@ mod tests {
         // The longest server owns the name even when its submit tool differs.
         assert_eq!(drivers.submit_target("mcp.github.com.comment").await, None);
         assert_eq!(drivers.submit_target("shell_exec").await, None);
+    }
+
+    #[test]
+    fn the_toolset_keeps_its_wire_field_names() {
+        let decoded: OrdinaryMcpTaskToolset = serde_json::from_value(serde_json::json!({
+            "submit_tool": "tasks_submit",
+            "status_tool": "tasks_status",
+            "cancel_tool": "tasks_cancel"
+        }))
+        .expect("the wire shape must deserialize");
+        assert_eq!(decoded.submit, "tasks_submit");
+        assert_eq!(decoded.status, "tasks_status");
+        assert_eq!(decoded.cancel, "tasks_cancel");
+
+        let encoded = serde_json::to_value(&decoded).expect("the toolset must serialize");
+        assert_eq!(encoded["submit_tool"], "tasks_submit");
+        assert_eq!(encoded["status_tool"], "tasks_status");
+        assert_eq!(encoded["cancel_tool"], "tasks_cancel");
+        assert!(encoded.get("submit").is_none());
+        assert!(encoded.get("status").is_none());
+        assert!(encoded.get("cancel").is_none());
     }
 }

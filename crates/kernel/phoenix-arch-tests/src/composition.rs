@@ -16,11 +16,13 @@ pub struct BudgetFinding {
 }
 
 impl BudgetFinding {
+    #[must_use]
     pub fn is_over(&self) -> bool {
         self.lines > self.budget
     }
 }
 
+#[must_use]
 pub fn count_source_lines(path: &Path) -> u64 {
     let Ok(contents) = std::fs::read_to_string(path) else {
         return 0;
@@ -70,6 +72,7 @@ pub fn crate_lines(crate_path: &Path) -> u64 {
     total
 }
 
+#[must_use]
 pub fn measure_crates(crates_dir: &Path) -> BTreeMap<String, u64> {
     let mut measured = BTreeMap::new();
     let Ok(entries) = std::fs::read_dir(crates_dir) else {
@@ -88,6 +91,7 @@ pub fn measure_crates(crates_dir: &Path) -> BTreeMap<String, u64> {
     measured
 }
 
+#[must_use]
 pub fn findings(
     budget: &CompositionBudget,
     measured: &BTreeMap<String, u64>,

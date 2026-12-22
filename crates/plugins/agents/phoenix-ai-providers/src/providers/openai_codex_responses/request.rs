@@ -5,10 +5,10 @@ use crate::utils_inner::diagnostics::now_ms;
 
 use crate::providers::openai_codex_responses::websocket::OPENAI_BETA_RESPONSES_WEBSOCKETS;
 
-pub const DEFAULT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api";
-pub const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
+pub(crate) const DEFAULT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api";
+pub(crate) const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
 
-pub fn resolve_codex_url(base_url: &str) -> String {
+pub(crate) fn resolve_codex_url(base_url: &str) -> String {
     let raw = if base_url.trim().is_empty() {
         DEFAULT_CODEX_BASE_URL
     } else {
@@ -24,19 +24,20 @@ pub fn resolve_codex_url(base_url: &str) -> String {
     }
 }
 
-pub fn resolve_codex_websocket_url(base_url: &str) -> String {
+pub(crate) fn resolve_codex_websocket_url(base_url: &str) -> String {
     resolve_codex_url(base_url)
         .replacen("https://", "wss://", 1)
         .replacen("http://", "ws://", 1)
 }
 
-pub fn extract_account_id(token: &str) -> Result<String, String> {
+pub(crate) fn extract_account_id(token: &str) -> Result<String, String> {
     let parts: Vec<&str> = token.split('.').collect();
     if parts.len() != 3 {
         return Err("Invalid token".to_string());
     }
+    let encoded_payload = parts.get(1).ok_or_else(|| "Invalid token".to_string())?;
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(parts[1])
+        .decode(encoded_payload)
         .map_err(|_| "Invalid token".to_string())?;
     let payload: Value =
         serde_json::from_slice(&payload).map_err(|_| "Invalid token".to_string())?;
@@ -48,7 +49,7 @@ pub fn extract_account_id(token: &str) -> Result<String, String> {
     Ok(account_id.to_string())
 }
 
-pub fn create_codex_request_id() -> String {
+pub(crate) fn create_codex_request_id() -> String {
     format!(
         "codex_{}_{}",
         now_ms(),
@@ -59,7 +60,7 @@ pub fn create_codex_request_id() -> String {
     )
 }
 
-pub fn build_sse_headers(
+pub(crate) fn build_sse_headers(
     model_headers: Option<&std::collections::BTreeMap<String, String>>,
     additional_headers: Option<&std::collections::HashMap<String, String>>,
     account_id: &str,
@@ -87,7 +88,7 @@ pub fn build_sse_headers(
     headers
 }
 
-pub fn build_websocket_headers(
+pub(crate) fn build_websocket_headers(
     model_headers: Option<&std::collections::BTreeMap<String, String>>,
     additional_headers: Option<&std::collections::HashMap<String, String>>,
     account_id: &str,
@@ -188,8 +189,7 @@ mod tests {
             headers
                 .iter()
                 .find(|(key, _)| key == name)
-                .map(|(_, value)| value.as_str())
-                .unwrap_or_default()
+                .map_or("", |(_, value)| value.as_str())
         };
         assert_eq!(get("Authorization"), "Bearer tok");
         assert_eq!(get("chatgpt-account-id"), "acct");
@@ -208,8 +208,7 @@ mod tests {
             headers
                 .iter()
                 .find(|(key, _)| key == name)
-                .map(|(_, value)| value.as_str())
-                .unwrap_or_default()
+                .map_or("", |(_, value)| value.as_str())
         };
         assert_eq!(get("OpenAI-Beta"), OPENAI_BETA_RESPONSES_WEBSOCKETS);
         assert_eq!(get("session_id"), "req-1");

@@ -89,6 +89,7 @@ impl Entry {
     pub const RESET: &str = "px.reset";
     pub const COMPACTION: &str = "px.compaction";
 
+    #[must_use]
     pub fn model_text(&self) -> Option<String> {
         match &self.data {
             EntryData::User {
@@ -131,8 +132,7 @@ impl Entry {
             } else {
                 output.clone()
             }),
-            EntryData::System { .. } => None,
-            EntryData::Reset { .. } => None,
+            EntryData::System { .. } | EntryData::Reset { .. } => None,
             EntryData::Compaction { summary, .. } => Some(summary.clone()),
             EntryData::Custom { model_content, .. } => model_content.clone(),
         }

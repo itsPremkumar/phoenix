@@ -36,6 +36,7 @@ pub struct DagScheduler {
 }
 
 impl DagScheduler {
+    #[must_use]
     pub fn new(queue: TaskIntakeQueue) -> Self {
         Self {
             tasks: Arc::new(RwLock::new(HashMap::new())),
@@ -43,6 +44,10 @@ impl DagScheduler {
         }
     }
 
+    /// # Errors
+    ///
+    /// Currently never fails; the signature is kept for callers that validate
+    /// task lists in the future.
     pub async fn register_dag(&self, task_list: Vec<ManagedTask>) -> Result<(), String> {
         let mut map = self.tasks.write().await;
         for t in task_list {
@@ -83,7 +88,7 @@ impl DagScheduler {
                     workspace_id: "default".into(),
                     title: t.title.clone(),
                     base_priority: t.priority,
-                    effective_priority: t.priority as i64,
+                    effective_priority: t.priority.rank(),
                     queued_at: Utc::now(),
                     dependencies: t.dependencies.clone(),
                     required_capabilities: vec![],
@@ -117,14 +122,13 @@ impl DagScheduler {
             if let Some(t) = map.get(&current) {
                 let dependents = t.dependents.clone();
                 for dep in dependents {
-                    if let Some(child) = map.get_mut(&dep) {
-                        if child.state != TaskExecutionState::Cancelled
-                            && child.state != TaskExecutionState::Succeeded
-                        {
-                            child.state = TaskExecutionState::Cancelled;
-                            cancelled_ids.push(dep.clone());
-                            queue.push(dep);
-                        }
+                    if let Some(child) = map.get_mut(&dep)
+                        && child.state != TaskExecutionState::Cancelled
+                        && child.state != TaskExecutionState::Succeeded
+                    {
+                        child.state = TaskExecutionState::Cancelled;
+                        cancelled_ids.push(dep.clone());
+                        queue.push(dep);
                     }
                 }
             }

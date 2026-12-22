@@ -29,7 +29,7 @@ use crate::providers::transform_messages::repair_unnamed_tool_calls;
 use crate::providers::usage_guard;
 use crate::types::{
     done_reason, error_reason, AssistantContent, AssistantMessage, CacheRetention, Context, Model,
-    StopReason, TextContent, ThinkingContent, ToolCall, Usage,
+    StopReason, StreamOptions, TextContent, ThinkingContent, ToolCall, Usage,
 };
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::json_parse::{
@@ -67,6 +67,10 @@ struct StreamingState {
     saw_done_marker: bool,
 }
 
+fn content_index_u64(index: usize) -> u64 {
+    u64::try_from(index).unwrap_or(u64::MAX)
+}
+
 impl StreamingState {
     fn new(output: AssistantMessage) -> Self {
         Self {
@@ -96,10 +100,10 @@ impl StreamingState {
                 text_signature: None,
                 rest: Map::default(),
             }));
-        let index = self.output.content.len() - 1;
+        let index = self.output.content.len().saturating_sub(1);
         self.text_block = Some(index);
         writer.push(AssistantMessageEvent::TextStart {
-            content_index: index as u64,
+            content_index: content_index_u64(index),
             partial: self.output.clone(),
         });
         index
@@ -121,10 +125,10 @@ impl StreamingState {
                 redacted: None,
                 rest: Map::default(),
             }));
-        let index = self.output.content.len() - 1;
+        let index = self.output.content.len().saturating_sub(1);
         self.thinking_block = Some(index);
         writer.push(AssistantMessageEvent::ThinkingStart {
-            content_index: index as u64,
+            content_index: content_index_u64(index),
             partial: self.output.clone(),
         });
         index
@@ -161,7 +165,7 @@ impl StreamingState {
                 thought_signature: None,
                 rest: Map::default(),
             }));
-        let index = self.output.content.len() - 1;
+        let index = self.output.content.len().saturating_sub(1);
         if let Some(stream_index) = stream_index {
             self.tool_call_blocks_by_index.insert(stream_index, index);
         }
@@ -169,7 +173,7 @@ impl StreamingState {
             self.tool_call_blocks_by_id.insert(id.to_string(), index);
         }
         writer.push(AssistantMessageEvent::ToolcallStart {
-            content_index: index as u64,
+            content_index: content_index_u64(index),
             partial: self.output.clone(),
         });
         index
@@ -178,44 +182,44 @@ impl StreamingState {
 
 fn finish_blocks(state: &mut StreamingState, writer: &AssistantMessageEventWriter) {
     for index in 0..state.output.content.len() {
-        match &state.output.content[index] {
-            AssistantContent::Text(text) => writer.push(AssistantMessageEvent::TextEnd {
-                content_index: index as u64,
+        match state.output.content.get(index) {
+            Some(AssistantContent::Text(text)) => writer.push(AssistantMessageEvent::TextEnd {
+                content_index: content_index_u64(index),
                 content: text.text.clone(),
                 partial: state.output.clone(),
             }),
-            AssistantContent::Thinking(thinking) => {
+            Some(AssistantContent::Thinking(thinking)) => {
                 writer.push(AssistantMessageEvent::ThinkingEnd {
-                    content_index: index as u64,
+                    content_index: content_index_u64(index),
                     content: thinking.thinking.clone(),
                     partial: state.output.clone(),
                 });
             }
-            AssistantContent::ToolCall(_) => {
+            Some(AssistantContent::ToolCall(_)) => {
                 let partial_args = state.tool_call_partial_args.remove(&index);
                 let arguments = partial_args.as_ref().map_or_else(
                     || json!({}),
                     |accumulator| parse_streaming_json(Some(accumulator.text())),
                 );
                 let arguments = arguments.as_object().cloned().unwrap_or_default();
-                if let AssistantContent::ToolCall(tool_call) = &mut state.output.content[index] {
-                    tool_call.arguments = arguments;
-                }
-                let tool_call = match &state.output.content[index] {
-                    AssistantContent::ToolCall(tool_call) => tool_call.clone(),
-                    _ => unreachable!("index points at a tool call"),
+                let Some(AssistantContent::ToolCall(tool_call)) =
+                    state.output.content.get_mut(index)
+                else {
+                    continue;
                 };
+                tool_call.arguments = arguments;
+                let tool_call = tool_call.clone();
                 writer.push(AssistantMessageEvent::ToolcallEnd {
-                    content_index: index as u64,
+                    content_index: content_index_u64(index),
                     tool_call,
                     partial: state.output.clone(),
                 });
             }
+            None => {}
         }
     }
 }
 
-#[allow(clippy::too_many_lines)]
 fn handle_chunk(
     chunk: &Value,
     model: &Model,
@@ -257,7 +261,7 @@ fn handle_chunk(
         return;
     };
 
-    if !chunk.get("usage").is_some_and(serde_json::Value::is_object) {
+    if !chunk.get("usage").is_some_and(Value::is_object) {
         if let Some(usage) = choice.get("usage").filter(|usage| usage_has_token_fields(usage)) {
             state.output.usage = parse_chunk_usage(usage, model, cache_write_cost);
         }
@@ -283,7 +287,7 @@ fn handle_chunk(
                 text.text.push_str(content);
             }
             writer.push(AssistantMessageEvent::TextDelta {
-                content_index: index as u64,
+                content_index: content_index_u64(index),
                 delta: content.to_string(),
                 partial: state.output.clone(),
             });
@@ -305,7 +309,7 @@ fn handle_chunk(
             thinking.thinking.push_str(reasoning_delta);
         }
         writer.push(AssistantMessageEvent::ThinkingDelta {
-            content_index: index as u64,
+            content_index: content_index_u64(index),
             delta: reasoning_delta.to_string(),
             partial: state.output.clone(),
         });
@@ -313,124 +317,138 @@ fn handle_chunk(
 
     if let Some(tool_calls) = delta.get("tool_calls").and_then(|value| value.as_array()) {
         for tool_call in tool_calls {
-            let stream_index = tool_call.get("index").and_then(serde_json::Value::as_u64);
-            let id = tool_call
-                .get("id")
-                .and_then(|value| value.as_str())
-                .filter(|id| !id.is_empty());
-            let index = state.ensure_tool_call_block(stream_index, id, writer);
-            if let Some(AssistantContent::ToolCall(block)) = state.output.content.get_mut(index) {
-                if block.id.is_empty() {
-                    if let Some(id) = id {
-                        block.id = id.to_string();
-                        state.tool_call_blocks_by_id.insert(id.to_string(), index);
-                    }
-                }
-                if block.name.is_empty() {
-                    if let Some(name) = tool_call
-                        .get("function")
-                        .and_then(|function| function.get("name"))
-                        .and_then(|value| value.as_str())
-                    {
-                        block.name = name.to_string();
-                    }
-                }
-            }
-            let mut delta_text = String::new();
-            if let Some(arguments) = tool_call
-                .get("function")
-                .and_then(|function| function.get("arguments"))
-                .and_then(|value| value.as_str())
-            {
-                delta_text = arguments.to_string();
-                let parsed = state
-                    .tool_call_partial_args
-                    .entry(index)
-                    .or_default()
-                    .append(arguments);
-                if let Some(parsed) = parsed {
-                    if let Some(AssistantContent::ToolCall(block)) =
-                        state.output.content.get_mut(index)
-                    {
-                        block.arguments = parsed.as_object().cloned().unwrap_or_default();
-                    }
-                }
-            }
-            writer.push(AssistantMessageEvent::ToolcallDelta {
-                content_index: index as u64,
-                delta: delta_text,
-                partial: state.output.clone(),
-            });
+            handle_tool_call_delta(tool_call, state, writer);
         }
     }
 
-    if let Some(reasoning_details) = delta
+    handle_reasoning_details(delta, state, writer);
+}
+
+fn handle_tool_call_delta(
+    tool_call: &Value,
+    state: &mut StreamingState,
+    writer: &AssistantMessageEventWriter,
+) {
+    let stream_index = tool_call.get("index").and_then(Value::as_u64);
+    let id = tool_call
+        .get("id")
+        .and_then(|value| value.as_str())
+        .filter(|id| !id.is_empty());
+    let index = state.ensure_tool_call_block(stream_index, id, writer);
+    if let Some(AssistantContent::ToolCall(block)) = state.output.content.get_mut(index) {
+        if block.id.is_empty() {
+            if let Some(id) = id {
+                block.id = id.to_string();
+                state.tool_call_blocks_by_id.insert(id.to_string(), index);
+            }
+        }
+        if block.name.is_empty() {
+            if let Some(name) = tool_call
+                .get("function")
+                .and_then(|function| function.get("name"))
+                .and_then(|value| value.as_str())
+            {
+                block.name = name.to_string();
+            }
+        }
+    }
+    let mut delta_text = String::new();
+    if let Some(arguments) = tool_call
+        .get("function")
+        .and_then(|function| function.get("arguments"))
+        .and_then(|value| value.as_str())
+    {
+        delta_text = arguments.to_string();
+        let parsed = state
+            .tool_call_partial_args
+            .entry(index)
+            .or_default()
+            .append(arguments);
+        if let Some(parsed) = parsed {
+            if let Some(AssistantContent::ToolCall(block)) = state.output.content.get_mut(index) {
+                block.arguments = parsed.as_object().cloned().unwrap_or_default();
+            }
+        }
+    }
+    writer.push(AssistantMessageEvent::ToolcallDelta {
+        content_index: content_index_u64(index),
+        delta: delta_text,
+        partial: state.output.clone(),
+    });
+}
+
+fn handle_reasoning_details(
+    delta: &Map<String, Value>,
+    state: &mut StreamingState,
+    writer: &AssistantMessageEventWriter,
+) {
+    let Some(reasoning_details) = delta
         .get("reasoning_details")
         .and_then(|value| value.as_array())
-    {
-        for detail in reasoning_details {
-            let Some(detail_object) = detail.as_object() else {
-                continue;
-            };
-            let explicit_index = detail.get("index").and_then(serde_json::Value::as_u64);
-            let index = explicit_index.unwrap_or(state.next_reasoning_details_index);
-            state.next_reasoning_details_index = state.next_reasoning_details_index.max(index + 1);
-            if let Some((_, merged)) = state
-                .reasoning_details_by_index
-                .iter_mut()
-                .find(|(existing, _)| *existing == index)
-            {
-                for (key, value) in detail_object {
-                    if let (
-                        Some(Value::String(previous)),
-                        Value::String(fragment),
-                        "text" | "summary",
-                    ) = (merged.get_mut(key), value, key.as_str())
-                    {
-                        previous.push_str(fragment);
-                    } else {
-                        merged.insert(key.clone(), value.clone());
-                    }
+    else {
+        return;
+    };
+    for detail in reasoning_details {
+        let Some(detail_object) = detail.as_object() else {
+            continue;
+        };
+        let explicit_index = detail.get("index").and_then(Value::as_u64);
+        let index = explicit_index.unwrap_or(state.next_reasoning_details_index);
+        state.next_reasoning_details_index = state.next_reasoning_details_index.max(index + 1);
+        if let Some((_, merged)) = state
+            .reasoning_details_by_index
+            .iter_mut()
+            .find(|(existing, _)| *existing == index)
+        {
+            for (key, value) in detail_object {
+                if let (
+                    Some(Value::String(previous)),
+                    Value::String(fragment),
+                    "text" | "summary",
+                ) = (merged.get_mut(key), value, key.as_str())
+                {
+                    previous.push_str(fragment);
+                } else {
+                    merged.insert(key.clone(), value.clone());
                 }
-            } else {
-                state
-                    .reasoning_details_by_index
-                    .push((index, detail_object.clone()));
             }
+        } else {
+            state
+                .reasoning_details_by_index
+                .push((index, detail_object.clone()));
+        }
 
-            if detail.get("type").and_then(|value| value.as_str()) == Some("reasoning.encrypted") {
-                if let (Some(id), Some(data)) = (
-                    detail.get("id").and_then(|value| value.as_str()),
-                    detail.get("data").filter(|value| !value.is_null()),
-                ) {
-                    let _ = data;
-                    for block in &mut state.output.content {
-                        if let AssistantContent::ToolCall(tool_call) = block {
-                            if tool_call.id == id {
-                                tool_call.thought_signature = Some(detail.to_string());
-                            }
+        if detail.get("type").and_then(|value| value.as_str()) == Some("reasoning.encrypted") {
+            if let (Some(id), Some(_)) = (
+                detail.get("id").and_then(|value| value.as_str()),
+                detail.get("data").filter(|value| !value.is_null()),
+            ) {
+                for block in &mut state.output.content {
+                    if let AssistantContent::ToolCall(tool_call) = block {
+                        if tool_call.id == id {
+                            tool_call.thought_signature = Some(detail.to_string());
                         }
                     }
                 }
             }
         }
-        if !state.reasoning_details_by_index.is_empty() && state.reasoning_details_block.is_none() {
-            state
-                .output
-                .content
-                .push(AssistantContent::Thinking(ThinkingContent {
-                    thinking: String::new(),
-                    thinking_signature: None,
-                    redacted: Some(true),
-                    rest: Map::default(),
-                }));
-            let index = state.output.content.len() - 1;
-            state.reasoning_details_block = Some(index);
-            writer.push(AssistantMessageEvent::ThinkingStart {
-                content_index: index as u64,
-                partial: state.output.clone(),
-            });
-        }
+    }
+    if !state.reasoning_details_by_index.is_empty() && state.reasoning_details_block.is_none() {
+        state
+            .output
+            .content
+            .push(AssistantContent::Thinking(ThinkingContent {
+                thinking: String::new(),
+                thinking_signature: None,
+                redacted: Some(true),
+                rest: Map::default(),
+            }));
+        let index = state.output.content.len().saturating_sub(1);
+        state.reasoning_details_block = Some(index);
+        writer.push(AssistantMessageEvent::ThinkingStart {
+            content_index: content_index_u64(index),
+            partial: state.output.clone(),
+        });
     }
 }
 
@@ -472,6 +490,7 @@ fn error_to_message(error: &ProviderError) -> String {
     message
 }
 
+#[must_use]
 pub fn stream_openai_completions(
     model: &Model,
     context: &Context,
@@ -540,9 +559,7 @@ async fn run_stream(
     output: &mut AssistantMessage,
     writer: &AssistantMessageEventWriter,
 ) -> Result<(), ProviderError> {
-    let base_options = options
-        .map(|options| options.base.clone())
-        .unwrap_or_default();
+    let base_options = options.map_or_else(StreamOptions::default, |options| options.base.clone());
     let api_key = base_options
         .api_key
         .clone()
@@ -789,7 +806,7 @@ mod tests {
         let addr = serve_sse(body).await;
         model["baseUrl"] = json!(format!("http://{addr}"));
         let model: Model = serde_json::from_value(model).unwrap();
-        let options = OpenAICompletionsOptions::from_base(crate::types::StreamOptions {
+        let options = OpenAICompletionsOptions::from_base(StreamOptions {
             api_key: Some("test".into()),
             ..Default::default()
         });

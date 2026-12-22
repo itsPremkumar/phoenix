@@ -23,6 +23,10 @@ impl VoiceMode {
     pub const ALL: [Self; 3] = [Self::Chained, Self::GptLive, Self::Off];
 
     /// Parses a mode string, ignoring surrounding whitespace and case.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`SpeechError::InvalidRequest`] when the mode is unknown.
     pub fn parse(value: &str) -> Result<Self, SpeechError> {
         let normalized = value.trim().to_ascii_lowercase();
         match normalized.as_str() {
@@ -35,6 +39,7 @@ impl VoiceMode {
         }
     }
 
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Chained => "chained",
@@ -60,6 +65,7 @@ impl FromStr for VoiceMode {
 
 /// Returns true when `phrase` appears in `transcript` as whole words,
 /// case-insensitively and ignoring punctuation.
+#[must_use]
 pub fn wake_word_matches(phrase: &str, transcript: &str) -> bool {
     let phrase_words = wake_words(phrase);
     if phrase_words.is_empty() {

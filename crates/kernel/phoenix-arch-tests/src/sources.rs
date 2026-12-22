@@ -7,6 +7,7 @@ pub struct SourceRule {
     pub because: String,
 }
 
+#[must_use]
 pub fn rules() -> Vec<SourceRule> {
     vec![SourceRule {
         file: "crates/compat/security/phoenix-trust/src/trust.rs".to_string(),
@@ -18,6 +19,7 @@ pub fn rules() -> Vec<SourceRule> {
     }]
 }
 
+#[must_use]
 pub fn check_file(path: &Path, contents: &str) -> Vec<String> {
     let mut problems = Vec::new();
     for (number, line) in contents.lines().enumerate() {
@@ -47,6 +49,7 @@ pub fn check_file(path: &Path, contents: &str) -> Vec<String> {
     problems
 }
 
+#[must_use]
 pub fn check(files: &[(std::path::PathBuf, String)]) -> Vec<String> {
     let mut problems = Vec::new();
     for (path, contents) in files {

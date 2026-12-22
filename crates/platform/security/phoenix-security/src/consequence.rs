@@ -17,6 +17,7 @@ pub struct Consequence {
     pub summary: String,
 }
 
+#[must_use]
 pub fn analyze(tool: &str, risk: RiskLevel, arguments: &Value) -> Consequence {
     let touches = touched_paths(tool, arguments);
     let protected = touches
@@ -53,6 +54,7 @@ pub fn analyze(tool: &str, risk: RiskLevel, arguments: &Value) -> Consequence {
     }
 }
 
+#[must_use]
 pub fn is_protected(path: &str) -> bool {
     let lowered = path.to_lowercase().replace('\\', "/");
     let name = lowered.rsplit('/').next().unwrap_or_default();
@@ -101,10 +103,10 @@ fn patch_paths(patch: &str) -> Vec<String> {
     for line in patch.lines() {
         let trimmed = line.trim();
         for marker in ["*** Add File: ", "*** Update File: ", "*** Delete File: "] {
-            if let Some(path) = trimmed.strip_prefix(marker) {
-                let path = path.trim();
-                if !path.is_empty() {
-                    paths.push(path.to_string());
+            if let Some(entry) = trimmed.strip_prefix(marker) {
+                let entry = entry.trim();
+                if !entry.is_empty() {
+                    paths.push(entry.to_string());
                 }
             }
         }
@@ -156,7 +158,11 @@ mod tests {
             &json!({"path": "src/main.rs", "content": "x"}),
         );
         assert_eq!(consequence.touches, vec!["src/main.rs".to_string()]);
-        assert!(consequence.protected.is_empty());
+        assert!(
+            consequence.protected.is_empty(),
+            "unexpected protected paths: {:?}",
+            consequence.protected
+        );
         assert!(consequence.reversible);
     }
 

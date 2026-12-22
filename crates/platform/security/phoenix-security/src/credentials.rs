@@ -7,6 +7,13 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine as _;
 use serde_json::Value;
 
+/// Decrypt a channel credential envelope for `owner_id`, `provider` and
+/// `field`.
+///
+/// # Errors
+///
+/// Returns a message when the envelope is unsupported, the key material is
+/// missing or invalid, or decryption fails.
 pub fn decrypt_channel_secret(
     envelope: &Value,
     owner_id: &str,

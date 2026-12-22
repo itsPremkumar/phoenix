@@ -95,7 +95,7 @@ impl fmt::Debug for OutboundProxyRoute {
     }
 }
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(all(test, target_os = "windows"), target_os = "macos"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RequestOrigin {
     pub(super) scheme: String,
@@ -103,7 +103,7 @@ pub(super) struct RequestOrigin {
     pub(super) port: u16,
 }
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(all(test, target_os = "windows"), target_os = "macos"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SystemProxyDecision {
     Direct,
@@ -111,7 +111,7 @@ pub(super) enum SystemProxyDecision {
     Unavailable { failure: RouteFailureClass },
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ParsedProxyListDecision {
     Direct,
@@ -120,7 +120,7 @@ pub(super) enum ParsedProxyListDecision {
     Unavailable,
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 pub(super) fn no_proxy_matches_origin(no_proxy: &str, origin: &RequestOrigin) -> bool {
     no_proxy
         .split(',')
@@ -129,7 +129,7 @@ pub(super) fn no_proxy_matches_origin(no_proxy: &str, origin: &RequestOrigin) ->
         .any(|entry| no_proxy_entry_matches_origin(entry, origin))
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 fn no_proxy_entry_matches_origin(entry: &str, origin: &RequestOrigin) -> bool {
     if entry == "*" {
         return true;
@@ -170,7 +170,7 @@ fn no_proxy_entry_matches_origin(entry: &str, origin: &RequestOrigin) -> bool {
     origin.host == entry
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 fn wildcard_host_match(pattern: &str, host: &str) -> bool {
     let mut remaining = host;
     let mut first = true;
@@ -194,7 +194,7 @@ fn wildcard_host_match(pattern: &str, host: &str) -> bool {
     pattern.ends_with('*') || remaining.is_empty()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 pub(super) fn parse_proxy_list(input: &str, target_scheme: &str) -> ParsedProxyListDecision {
     let mut saw_unsupported = false;
 
@@ -248,7 +248,7 @@ pub(super) fn parse_proxy_list(input: &str, target_scheme: &str) -> ParsedProxyL
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 fn parse_proxy_token(token: &str, target_scheme: &str) -> ParsedProxyListDecision {
     if token.eq_ignore_ascii_case("DIRECT") {
         return ParsedProxyListDecision::Direct;
@@ -276,7 +276,7 @@ fn parse_proxy_token(token: &str, target_scheme: &str) -> ParsedProxyListDecisio
     proxy_url_from_hostport("http", token)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 fn parse_proxy_key_token(token: &str, target_scheme: &str) -> Option<ParsedProxyListDecision> {
     let (key, value) = token.split_once('=')?;
     if key.trim().eq_ignore_ascii_case(target_scheme) {
@@ -286,7 +286,7 @@ fn parse_proxy_key_token(token: &str, target_scheme: &str) -> Option<ParsedProxy
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 fn proxy_url_from_hostport(proxy_scheme: &str, hostport: &str) -> ParsedProxyListDecision {
     if hostport.is_empty() {
         return ParsedProxyListDecision::Unavailable;

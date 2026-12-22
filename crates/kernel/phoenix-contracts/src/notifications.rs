@@ -98,6 +98,7 @@ pub struct MarkedRead {
     pub marked_read: u64,
 }
 
+#[must_use]
 pub fn priority_rank(priority: Option<&str>) -> usize {
     let name = priority.unwrap_or("normal");
     PRIORITY_ORDER
@@ -111,6 +112,7 @@ pub fn priority_rank(priority: Option<&str>) -> usize {
         })
 }
 
+#[must_use]
 pub fn allows(
     preferences: Option<&NotificationPreferences>,
     notification: &NotificationRecord,
@@ -145,6 +147,7 @@ pub fn allows(
     type_verdict
 }
 
+#[must_use]
 pub fn unread_badge(count: Option<u64>) -> String {
     match count {
         Some(n) if n > 0 && n <= 99 => n.to_string(),
@@ -153,6 +156,7 @@ pub fn unread_badge(count: Option<u64>) -> String {
     }
 }
 
+#[must_use]
 pub fn sort_newest_first(list: Vec<NotificationRecord>) -> Vec<NotificationRecord> {
     let mut dated: Vec<(i64, usize, NotificationRecord)> = Vec::with_capacity(list.len());
     let mut undated: Vec<(usize, NotificationRecord)> = Vec::new();
@@ -176,6 +180,7 @@ pub struct NotificationFilter {
     pub min_priority: Option<String>,
 }
 
+#[must_use]
 pub fn filter_notifications(
     list: Vec<NotificationRecord>,
     filter: &NotificationFilter,
@@ -183,8 +188,7 @@ pub fn filter_notifications(
     let floor = filter
         .min_priority
         .as_deref()
-        .map(|priority| priority_rank(Some(priority)))
-        .unwrap_or(0);
+        .map_or(0, |priority| priority_rank(Some(priority)));
     let has_floor = filter.min_priority.is_some();
     list.into_iter()
         .filter(|notification| {
@@ -212,6 +216,7 @@ fn parse_instant(value: Option<&str>) -> Option<i64> {
         .map(|at| at.timestamp_millis())
 }
 
+#[must_use]
 pub fn record_from_row(
     id: &str,
     kind: &str,
@@ -227,21 +232,21 @@ pub fn record_from_row(
         subject
             .get(key)
             .and_then(Value::as_str)
-            .map(|value| value.to_string())
+            .map(ToString::to_string)
     };
     let boolean = |key: &str| -> Option<bool> { subject.get(key).and_then(Value::as_bool) };
     NotificationRecord {
         notification_id: id.to_string(),
         kind: kind.to_string(),
         title: title.to_string(),
-        body: body.map(|value| value.to_string()),
+        body: body.map(ToString::to_string),
         room_id: text("room_id"),
         message_id: text("message_id"),
         sender: text("sender"),
         priority: text("priority"),
         created_at: Some(created_at.to_string()),
         read: Some(state == "read"),
-        read_at: read_at.map(|value| value.to_string()),
+        read_at: read_at.map(ToString::to_string),
         action_url: text("action_url"),
         icon: text("icon"),
         sound: boolean("sound"),
@@ -262,7 +267,7 @@ mod tests {
             notification_id: id.to_string(),
             kind: kind.to_string(),
             title: id.to_string(),
-            priority: priority.map(|value| value.to_string()),
+            priority: priority.map(ToString::to_string),
             read,
             ..NotificationRecord::default()
         }

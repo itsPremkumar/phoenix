@@ -16,17 +16,31 @@ use crate::{
 pub type ErasedService = Arc<dyn Any + Send + Sync>;
 
 pub trait ContextBackend: Send + Sync {
+    /// Registers a service value under `name` and its erased type.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the service is already registered or the host
+    /// rejects the registration.
     fn register_service(
         &self,
         name: String,
         type_id: TypeId,
         value: ErasedService,
     ) -> Result<(), PluginError>;
+    /// # Errors
+    ///
+    /// Returns an error when a tool with the same name is already registered
+    /// or the host rejects the registration.
     fn register_tool(
         &self,
         tool: Arc<dyn PhoenixTool>,
         spec: phoenix_core::ToolSpec,
     ) -> Result<(), PluginError>;
+    /// # Errors
+    ///
+    /// Returns an error when the service is missing or stored under a
+    /// different type.
     fn service(&self, name: &str, type_id: TypeId) -> Result<ErasedService, PluginError>;
     fn tool_names(&self) -> Vec<String>;
     fn cancellation(&self) -> CancellationToken;
@@ -35,18 +49,27 @@ pub trait ContextBackend: Send + Sync {
         None
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the host does not supervise cleanup.
     fn on_shutdown(&self, _cleanup: Cleanup) -> Result<(), PluginError> {
         Err(PluginError::InvalidManifest(
             "this context does not supervise cleanup".into(),
         ))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the host does not supervise tasks.
     fn spawn_task(&self, _task: PluginTask) -> Result<(), PluginError> {
         Err(PluginError::InvalidManifest(
             "this context does not supervise tasks".into(),
         ))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the host does not supervise API route contributions.
     fn register_route(
         &self,
         _contribution: crate::routes::ApiRouteContribution,
@@ -64,6 +87,7 @@ pub struct ServiceKey<T> {
 }
 
 impl<T> ServiceKey<T> {
+    #[must_use]
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,
@@ -71,6 +95,7 @@ impl<T> ServiceKey<T> {
         }
     }
 
+    #[must_use]
     pub const fn name(&self) -> &'static str {
         self.name
     }
@@ -81,6 +106,15 @@ pub struct PluginContext {
     owner: String,
     activation: Arc<PluginActivation>,
     backend: Arc<dyn ContextBackend>,
+}
+
+impl std::fmt::Debug for PluginContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginContext")
+            .field("owner", &self.owner)
+            .field("activation", &self.activation)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PluginContext {
@@ -96,26 +130,34 @@ impl PluginContext {
         }
     }
 
+    #[must_use]
     pub fn plugin_id(&self) -> &str {
         &self.owner
     }
 
+    #[must_use]
     pub fn has_permission(&self, permission: &str) -> bool {
         self.activation.grants.contains(permission)
     }
 
+    #[must_use]
     pub fn settings(&self) -> &Value {
         &self.activation.settings
     }
 
+    #[must_use]
     pub fn cancellation(&self) -> CancellationToken {
         self.backend.cancellation()
     }
 
+    #[must_use]
     pub fn kernel(&self) -> Option<PluginKernel> {
         self.backend.kernel()
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the host provides no reversible-effect kernel.
     pub fn require_kernel(&self) -> Result<PluginKernel, PluginError> {
         self.kernel().ok_or_else(|| {
             PluginError::Kernel(format!(
@@ -125,6 +167,10 @@ impl PluginContext {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when no kernel is available or the effect cannot be
+    /// recorded.
     pub fn record_effect(
         &self,
         kind: EffectKind,
@@ -136,6 +182,10 @@ impl PluginContext {
             .record(&self.owner, kind, label, disposer)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the plugin lacks `services.register`, the name is
+    /// invalid, or the backend rejects the registration.
     pub fn register_service<T: Any + Send + Sync>(
         &self,
         name: impl Into<String>,
@@ -148,6 +198,9 @@ impl PluginContext {
             .register_service(name, TypeId::of::<T>(), service)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the key's service cannot be registered.
     pub fn register_service_key<T: Any + Send + Sync>(
         &self,
         key: &ServiceKey<T>,
@@ -156,6 +209,10 @@ impl PluginContext {
         self.register_service(key.name(), service)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the plugin lacks `tools.register`, the spec is
+    /// invalid, the tool claims another owner, or the backend rejects it.
     pub fn register_tool(&self, tool: Arc<dyn PhoenixTool>) -> Result<(), PluginError> {
         self.require_permission("tools.register")?;
         let spec = tool.spec();
@@ -171,6 +228,10 @@ impl PluginContext {
         self.backend.register_tool(tool, spec)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the plugin lacks the route permission, the route
+    /// description is invalid, or the backend rejects it.
     pub fn register_route<T: Any + Send + Sync>(
         &self,
         namespace: impl Into<String>,
@@ -179,6 +240,10 @@ impl PluginContext {
         self.describe_route(namespace, router, false)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the plugin lacks the route permission, the route
+    /// description is invalid, or the backend rejects it.
     pub fn register_required_route<T: Any + Send + Sync>(
         &self,
         namespace: impl Into<String>,
@@ -187,6 +252,10 @@ impl PluginContext {
         self.describe_route(namespace, router, true)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the route description is invalid or the backend
+    /// rejects the contribution.
     fn describe_route<T: Any + Send + Sync>(
         &self,
         namespace: impl Into<String>,
@@ -204,6 +273,10 @@ impl PluginContext {
         self.backend.register_route(contribution)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the plugin may not access the service, the
+    /// service is missing, or its stored type does not match.
     pub fn service<T: Any + Send + Sync>(&self, name: &str) -> Result<Arc<T>, PluginError> {
         if !self.activation.accessible_services.contains(name) {
             return Err(PluginError::ServiceAccessDenied {
@@ -218,6 +291,9 @@ impl PluginContext {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the key's service cannot be resolved.
     pub fn service_key<T: Any + Send + Sync>(
         &self,
         key: &ServiceKey<T>,
@@ -225,6 +301,9 @@ impl PluginContext {
         self.service(key.name())
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the backend cannot supervise the cleanup future.
     pub fn on_shutdown<F>(&self, cleanup: F) -> Result<(), PluginError>
     where
         F: std::future::Future<Output = Result<(), String>> + Send + 'static,
@@ -232,6 +311,10 @@ impl PluginContext {
         self.backend.on_shutdown(Box::pin(cleanup))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the plugin lacks `tasks.spawn` or the host cannot
+    /// supervise the task.
     pub fn spawn_task<F>(&self, task: F) -> Result<(), PluginError>
     where
         F: std::future::Future<Output = ()> + Send + 'static,
@@ -241,6 +324,7 @@ impl PluginContext {
     }
 
     #[doc(hidden)]
+    #[must_use]
     pub fn tool_names(&self) -> Vec<String> {
         self.backend.tool_names()
     }
@@ -292,7 +376,7 @@ impl ContextBackend for TestBackend {
         let mut services = self
             .services
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = (name.clone(), type_id);
         if services.contains_key(&key) {
             return Err(PluginError::DuplicateService {
@@ -310,7 +394,10 @@ impl ContextBackend for TestBackend {
         spec: phoenix_core::ToolSpec,
     ) -> Result<(), PluginError> {
         let name = spec.name;
-        let mut tools = self.tools.lock().unwrap_or_else(|error| error.into_inner());
+        let mut tools = self
+            .tools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if tools.contains_key(&name) {
             return Err(PluginError::DuplicateTool(name));
         }
@@ -322,7 +409,7 @@ impl ContextBackend for TestBackend {
         let services = self
             .services
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(value) = services.get(&(name.into(), type_id)) {
             return Ok(value.clone());
         }
@@ -343,7 +430,7 @@ impl ContextBackend for TestBackend {
         let mut names = self
             .tools
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .keys()
             .cloned()
             .collect::<Vec<_>>();

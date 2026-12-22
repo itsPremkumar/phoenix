@@ -6,19 +6,24 @@
 
 use std::env;
 use std::fs;
+use std::io::Write as _;
 use std::path::PathBuf;
 
-fn main() {
-    let target = env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| {
-        // crates/kernel/phoenix-config -> workspace root.
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../..")
-            .join("qa/config-schema.json")
-    });
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let target = env::args_os().nth(1).map_or_else(
+        || {
+            // crates/kernel/phoenix-config -> workspace root.
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../..")
+                .join("qa/config-schema.json")
+        },
+        PathBuf::from,
+    );
     if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).expect("create schema output directory");
+        fs::create_dir_all(parent)?;
     }
-    let contents = phoenix_config::config_schema::schema_json();
-    fs::write(&target, contents).expect("write config schema");
-    println!("wrote {}", target.display());
+    let contents = phoenix_config::config_schema::schema_json()?;
+    fs::write(&target, contents)?;
+    writeln!(std::io::stdout(), "wrote {}", target.display())?;
+    Ok(())
 }

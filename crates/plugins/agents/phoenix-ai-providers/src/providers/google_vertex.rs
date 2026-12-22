@@ -29,7 +29,7 @@ use crate::utils_inner::stream_failure::{
 pub const VERTEX_API_VERSION: &str = "v1";
 const GCP_VERTEX_CREDENTIALS_MARKER: &str = "gcp-vertex-credentials";
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct GoogleVertexOptions {
     pub base: StreamOptions,
     pub tool_choice: Option<crate::providers::google::GoogleToolChoice>,
@@ -39,6 +39,7 @@ pub struct GoogleVertexOptions {
 }
 
 impl GoogleVertexOptions {
+    #[must_use]
     pub fn from_base(base: StreamOptions) -> Self {
         Self {
             base,
@@ -129,6 +130,7 @@ fn base_url_includes_api_version(base_url: &str) -> bool {
     })
 }
 
+#[must_use]
 pub fn stream_google_vertex(
     model: &Model,
     context: &Context,
@@ -353,6 +355,7 @@ async fn run_stream(
     Ok(())
 }
 
+#[must_use]
 pub fn stream_simple_google_vertex(
     model: &Model,
     context: &Context,
@@ -369,6 +372,7 @@ pub fn stream_simple_google_vertex(
     stream_google_vertex(model, context, Some(&stream_options))
 }
 
+#[derive(Debug)]
 pub struct GoogleVertexProvider;
 
 impl Provider for GoogleVertexProvider {

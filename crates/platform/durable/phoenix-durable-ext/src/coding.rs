@@ -256,8 +256,16 @@ fn bash_tool() -> DurableTool {
                     "output": output,
                     "exitCode": outcome.exit_code,
                     "truncated": outcome.truncated,
+                    "timedOut": outcome.timed_out,
                     "duration_ms": outcome.duration_ms,
                 });
+                if outcome.timed_out {
+                    return Err(ToolFailure {
+                        kind: ToolFailureKind::Error,
+                        message: format!("the command exceeded its time limit\n{text}"),
+                        partial_output: Some(structured),
+                    });
+                }
                 if is_error {
                     return Err(ToolFailure {
                         kind: ToolFailureKind::Error,

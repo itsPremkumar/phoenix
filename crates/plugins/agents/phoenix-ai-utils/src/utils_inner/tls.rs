@@ -48,18 +48,35 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder().tls_certs_only(roots)
 }
 
-static WS_CONFIG: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| {
+static WS_CONFIG: LazyLock<anyhow::Result<Arc<rustls::ClientConfig>>> = LazyLock::new(|| {
     let mut roots = rustls::RootCertStore::empty();
     roots.add_parsable_certificates(NATIVE_CERTS.iter().cloned());
     roots.add_parsable_certificates(EXTRA_CERTS.iter().cloned());
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    Arc::new(
-        rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    )
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .ok_or_else(|| {
+            anyhow::anyhow!("the process-level rustls crypto provider is not installed")
+        })?;
+    let builder = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| anyhow::anyhow!("default TLS protocol versions are unusable: {error}"))?;
+    Ok(Arc::new(
+        builder.with_root_certificates(roots).with_no_client_auth(),
+    ))
 });
 
 pub fn websocket_connector() -> tokio_tungstenite::Connector {
-    tokio_tungstenite::Connector::Rustls(Arc::clone(&WS_CONFIG))
+    match WS_CONFIG.as_ref() {
+        Ok(config) => tokio_tungstenite::Connector::Rustls(Arc::clone(config)),
+        Err(error) => {
+            // A plain connector still refuses `wss` URLs in tokio-tungstenite,
+            // so a missing provider fails closed instead of downgrading TLS.
+            tracing::error!(
+                %error,
+                "rustls WebSocket configuration is unavailable; wss connections will be refused"
+            );
+            tokio_tungstenite::Connector::Plain
+        }
+    }
 }

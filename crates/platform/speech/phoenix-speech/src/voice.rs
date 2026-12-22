@@ -975,14 +975,13 @@ mod tests {
     }
 
     #[test]
-    fn stale_turn_error_displays_the_turn() -> Result<(), LiveError> {
+    fn stale_turn_error_displays_the_turn() {
         assert_eq!(TurnId::FIRST.to_string(), "1");
         assert_eq!(TurnId::FIRST.get(), 1);
         assert_eq!(
             LiveError::StaleTurn(TurnId::FIRST).to_string(),
             "live voice turn 1 is no longer current"
         );
-        Ok(())
     }
 
     #[test]
@@ -1114,7 +1113,7 @@ mod tests {
                 provider.send_audio(oversized).await,
                 Err(LiveError::InvalidRequest(_))
             ));
-            assert!(provider.sent_audio().is_empty());
+            assert_eq!(provider.sent_audio().len(), 0);
 
             let turn = provider.begin_turn()?;
             let oversized_reply = LiveEvent::Audio(AudioFrame {
@@ -1141,7 +1140,7 @@ mod tests {
                 provider.send_frame(ScreenFrame { png, at_ms: 0 }).await,
                 Err(LiveError::InvalidRequest(_))
             ));
-            assert!(provider.sent_frames().is_empty());
+            assert_eq!(provider.sent_frames().len(), 0);
             Ok(())
         })
     }

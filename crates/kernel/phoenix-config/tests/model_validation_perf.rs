@@ -37,13 +37,13 @@ fn model_validation_scales_with_a_large_catalog() -> Result<(), Box<dyn std::err
     samples.sort_unstable();
     let min = samples.first().copied().ok_or("no validation samples")?;
     let median = samples
-        .get(SAMPLES / 2)
+        .get(SAMPLES.div_euclid(2))
         .copied()
         .ok_or("median validation sample is missing")?;
     let max = samples.last().copied().ok_or("no validation samples")?;
     let samples_us = samples
         .iter()
-        .map(|sample| sample.to_string())
+        .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(",");
 
@@ -54,8 +54,7 @@ fn model_validation_scales_with_a_large_catalog() -> Result<(), Box<dyn std::err
     std::fs::write(
         report_path,
         format!(
-            "models={MODEL_COUNT}\nsamples={SAMPLES}\nmin_us={}\nmedian_us={}\nmax_us={}\nsamples_us={samples_us}\n",
-            min, median, max,
+            "models={MODEL_COUNT}\nsamples={SAMPLES}\nmin_us={min}\nmedian_us={median}\nmax_us={max}\nsamples_us={samples_us}\n",
         ),
     )?;
     Ok(())

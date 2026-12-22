@@ -41,7 +41,10 @@ fn main() {
 
 #[cfg(not(unix))]
 fn main() {
-    eprintln!(
-        "premain_hardening_unix: skipped on this platform; the pre-main hardening it covers is unix-only"
-    );
+    use std::io::Write as _;
+
+    let message = b"premain_hardening_unix: skipped on this platform; the pre-main hardening it covers is unix-only\n";
+    if let Err(error) = std::io::stderr().write_all(message) {
+        std::process::exit(error.raw_os_error().unwrap_or(1));
+    }
 }

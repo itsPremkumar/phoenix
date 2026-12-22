@@ -1,6 +1,6 @@
 //! Tool versions loaded from `config/versions.json`.
 //!
-//! This is the single source of truth for the SurrealDB sidecar version and
+//! This is the single source of truth for the `SurrealDB` sidecar version and
 //! for the CI toolchain pins. An explicit `PHOENIX_*_VERSION` variable wins;
 //! the built-in constants are last-resort fallbacks for installs that ship
 //! without the config directory.
@@ -122,29 +122,37 @@ fn load() -> &'static Versions {
     })
 }
 
+#[must_use]
 pub fn node() -> &'static str {
     &load().node
 }
+#[must_use]
 pub fn rust() -> &'static str {
     &load().rust
 }
+#[must_use]
 pub fn bun() -> &'static str {
     &load().bun
 }
+#[must_use]
 pub fn surrealdb() -> &'static str {
     &load().surrealdb
 }
 
 /// Explicit aliases so call sites read naturally.
+#[must_use]
 pub fn node_version() -> &'static str {
     node()
 }
+#[must_use]
 pub fn rust_version() -> &'static str {
     rust()
 }
+#[must_use]
 pub fn bun_version() -> &'static str {
     bun()
 }
+#[must_use]
 pub fn surrealdb_version() -> &'static str {
     surrealdb()
 }
@@ -162,7 +170,7 @@ mod tests {
             versions.bun.as_str(),
             versions.surrealdb.as_str(),
         ] {
-            assert!(!value.is_empty());
+            assert_ne!(value, "");
             assert!(value.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
         }
     }
@@ -179,10 +187,10 @@ mod tests {
 
         let env_file = temp.path().join("override-versions.json");
         fs::write(&env_file, "{}").expect("write override");
-        let _env = EnvGuard::set([("PHOENIX_VERSIONS_FILE", env_file.as_os_str())]);
+        let env_guard = EnvGuard::set([("PHOENIX_VERSIONS_FILE", env_file.as_os_str())]);
         assert_eq!(config_path_candidates(), legacy_config_path_candidates());
         assert_eq!(config_path_candidates().first(), Some(&env_file));
-        drop(_env);
+        drop(env_guard);
 
         let _env = EnvGuard::remove("PHOENIX_VERSIONS_FILE");
         let root = temp.path();
@@ -203,8 +211,8 @@ mod tests {
 
     /// `config/versions.json` is the source of truth; `rust-toolchain.toml`
     /// pins that exact version with the target suffix, Cargo.toml records
-    /// only an MSRV floor that must never exceed the pin, and the SurrealDB
-    /// workspace dependency must equal the SurrealDB pin.
+    /// only an MSRV floor that must never exceed the pin, and the `SurrealDB`
+    /// workspace dependency must equal the `SurrealDB` pin.
     #[test]
     fn toolchain_pins_agree() {
         use std::fs;
@@ -257,7 +265,8 @@ mod tests {
 
         let toolchain_text = fs::read_to_string(workspace.join("rust-toolchain.toml"))
             .expect("read rust-toolchain.toml");
-        let toolchain: toml::Value = toml::from_str(&toolchain_text).expect("parse rust-toolchain.toml");
+        let toolchain: toml::Value =
+            toml::from_str(&toolchain_text).expect("parse rust-toolchain.toml");
         let channel = toolchain
             .get("toolchain")
             .and_then(|section| section.get("channel"))

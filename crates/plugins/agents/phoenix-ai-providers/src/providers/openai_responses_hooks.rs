@@ -9,6 +9,7 @@ pub enum ReasoningSummary {
 }
 
 impl ReasoningSummary {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             ReasoningSummary::Auto => "auto",
@@ -29,6 +30,21 @@ pub struct ResponsesStreamHooks {
     pub apply_service_tier_pricing: Option<ApplyServiceTierPricingFn>,
 }
 
+impl std::fmt::Debug for ResponsesStreamHooks {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ResponsesStreamHooks")
+            .field("request_service_tier", &self.request_service_tier)
+            .field("resolve_service_tier", &self.resolve_service_tier.as_ref().map(|_| ".."))
+            .field(
+                "apply_service_tier_pricing",
+                &self.apply_service_tier_pricing.as_ref().map(|_| ".."),
+            )
+            .finish()
+    }
+}
+
+#[must_use]
 pub fn get_service_tier_cost_multiplier(model_id: &str, service_tier: Option<&str>) -> f64 {
     match service_tier {
         Some("flex") => 0.5,

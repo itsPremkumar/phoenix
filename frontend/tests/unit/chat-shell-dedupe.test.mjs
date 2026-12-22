@@ -487,7 +487,7 @@ test("an expanded project shows its agents, and never turns an unread crew into 
   assert.match(rail, /row\.members === null/, "the unread case must be distinguished");
   assert.match(
     rail,
-    /No agents attached to this project/,
+    /No agents assigned\./,
     "an empty crew is a real answer and says so",
   );
   assert.match(rail, /row\.members\.length === 0/, "and it is checked as length, not truthiness");
@@ -499,12 +499,12 @@ test("an expanded project shows its agents, and never turns an unread crew into 
 
   // The unread branch must not leak the server's error reason as if it were a
   // fact about the project; it is a failure to read, and says so.
-  assert.match(rail, /Crew not reported\./, "an unread crew states that, not a count");
+  assert.match(rail, /Agent assignments not reported\./, "an unread crew states that, not a count");
   // Matched on the flattened source so the pin is the ternary, not the line
   // break that 2dbfe90 introduced. Same expression, one less way to fail.
   assert.match(
     flat(rail),
-    /row\.crewError \? "Crew not read\." : "Crew not reported\."/,
+    /row\.crewError \? "Agent list unavailable\." : "Agent assignments not reported\."/,
     "a failed crew read and an unread one are two different sentences",
   );
 });
@@ -531,7 +531,7 @@ test("the project list describes the loaded conversation view accurately", () =>
 
   // The unread case, so a failed count is not read as a zero either.
   assert.match(region, /row\.conversationCount === null/, "an unreported count stays unknown");
-  assert.match(region, /Conversations not reported\./);
+  assert.match(region, /Conversation count unavailable\./);
 
   // The filtered-view case must say which set the number counts: the threads
   // loaded WITH THIS BOT, never the project's whole history (the badge and the

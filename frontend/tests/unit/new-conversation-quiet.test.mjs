@@ -68,7 +68,7 @@ test("a new conversation renders no swarm send button and no standalone subagent
   assert.match(composer, /swarmModeEnabled = false/);
   assert.match(chat, /const \[swarmModeEnabled, setSwarmModeEnabled\] = useState\(false\)/);
   // The send button only names the swarm once swarm is actually selected.
-  assert.match(composer, /swarmModeEnabled \? "Send as swarm" : "Send message"/);
+  assert.match(composer, /swarmModeEnabled\s*\?\s*"Send as swarm"\s*:\s*"Send message"/);
 
   // The native selector (the runtime `type:*` workers, the failure sentinels)
   // is one level down inside the modes sheet, not a toolbar dropdown.

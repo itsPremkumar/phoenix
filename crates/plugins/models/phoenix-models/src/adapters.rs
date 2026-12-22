@@ -69,10 +69,9 @@ impl AdapterConfig {
 
 /// Connect attempts are capped independently of the overall model budget.
 ///
-/// The request timeout covers the whole run (connect, TLS, send, and the
-/// streamed response), so a blackholed connect would otherwise consume all of
-/// it before failing. The cap reuses the provider stack's established connect
-/// timeout, and a shorter request budget still wins.
+/// A blackholed connect would otherwise consume the whole idle budget before
+/// failing. The cap reuses the provider stack's established connect timeout,
+/// and a shorter request budget still wins.
 fn bounded_connect_timeout(request_timeout: Duration) -> Duration {
     request_timeout.min(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS))
 }
@@ -149,6 +148,10 @@ struct AdapterInner {
     base_url: String,
     api_key: SecretType,
     client: reqwest::Client,
+    /// Total deadline applied per buffered request. The client itself carries
+    /// this value as an idle read timeout so a long streamed response is not
+    /// killed while it is still producing data.
+    request_timeout: Duration,
     headers: HashMap<String, String>,
     capture: Option<Arc<CaptureSlot>>,
 }
@@ -187,8 +190,13 @@ impl ProviderAdapter {
         pinned_addresses: Option<(String, Vec<SocketAddr>)>,
     ) -> PResult<Self> {
         let request_timeout = Duration::from_millis(cfg.timeout_ms.max(1));
+        // Streams are bounded by silence, not by total wall time: a response
+        // that keeps producing data for longer than `timeout_ms` must survive
+        // (the legacy provider stack uses the same read-timeout semantics).
+        // Buffered requests re-apply the total deadline per request in
+        // `exchange`.
         let mut builder = reqwest::Client::builder()
-            .timeout(request_timeout)
+            .read_timeout(request_timeout)
             .connect_timeout(bounded_connect_timeout(request_timeout));
         if let Some((hostname, addresses)) = pinned_addresses {
             builder = builder
@@ -206,6 +214,7 @@ impl ProviderAdapter {
                 base_url: cfg.base_url,
                 api_key: cfg.api_key,
                 client,
+                request_timeout,
                 headers: cfg.headers,
                 capture: None,
             }),
@@ -224,6 +233,7 @@ impl ProviderAdapter {
             base_url: self.inner.base_url.clone(),
             api_key: self.inner.api_key.clone(),
             client: self.inner.client.clone(),
+            request_timeout: self.inner.request_timeout,
             headers: self.inner.headers.clone(),
             capture: Some(Arc::new(CaptureSlot {
                 sink,
@@ -238,6 +248,9 @@ impl ProviderAdapter {
         let redactor = self.redactor();
         let response = self
             .request_builder(path)
+            // Buffered calls keep a total deadline; only streams rely on the
+            // client's idle read timeout.
+            .timeout(self.inner.request_timeout)
             .json(body)
             .send()
             .await
@@ -3062,5 +3075,122 @@ mod tests {
             rest = &rest[mapping_start + mapping_len..];
         }
         assert!(pinned > 0, "the pin found no .send() call sites");
+    }
+
+    // ---------- streaming is bounded by silence, not total time ----------
+
+    /// A chunked HTTP server that answers with one valid OpenAI-style SSE data
+    /// frame every `gap_ms`, then `[DONE]`.
+    async fn spawn_chunked_sse_server(gap_ms: u64, chunks: usize) -> std::net::SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("the test server binds");
+        let addr = listener
+            .local_addr()
+            .expect("the test server has an address");
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 8192];
+                    let _ = socket.read(&mut buffer).await;
+                    if socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\n\
+                              content-type: text/event-stream\r\n\
+                              transfer-encoding: chunked\r\n\r\n",
+                        )
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                    for index in 0..chunks {
+                        if index > 0 {
+                            tokio::time::sleep(Duration::from_millis(gap_ms)).await;
+                        }
+                        let data = format!(
+                            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{index}\"}}}}]}}\n\n"
+                        );
+                        let frame = format!("{:x}\r\n{data}\r\n", data.len());
+                        if socket.write_all(frame.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                    let _ = socket.write_all(b"0\r\n\r\n").await;
+                });
+            }
+        });
+        addr
+    }
+
+    fn chunked_adapter(addr: std::net::SocketAddr, timeout_ms: u64) -> ProviderAdapter {
+        ProviderAdapter::new(AdapterConfig::from_parts(
+            "chunked",
+            ProviderKind::OpenAiCompatible,
+            phoenix_config::WireApi::ChatCompletions,
+            format!("http://{addr}"),
+            SecretType::new(""),
+            timeout_ms,
+            0,
+            HashMap::new(),
+        ))
+        .expect("the adapter builds")
+    }
+
+    #[tokio::test]
+    async fn an_active_stream_survives_beyond_the_total_timeout() {
+        // 12 chunks x 50 ms outlast the 400 ms budget. A total timeout would
+        // cut the response; the idle read timeout must not.
+        let addr = spawn_chunked_sse_server(50, 12).await;
+        let adapter = chunked_adapter(addr, 400);
+        let request = ChatRequest::new("m1", vec![Message::user("hello")]);
+        let mut stream = adapter.stream(request).await.expect("the stream opens");
+        let mut text = String::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.expect("a producing stream must not time out");
+            text.push_str(&chunk.delta_text);
+        }
+        assert_eq!(text, "01234567891011");
+    }
+
+    #[tokio::test]
+    async fn a_stalled_stream_still_times_out() {
+        let addr = spawn_chunked_sse_server(5_000, 2).await;
+        let adapter = chunked_adapter(addr, 400);
+        let request = ChatRequest::new("m1", vec![Message::user("hello")]);
+        let mut stream = adapter.stream(request).await.expect("the stream opens");
+        let first = stream.next().await.expect("the first chunk arrives");
+        assert!(first.is_ok(), "{first:?}");
+        let stalled = stream
+            .next()
+            .await
+            .expect("the stalled stream yields one error item");
+        assert!(
+            stalled.is_err(),
+            "a silent stream must be bounded by the idle timeout"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_buffered_request_keeps_its_total_deadline() {
+        // The same slow server outlasts the budget; a buffered call has no
+        // incremental consumer and must still be cut at the total deadline.
+        let addr = spawn_chunked_sse_server(50, 12).await;
+        let adapter = chunked_adapter(addr, 400);
+        let request = ChatRequest::new("m1", vec![Message::user("hello")]);
+        let error = adapter
+            .complete(&request)
+            .await
+            .expect_err("a buffered call must respect the total deadline");
+        assert!(
+            error.to_string().to_lowercase().contains("timed out")
+                || error.to_string().to_lowercase().contains("timeout"),
+            "expected a timeout, got: {error}"
+        );
     }
 }

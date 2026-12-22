@@ -68,8 +68,8 @@ fn resolve_with_winhttp_options(
         WinHttpGetProxyForUrl(
             session.0,
             request_url.as_ptr(),
-            &mut options,
-            &mut proxy_info,
+            ptr::from_mut(&mut options),
+            ptr::from_mut(&mut proxy_info),
         )
     };
     if ok == FALSE {
@@ -117,7 +117,7 @@ fn current_user_ie_proxy_config() -> Result<IeProxyConfig, RouteFailureClass> {
     };
     // SAFETY: `raw` is a fully initialized out-structure on this stack frame; the API
     // only fills its fields and transfers ownership of any returned wide strings.
-    let ok = unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut raw) };
+    let ok = unsafe { WinHttpGetIEProxyConfigForCurrentUser(ptr::from_mut(&mut raw)) };
     if ok == FALSE {
         let error = last_error();
         if error == ERROR_FILE_NOT_FOUND {
@@ -147,21 +147,20 @@ struct IeProxyConfig {
 struct ProxyInfo {
     access_type: u32,
     proxy: Option<String>,
-    _proxy_bypass: Option<String>,
 }
 
 impl ProxyInfo {
     fn from_raw(raw: WINHTTP_PROXY_INFO) -> Self {
+        drop(GlobalWideString::from_raw(raw.lpszProxyBypass).into_string());
         Self {
             access_type: raw.dwAccessType,
             proxy: GlobalWideString::from_raw(raw.lpszProxy).into_string(),
-            _proxy_bypass: GlobalWideString::from_raw(raw.lpszProxyBypass).into_string(),
         }
     }
 }
 
-/// Owns a null-terminated UTF-16 string allocated by a WinHTTP API with
-/// `GlobalAlloc`, or a null pointer when WinHTTP returned no string.
+/// Owns a null-terminated UTF-16 string allocated by a `WinHTTP` API with
+/// `GlobalAlloc`, or a null pointer when `WinHTTP` returned no string.
 struct GlobalWideString(PWSTR);
 
 impl GlobalWideString {
@@ -173,24 +172,27 @@ impl GlobalWideString {
         if self.0.is_null() {
             return None;
         }
-        // SAFETY: `GlobalWideString` is only constructed from a pointer that a WinHTTP
-        // API allocated as a null-terminated UTF-16 string, and this value owns that
-        // allocation until it is dropped after the read: the scan stays in bounds
-        // until the terminator and the slice covers exactly the initialized elements
-        // before it.
-        let slice = unsafe {
-            let mut len = 0;
-            while *self.0.add(len) != 0 {
-                len += 1;
+        let mut len = 0;
+        loop {
+            let unit_ptr = self.0.wrapping_add(len);
+            // SAFETY: `self.0` points at a null-terminated UTF-16 string owned by this
+            // value; the scan stops at the terminator, so every read stays inside the
+            // allocation.
+            let unit = unsafe { *unit_ptr };
+            if unit == 0 {
+                break;
             }
-            std::slice::from_raw_parts(self.0, len)
-        };
+            len += 1;
+        }
+        // SAFETY: `self.0` is non-null and `len` counts the initialized UTF-16 units
+        // before the terminator; the allocation outlives this borrow.
+        let slice = unsafe { std::slice::from_raw_parts(self.0, len) };
         let string = String::from_utf16_lossy(slice);
         non_empty(string)
     }
 }
 
-/// WinHTTP reports "no value" as a null pointer or as an empty string; both
+/// `WinHTTP` reports "no value" as a null pointer or as an empty string; both
 /// normalize to `None` so callers never observe an empty `Some`.
 fn non_empty(text: String) -> Option<String> {
     if text.is_empty() {
@@ -299,9 +301,6 @@ fn classify_winhttp_error(code: u32) -> RouteFailureClass {
         ERROR_WINHTTP_INVALID_URL | ERROR_WINHTTP_UNRECOGNIZED_SCHEME => {
             RouteFailureClass::InvalidProxyConfig
         }
-        ERROR_WINHTTP_CANNOT_CONNECT
-        | ERROR_WINHTTP_CONNECTION_ERROR
-        | ERROR_WINHTTP_NAME_NOT_RESOLVED => RouteFailureClass::ResolverError,
         _ => RouteFailureClass::ResolverError,
     }
 }

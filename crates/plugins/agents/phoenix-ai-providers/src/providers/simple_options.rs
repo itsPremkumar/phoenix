@@ -22,9 +22,7 @@ pub fn build_base_options(
     options: Option<&SimpleStreamOptions>,
     api_key: Option<&str>,
 ) -> StreamOptions {
-    let base = options
-        .map(|options| options.base.clone())
-        .unwrap_or_default();
+    let base = options.map_or_else(StreamOptions::default, |options| options.base.clone());
     StreamOptions {
         temperature: base.temperature,
         max_tokens: match base.max_tokens {
@@ -32,13 +30,9 @@ pub fn build_base_options(
             None => default_request_max_tokens(model),
         },
         signal: base.signal,
-        api_key: Some(
-            api_key
-                .map(std::string::ToString::to_string)
-                .unwrap_or_default(),
-        )
-        .filter(|key| !key.is_empty())
-        .or(base.api_key),
+        api_key: Some(api_key.map_or_else(String::new, ToString::to_string))
+            .filter(|key| !key.is_empty())
+            .or(base.api_key),
         transport: base.transport,
         service_tier: base.service_tier,
         cache_retention: base.cache_retention,
@@ -51,6 +45,7 @@ pub fn build_base_options(
     }
 }
 
+#[must_use]
 pub fn clamp_reasoning(effort: ModelThinkingLevel) -> ModelThinkingLevel {
     match effort {
         ModelThinkingLevel::Xhigh | ModelThinkingLevel::Max => ModelThinkingLevel::High,
@@ -58,6 +53,12 @@ pub fn clamp_reasoning(effort: ModelThinkingLevel) -> ModelThinkingLevel {
     }
 }
 
+/// Folds the thinking budget into the request's max-token budget.
+///
+/// # Errors
+///
+/// Returns an error when the resulting budget leaves no room for both the
+/// thinking budget and the response.
 pub fn adjust_max_tokens_for_thinking(
     base_max_tokens: u64,
     model_max_tokens: u64,
@@ -277,7 +278,7 @@ mod tests {
     fn a_per_request_max_tokens_wins_over_the_model_value_and_the_ceiling() {
         let openai = model("openai-completions", "gpt-x", 65_536);
         let options = SimpleStreamOptions {
-            base: crate::types::StreamOptions {
+            base: StreamOptions {
                 max_tokens: Some(64_000),
                 ..Default::default()
             },

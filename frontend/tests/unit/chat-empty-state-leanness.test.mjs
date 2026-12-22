@@ -64,7 +64,7 @@ test("the chat banner names the specialist once, without the role inline", () =>
   assert.match(chat, /title=\{activeBot\.role \|\| undefined\}/);
 });
 
-test("the landing shows the greeting and nothing else", () => {
+test("the landing shows the greeting and useful suggested starters", () => {
   assert.ok(land.includes("landingGreeting"), "the greeting is kept");
   for (const gone of [
     "Set your name in",
@@ -77,18 +77,12 @@ test("the landing shows the greeting and nothing else", () => {
   }
 });
 
-test("the starter cards are gone", () => {
-  for (const card of [
-    "Create a new plan",
-    "Write or improve code",
-    "Review the project",
-    "Ask a question",
-  ]) {
-    assert.ok(!land.includes(card), `the "${card}" starter card must be gone`);
-  }
-  // The props stay accepted so the caller keeps compiling, but nothing renders.
-  assert.match(land, /onPickStarter\?/);
-  assert.match(land, /onReviewProject\?/);
+test("starter cards are equal-height drafts and project scope stays in the composer", () => {
+  assert.match(land, /LANDING_STARTERS\.map/);
+  assert.match(land, /data-starter=\{starter\.id\}/);
+  assert.match(land, /onPickStarter &&/);
+  assert.match(land, /min-h-28/);
+  assert.doesNotMatch(land, /onReviewProject|projectName/);
 });
 
 test("the hero avatar and its tested class survive the trim", () => {

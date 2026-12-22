@@ -53,7 +53,7 @@ pub(crate) fn to_claude_code_name(name: &str) -> String {
     CLAUDE_CODE_TOOLS
         .iter()
         .find(|tool| tool.eq_ignore_ascii_case(name))
-        .map_or_else(|| name.to_string(), std::string::ToString::to_string)
+        .map_or_else(|| name.to_string(), ToString::to_string)
 }
 
 pub(crate) fn from_claude_code_name(name: &str, tools: Option<&[Tool]>) -> String {
@@ -78,6 +78,7 @@ pub enum AnthropicEffort {
 }
 
 impl AnthropicEffort {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             AnthropicEffort::Low => "low",
@@ -97,6 +98,7 @@ pub enum AnthropicThinkingDisplay {
 }
 
 impl AnthropicThinkingDisplay {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             AnthropicThinkingDisplay::Summarized => "summarized",
@@ -125,7 +127,7 @@ impl AnthropicToolChoice {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct AnthropicOptions {
     pub base: StreamOptions,
     pub thinking_enabled: Option<bool>,
@@ -136,6 +138,7 @@ pub struct AnthropicOptions {
     pub tool_choice: Option<AnthropicToolChoice>,
 }
 
+#[derive(Debug)]
 pub struct ResolvedAnthropicCompat {
     pub supports_eager_tool_input_streaming: bool,
     pub supports_long_cache_retention: bool,
@@ -146,6 +149,7 @@ fn is_claude_model(model: &Model) -> bool {
     model.provider == "anthropic" || model.id.to_ascii_lowercase().contains("claude")
 }
 
+#[must_use]
 pub fn get_anthropic_compat(model: &Model) -> ResolvedAnthropicCompat {
     let compat = model.compat_kind().and_then(|kind| match kind {
         crate::types::CompatKind::AnthropicMessages(compat) => Some(compat),
@@ -167,6 +171,7 @@ pub fn get_anthropic_compat(model: &Model) -> ResolvedAnthropicCompat {
     }
 }
 
+#[derive(Debug)]
 pub struct CacheControl {
     pub ttl: Option<&'static str>,
 }
@@ -365,23 +370,27 @@ pub(crate) fn build_request_headers(
                 "anthropic-dangerous-direct-browser-access".into(),
                 json!("true"),
             );
-            if is_oauth {
-                headers.insert(
-                    "anthropic-beta".into(),
-                    json!(["claude-code-20250219", "oauth-2025-04-20"]
-                        .iter()
-                        .chain(beta_features.iter())
-                        .copied()
-                        .collect::<Vec<_>>()
-                        .join(",")),
-                );
-                headers.insert(
-                    "user-agent".into(),
-                    json!(format!("claude-cli/{CLAUDE_CODE_VERSION}")),
-                );
-                headers.insert("x-app".into(), json!("cli"));
-            } else if let Some(beta) = &beta_header {
-                headers.insert("anthropic-beta".into(), json!(beta));
+            match (is_oauth, &beta_header) {
+                (true, _) => {
+                    headers.insert(
+                        "anthropic-beta".into(),
+                        json!(["claude-code-20250219", "oauth-2025-04-20"]
+                            .iter()
+                            .chain(beta_features.iter())
+                            .copied()
+                            .collect::<Vec<_>>()
+                            .join(",")),
+                    );
+                    headers.insert(
+                        "user-agent".into(),
+                        json!(format!("claude-cli/{CLAUDE_CODE_VERSION}")),
+                    );
+                    headers.insert("x-app".into(), json!("cli"));
+                }
+                (false, Some(beta)) => {
+                    headers.insert("anthropic-beta".into(), json!(beta));
+                }
+                (false, None) => {}
             }
             merge_headers(&[Some(headers), model_headers, options_headers_json])
         }
@@ -398,6 +407,7 @@ pub(crate) fn build_request_headers(
     (pairs, is_oauth)
 }
 
+#[must_use]
 pub fn stream_simple_anthropic(
     model: &Model,
     context: &Context,
@@ -448,10 +458,11 @@ pub fn stream_simple_anthropic(
     }
 
     let budgets = options.and_then(|options| options.thinking_budgets.as_ref());
+    let reasoning_level = reasoning.unwrap_or(ModelThinkingLevel::Off);
     let adjusted = match adjust_max_tokens_for_thinking(
         base.max_tokens.unwrap_or(0),
         model.max_tokens,
-        reasoning.expect("checked above"),
+        reasoning_level,
         budgets,
     ) {
         Ok(adjusted) => adjusted,
@@ -488,6 +499,7 @@ pub fn stream_simple_anthropic(
 }
 
 impl AnthropicOptions {
+    #[must_use]
     pub fn from_base(base: StreamOptions) -> Self {
         Self {
             base,
@@ -501,6 +513,7 @@ impl AnthropicOptions {
     }
 }
 
+#[derive(Debug)]
 pub struct AnthropicMessagesProvider;
 
 impl Provider for AnthropicMessagesProvider {

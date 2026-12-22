@@ -30,7 +30,7 @@ where
 
     async fn or_cancel(self, token: &CancellationToken) -> Result<Self::Output, CancelErr> {
         tokio::select! {
-            _ = token.cancelled() => Err(CancelErr::Cancelled),
+            () = token.cancelled() => Err(CancelErr::Cancelled),
             res = self => Ok(res),
         }
     }

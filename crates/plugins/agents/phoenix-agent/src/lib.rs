@@ -8046,15 +8046,21 @@ impl AgentRunner {
                 "model request audit phase completed"
             );
             let provider_request_started = std::time::Instant::now();
+            // The streamed branch is a streaming request, so the model
+            // capability gate must see it as one before the adapter is
+            // dispatched. The buffered branch keeps the default (false).
+            if events.is_some() {
+                request.stream = true;
+            }
             let mut response = if let Some(event_tx) = events.as_ref() {
-                let request_deadline = tokio::time::Instant::now()
+                let open_deadline = tokio::time::Instant::now()
                     + std::time::Duration::from_secs(
                         self.config.agent.request_timeout_seconds.max(1),
                     );
                 let (stream, route_trace) = tokio::select! {
                     _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
                     _ = event_tx.closed() => return Err(PhoenixError::Cancelled),
-                    _ = tokio::time::sleep_until(request_deadline) => {
+                    _ = tokio::time::sleep_until(open_deadline) => {
                         return Err(PhoenixError::Timeout(format!(
                             "model request exceeded agent.request_timeout_seconds ({}s)",
                             self.config.agent.request_timeout_seconds
@@ -8082,9 +8088,13 @@ impl AgentRunner {
                 while let Some(item) = tokio::select! {
                     _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
                     _ = event_tx.closed() => return Err(PhoenixError::Cancelled),
-                    _ = tokio::time::sleep_until(request_deadline) => {
+                    // Re-armed every iteration: this bounds the silence
+                    // between chunks, not the total length of the stream.
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(
+                        self.config.agent.request_timeout_seconds.max(1),
+                    )) => {
                         return Err(PhoenixError::Timeout(format!(
-                            "model stream exceeded agent.request_timeout_seconds ({}s)",
+                            "model stream received no chunk for {}s (agent.request_timeout_seconds)",
                             self.config.agent.request_timeout_seconds
                         )))
                     }
@@ -15818,6 +15828,99 @@ mod tests {
             failure.contains("request_timeout_seconds"),
             "the error names the setting that bounds the request: {failure}"
         );
+    }
+
+    struct SlowStreamingProvider;
+
+    #[async_trait]
+    impl ChatProvider for SlowStreamingProvider {
+        fn id(&self) -> &str {
+            "mock"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiCompatible
+        }
+        async fn complete(&self, _request: &ChatRequest) -> phoenix_core::Result<ChatResponse> {
+            Err(PhoenixError::Unavailable(
+                "the slow test provider only streams".into(),
+            ))
+        }
+        async fn stream(&self, _request: ChatRequest) -> phoenix_core::Result<ChatStream> {
+            Ok(Box::pin(async_stream::stream! {
+                for index in 0..5 {
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    yield Ok(ChatChunk {
+                        delta_text: format!("chunk-{index}"),
+                        ..Default::default()
+                    });
+                }
+                yield Ok(ChatChunk {
+                    finish_reason: Some(FinishReason::Stop),
+                    usage: Some(Usage {
+                        input_tokens: 1,
+                        output_tokens: 1,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
+            }))
+        }
+        async fn list_models(&self) -> phoenix_core::Result<Vec<UpstreamModel>> {
+            Ok(vec![])
+        }
+        async fn embeddings(
+            &self,
+            _model: &str,
+            _texts: &[String],
+        ) -> phoenix_core::Result<Vec<Vec<f32>>> {
+            Ok(vec![])
+        }
+    }
+
+    #[tokio::test]
+    async fn an_active_stream_survives_beyond_the_agent_request_timeout() {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = budget_config(phoenix_core::Budget::default());
+        config.agent.request_timeout_seconds = 1;
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![Arc::new(SlowStreamingProvider)], registry, None, None);
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let runner = AgentRunner::new(store, config, models, tools);
+
+        // The whole stream takes ~1.5 s, but no single gap exceeds the 1 s
+        // setting: the bound is silence, not total duration.
+        let mut events = runner.execute_turn_stream(thread, "slow stream".into());
+        let mut text = String::new();
+        let mut completed = false;
+        loop {
+            let event = tokio::select! {
+                event = events.recv() => event,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {
+                    panic!("the stream did not finish")
+                }
+            };
+            let Some(event) = event else { break };
+            match event {
+                AgentStreamEvent::TextDelta { text: delta, .. } => text.push_str(&delta),
+                AgentStreamEvent::Completed { .. } => {
+                    completed = true;
+                    break;
+                }
+                AgentStreamEvent::Error { message, .. } => {
+                    panic!("an active stream must not time out: {message}")
+                }
+                _ => {}
+            }
+        }
+        assert!(completed, "the stream must end with a terminal event");
+        assert_eq!(text, "chunk-0chunk-1chunk-2chunk-3chunk-4");
     }
 
     fn mock_response(content: &str, tool_calls: Vec<ToolCall>) -> ChatResponse {

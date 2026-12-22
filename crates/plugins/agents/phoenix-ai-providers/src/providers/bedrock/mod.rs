@@ -58,7 +58,7 @@ impl BedrockThinkingDisplay {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct BedrockOptions {
     pub base: StreamOptions,
     pub region: Option<String>,
@@ -73,6 +73,7 @@ pub struct BedrockOptions {
 }
 
 impl BedrockOptions {
+    #[must_use]
     pub fn from_base(base: StreamOptions) -> Self {
         Self {
             base,
@@ -112,20 +113,20 @@ fn bedrock_endpoint_port(endpoint: &str) -> u16 {
 fn bedrock_http_error(
     status: u16,
     body: &str,
-    headers: &std::collections::HashMap<String, String>,
+    headers: &HashMap<String, String>,
 ) -> ProviderError {
-    let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
+    let parsed = serde_json::from_str::<Value>(body).ok();
     let body_code = parsed
         .as_ref()
         .and_then(|parsed| {
             let code = parsed
                 .get("code")
                 .or_else(|| parsed.get("Code"))
-                .and_then(serde_json::Value::as_str);
+                .and_then(Value::as_str);
             let typed = parsed
                 .get("__type")
                 .or_else(|| parsed.get("errorType"))
-                .and_then(serde_json::Value::as_str);
+                .and_then(Value::as_str);
             code.or(typed)
         })
         .map(|raw| raw.rsplit('#').next().unwrap_or(raw).to_string());
@@ -138,7 +139,7 @@ fn bedrock_http_error(
     let message = parsed
         .as_ref()
         .and_then(|parsed| parsed.get("message").or_else(|| parsed.get("Message")))
-        .and_then(serde_json::Value::as_str)
+        .and_then(Value::as_str)
         .map_or_else(|| "UnknownError".to_string(), str::to_string);
     ProviderError::Http(Box::new(ProviderHttpError {
         message: bedrock_exception_message(&exception_name, &message),
@@ -154,7 +155,7 @@ fn bedrock_http_error(
 
 enum BedrockResponse {
     Http(HttpResponse),
-    H2(crate::providers::bedrock::h2::H2Response),
+    H2(h2::H2Response),
 }
 
 impl BedrockResponse {
@@ -172,7 +173,7 @@ impl BedrockResponse {
         }
     }
 
-    fn headers(&self) -> std::collections::HashMap<String, String> {
+    fn headers(&self) -> HashMap<String, String> {
         match self {
             BedrockResponse::Http(response) => response.headers.clone(),
             BedrockResponse::H2(response) => response.headers.clone(),
@@ -211,6 +212,7 @@ fn bedrock_proxy_configured() -> bool {
     .any(|key| std::env::var(key).is_ok_and(|value| !value.is_empty()))
 }
 
+#[must_use]
 pub fn stream_bedrock(
     model: &Model,
     context: &Context,
@@ -358,7 +360,12 @@ fn build_additional_model_request_fields(model: &Model, options: &BedrockOptions
         if !supports_adaptive_thinking(&model.id, Some(&model.name))
             && options.interleaved_thinking.unwrap_or(true)
         {
-            result["anthropic_beta"] = json!(["interleaved-thinking-2025-05-14"]);
+            if let Some(object) = result.as_object_mut() {
+                object.insert(
+                    "anthropic_beta".into(),
+                    json!(["interleaved-thinking-2025-05-14"]),
+                );
+            }
         }
 
         return Some(result);
@@ -372,7 +379,7 @@ use serde_json::Map;
 fn encode_model_id(model_id: &str) -> String {
     let mut encoded = String::new();
     for byte in model_id.bytes() {
-        let c = byte as char;
+        let c = char::from(byte);
         if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~') {
             encoded.push(c);
         } else {
@@ -391,7 +398,7 @@ async fn run_stream(
     writer: &AssistantMessageEventWriter,
 ) -> Result<(), ProviderError> {
     let options = options.cloned().unwrap_or_default();
-    let _ = get_env_api_key(&model.provider);
+    drop(get_env_api_key(&model.provider));
 
     if options
         .base
@@ -471,69 +478,23 @@ async fn run_stream(
         ));
     }
 
-    let bearer_token = options
-        .bearer_token
-        .clone()
-        .or_else(|| std::env::var("AWS_BEARER_TOKEN_BEDROCK").ok())
-        .filter(|token| !token.is_empty());
-    let use_bearer =
-        bearer_token.is_some() && std::env::var("AWS_BEDROCK_SKIP_AUTH").as_deref() != Ok("1");
+    headers.extend(
+        resolve_auth_headers(&options, &extra_signed_headers, &host, &region, &path, &payload)
+            .await?,
+    );
 
-    if use_bearer {
-        headers.push((
-            "authorization".into(),
-            format!("Bearer {}", bearer_token.expect("checked above")),
-        ));
-        for (name, value) in &extra_signed_headers {
-            headers.push((name.clone(), value.clone()));
-        }
-    } else {
-        let cancelled = async {
-            match &options.base.signal {
-                Some(signal) => signal.cancelled().await,
-                None => std::future::pending().await,
-            }
-        };
-        let credentials = tokio::select! {
-            () = cancelled => return Err(ProviderError::Aborted),
-            credentials = resolve_credentials(options.profile.as_deref()) => credentials,
-        }
-        .ok_or_else(|| {
-            ProviderError::Message("No AWS credentials available for Bedrock".to_string())
-        })?;
-        let (amz_date, authorization, security_token) = sigv4_headers(
-            &crate::providers::bedrock::auth::SigV4Params {
-                method: "POST",
-                path: &path,
-                host: &host,
-                region: &region,
-                service: "bedrock",
-                body: payload.to_string().as_bytes(),
-                extra_signed_headers: &extra_signed_headers,
-            },
-            &credentials,
-        );
-        headers.push(("x-amz-date".into(), amz_date));
-        headers.push(("authorization".into(), authorization));
-        if let Some(security_token) = security_token {
-            headers.push(("x-amz-security-token".into(), security_token));
-        }
-        for (name, value) in &extra_signed_headers {
-            headers.push((name.clone(), value.clone()));
-        }
-    }
-
-    let scheme = url::Url::parse(&url)
-        .map(|parsed| parsed.scheme().to_string())
-        .unwrap_or_default();
+    let scheme = url::Url::parse(&url).map_or_else(
+        |_| String::new(),
+        |parsed| parsed.scheme().to_string(),
+    );
     let endpoint_port = bedrock_endpoint_port(&url);
-    let transport = crate::providers::bedrock::h2::select_transport(
+    let transport = h2::select_transport(
         &scheme,
         bedrock_force_http1(),
         bedrock_proxy_configured(),
     );
     let mut response: BedrockResponse = match transport {
-        crate::providers::bedrock::h2::BedrockTransport::Http1Handler => BedrockResponse::Http(
+        h2::BedrockTransport::Http1Handler => BedrockResponse::Http(
             send(RequestOptions {
                 method: reqwest::Method::POST,
                 url,
@@ -549,7 +510,7 @@ async fn run_stream(
             })
             .await?,
         ),
-        crate::providers::bedrock::h2::BedrockTransport::H2TlsAlpn => BedrockResponse::Http(
+        h2::BedrockTransport::H2TlsAlpn => BedrockResponse::Http(
             send(RequestOptions {
                 method: reqwest::Method::POST,
                 url,
@@ -565,9 +526,9 @@ async fn run_stream(
             })
             .await?,
         ),
-        crate::providers::bedrock::h2::BedrockTransport::H2Cleartext => BedrockResponse::H2(
-            crate::providers::bedrock::h2::send_h2(
-                crate::providers::bedrock::h2::H2RequestOptions {
+        h2::BedrockTransport::H2Cleartext => BedrockResponse::H2(
+            h2::send_h2(
+                h2::H2RequestOptions {
                     url,
                     headers,
                     body: payload.to_string().into_bytes(),
@@ -665,8 +626,71 @@ async fn run_stream(
     Ok(())
 }
 
+async fn resolve_auth_headers(
+    options: &BedrockOptions,
+    extra_signed_headers: &[(String, String)],
+    host: &str,
+    region: &str,
+    path: &str,
+    payload: &Value,
+) -> Result<Vec<(String, String)>, ProviderError> {
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let bearer_token = options
+        .bearer_token
+        .clone()
+        .or_else(|| std::env::var("AWS_BEARER_TOKEN_BEDROCK").ok())
+        .filter(|token| !token.is_empty());
+    let use_bearer =
+        bearer_token.is_some() && std::env::var("AWS_BEDROCK_SKIP_AUTH").as_deref() != Ok("1");
+
+    if use_bearer {
+        let token = bearer_token.unwrap_or_default();
+        headers.push(("authorization".into(), format!("Bearer {token}")));
+        for (name, value) in extra_signed_headers {
+            headers.push((name.clone(), value.clone()));
+        }
+        return Ok(headers);
+    }
+
+    let cancelled = async {
+        match &options.base.signal {
+            Some(signal) => signal.cancelled().await,
+            None => std::future::pending().await,
+        }
+    };
+    let credentials = tokio::select! {
+        () = cancelled => return Err(ProviderError::Aborted),
+        credentials = resolve_credentials(options.profile.as_deref()) => credentials,
+    }
+    .ok_or_else(|| {
+        ProviderError::Message("No AWS credentials available for Bedrock".to_string())
+    })?;
+    let (amz_date, authorization, security_token) = sigv4_headers(
+        &auth::SigV4Params {
+            method: "POST",
+            path,
+            host,
+            region,
+            service: "bedrock",
+            body: payload.to_string().as_bytes(),
+            extra_signed_headers,
+        },
+        &credentials,
+    );
+    headers.push(("x-amz-date".into(), amz_date));
+    headers.push(("authorization".into(), authorization));
+    if let Some(security_token) = security_token {
+        headers.push(("x-amz-security-token".into(), security_token));
+    }
+    for (name, value) in extra_signed_headers {
+        headers.push((name.clone(), value.clone()));
+    }
+    Ok(headers)
+}
+
 use crate::providers::bedrock::convert::build_system_prompt as build_system_prompt_blocks;
 
+#[must_use]
 pub fn stream_simple_bedrock(
     model: &Model,
     context: &Context,
@@ -702,10 +726,11 @@ pub fn stream_simple_bedrock(
             );
         }
 
+        let reasoning_level = reasoning.unwrap_or(ModelThinkingLevel::Off);
         let adjusted = match crate::providers::simple_options::adjust_max_tokens_for_thinking(
             base.max_tokens.unwrap_or(0),
             model.max_tokens,
-            reasoning.expect("checked above"),
+            reasoning_level,
             thinking_budgets.as_ref(),
         ) {
             Ok(adjusted) => adjusted,
@@ -735,7 +760,7 @@ pub fn stream_simple_bedrock(
             }
         };
 
-        let clamped_level = clamp_reasoning(reasoning.expect("checked above"));
+        let clamped_level = clamp_reasoning(reasoning_level);
         let mut budgets = thinking_budgets.unwrap_or_default();
         match clamped_level {
             ModelThinkingLevel::Minimal => budgets.minimal = Some(adjusted.1),
@@ -771,6 +796,7 @@ pub fn stream_simple_bedrock(
     )
 }
 
+#[derive(Debug)]
 pub struct BedrockConverseStreamProvider;
 
 impl Provider for BedrockConverseStreamProvider {
@@ -865,7 +891,7 @@ mod tests {
         let connect = ProviderError::Connection(
             crate::utils_inner::stream_failure::ProviderConnectionError {
                 kind: crate::utils_inner::stream_failure::ConnectionErrorKind::Connect,
-                profile: crate::utils_inner::stream_failure::ConnectionErrorProfile::AwsHttp1 {
+                profile: ConnectionErrorProfile::AwsHttp1 {
                     host: "127.0.0.1".to_string(),
                     port: 1,
                 },

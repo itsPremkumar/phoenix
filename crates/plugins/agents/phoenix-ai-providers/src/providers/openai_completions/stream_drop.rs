@@ -15,7 +15,7 @@ async fn stream_events(body: String) -> (Vec<&'static str>, AssistantMessageEven
         "contextWindow": 131_072, "maxTokens": 8192,
     }))
     .expect("test model");
-    let options = OpenAICompletionsOptions::from_base(crate::types::StreamOptions {
+    let options = OpenAICompletionsOptions::from_base(StreamOptions {
         api_key: Some("test".into()),
         ..Default::default()
     });
@@ -193,7 +193,7 @@ async fn the_done_marker_ends_a_stream_whose_body_stays_open() {
         "contextWindow": 131_072, "maxTokens": 8192,
     }))
     .expect("test model");
-    let options = OpenAICompletionsOptions::from_base(crate::types::StreamOptions {
+    let options = OpenAICompletionsOptions::from_base(StreamOptions {
         api_key: Some("test".into()),
         ..Default::default()
     });

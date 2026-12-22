@@ -9,13 +9,14 @@ pub trait Clock: Send + Sync {
     fn sleep_until(&self, at_ms: i64) -> BoxFuture<'static, ()>;
 }
 
+#[must_use]
 pub fn unix_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH);
+    let millis = elapsed.map_or(0, |duration| duration.as_millis());
+    i64::try_from(millis).unwrap_or(i64::MAX)
 }
 
+#[derive(Debug)]
 pub struct TokioClock;
 
 impl Clock for TokioClock {
@@ -25,7 +26,7 @@ impl Clock for TokioClock {
 
     fn sleep_until(&self, at_ms: i64) -> BoxFuture<'static, ()> {
         Box::pin(async move {
-            let delta = (at_ms - unix_ms()).max(0) as u64;
+            let delta = (at_ms - unix_ms()).max(0).unsigned_abs();
             tokio::time::sleep(Duration::from_millis(delta)).await;
         })
     }
@@ -40,6 +41,21 @@ pub struct DeterministicClock {
     state: Arc<Mutex<ClockState>>,
 }
 
+impl std::fmt::Debug for DeterministicClock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeterministicClock")
+            .field(
+                "now",
+                &self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .now,
+            )
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for DeterministicClock {
     fn default() -> Self {
         Self::new()
@@ -47,6 +63,7 @@ impl Default for DeterministicClock {
 }
 
 impl DeterministicClock {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(ClockState {
@@ -56,6 +73,7 @@ impl DeterministicClock {
         }
     }
 
+    #[must_use]
     pub fn start_at(at_ms: i64) -> Self {
         Self {
             state: Arc::new(Mutex::new(ClockState {
@@ -65,9 +83,18 @@ impl DeterministicClock {
         }
     }
 
+    /// Moves the clock forward to `to_ms` and wakes every due sleeper.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `to_ms` is before the current time; the clock never runs
+    /// backwards.
     pub fn advance(&self, to_ms: i64) {
         let due: Vec<Arc<Notify>> = {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             assert!(to_ms >= state.now, "deterministic clock cannot go back");
             state.now = to_ms;
             let due: Vec<Arc<Notify>> = state
@@ -87,12 +114,18 @@ impl DeterministicClock {
 
 impl Clock for DeterministicClock {
     fn now(&self) -> i64 {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).now
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .now
     }
 
     fn sleep_until(&self, at_ms: i64) -> BoxFuture<'static, ()> {
         let notify = {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if at_ms <= state.now {
                 None
             } else {

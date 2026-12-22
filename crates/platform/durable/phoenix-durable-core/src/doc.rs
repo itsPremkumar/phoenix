@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 pub const DOC_AGENT: &str = "px.agent";
 pub const DOC_PROVIDER: &str = "px.provider";
@@ -22,23 +21,22 @@ pub enum ForkPolicy {
     AsOf,
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct DocSpec {
     pub kind: &'static str,
     pub version: u32,
     pub history: History,
     pub fork: ForkPolicy,
-    pub initial: Value,
 }
 
 impl DocSpec {
-    pub fn latest(kind: &'static str, initial: Value) -> Self {
+    #[must_use]
+    pub fn latest(kind: &'static str) -> Self {
         Self {
             kind,
             version: 1,
             history: History::Latest,
             fork: ForkPolicy::Current,
-            initial,
         }
     }
 }
@@ -97,6 +95,7 @@ impl UsageDoc {
     }
 }
 
+#[must_use]
 pub fn builtin_doc_specs() -> Vec<DocSpec> {
     vec![
         DocSpec {
@@ -104,35 +103,30 @@ pub fn builtin_doc_specs() -> Vec<DocSpec> {
             version: 1,
             history: History::Rewindable,
             fork: ForkPolicy::AsOf,
-            initial: serde_json::to_value(AgentConfig::default()).expect("agent doc"),
         },
         DocSpec {
             kind: DOC_PROVIDER,
             version: 1,
             history: History::Latest,
             fork: ForkPolicy::Initial,
-            initial: serde_json::json!({}),
         },
         DocSpec {
             kind: DOC_LIVE,
             version: 1,
             history: History::Latest,
             fork: ForkPolicy::Initial,
-            initial: serde_json::json!({}),
         },
         DocSpec {
             kind: DOC_INBOX,
             version: 1,
             history: History::Latest,
             fork: ForkPolicy::Initial,
-            initial: serde_json::to_value(InboxDoc::default()).expect("inbox doc"),
         },
         DocSpec {
             kind: DOC_USAGE,
             version: 1,
             history: History::Latest,
             fork: ForkPolicy::Initial,
-            initial: serde_json::to_value(UsageDoc::default()).expect("usage doc"),
         },
     ]
 }

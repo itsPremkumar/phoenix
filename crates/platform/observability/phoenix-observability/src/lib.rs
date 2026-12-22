@@ -27,10 +27,10 @@ pub fn init_tracing(level: &str, format: &str) {
     let builder = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stdout);
-    let _ = match format {
+    drop(match format {
         "json" => builder.json().try_init(),
         _ => builder.compact().try_init(),
-    };
+    });
 }
 
 pub struct EventBus {
@@ -44,7 +44,7 @@ impl std::fmt::Debug for EventBus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EventBus")
             .field("capacity", &self.capacity)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -93,7 +93,7 @@ impl EventBus {
             history.push_back(event.clone());
         }
         self.metrics.incr_by_1(names::EVENTS_EMITTED);
-        let _ = self.tx.send(event);
+        drop(self.tx.send(event));
     }
 
     pub fn emit(&self, event: PhoenixEvent) {

@@ -163,8 +163,8 @@ impl StdioTransport {
         let process_tree = match phoenix_unified_exec::process::ProcessTree::attach(child.id()) {
             Ok(tree) => tree,
             Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                drop(child.kill());
+                drop(child.wait());
                 return Err(HostError::ProcessContainment {
                     plugin: plugin.to_string(),
                     reason: error.to_string(),
@@ -173,24 +173,24 @@ impl StdioTransport {
         };
         let Some(stdin) = child.stdin.take() else {
             process_tree.terminate();
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.kill());
+            drop(child.wait());
             return Err(HostError::Unavailable(format!(
                 "{plugin}: child process did not provide stdin"
             )));
         };
         let Some(stdout) = child.stdout.take() else {
             process_tree.terminate();
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.kill());
+            drop(child.wait());
             return Err(HostError::Unavailable(format!(
                 "{plugin}: child process did not provide stdout"
             )));
         };
         let Some(stderr) = child.stderr.take() else {
             process_tree.terminate();
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.kill());
+            drop(child.wait());
             return Err(HostError::Unavailable(format!(
                 "{plugin}: child process did not provide stderr"
             )));
@@ -215,7 +215,7 @@ impl StdioTransport {
                             }
                         }
                         Err(error) => {
-                            let _ = response_tx.try_send(Err(error.to_string()));
+                            drop(response_tx.try_send(Err(error.to_string())));
                             break;
                         }
                     }
@@ -223,8 +223,8 @@ impl StdioTransport {
             });
         if let Err(error) = reader {
             process_tree.terminate();
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.kill());
+            drop(child.wait());
             return Err(HostError::Unavailable(format!(
                 "{plugin}: could not start stdout reader: {error}"
             )));
@@ -268,8 +268,8 @@ impl StdioTransport {
             });
         if let Err(error) = stderr_reader {
             process_tree.terminate();
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.kill());
+            drop(child.wait());
             return Err(HostError::Unavailable(format!(
                 "{plugin}: could not start stderr reader: {error}"
             )));
@@ -298,8 +298,8 @@ impl StdioTransport {
             .child
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = child.kill();
-        let _ = child.wait();
+        drop(child.kill());
+        drop(child.wait());
     }
 }
 
@@ -353,7 +353,7 @@ impl PluginTransport for StdioTransport {
                         .and_then(|()| stdin.flush())
                         .map_err(|error| error.to_string())
                 })();
-                let _ = write_tx.send(result);
+                drop(write_tx.send(result));
             });
         if write_task.is_err() {
             self.terminate();
@@ -485,8 +485,8 @@ impl Drop for StdioTransport {
             .child
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = child.kill();
-        let _ = child.wait();
+        drop(child.kill());
+        drop(child.wait());
     }
 }
 
@@ -501,6 +501,7 @@ pub struct HostedTool {
 }
 
 impl HostedTool {
+    #[must_use]
     pub fn spec(&self, plugin_id: &str) -> ToolSpec {
         let declared_risk = RiskLevel::parse(&self.risk).unwrap_or(RiskLevel::Privileged);
         let risk = declared_risk.max(RiskLevel::Privileged);
@@ -724,6 +725,7 @@ impl Drop for ExternalPluginHost {
 }
 
 impl ExternalPluginHost {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -1044,10 +1046,12 @@ impl ExternalPluginHost {
         Ok(())
     }
 
+    #[must_use]
     pub fn plugins(&self) -> &[HostedPlugin] {
         &self.plugins
     }
 
+    #[must_use]
     pub fn statuses(&self) -> Vec<crate::PluginStatus> {
         let active = self.plugins.iter().map(|plugin| {
             let mut status =
@@ -1062,6 +1066,7 @@ impl ExternalPluginHost {
         active.chain(self.failed_plugins.iter().cloned()).collect()
     }
 
+    #[must_use]
     pub fn health_checker(&self) -> crate::PluginHealthChecker {
         crate::PluginHealthChecker::default().with_external_transports(
             self.plugins
@@ -1071,6 +1076,7 @@ impl ExternalPluginHost {
         )
     }
 
+    #[must_use]
     pub fn tools(&self) -> Vec<ToolSpec> {
         self.plugins
             .iter()
@@ -1333,6 +1339,7 @@ fn external_plugin_status(
     }
 }
 
+#[must_use]
 pub fn default_plugin_directory() -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("PHOENIX_PLUGIN_DIR") {
         if !explicit.is_empty() {

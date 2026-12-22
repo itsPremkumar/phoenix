@@ -9,6 +9,7 @@ pub struct SecretFinding {
 }
 
 impl SecretFinding {
+    #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "field": self.field,
@@ -21,6 +22,7 @@ impl SecretFinding {
 // Secret patterns and field-name hints now come from the canonical loader in
 // phoenix-core, backed by config/security-redaction.json.
 
+#[must_use]
 pub fn scan_json(value: &serde_json::Value) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
     walk(value, &mut String::new(), &mut findings);
@@ -77,6 +79,7 @@ fn walk(value: &serde_json::Value, path: &mut String, findings: &mut Vec<SecretF
     }
 }
 
+#[must_use]
 pub fn scan_text(text: &str, field: &str) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -101,6 +104,7 @@ pub struct ScanReport {
 }
 
 impl ScanReport {
+    #[must_use]
     pub fn new(findings: Vec<SecretFinding>) -> Self {
         Self {
             clean: findings.is_empty(),
@@ -108,10 +112,11 @@ impl ScanReport {
         }
     }
 
+    #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "clean": self.clean,
-            "findings": self.findings.iter().map(|finding| finding.to_json()).collect::<Vec<_>>(),
+            "findings": self.findings.iter().map(SecretFinding::to_json).collect::<Vec<_>>(),
         })
     }
 }

@@ -28,7 +28,7 @@ async fn serve_sse_capturing_head(
                 break;
             }
         }
-        let _ = head_tx.send(captured);
+        drop(head_tx.send(captured));
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
@@ -40,13 +40,13 @@ async fn serve_sse_capturing_head(
 
 async fn stream_capture_head(
     model: Value,
-    headers: Option<std::collections::HashMap<String, String>>,
+    headers: Option<HashMap<String, String>>,
 ) -> String {
     let (addr, head_rx) = serve_sse_capturing_head(tier_sse()).await;
     let mut model = model;
     model["baseUrl"] = json!(format!("http://{addr}"));
     let model: Model = serde_json::from_value(model).unwrap();
-    let options = OpenAICompletionsOptions::from_base(crate::types::StreamOptions {
+    let options = OpenAICompletionsOptions::from_base(StreamOptions {
         api_key: Some("test".into()),
         headers,
         ..Default::default()
@@ -89,7 +89,7 @@ async fn wire_carries_one_content_type_application_json() {
 
 #[tokio::test]
 async fn wire_caller_content_type_override_wins() {
-    let headers = std::collections::HashMap::from([(
+    let headers = HashMap::from([(
         "Content-Type".to_string(),
         "application/vnd.api+json".to_string(),
     )]);

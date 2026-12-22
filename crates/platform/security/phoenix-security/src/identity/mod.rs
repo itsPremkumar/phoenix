@@ -10,8 +10,8 @@ pub use token::{
     generate_signing_key, hash_token, sign, verify, TokenClaims, TokenError, TokenKind,
 };
 
-impl From<token::TokenError> for phoenix_core::PhoenixError {
-    fn from(error: token::TokenError) -> Self {
-        phoenix_core::PhoenixError::Internal(error.to_string())
+impl From<TokenError> for phoenix_core::PhoenixError {
+    fn from(error: TokenError) -> Self {
+        Self::Internal(error.to_string())
     }
 }

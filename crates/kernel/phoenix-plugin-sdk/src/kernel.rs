@@ -13,6 +13,16 @@ pub struct PluginKernel {
     pub seams: Arc<SeamRegistry>,
 }
 
+impl std::fmt::Debug for PluginKernel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginKernel")
+            .field("effects", &self.effects)
+            .field("events", &self.events)
+            .field("seams", &self.seams)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for PluginKernel {
     fn default() -> Self {
         Self::new()
@@ -20,6 +30,7 @@ impl Default for PluginKernel {
 }
 
 impl PluginKernel {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             effects: Arc::new(EffectJournal::new()),
@@ -28,6 +39,9 @@ impl PluginKernel {
         }
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the effect or event limits are invalid.
     pub fn with_limits(
         effect_limits: EffectLimits,
         event_limits: EventLimits,
@@ -39,6 +53,9 @@ impl PluginKernel {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the effect journal rejects the record.
     pub fn record(
         &self,
         plugin: &str,
@@ -71,10 +88,12 @@ pub struct KernelRelease {
 }
 
 impl KernelRelease {
+    #[must_use]
     pub fn is_clean(&self) -> bool {
         self.effects.is_clean()
     }
 
+    #[must_use]
     pub fn summary(&self) -> String {
         format!(
             "{}; released {} seam role(s) and {} listener(s)",

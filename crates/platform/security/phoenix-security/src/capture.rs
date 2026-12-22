@@ -27,6 +27,7 @@ pub const SENSITIVE_HEADER_FRAGMENTS: &[&str] = &[
     "session",
 ];
 
+#[must_use]
 pub fn is_sensitive_header(name: &str) -> bool {
     // Normalize snake_case to kebab-case so `api_key`, `x_api_key` and
     // `access_token` match the header/fragment lists (which use dashes).
@@ -43,6 +44,7 @@ pub fn is_sensitive_header(name: &str) -> bool {
         .any(|fragment| normalized.contains(fragment))
 }
 
+#[must_use]
 pub fn redact_headers(
     headers: &[(String, String)],
     redactor: &Redactor,
@@ -58,6 +60,7 @@ pub fn redact_headers(
     redacted
 }
 
+#[must_use]
 pub fn redact_url(url: &str, redactor: &Redactor) -> String {
     let Some((base, query)) = url.split_once('?') else {
         return redactor.redact(url);
@@ -77,6 +80,7 @@ pub fn redact_url(url: &str, redactor: &Redactor) -> String {
     format!("{base}?{}", parts.join("&"))
 }
 
+#[must_use]
 pub fn redact_json(value: &serde_json::Value, redactor: &Redactor) -> serde_json::Value {
     match value {
         serde_json::Value::Object(map) => {

@@ -32,12 +32,18 @@ pub enum BoundaryError {
     Parse(String, String),
 }
 
+/// # Errors
+///
+/// Returns an error when the matrix file cannot be read or parsed.
 pub fn load_matrix(path: &Path) -> Result<BoundaryMatrix, BoundaryError> {
     let contents = std::fs::read_to_string(path)
         .map_err(|error| BoundaryError::Io(path.display().to_string(), error.to_string()))?;
     parse_matrix(&contents, &path.display().to_string())
 }
 
+/// # Errors
+///
+/// Returns an error when the TOML contents are not a valid boundary matrix.
 pub fn parse_matrix(contents: &str, label: &str) -> Result<BoundaryMatrix, BoundaryError> {
     #[derive(Deserialize)]
     struct Raw {
@@ -59,6 +65,9 @@ pub fn parse_matrix(contents: &str, label: &str) -> Result<BoundaryMatrix, Bound
     })
 }
 
+/// # Errors
+///
+/// Returns an error when a workspace member manifest cannot be read or parsed.
 pub fn workspace_edges(
     crates_dir: &Path,
     workspace_manifest: &Path,
@@ -219,6 +228,7 @@ fn workspace_path_dependencies(
     Ok(names)
 }
 
+#[must_use]
 pub fn violations(
     matrix: &BoundaryMatrix,
     edges: &BTreeMap<String, BTreeSet<String>>,
@@ -245,6 +255,7 @@ pub fn violations(
     found
 }
 
+#[must_use]
 pub fn undeclared_crates(
     matrix: &BoundaryMatrix,
     edges: &BTreeMap<String, BTreeSet<String>>,

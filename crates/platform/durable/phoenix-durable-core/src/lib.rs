@@ -43,14 +43,17 @@ pub use taskdef::{Phase, PhaseFn, PhaseResult, TaskCtx, TaskFailure, TaskSpec};
 
 pub const PX_PREFIX: &str = "px.";
 
+#[must_use]
 pub fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
+#[must_use]
 pub fn is_reserved_kind(kind: &str) -> bool {
     kind.starts_with(PX_PREFIX)
 }
 
+#[must_use]
 pub fn root_conversation_id() -> String {
     "root".to_string()
 }

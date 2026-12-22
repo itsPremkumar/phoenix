@@ -2,6 +2,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{validate_manifest, PluginActivation, PluginError, PluginManifest};
 
+/// # Errors
+///
+/// Returns an error when the catalog is too large, a manifest is invalid, a
+/// dependency is missing, or the dependency graph has a cycle.
 pub fn plan_activation(
     manifests: &[PluginManifest],
     configuration: &BTreeMap<String, PluginActivation>,
@@ -31,7 +35,9 @@ pub fn plan_activation(
         .cloned()
         .collect::<BTreeSet<_>>();
     for id in &enabled {
-        let manifest = declared[id];
+        let Some(manifest) = declared.get(id) else {
+            continue;
+        };
         for dependency in &manifest.dependencies {
             if !enabled.contains(dependency) {
                 return Err(PluginError::MissingDependency {
@@ -78,7 +84,10 @@ pub fn plan_activation(
             }
             marks.insert(id.clone(), 1);
             stack.push((id.clone(), true));
-            let mut dependencies = declared[&id].dependencies.clone();
+            let Some(manifest) = declared.get(&id) else {
+                continue;
+            };
+            let mut dependencies = manifest.dependencies.clone();
             dependencies.sort();
             for dependency in dependencies.into_iter().rev() {
                 stack.push((dependency, false));

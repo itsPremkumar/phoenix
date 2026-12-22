@@ -15,13 +15,14 @@ use crate::providers::openai_completions::{decode_reasoning_details, ResolvedCom
 use crate::providers::transform_messages::transform_messages_with_normalizer;
 use crate::providers::usage_guard;
 use crate::types::{
-    AssistantContent, Context, MessageExt, Model, ModelInput, StopReason, TextContent,
-    ThinkingContent, Tool, ToolCall, Usage, UsageCost, UserMessageContent, UserOrToolContent,
+    AssistantContent, AssistantMessage, Context, MessageExt, Model, ModelInput, StopReason,
+    TextContent, ThinkingContent, Tool, ToolCall, Usage, UsageCost, UserMessageContent,
+    UserOrToolContent,
 };
 use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
 
 #[allow(clippy::too_many_lines)]
-pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompat) -> Vec<Value> {
+pub(crate) fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompat) -> Vec<Value> {
     use crate::types::Message;
     let mut params: Vec<Value> = Vec::new();
 
@@ -46,7 +47,9 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompa
     let mut last_role: Option<&'static str> = None;
     let mut index = 0usize;
     while index < transformed.len() {
-        let msg = &transformed[index];
+        let Some(msg) = transformed.get(index) else {
+            break;
+        };
         if compat.requires_assistant_after_tool_result
             && last_role == Some("toolResult")
             && matches!(msg, Message::User(_))
@@ -58,223 +61,21 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompa
         }
 
         match msg {
-            Message::User(user) => match &user.content {
-                UserMessageContent::Text(text) => params.push(json!({
-                    "role": "user",
-                    "content": sanitize_surrogates(text),
-                })),
-                UserMessageContent::Blocks(blocks) => {
-                    let content_blocks: Vec<Value> = blocks
-                        .iter()
-                        .map(|item| match crate::types::user_block_payload(item) {
-                            crate::types::UserBlockPayload::Text(text) => json!({
-                                "type": "text",
-                                "text": sanitize_surrogates(text),
-                            }),
-                            crate::types::UserBlockPayload::Image { data, mime_type } => json!({
-                                "type": "image_url",
-                                "image_url": { "url": format!("data:{mime_type};base64,{data}") },
-                            }),
-                            crate::types::UserBlockPayload::Opaque(json) => json!({
-                                "type": "text",
-                                "text": sanitize_surrogates(&json),
-                            }),
-                        })
-                        .collect();
-                    if content_blocks.is_empty() {
-                        index += 1;
-                        continue;
-                    }
-                    params.push(json!({
-                        "role": "user",
-                        "content": content_blocks,
-                    }));
+            Message::User(user) => {
+                if let Some(value) = convert_user_message(user) {
+                    params.push(value);
                 }
-            },
+            }
             Message::Assistant(assistant) => {
-                let mut assistant_msg = Map::new();
-                assistant_msg.insert("role".into(), json!("assistant"));
-                assistant_msg.insert(
-                    "content".into(),
-                    if compat.requires_assistant_after_tool_result {
-                        json!("")
-                    } else {
-                        Value::Null
-                    },
-                );
-
-                let text_blocks: Vec<&TextContent> = assistant
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        AssistantContent::Text(text) if !text.text.trim().is_empty() => Some(text),
-                        _ => None,
-                    })
-                    .collect();
-                let assistant_text = text_blocks
-                    .iter()
-                    .map(|block| sanitize_surrogates(&block.text))
-                    .collect::<String>();
-
-                let replay_reasoning_details: Vec<Value> = assistant
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        AssistantContent::Thinking(thinking) => {
-                            decode_reasoning_details(thinking.thinking_signature.as_deref())
-                        }
-                        _ => None,
-                    })
-                    .flatten()
-                    .collect();
-                if !replay_reasoning_details.is_empty() {
-                    assistant_msg
-                        .insert("reasoning_details".into(), json!(replay_reasoning_details));
+                if let Some(value) = convert_assistant_message(assistant, model, compat) {
+                    params.push(value);
                 }
-
-                let non_empty_thinking_blocks: Vec<&ThinkingContent> = assistant
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        AssistantContent::Thinking(thinking)
-                            if decode_reasoning_details(thinking.thinking_signature.as_deref())
-                                .is_none()
-                                && !thinking.thinking.trim().is_empty() =>
-                        {
-                            Some(thinking)
-                        }
-                        _ => None,
-                    })
-                    .collect();
-
-                if !non_empty_thinking_blocks.is_empty() {
-                    if compat.requires_thinking_as_text {
-                        let thinking_text = non_empty_thinking_blocks
-                            .iter()
-                            .map(|block| sanitize_surrogates(&block.thinking))
-                            .collect::<Vec<_>>()
-                            .join("\n\n");
-                        assistant_msg.insert(
-                            "content".into(),
-                            json!([{
-                                "type": "text",
-                                "text": thinking_text,
-                            }]),
-                        );
-                        for block in &text_blocks {
-                            assistant_msg["content"]
-                                .as_array_mut()
-                                .expect("content is an array")
-                                .push(json!({
-                                    "type": "text",
-                                    "text": sanitize_surrogates(&block.text),
-                                }));
-                        }
-                    } else {
-                        if !assistant_text.is_empty() {
-                            assistant_msg.insert("content".into(), json!(assistant_text));
-                        }
-
-                        let reasoning_text = non_empty_thinking_blocks
-                            .iter()
-                            .map(|block| sanitize_surrogates(&block.thinking))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        let reasoning_field =
-                            if compat.requires_reasoning_content_on_assistant_messages {
-                                Some("reasoning_content")
-                            } else {
-                                non_empty_thinking_blocks[0].thinking_signature.as_deref()
-                            };
-                        match reasoning_field {
-                            Some(field) => {
-                                assistant_msg.insert(field.to_string(), json!(reasoning_text));
-                            }
-                            None => {
-                                assistant_msg.insert(
-                                    "content".into(),
-                                    if assistant_text.is_empty() {
-                                        json!(reasoning_text)
-                                    } else {
-                                        json!(format!("{reasoning_text}\n\n{assistant_text}"))
-                                    },
-                                );
-                            }
-                        }
-                    }
-                } else if !assistant_text.is_empty() {
-                    assistant_msg.insert("content".into(), json!(assistant_text));
-                }
-
-                let tool_calls: Vec<&ToolCall> = assistant
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        AssistantContent::ToolCall(tool_call) => Some(tool_call),
-                        _ => None,
-                    })
-                    .collect();
-                if !tool_calls.is_empty() {
-                    assistant_msg.insert(
-                        "tool_calls".into(),
-                        json!(tool_calls
-                            .iter()
-                            .map(|tool_call| json!({
-                                "id": tool_call.id,
-                                "type": "function",
-                                "function": {
-                                    "name": tool_call.name,
-                                    "arguments": serde_json::Value::Object(tool_call.arguments.clone()).to_string(),
-                                },
-                            }))
-                            .collect::<Vec<_>>()),
-                    );
-                    let reasoning_details: Vec<Value> = tool_calls
-                        .iter()
-                        .filter_map(|tool_call| {
-                            tool_call
-                                .thought_signature
-                                .as_ref()
-                                .and_then(|signature| serde_json::from_str(signature).ok())
-                        })
-                        .collect();
-                    if !reasoning_details.is_empty() && replay_reasoning_details.is_empty() {
-                        assistant_msg.insert("reasoning_details".into(), json!(reasoning_details));
-                    }
-                }
-                if compat.requires_reasoning_content_on_assistant_messages
-                    && model.reasoning
-                    && !assistant_msg.contains_key("reasoning_content")
-                {
-                    assistant_msg.insert("reasoning_content".into(), json!(""));
-                }
-                if !replay_reasoning_details.is_empty()
-                    && assistant_msg.get("content") == Some(&Value::Null)
-                    && !assistant_msg.contains_key("tool_calls")
-                {
-                    assistant_msg.insert("content".into(), json!(""));
-                }
-                let content_value = assistant_msg.get("content");
-                let has_content = match content_value {
-                    Some(Value::Null) | None => false,
-                    Some(Value::String(text)) => !text.is_empty(),
-                    Some(Value::Array(array)) => !array.is_empty(),
-                    Some(_) => true,
-                };
-                if !has_content
-                    && !assistant_msg.contains_key("tool_calls")
-                    && replay_reasoning_details.is_empty()
-                {
-                    index += 1;
-                    continue;
-                }
-                params.push(Value::Object(assistant_msg));
             }
             Message::ToolResult(_) => {
                 let mut image_blocks: Vec<Value> = Vec::new();
                 let mut j = index;
                 while j < transformed.len() {
-                    let Message::ToolResult(tool_msg) = &transformed[j] else {
+                    let Some(Message::ToolResult(tool_msg)) = transformed.get(j) else {
                         break;
                     };
 
@@ -332,24 +133,24 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompa
                 index = j;
                 if image_blocks.is_empty() {
                     last_role = Some("toolResult");
-                } else {
-                    if compat.requires_assistant_after_tool_result {
-                        params.push(json!({
-                            "role": "assistant",
-                            "content": "I have processed the tool results.",
-                        }));
-                    }
-                    let mut content_items = vec![json!({
-                        "type": "text",
-                        "text": "Attached image(s) from tool result:",
-                    })];
-                    content_items.extend(image_blocks);
-                    params.push(json!({
-                        "role": "user",
-                        "content": content_items,
-                    }));
-                    last_role = Some("user");
+                    continue;
                 }
+                if compat.requires_assistant_after_tool_result {
+                    params.push(json!({
+                        "role": "assistant",
+                        "content": "I have processed the tool results.",
+                    }));
+                }
+                let mut content_items = vec![json!({
+                    "type": "text",
+                    "text": "Attached image(s) from tool result:",
+                })];
+                content_items.extend(image_blocks);
+                params.push(json!({
+                    "role": "user",
+                    "content": content_items,
+                }));
+                last_role = Some("user");
                 continue;
             }
         }
@@ -361,7 +162,239 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompa
     params
 }
 
-pub fn normalize_tool_call_id(id: &str, model: &Model) -> String {
+fn convert_user_message(user: &crate::types::UserMessage) -> Option<Value> {
+    match &user.content {
+        UserMessageContent::Text(text) => Some(json!({
+            "role": "user",
+            "content": sanitize_surrogates(text),
+        })),
+        UserMessageContent::Blocks(blocks) => {
+            let content_blocks: Vec<Value> = blocks
+                .iter()
+                .map(|item| match crate::types::user_block_payload(item) {
+                    crate::types::UserBlockPayload::Text(text) => json!({
+                        "type": "text",
+                        "text": sanitize_surrogates(text),
+                    }),
+                    crate::types::UserBlockPayload::Image { data, mime_type } => json!({
+                        "type": "image_url",
+                        "image_url": { "url": format!("data:{mime_type};base64,{data}") },
+                    }),
+                    crate::types::UserBlockPayload::Opaque(json) => json!({
+                        "type": "text",
+                        "text": sanitize_surrogates(&json),
+                    }),
+                })
+                .collect();
+            if content_blocks.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "role": "user",
+                "content": content_blocks,
+            }))
+        }
+    }
+}
+
+fn convert_assistant_message(
+    assistant: &AssistantMessage,
+    model: &Model,
+    compat: &ResolvedCompat,
+) -> Option<Value> {
+    let mut assistant_msg = Map::new();
+    assistant_msg.insert("role".into(), json!("assistant"));
+    assistant_msg.insert(
+        "content".into(),
+        if compat.requires_assistant_after_tool_result {
+            json!("")
+        } else {
+            Value::Null
+        },
+    );
+
+    let text_blocks: Vec<&TextContent> = assistant
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            AssistantContent::Text(text) if !text.text.trim().is_empty() => Some(text),
+            _ => None,
+        })
+        .collect();
+    let assistant_text = text_blocks
+        .iter()
+        .map(|block| sanitize_surrogates(&block.text))
+        .collect::<String>();
+
+    let replay_reasoning_details: Vec<Value> = assistant
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            AssistantContent::Thinking(thinking) => {
+                decode_reasoning_details(thinking.thinking_signature.as_deref())
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if !replay_reasoning_details.is_empty() {
+        assistant_msg.insert("reasoning_details".into(), json!(replay_reasoning_details));
+    }
+
+    let non_empty_thinking_blocks: Vec<&ThinkingContent> = assistant
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            AssistantContent::Thinking(thinking)
+                if decode_reasoning_details(thinking.thinking_signature.as_deref()).is_none()
+                    && !thinking.thinking.trim().is_empty() =>
+            {
+                Some(thinking)
+            }
+            _ => None,
+        })
+        .collect();
+
+    apply_thinking_content(
+        &mut assistant_msg,
+        &non_empty_thinking_blocks,
+        &text_blocks,
+        &assistant_text,
+        compat,
+    );
+
+    let tool_calls: Vec<&ToolCall> = assistant
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            AssistantContent::ToolCall(tool_call) => Some(tool_call),
+            _ => None,
+        })
+        .collect();
+    if !tool_calls.is_empty() {
+        assistant_msg.insert(
+            "tool_calls".into(),
+            json!(tool_calls
+                .iter()
+                .map(|tool_call| json!({
+                    "id": tool_call.id,
+                    "type": "function",
+                    "function": {
+                        "name": tool_call.name,
+                        "arguments": Value::Object(tool_call.arguments.clone()).to_string(),
+                    },
+                }))
+                .collect::<Vec<_>>()),
+        );
+        let reasoning_details: Vec<Value> = tool_calls
+            .iter()
+            .filter_map(|tool_call| {
+                tool_call
+                    .thought_signature
+                    .as_ref()
+                    .and_then(|signature| serde_json::from_str(signature).ok())
+            })
+            .collect();
+        if !reasoning_details.is_empty() && replay_reasoning_details.is_empty() {
+            assistant_msg.insert("reasoning_details".into(), json!(reasoning_details));
+        }
+    }
+    if compat.requires_reasoning_content_on_assistant_messages
+        && model.reasoning
+        && !assistant_msg.contains_key("reasoning_content")
+    {
+        assistant_msg.insert("reasoning_content".into(), json!(""));
+    }
+    if !replay_reasoning_details.is_empty()
+        && assistant_msg.get("content") == Some(&Value::Null)
+        && !assistant_msg.contains_key("tool_calls")
+    {
+        assistant_msg.insert("content".into(), json!(""));
+    }
+    let content_value = assistant_msg.get("content");
+    let has_content = match content_value {
+        Some(Value::Null) | None => false,
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(array)) => !array.is_empty(),
+        Some(_) => true,
+    };
+    if !has_content && !assistant_msg.contains_key("tool_calls") && replay_reasoning_details.is_empty()
+    {
+        return None;
+    }
+    Some(Value::Object(assistant_msg))
+}
+
+fn apply_thinking_content(
+    assistant_msg: &mut Map<String, Value>,
+    thinking_blocks: &[&ThinkingContent],
+    text_blocks: &[&TextContent],
+    assistant_text: &str,
+    compat: &ResolvedCompat,
+) {
+    if thinking_blocks.is_empty() {
+        if !assistant_text.is_empty() {
+            assistant_msg.insert("content".into(), json!(assistant_text));
+        }
+        return;
+    }
+    if compat.requires_thinking_as_text {
+        let thinking_text = thinking_blocks
+            .iter()
+            .map(|block| sanitize_surrogates(&block.thinking))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        assistant_msg.insert(
+            "content".into(),
+            json!([{
+                "type": "text",
+                "text": thinking_text,
+            }]),
+        );
+        for block in text_blocks {
+            if let Some(content) = assistant_msg.get_mut("content").and_then(Value::as_array_mut) {
+                content.push(json!({
+                    "type": "text",
+                    "text": sanitize_surrogates(&block.text),
+                }));
+            }
+        }
+        return;
+    }
+    if !assistant_text.is_empty() {
+        assistant_msg.insert("content".into(), json!(assistant_text));
+    }
+
+    let reasoning_text = thinking_blocks
+        .iter()
+        .map(|block| sanitize_surrogates(&block.thinking))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let reasoning_field = if compat.requires_reasoning_content_on_assistant_messages {
+        Some("reasoning_content")
+    } else {
+        thinking_blocks
+            .first()
+            .and_then(|block| block.thinking_signature.as_deref())
+    };
+    match reasoning_field {
+        Some(field) => {
+            assistant_msg.insert(field.to_string(), json!(reasoning_text));
+        }
+        None => {
+            assistant_msg.insert(
+                "content".into(),
+                if assistant_text.is_empty() {
+                    json!(reasoning_text)
+                } else {
+                    json!(format!("{reasoning_text}\n\n{assistant_text}"))
+                },
+            );
+        }
+    }
+}
+
+pub(crate) fn normalize_tool_call_id(id: &str, model: &Model) -> String {
     if id.contains('|') {
         let call_id = id.split('|').next().unwrap_or("");
         call_id
@@ -382,7 +415,7 @@ pub fn normalize_tool_call_id(id: &str, model: &Model) -> String {
     }
 }
 
-pub fn convert_tools(tools: &[Tool], compat: &ResolvedCompat) -> Vec<Value> {
+pub(crate) fn convert_tools(tools: &[Tool], compat: &ResolvedCompat) -> Vec<Value> {
     tools
         .iter()
         .map(|tool| {

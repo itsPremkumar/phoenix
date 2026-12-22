@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use phoenix_arch_tests::{composition, declarations_dir, panics, repo_root};
@@ -34,6 +33,5 @@ fn main() -> ExitCode {
     let total: u64 = baseline.files.values().sum();
     println!("  {total} panics across {} files", baseline.files.len());
 
-    let _ = BTreeMap::<String, u64>::new();
     ExitCode::SUCCESS
 }

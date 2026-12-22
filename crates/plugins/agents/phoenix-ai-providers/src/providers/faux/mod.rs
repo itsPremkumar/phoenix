@@ -64,7 +64,7 @@ pub fn faux_tool_call(
     id: Option<&str>,
 ) -> AssistantContent {
     AssistantContent::ToolCall(ToolCall {
-        id: id.map_or_else(|| random_id("tool"), std::string::ToString::to_string),
+        id: id.map_or_else(|| random_id("tool"), ToString::to_string),
         name: name.to_string(),
         arguments: arguments.as_object().cloned().unwrap_or_default(),
         thought_signature: None,
@@ -130,6 +130,21 @@ pub enum FauxResponseStep {
     Factory(FauxResponseFactory),
 }
 
+impl std::fmt::Debug for FauxResponseStep {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Message(message) => formatter.debug_tuple("Message").field(message).finish(),
+            Self::Delayed { message, delay_ms } => formatter
+                .debug_struct("Delayed")
+                .field("message", message)
+                .field("delay_ms", delay_ms)
+                .finish(),
+            Self::Factory(_) => formatter.write_str("Factory(..)"),
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct FauxProviderRegistration {
     pub api: String,
     pub models: Vec<Model>,
@@ -137,7 +152,7 @@ pub struct FauxProviderRegistration {
     state: Arc<FauxSharedState>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct FauxSharedState {
     call_count: Mutex<u64>,
     received_api_keys: Mutex<Vec<Option<String>>>,
@@ -147,18 +162,24 @@ struct FauxSharedState {
     repeat_last_response: std::sync::atomic::AtomicBool,
 }
 
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 impl FauxSharedState {
     fn next_step(&self) -> Option<FauxResponseStep> {
         let repeat = self
             .repeat_last_response
             .load(std::sync::atomic::Ordering::Relaxed);
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = lock_unpoisoned(&self.pending);
         match pending.pop_front_step() {
             Some(step) => {
-                *self.last_served.lock().unwrap() = Some(step.clone());
+                *lock_unpoisoned(&self.last_served) = Some(step.clone());
                 Some(step)
             }
-            None if repeat => self.last_served.lock().unwrap().clone(),
+            None if repeat => lock_unpoisoned(&self.last_served).clone(),
             None => None,
         }
     }
@@ -167,7 +188,10 @@ impl FauxSharedState {
 impl FauxProviderRegistration {
     #[must_use]
     pub fn get_model(&self) -> Model {
-        self.models[0].clone()
+        self.models
+            .first()
+            .cloned()
+            .unwrap_or_else(default_faux_model)
     }
 
     #[must_use]
@@ -180,25 +204,25 @@ impl FauxProviderRegistration {
 
     #[must_use]
     pub fn call_count(&self) -> u64 {
-        *self.state.call_count.lock().unwrap()
+        *lock_unpoisoned(&self.state.call_count)
     }
 
     #[must_use]
     pub fn received_api_keys(&self) -> Vec<Option<String>> {
-        self.state.received_api_keys.lock().unwrap().clone()
+        lock_unpoisoned(&self.state.received_api_keys).clone()
     }
 
     pub fn set_responses(&self, responses: Vec<FauxResponseStep>) {
-        *self.state.pending.lock().unwrap() = responses;
+        *lock_unpoisoned(&self.state.pending) = responses;
     }
 
     pub fn append_responses(&self, responses: Vec<FauxResponseStep>) {
-        self.state.pending.lock().unwrap().extend(responses);
+        lock_unpoisoned(&self.state.pending).extend(responses);
     }
 
     #[must_use]
     pub fn get_pending_response_count(&self) -> usize {
-        self.state.pending.lock().unwrap().len()
+        lock_unpoisoned(&self.state.pending).len()
     }
 
     pub fn set_repeat_last_response(&self, repeat: bool) {
@@ -300,14 +324,10 @@ fn serialize_context(context: &Context) -> String {
 }
 
 fn common_prefix_length(a: &str, b: &str) -> usize {
-    let a_chars: Vec<char> = a.chars().collect();
-    let b_chars: Vec<char> = b.chars().collect();
-    let length = a_chars.len().min(b_chars.len());
-    let mut index = 0;
-    while index < length && a_chars[index] == b_chars[index] {
-        index += 1;
-    }
-    index
+    a.chars()
+        .zip(b.chars())
+        .take_while(|(left, right)| left == right)
+        .count()
 }
 
 fn with_usage_estimate(
@@ -332,7 +352,7 @@ fn with_usage_estimate(
 
     if let Some(session_id) = session_id {
         if !cache_retention_none.unwrap_or(false) {
-            let mut cache = prompt_cache.lock().unwrap();
+            let mut cache = lock_unpoisoned(prompt_cache);
             if let Some(previous_prompt) = cache.get(&session_id).cloned() {
                 let cached_chars = common_prefix_length(&previous_prompt, &prompt_text);
                 let cached_prefix: String = previous_prompt.chars().take(cached_chars).collect();
@@ -372,7 +392,9 @@ fn split_string_by_token_size(
         let token_size = rng.gen_range(min_token_size..=max_token_size);
         let char_size = (token_size * 4).max(1);
         let end = (index + char_size).min(chars.len());
-        chunks.push(chars[index..end].iter().collect());
+        chunks.push(chars.get(index..end).map_or_else(String::new, |slice| {
+            slice.iter().collect()
+        }));
         index = end;
     }
     if chunks.is_empty() {
@@ -427,13 +449,15 @@ fn create_aborted_message(partial: &AssistantMessage) -> AssistantMessage {
 }
 
 async fn schedule_chunk(chunk: &str, tokens_per_second: Option<f64>) {
-    if let Some(rate) = tokens_per_second {
-        if rate > 0.0 {
-            #[allow(clippy::cast_precision_loss)]
-            let delay_ms = (estimate_tokens(chunk) as f64 / rate) * 1000.0;
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            tokio::time::sleep(std::time::Duration::from_millis(delay_ms as u64)).await;
-        }
+    let Some(rate) = tokens_per_second else {
+        return;
+    };
+    if rate <= 0.0 {
+        return;
+    }
+    let tokens = f64::from(u32::try_from(estimate_tokens(chunk)).unwrap_or(u32::MAX));
+    if let Ok(delay) = std::time::Duration::try_from_secs_f64(tokens / rate) {
+        tokio::time::sleep(delay).await;
     }
 }
 
@@ -463,7 +487,7 @@ async fn stream_with_deltas(
         partial: partial.clone(),
     });
 
-    for index in 0..message.content.len() {
+    for (index, block) in message.content.iter().enumerate() {
         if signal.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
             let aborted = create_aborted_message(&partial);
             writer.push(AssistantMessageEvent::Error {
@@ -474,7 +498,8 @@ async fn stream_with_deltas(
             return;
         }
 
-        let block = message.content[index].clone();
+        let content_index = u64::try_from(index).unwrap_or(u64::MAX);
+        let block = block.clone();
 
         match block {
             AssistantContent::Thinking(thinking_block) => {
@@ -487,7 +512,7 @@ async fn stream_with_deltas(
                         rest: Map::default(),
                     }));
                 writer.push(AssistantMessageEvent::ThinkingStart {
-                    content_index: index as u64,
+                    content_index,
                     partial: partial.clone(),
                 });
                 for chunk in split_string_by_token_size(
@@ -511,13 +536,13 @@ async fn stream_with_deltas(
                         content.thinking += &chunk;
                     }
                     writer.push(AssistantMessageEvent::ThinkingDelta {
-                        content_index: index as u64,
+                        content_index,
                         delta: chunk,
                         partial: partial.clone(),
                     });
                 }
                 writer.push(AssistantMessageEvent::ThinkingEnd {
-                    content_index: index as u64,
+                    content_index,
                     content: thinking_block.thinking,
                     partial: partial.clone(),
                 });
@@ -529,7 +554,7 @@ async fn stream_with_deltas(
                     rest: Map::default(),
                 }));
                 writer.push(AssistantMessageEvent::TextStart {
-                    content_index: index as u64,
+                    content_index,
                     partial: partial.clone(),
                 });
                 for chunk in
@@ -549,13 +574,13 @@ async fn stream_with_deltas(
                         content.text += &chunk;
                     }
                     writer.push(AssistantMessageEvent::TextDelta {
-                        content_index: index as u64,
+                        content_index,
                         delta: chunk,
                         partial: partial.clone(),
                     });
                 }
                 writer.push(AssistantMessageEvent::TextEnd {
-                    content_index: index as u64,
+                    content_index,
                     content: text_block.text,
                     partial: partial.clone(),
                 });
@@ -569,7 +594,7 @@ async fn stream_with_deltas(
                     rest: Map::default(),
                 }));
                 writer.push(AssistantMessageEvent::ToolcallStart {
-                    content_index: index as u64,
+                    content_index,
                     partial: partial.clone(),
                 });
                 let arguments_text =
@@ -588,7 +613,7 @@ async fn stream_with_deltas(
                         return;
                     }
                     writer.push(AssistantMessageEvent::ToolcallDelta {
-                        content_index: index as u64,
+                        content_index,
                         delta: chunk,
                         partial: partial.clone(),
                     });
@@ -597,7 +622,7 @@ async fn stream_with_deltas(
                     content.arguments.clone_from(&tool_call_block.arguments);
                 }
                 writer.push(AssistantMessageEvent::ToolcallEnd {
-                    content_index: index as u64,
+                    content_index,
                     tool_call: tool_call_block.clone(),
                     partial: partial.clone(),
                 });
@@ -621,7 +646,7 @@ async fn stream_with_deltas(
     writer.end(Some(message.clone()));
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct RegisterFauxProviderOptions {
     pub api: Option<String>,
     pub provider: Option<String>,
@@ -657,11 +682,8 @@ pub fn register_faux_provider(options: RegisterFauxProviderOptions) -> FauxProvi
         ) -> AssistantMessageEventStream {
             let (writer, reader) = create_assistant_message_event_stream();
             let step = self.state.next_step();
-            *self.state.call_count.lock().unwrap() += 1;
-            self.state
-                .received_api_keys
-                .lock()
-                .unwrap()
+            *lock_unpoisoned(&self.state.call_count) += 1;
+            lock_unpoisoned(&self.state.received_api_keys)
                 .push(options.and_then(|options| options.api_key.clone()));
 
             let state = self.state.clone();
@@ -739,7 +761,7 @@ pub fn register_faux_provider(options: RegisterFauxProviderOptions) -> FauxProvi
                         Ok(message)
                     }
                     FauxResponseStep::Factory(factory) => {
-                        let call_count = *state.call_count.lock().unwrap();
+                        let call_count = *lock_unpoisoned(&state.call_count);
                         factory(&context, options.as_ref(), call_count, &model)
                     }
                 };
@@ -806,42 +828,13 @@ pub fn register_faux_provider(options: RegisterFauxProviderOptions) -> FauxProvi
     });
     let tokens_per_second = options.tokens_per_second;
 
-    let model_definitions = options.models.unwrap_or_else(|| {
-        vec![FauxModelDefinition {
-            id: DEFAULT_MODEL_ID.to_string(),
-            name: Some(DEFAULT_MODEL_NAME.to_string()),
-            reasoning: Some(false),
-            input: Some(vec![ModelInput::Text, ModelInput::Image]),
-            cost: None,
-            context_window: Some(128_000),
-            max_tokens: Some(16_384),
-        }]
-    });
+    let model_definitions = options
+        .models
+        .filter(|definitions| !definitions.is_empty())
+        .unwrap_or_else(|| vec![default_model_definition()]);
     let models: Vec<Model> = model_definitions
         .iter()
-        .map(|definition| Model {
-            id: definition.id.clone(),
-            name: definition
-                .name
-                .clone()
-                .unwrap_or_else(|| definition.id.clone()),
-            api: api.clone(),
-            provider: provider_name.clone(),
-            base_url: DEFAULT_BASE_URL.to_string(),
-            reasoning: definition.reasoning.unwrap_or(false),
-            thinking_level_map: None,
-            input: definition
-                .input
-                .clone()
-                .unwrap_or_else(|| vec![ModelInput::Text, ModelInput::Image]),
-            cost: definition.cost.unwrap_or_else(zero_model_cost),
-            context_window: definition.context_window.unwrap_or(128_000),
-            max_tokens: definition.max_tokens.unwrap_or(16_384),
-            max_tokens_explicit: false,
-            featured: None,
-            headers: None,
-            compat: None,
-        })
+        .map(|definition| build_model(definition, &api, &provider_name))
         .collect();
 
     let stream_impl = FauxStream {
@@ -864,6 +857,48 @@ pub fn register_faux_provider(options: RegisterFauxProviderOptions) -> FauxProvi
 
 trait PopFront {
     fn pop_front_step(&mut self) -> Option<FauxResponseStep>;
+}
+
+fn default_model_definition() -> FauxModelDefinition {
+    FauxModelDefinition {
+        id: DEFAULT_MODEL_ID.to_string(),
+        name: Some(DEFAULT_MODEL_NAME.to_string()),
+        reasoning: Some(false),
+        input: Some(vec![ModelInput::Text, ModelInput::Image]),
+        cost: None,
+        context_window: Some(128_000),
+        max_tokens: Some(16_384),
+    }
+}
+
+fn build_model(definition: &FauxModelDefinition, api: &str, provider: &str) -> Model {
+    Model {
+        id: definition.id.clone(),
+        name: definition
+            .name
+            .clone()
+            .unwrap_or_else(|| definition.id.clone()),
+        api: api.to_string(),
+        provider: provider.to_string(),
+        base_url: DEFAULT_BASE_URL.to_string(),
+        reasoning: definition.reasoning.unwrap_or(false),
+        thinking_level_map: None,
+        input: definition
+            .input
+            .clone()
+            .unwrap_or_else(|| vec![ModelInput::Text, ModelInput::Image]),
+        cost: definition.cost.unwrap_or_else(zero_model_cost),
+        context_window: definition.context_window.unwrap_or(128_000),
+        max_tokens: definition.max_tokens.unwrap_or(16_384),
+        max_tokens_explicit: false,
+        featured: None,
+        headers: None,
+        compat: None,
+    }
+}
+
+fn default_faux_model() -> Model {
+    build_model(&default_model_definition(), DEFAULT_API, DEFAULT_PROVIDER)
 }
 
 impl PopFront for Vec<FauxResponseStep> {

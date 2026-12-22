@@ -10,6 +10,7 @@ pub const MAX_PLAN_TARGETS: usize = 256;
 
 pub const FORBIDDEN_PATH_SEGMENTS: &[&str] = &["__proto__", "prototype", "constructor"];
 
+#[must_use]
 pub fn is_forbidden_segment(segment: &str) -> bool {
     FORBIDDEN_PATH_SEGMENTS.contains(&segment)
 }

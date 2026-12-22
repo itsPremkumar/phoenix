@@ -15,7 +15,7 @@ fn bounded_redacted(message: &str) -> String {
         .collect()
 }
 
-pub fn openai_sdk_error_message(status: u16, body: &str) -> String {
+pub(crate) fn openai_sdk_error_message(status: u16, body: &str) -> String {
     let parsed = match serde_json::from_str::<Value>(body) {
         Ok(value) if js_truthy(&value) => Some(value),
         _ => None,
@@ -39,7 +39,7 @@ pub fn openai_sdk_error_message(status: u16, body: &str) -> String {
     }
 }
 
-pub fn openai_http_error(
+pub(crate) fn openai_http_error(
     status: u16,
     body: &str,
     headers: std::collections::HashMap<String, String>,
@@ -56,7 +56,7 @@ pub fn openai_http_error(
     }))
 }
 
-pub fn openrouter_raw_metadata(error: &ProviderError) -> Option<String> {
+pub(crate) fn openrouter_raw_metadata(error: &ProviderError) -> Option<String> {
     let body = match error {
         ProviderError::Http(http) => http.body.as_deref()?,
         _ => return None,
@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn http_error_carries_structured_pieces() {
-        let mut headers = std::collections::HashMap::new();
+        let mut headers = HashMap::new();
         headers.insert("x-request-id".to_string(), "req_1".to_string());
         let error = openai_http_error(400, r#"{"error": {"message": "bad"}}"#, headers.clone());
         let http = match &error {

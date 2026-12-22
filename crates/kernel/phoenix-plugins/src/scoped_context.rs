@@ -32,7 +32,7 @@ impl ContextBackend for ScopedContext {
             let mut store = self
                 .services
                 .write()
-                .unwrap_or_else(|error| error.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let key = (name.clone(), type_id);
             if let Some((owner, _)) = store.values.get(&key) {
                 return Err(PluginError::DuplicateService {
@@ -59,7 +59,7 @@ impl ContextBackend for ScopedContext {
             let mut tools = self
                 .tools
                 .write()
-                .unwrap_or_else(|error| error.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if tools.contains_key(&spec.name) {
                 return Err(PluginError::DuplicateTool(spec.name));
             }
@@ -77,7 +77,7 @@ impl ContextBackend for ScopedContext {
             let store = self
                 .services
                 .read()
-                .unwrap_or_else(|error| error.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some((_, value)) = store.values.get(&(name.into(), type_id)) {
                 return Ok(value.clone());
             }
@@ -103,7 +103,7 @@ impl ContextBackend for ScopedContext {
         let mut names = self
             .tools
             .read()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .keys()
             .cloned()
             .collect::<Vec<_>>();
@@ -117,8 +117,12 @@ impl ContextBackend for ScopedContext {
             let mut routes = self
                 .routes
                 .write()
-                .unwrap_or_else(|error| error.into_inner());
-            let contribution = contribution.take().expect("route contribution taken once");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(contribution) = contribution.take() else {
+                return Err(PluginError::Kernel(
+                    "route contribution registered twice".into(),
+                ));
+            };
             if let Some(existing) = routes
                 .iter()
                 .find(|existing| existing.plugin_id() == contribution.plugin_id())
@@ -185,7 +189,7 @@ pub(crate) fn remove_registrations(
     routes: &RwLock<RouteStore>,
 ) {
     let removed_services = {
-        let mut store = services.write().unwrap_or_else(|error| error.into_inner());
+        let mut store = services.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         let keys = store
             .values
             .iter()
@@ -198,7 +202,7 @@ pub(crate) fn remove_registrations(
     };
     drop(removed_services);
     let removed_tools = {
-        let mut store = tools.write().unwrap_or_else(|error| error.into_inner());
+        let mut store = tools.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         let keys = store
             .iter()
             .filter(|(_, (registered_by, _))| registered_by == owner)
@@ -209,6 +213,6 @@ pub(crate) fn remove_registrations(
             .collect::<Vec<_>>()
     };
     drop(removed_tools);
-    let mut surfaces = routes.write().unwrap_or_else(|error| error.into_inner());
+    let mut surfaces = routes.write().unwrap_or_else(std::sync::PoisonError::into_inner);
     surfaces.retain(|contribution| contribution.plugin_id() != owner);
 }

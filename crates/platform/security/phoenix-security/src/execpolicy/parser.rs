@@ -15,6 +15,12 @@ pub struct PolicyParser {
     builder: PolicyBuilder,
 }
 
+impl std::fmt::Debug for PolicyParser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PolicyParser").finish_non_exhaustive()
+    }
+}
+
 impl Default for PolicyParser {
     fn default() -> Self {
         Self::new()
@@ -22,12 +28,19 @@ impl Default for PolicyParser {
 }
 
 impl PolicyParser {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             builder: PolicyBuilder::default(),
         }
     }
 
+    /// Parse one policy file's contents into the builder.
+    ///
+    /// # Errors
+    ///
+    /// Returns a located [`Error`] when the file cannot be tokenized or
+    /// parsed, or when pending rules fail example validation.
     pub fn parse(&mut self, policy_identifier: &str, policy_file_contents: &str) -> Result<()> {
         let tokens = Lexer::new(policy_identifier, policy_file_contents).tokenize()?;
         Parser {
@@ -39,11 +52,17 @@ impl PolicyParser {
         self.builder.validate_pending()
     }
 
+    #[must_use]
     pub fn build(self) -> Policy {
         self.builder.build()
     }
 }
 
+/// Load and parse every policy file at `policy_paths`.
+///
+/// # Errors
+///
+/// Returns an error when a file cannot be read or parsed.
 pub fn load_policy_files(policy_paths: &[PathBuf]) -> Result<Policy> {
     let mut parser = PolicyParser::new();
     for path in policy_paths {
@@ -131,14 +150,15 @@ impl PolicyBuilder {
             .alternatives()
             .iter()
             .map(|head| {
-                Arc::new(PrefixRule {
+                let rule: RuleRef = Arc::new(PrefixRule {
                     pattern: PrefixPattern {
                         first: Arc::from(head.as_str()),
                         rest: rest.clone(),
                     },
                     decision,
                     justification: justification.clone(),
-                }) as RuleRef
+                });
+                rule
             })
             .collect();
 
@@ -198,11 +218,10 @@ impl PolicyBuilder {
         for value in paths {
             let raw = match value {
                 Value::Str(raw) => raw,
-                other => {
-                    return Err(Error::invalid_rule(format!(
-                        "host_executable paths must be strings (got {})",
-                        other.type_name()
-                    )))
+                Value::List(_) => {
+                    return Err(Error::invalid_rule(
+                        "host_executable paths must be strings (got list)",
+                    ))
                 }
             };
             let path = PathBuf::from(&raw);
@@ -212,8 +231,7 @@ impl PolicyBuilder {
                 )));
             }
             let basename_matches = executable_path_lookup_key(&path)
-                .map(|path_name| path_name == executable_lookup_key(&name))
-                .unwrap_or(false);
+                .is_some_and(|path_name| path_name == executable_lookup_key(&name));
             if !basename_matches {
                 return Err(Error::invalid_rule(format!(
                     "host_executable path `{raw}` must have basename `{name}`"
@@ -229,17 +247,14 @@ impl PolicyBuilder {
     }
 
     fn validate_pending(&mut self) -> Result<()> {
-        while self.validated_until < self.pending.len() {
+        while let Some(pending) = self.pending.get(self.validated_until) {
             let index = self.validated_until;
-            let (rules, matches, not_matches, location) = {
-                let pending = &self.pending[index];
-                (
-                    pending.rules.clone(),
-                    pending.matches.clone(),
-                    pending.not_matches.clone(),
-                    pending.location.clone(),
-                )
-            };
+            let (rules, matches, not_matches, location) = (
+                pending.rules.clone(),
+                pending.matches.clone(),
+                pending.not_matches.clone(),
+                pending.location.clone(),
+            );
             let mut rules_by_program: HashMap<String, Vec<RuleRef>> = HashMap::new();
             for rule in &rules {
                 rules_by_program
@@ -292,10 +307,9 @@ fn parse_pattern_token(value: Value) -> Result<PatternToken> {
                 .into_iter()
                 .map(|item| match item {
                     Value::Str(raw) => Ok(raw),
-                    other => Err(Error::invalid_pattern(format!(
-                        "pattern alternative must be a string (got {})",
-                        other.type_name()
-                    ))),
+                    Value::List(_) => Err(Error::invalid_pattern(
+                        "pattern alternative must be a string (got list)",
+                    )),
                 })
                 .collect::<Result<_>>()?;
             match tokens.as_slice() {
@@ -329,10 +343,9 @@ fn parse_example(value: Value) -> Result<Vec<String>> {
                 .into_iter()
                 .map(|item| match item {
                     Value::Str(raw) => Ok(raw),
-                    other => Err(Error::invalid_example(format!(
-                        "example tokens must be strings (got {})",
-                        other.type_name()
-                    ))),
+                    Value::List(_) => Err(Error::invalid_example(
+                        "example tokens must be strings (got list)",
+                    )),
                 })
                 .collect::<Result<_>>()?;
             if tokens.is_empty() {
@@ -472,21 +485,11 @@ enum Value {
     List(Vec<Value>),
 }
 
-impl Value {
-    fn type_name(&self) -> &'static str {
-        match self {
-            Self::Str(_) => "string",
-            Self::List(_) => "list",
-        }
-    }
-}
-
 fn expect_string(value: Value, name: &str) -> Result<String> {
     match value {
         Value::Str(raw) => Ok(raw),
-        other => Err(Error::new(format!(
-            "expected a string for `{name}` (got {})",
-            other.type_name()
+        Value::List(_) => Err(Error::new(format!(
+            "expected a string for `{name}` (got list)"
         ))),
     }
 }
@@ -494,9 +497,8 @@ fn expect_string(value: Value, name: &str) -> Result<String> {
 fn expect_list(value: Value, name: &str) -> Result<Vec<Value>> {
     match value {
         Value::List(items) => Ok(items),
-        other => Err(Error::new(format!(
-            "expected a list for `{name}` (got {})",
-            other.type_name()
+        Value::Str(_) => Err(Error::new(format!(
+            "expected a list for `{name}` (got string)"
         ))),
     }
 }
@@ -549,8 +551,8 @@ impl CallArgs {
         if let Some(keyword_index) = keyword_index {
             return Ok(Some(self.keyword.remove(keyword_index).1));
         }
-        if has_positional {
-            return Ok(Some(self.positional[index].clone()));
+        if let Some(value) = self.positional.get(index) {
+            return Ok(Some(value.clone()));
         }
         Ok(None)
     }
@@ -776,20 +778,27 @@ struct Parser<'a> {
     pos: usize,
 }
 
-impl<'a> Parser<'a> {
+impl Parser<'_> {
     fn peek(&self) -> &TokenKind {
-        &self.tokens[self.pos].kind
+        self.tokens
+            .get(self.pos)
+            .map_or(&TokenKind::Eof, |token| &token.kind)
     }
 
     fn peek_at(&self, offset: usize) -> &TokenKind {
         self.tokens
             .get(self.pos + offset)
-            .map(|token| &token.kind)
-            .unwrap_or(&TokenKind::Eof)
+            .map_or(&TokenKind::Eof, |token| &token.kind)
     }
 
     fn advance(&mut self) -> Token {
-        let token = self.tokens[self.pos].clone();
+        // The token stream always ends with `Eof`, so `pos` is in bounds; the
+        // fallback only keeps the signature total.
+        let token = self.tokens.get(self.pos).cloned().unwrap_or(Token {
+            kind: TokenKind::Eof,
+            line: 0,
+            column: 0,
+        });
         if self.pos + 1 < self.tokens.len() {
             self.pos += 1;
         }
@@ -949,7 +958,7 @@ mod tests {
     use super::*;
 
     fn tokens(tokens: &[&str]) -> Vec<String> {
-        tokens.iter().map(|token| token.to_string()).collect()
+        tokens.iter().map(ToString::to_string).collect()
     }
 
     fn parse_one(contents: &str) -> Result<Policy> {
@@ -1248,7 +1257,8 @@ prefix_rule(
         );
         assert!(shell_split("'unterminated").is_none());
         assert!(shell_split("trailing\\").is_none());
-        assert!(shell_split("   ").unwrap().is_empty());
+        let tokens = shell_split("   ").unwrap();
+        assert!(tokens.is_empty(), "unexpected tokens: {tokens:?}");
     }
 
     #[test]

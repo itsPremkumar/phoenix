@@ -115,27 +115,28 @@ test("the shell passes the request to the Projects view both ways", () => {
   const wired = chat.match(/onOpenProjectDetails=\{openProjectDetails\}/g) ?? [];
   assert.ok(
     wired.length >= 8,
-    `expected the shell to hand the handler to at least 8 surfaces, found ${wired.length}`,
+    `expected the shell to hand the handler to at least 7 project surfaces, found ${wired.length}`,
   );
 });
 
-test("the conversation footer links to the project being read", () => {
+test("the composer owns project scope and warns before moving a conversation", () => {
   assert.match(
     chat,
-    /View full project details/,
-    "the bottom of a project conversation is where the project is most likely to " +
-      "be asked about, and it had no route out at all",
+    /projectPicker=\{\s*<ProjectDropdownMenu/,
+    "project scope belongs beside the message field where it applies",
   );
   assert.match(
-    chat,
-    /openProjectDetails\(activeProjectId\)/,
-    "the raw id must drive the link: a project whose name never resolved can still " +
-      "be opened by id, and hiding the link is the one case where it is needed most",
+    menu,
+    /if \(scopeOnly && conversationHasMessages\)/,
+    "an existing conversation requires an explicit decision before its project changes",
   );
-  assert.match(chat, /disabled=\{!activeProjectId\}/, "no id, no control");
+  assert.match(menu, /Its messages stay in this conversation/);
+  assert.match(menu, /Move conversation/);
+  assert.doesNotMatch(read("chat/ChatHeader.tsx"), /ProjectDropdownMenu/);
+  assert.doesNotMatch(detail, /onPickProject|Switch Project/);
 });
 
-test("the chat header offers the drill-down beside the in-chat overview", () => {
+test("the legacy project context header preserves its explicit details route", () => {
   assert.match(
     menu,
     /onOpenDetails\?: \(projectId: string\) => void;/,

@@ -18,6 +18,8 @@ pub enum SessionCategory {
 }
 
 impl SessionCategory {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             SessionCategory::Development => "development",
@@ -34,6 +36,7 @@ impl SessionCategory {
         }
     }
 
+    #[must_use]
     pub fn all() -> &'static [SessionCategory] {
         &[
             SessionCategory::Development,
@@ -50,7 +53,7 @@ impl SessionCategory {
         ]
     }
 
-    fn signals(&self) -> &'static [&'static str] {
+    fn signals(self) -> &'static [&'static str] {
         match self {
             SessionCategory::Development => &[
                 "implement",
@@ -169,6 +172,12 @@ pub struct SessionClassification {
     pub alternative: Option<SessionCategory>,
 }
 
+fn count_as_f64(count: usize) -> f64 {
+    // `f64::from(u32)` is exact; counts above u32::MAX saturate, which no real
+    // session text reaches.
+    f64::from(u32::try_from(count).unwrap_or(u32::MAX))
+}
+
 fn count_signals(haystack: &str, signals: &[&str]) -> (usize, Vec<String>) {
     let mut matched = Vec::new();
     for signal in signals {
@@ -179,6 +188,7 @@ fn count_signals(haystack: &str, signals: &[&str]) -> (usize, Vec<String>) {
     (matched.len(), matched)
 }
 
+#[must_use]
 pub fn classify(text: &str) -> SessionClassification {
     let haystack = text.to_lowercase();
     let mut candidates: Vec<(SessionCategory, usize, f64, Vec<String>)> = Vec::new();
@@ -190,10 +200,11 @@ pub fn classify(text: &str) -> SessionClassification {
         if hits == 0 {
             continue;
         }
-        let confidence = (hits as f64 / (haystack.len() as f64 / 400.0).max(1.0)).min(1.0);
+        let confidence =
+            (count_as_f64(hits) / (count_as_f64(haystack.len()) / 400.0).max(1.0)).min(1.0);
         candidates.push((*category, hits, confidence, matched));
     }
-    candidates.sort_by(|left, right| right.1.cmp(&left.1));
+    candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.1));
 
     let Some((category, _, confidence, matched)) = candidates.first().cloned() else {
         return SessionClassification {
@@ -225,6 +236,7 @@ pub enum UsagePeriod {
 }
 
 impl UsagePeriod {
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_ascii_lowercase().as_str() {
             "today" | "day" => UsagePeriod::Today,
@@ -235,6 +247,8 @@ impl UsagePeriod {
         })
     }
 
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             UsagePeriod::Today => "today",
@@ -244,6 +258,8 @@ impl UsagePeriod {
         }
     }
 
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn start(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         match self {
             UsagePeriod::Today => Some(now - Duration::hours(24)),
@@ -299,11 +315,14 @@ pub struct DailyUsage {
     pub cost_micros: i64,
 }
 
+#[must_use]
 pub fn cache_efficiency(input_tokens: i64, cached_input_tokens: i64) -> f64 {
     if input_tokens <= 0 {
         return 0.0;
     }
-    (cached_input_tokens as f64 / input_tokens as f64).clamp(0.0, 1.0)
+    #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "token counts have no exact integer-to-f64 conversion; the ratio is clamped to 0..=1")]
+    let share = cached_input_tokens as f64 / input_tokens as f64;
+    share.clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -315,7 +334,7 @@ mod tests {
         let classification = classify("there is a crash in the parser, the error is a panic");
         assert_eq!(classification.category, SessionCategory::BugFix);
         assert!(classification.confidence > 0.0);
-        assert!(!classification.matched.is_empty());
+        assert_ne!(classification.matched.len(), 0);
     }
 
     #[test]

@@ -77,7 +77,7 @@ fn env_path(key: &str) -> Option<PathBuf> {
     (!path.as_os_str().is_empty()).then_some(path)
 }
 
-fn ancestors(path: PathBuf) -> Vec<PathBuf> {
+fn ancestors(path: &Path) -> Vec<PathBuf> {
     path.ancestors().map(Path::to_path_buf).collect()
 }
 
@@ -110,6 +110,7 @@ where
 /// No existence filtering happens here: the delegating resolvers keep their
 /// original `.find(|path| path.is_file())` step, so switching them to this
 /// function cannot change which file they pick.
+#[must_use]
 pub fn candidates(policy: &DiscoveryPolicy) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for tier in &policy.tiers {
@@ -121,16 +122,13 @@ pub fn candidates(policy: &DiscoveryPolicy) -> Vec<PathBuf> {
             }
             Tier::CwdAncestors => {
                 if let Ok(cwd) = env::current_dir() {
-                    paths.extend(paths_in_roots(ancestors(cwd), policy.relative_path));
+                    paths.extend(paths_in_roots(ancestors(&cwd), policy.relative_path));
                 }
             }
             Tier::ExeAncestors => {
                 if let Ok(exe) = env::current_exe() {
                     if let Some(parent) = exe.parent() {
-                        paths.extend(paths_in_roots(
-                            ancestors(parent.to_path_buf()),
-                            policy.relative_path,
-                        ));
+                        paths.extend(paths_in_roots(ancestors(parent), policy.relative_path));
                     }
                 }
             }
@@ -174,7 +172,7 @@ pub fn candidates(policy: &DiscoveryPolicy) -> Vec<PathBuf> {
                 }
             }
             Tier::ManifestDir => paths.extend(paths_in_roots(
-                ancestors(PathBuf::from(env!("CARGO_MANIFEST_DIR"))),
+                ancestors(Path::new(env!("CARGO_MANIFEST_DIR"))),
                 policy.relative_path,
             )),
         }
@@ -188,6 +186,7 @@ pub fn candidates(policy: &DiscoveryPolicy) -> Vec<PathBuf> {
 /// `phoenix-core::redact` then falls back to its built-in lists rather than
 /// searching other roots, and `phoenix_home_dir()` returns the configured
 /// directory without checking it exists.
+#[must_use]
 pub fn resolve(policy: &DiscoveryPolicy) -> Option<PathBuf> {
     if policy.env_authoritative {
         if let Some(path) = env_path(policy.env_file_key) {
@@ -200,8 +199,11 @@ pub fn resolve(policy: &DiscoveryPolicy) -> Option<PathBuf> {
 }
 
 /// The policy encoding each resolver's *current* precedence.
+#[must_use]
 pub fn policy_for(kind: DiscoveryKind) -> DiscoveryPolicy {
-    use Tier::*;
+    use Tier::{
+        AppData, CwdAncestors, EnvFile, ExeAncestors, ExeDir, Home, ManifestDir, PhoenixHome, Xdg,
+    };
     match kind {
         // versions.rs / owner.rs, verbatim: env file, cwd ancestors,
         // PHOENIX_HOME, APPDATA/phoenix, HOME/.config/phoenix, then the single
@@ -306,9 +308,9 @@ pub fn apply_env_overrides(
             if !target.is_object() {
                 *target = serde_json::Value::Object(serde_json::Map::new());
             }
-            let object = target
-                .as_object_mut()
-                .expect("target is an object at this point");
+            let serde_json::Value::Object(object) = target else {
+                break;
+            };
             let entry = object
                 .entry(part.to_string())
                 .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
@@ -495,9 +497,9 @@ pub(crate) mod tests {
         let relative = PathBuf::from("config").join("security-redaction.json");
         let mut roots: Vec<PathBuf> = Vec::new();
         if let Ok(current_dir) = env::current_dir() {
-            roots.extend(current_dir.ancestors().map(std::path::Path::to_path_buf));
+            roots.extend(current_dir.ancestors().map(Path::to_path_buf));
         }
-        roots.extend(manifest_dir.ancestors().map(std::path::Path::to_path_buf));
+        roots.extend(manifest_dir.ancestors().map(Path::to_path_buf));
         roots
             .into_iter()
             .map(|root| root.join(&relative))
@@ -518,20 +520,20 @@ pub(crate) mod tests {
         // An existing env override wins.
         let env_file = temp.path().join("override.json");
         fs::write(&env_file, "{}").expect("write override");
-        let _env = EnvGuard::set([("PHOENIX_SECURITY_REDACTION_FILE", env_file.as_os_str())]);
+        let env_guard = EnvGuard::set([("PHOENIX_SECURITY_REDACTION_FILE", env_file.as_os_str())]);
         assert_eq!(resolve(&policy), Some(env_file.clone()));
         assert_eq!(
             legacy_redact_find_config_file(&manifest_dir),
             Some(env_file.clone())
         );
-        drop(_env);
+        drop(env_guard);
 
         // A missing env override ends the search; there is no cwd fallback.
         let missing = temp.path().join("missing.json");
-        let _env = EnvGuard::set([("PHOENIX_SECURITY_REDACTION_FILE", missing.as_os_str())]);
+        let env = EnvGuard::set([("PHOENIX_SECURITY_REDACTION_FILE", missing.as_os_str())]);
         assert_eq!(resolve(&policy), None);
         assert_eq!(legacy_redact_find_config_file(&manifest_dir), None);
-        drop(_env);
+        drop(env);
 
         // Without an override, cwd ancestors beat manifest ancestors.
         let _env = EnvGuard::remove("PHOENIX_SECURITY_REDACTION_FILE");

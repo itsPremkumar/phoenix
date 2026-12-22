@@ -16,9 +16,9 @@ use super::locator::{unix_millis, LocatorError, SourceSet, SourceStamp};
 
 /// Hard cap on each individual config file. 16 MiB is an explicit value with
 /// >2x headroom over the tracked authorities named in audit 01
-/// (`config/models.toml` ~4.35 MB and `config/generated/model-catalog.json`
-/// ~6.5 MB). Reads at or below the cap are admitted; larger files remain
-/// fail-closed via `LoadError::TooLarge`. The watcher shares this constant.
+/// > (`config/models.toml` ~4.35 MB and `config/generated/model-catalog.json`
+/// > ~6.5 MB). Reads at or below the cap are admitted; larger files remain
+/// > fail-closed via `LoadError::TooLarge`. The watcher shares this constant.
 pub const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Error)]
@@ -53,11 +53,12 @@ pub enum LoadError {
 
 /// Lower-case hex SHA-256 of `bytes`, for provenance and the watcher's hash
 /// gate.
+#[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(bytes);
     let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest.iter() {
+    for byte in &digest {
         use std::fmt::Write;
         let _ = write!(&mut out, "{byte:02x}");
     }
@@ -82,19 +83,24 @@ fn read_source(path: &Path) -> Result<LoadedFile, LoadError> {
         path: path.to_path_buf(),
         source,
     })?;
-    let mut bytes = Vec::with_capacity(len as usize);
+    let capacity = usize::try_from(len).map_err(|_| LoadError::TooLarge {
+        path: path.to_path_buf(),
+    })?;
+    let mut bytes = Vec::with_capacity(capacity);
     file.take(MAX_CONFIG_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|source| LoadError::Io {
             path: path.to_path_buf(),
             source,
         })?;
-    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_CONFIG_BYTES {
         return Err(LoadError::TooLarge {
             path: path.to_path_buf(),
         });
     }
-    let len = bytes.len() as u64;
+    let len = u64::try_from(bytes.len()).map_err(|_| LoadError::TooLarge {
+        path: path.to_path_buf(),
+    })?;
     let sha256 = sha256_hex(&bytes);
     Ok(LoadedFile {
         path: path.to_path_buf(),
@@ -128,6 +134,7 @@ pub struct ModelConfig {
 impl ModelConfig {
     /// Empty placeholder snapshot: installed before the authority loads and
     /// kept when it cannot be loaded. No model facts are encoded here.
+    #[must_use]
     pub fn empty() -> Self {
         Self {
             version: 0,
@@ -155,6 +162,7 @@ pub enum LoadStatus {
 }
 
 impl LoadStatus {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Applied { .. } => "applied",
@@ -163,6 +171,7 @@ impl LoadStatus {
         }
     }
 
+    #[must_use]
     pub fn generation(&self) -> u64 {
         match self {
             Self::Applied { generation }
@@ -174,6 +183,7 @@ impl LoadStatus {
         }
     }
 
+    #[must_use]
     pub fn is_applied(&self) -> bool {
         matches!(self, Self::Applied { .. })
     }
@@ -190,6 +200,7 @@ pub struct ReloadReport {
 }
 
 impl ReloadReport {
+    #[must_use]
     pub fn new(status: LoadStatus, changed_paths: Vec<PathBuf>, started_at: SystemTime) -> Self {
         let generation = status.generation();
         Self {
@@ -233,19 +244,19 @@ impl<T> SnapshotCache<T> {
         if let Some((cached_key, value)) = self
             .inner
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
         {
             if *cached_key == key {
                 return Ok(value.clone());
             }
         }
-        let built = build()?;
+        let value = build()?;
         *self
             .inner
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((key, built.clone()));
-        Ok(built)
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((key, value.clone()));
+        Ok(value)
     }
 }
 
@@ -268,6 +279,11 @@ fn snapshot_key(sources: &SourceSet) -> Option<SnapshotKey> {
 /// stamps are unchanged. `ModelConfig` clones are cheap (the catalog and
 /// operator tiers are `Arc`s). Explicit reloads through `load_from` bypass
 /// the cache entirely, so generation/reload semantics are untouched.
+///
+/// # Errors
+///
+/// Returns [`LoadError`] when discovery, reading, parsing or validation of the
+/// model configuration sources fails.
 pub fn load() -> Result<ModelConfig, LoadError> {
     let sources = super::locator::discover()?;
     match snapshot_key(&sources) {
@@ -278,6 +294,11 @@ pub fn load() -> Result<ModelConfig, LoadError> {
 
 /// Build a snapshot from an already-discovered source set. Parsing happens
 /// entirely off any service lock; the caller performs the final atomic swap.
+///
+/// # Errors
+///
+/// Returns [`LoadError`] when a source cannot be read, is not valid UTF-8, or
+/// fails parsing or validation.
 pub fn load_from(sources: &SourceSet, generation: u64) -> Result<ModelConfig, LoadError> {
     let models_file = read_source(&sources.models)?;
     let providers_file = read_source(&sources.providers)?;
@@ -336,7 +357,7 @@ pub fn load_from(sources: &SourceSet, generation: u64) -> Result<ModelConfig, Lo
         .insert(operator_file.path, operator_file.stamp);
 
     Ok(ModelConfig {
-        version: models.schema_version as u32,
+        version: models.schema_version,
         catalog: Arc::new(catalog),
         operator: Arc::new(operator),
         provenance,
@@ -436,7 +457,7 @@ mod tests {
 
         let loaded = read_source(&path)
             .unwrap_or_else(|error| panic!("bounded read rejected {}: {error}", path.display()));
-        assert_eq!(loaded.bytes.len() as u64, on_disk_len);
+        assert_eq!(u64::try_from(loaded.bytes.len()).unwrap(), on_disk_len);
         assert_eq!(loaded.stamp.len, on_disk_len);
         assert_eq!(loaded.stamp.sha256, sha256_hex(&loaded.bytes));
     }
@@ -492,9 +513,7 @@ mod tests {
                 .len();
             assert!(
                 MAX_CONFIG_BYTES >= len.saturating_mul(2),
-                "cap {} must leave >=2x headroom over {label} ({} bytes)",
-                MAX_CONFIG_BYTES,
-                len
+                "cap {MAX_CONFIG_BYTES} must leave >=2x headroom over {label} ({len} bytes)"
             );
         }
     }

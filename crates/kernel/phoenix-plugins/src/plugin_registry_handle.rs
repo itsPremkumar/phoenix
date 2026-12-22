@@ -56,6 +56,7 @@ impl RegistryEvent {
         }
     }
 
+    #[must_use]
     pub fn plugin_id(&self) -> &str {
         match self {
             Self::Added { plugin_id }
@@ -65,6 +66,7 @@ impl RegistryEvent {
     }
 
     /// Whether this event corresponds to a published layer.
+    #[must_use]
     pub fn published(&self) -> bool {
         !matches!(self, Self::Unchanged { .. })
     }
@@ -104,16 +106,19 @@ impl PluginRegistryHandle {
     }
 
     /// The shared reloader, for callers that need the full layered API.
+    #[must_use]
     pub fn reloader(&self) -> &Arc<PluginReloader> {
         &self.reloader
     }
 
     /// Ids with a live layer, in stable order.
+    #[must_use]
     pub fn live_ids(&self) -> Vec<String> {
         self.reloader.live_plugin_ids()
     }
 
     /// The layer currently serving `plugin_id`.
+    #[must_use]
     pub fn layer(&self, plugin_id: &str) -> Option<Arc<PluginLayer>> {
         self.reloader.layer(plugin_id)
     }
@@ -121,23 +126,27 @@ impl PluginRegistryHandle {
     /// Any published layer by its versioned name, including versions that are
     /// no longer live. This is how a caller reaches an old layer it still
     /// holds a name for.
+    #[must_use]
     pub fn layer_by_name(&self, layer_name: &str) -> Option<Arc<PluginLayer>> {
         self.reloader.layer_by_name(layer_name)
     }
 
     /// Subscribes to publish notifications. The receiver starts at the latest
     /// event (or `None`); `has_changed` reports events sent after this call.
+    #[must_use]
     pub fn subscribe(&self) -> watch::Receiver<Option<RegistryEvent>> {
         self.events.subscribe()
     }
 
     /// The most recently published event, if any.
+    #[must_use]
     pub fn latest_event(&self) -> Option<RegistryEvent> {
         self.events.borrow().clone()
     }
 
     /// One snapshot of the registry: live ids, published layer count and the
     /// latest event.
+    #[must_use]
     pub fn status(&self) -> RegistryStatus {
         RegistryStatus {
             live_ids: self.live_ids(),
@@ -160,6 +169,7 @@ impl PluginRegistryHandle {
     ///
     /// The watch channel keeps only the latest event; inspect the returned map
     /// for the per-plugin results.
+    #[must_use]
     pub fn reload_all(&self) -> BTreeMap<String, Result<RegistryEvent, ReloadError>> {
         self.reloader
             .reload_all()

@@ -34,14 +34,17 @@ pub fn repo_root() -> PathBuf {
         .unwrap_or(manifest)
 }
 
+#[must_use]
 pub fn declarations_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+#[must_use]
 pub fn crates_dir() -> PathBuf {
     repo_root().join("crates")
 }
 
+#[must_use]
 pub fn workspace_manifest() -> PathBuf {
     repo_root().join("Cargo.toml")
 }

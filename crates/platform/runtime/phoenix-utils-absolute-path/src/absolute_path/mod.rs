@@ -25,9 +25,11 @@ impl AbsolutePathBuf {
         {
             if rest.is_empty() {
                 return home;
-            } else if let Some(rest) = rest.strip_prefix('/') {
+            }
+            if let Some(rest) = rest.strip_prefix('/') {
                 return home.join(rest.trim_start_matches('/'));
-            } else if cfg!(windows)
+            }
+            if cfg!(windows)
                 && let Some(rest) = rest.strip_prefix('\\')
             {
                 return home.join(rest.trim_start_matches('\\'));
@@ -49,12 +51,18 @@ impl AbsolutePathBuf {
         ))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the path cannot be made absolute.
     pub fn from_absolute_path<P: AsRef<Path>>(path: P) -> std::io::Result<Self> {
         let expanded = Self::maybe_expand_home_directory(path.as_ref());
         let expanded = normalize_path_for_platform(&expanded);
         Ok(Self(absolutize::absolutize(expanded.as_ref())?))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the path is not absolute or cannot be normalized.
     pub fn from_absolute_path_checked<P: AsRef<Path>>(path: P) -> std::io::Result<Self> {
         let expanded = Self::maybe_expand_home_directory(path.as_ref());
         let expanded = normalize_path_for_platform(&expanded);
@@ -71,10 +79,17 @@ impl AbsolutePathBuf {
         )))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the current directory cannot be read.
     pub fn current_dir() -> std::io::Result<Self> {
         Self::from_absolute_path(std::env::current_dir()?)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the current directory cannot be read or the path
+    /// cannot be made absolute.
     pub fn relative_to_current_dir<P: AsRef<Path>>(path: P) -> std::io::Result<Self> {
         if path.as_ref().is_absolute() {
             return Self::from_absolute_path(path);
@@ -86,14 +101,19 @@ impl AbsolutePathBuf {
         ))
     }
 
+    #[must_use]
     pub fn join<P: AsRef<Path>>(&self, path: P) -> Self {
         Self::resolve_path_against_base(path, &self.0)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the path cannot be canonicalized.
     pub fn canonicalize(&self) -> std::io::Result<Self> {
         dunce::canonicalize(&self.0).map(Self)
     }
 
+    #[must_use]
     pub fn parent(&self) -> Option<Self> {
         self.0.parent().map(|p| {
             debug_assert!(
@@ -114,22 +134,27 @@ impl AbsolutePathBuf {
         })
     }
 
+    #[must_use]
     pub fn as_path(&self) -> &Path {
         &self.0
     }
 
+    #[must_use]
     pub fn into_path_buf(self) -> PathBuf {
         self.0
     }
 
+    #[must_use]
     pub fn to_path_buf(&self) -> PathBuf {
         self.0.clone()
     }
 
-    pub fn to_string_lossy(&self) -> std::borrow::Cow<'_, str> {
+    #[must_use]
+    pub fn to_string_lossy(&self) -> Cow<'_, str> {
         self.0.to_string_lossy()
     }
 
+    #[must_use]
     pub fn display(&self) -> Display<'_> {
         self.0.display()
     }
@@ -146,6 +171,7 @@ fn normalize_path_for_platform(path: &Path) -> Cow<'_, Path> {
     Cow::Borrowed(path)
 }
 
+#[must_use]
 pub fn normalize_windows_device_path(path: &str) -> Option<String> {
     if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
         return Some(format!(r"\\{unc}"));
@@ -167,13 +193,15 @@ pub fn normalize_windows_device_path(path: &str) -> Option<String> {
 }
 
 fn is_windows_drive_absolute_path(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/')
+    matches!(
+        path.as_bytes(),
+        [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic()
+    )
 }
 
+/// # Errors
+///
+/// Returns an error when the path cannot be made absolute or canonicalized.
 pub fn canonicalize_preserving_symlinks(path: &Path) -> std::io::Result<PathBuf> {
     let logical = AbsolutePathBuf::from_absolute_path(path)?.into_path_buf();
     let preserve_logical_path = should_preserve_logical_path(&logical);
@@ -184,6 +212,9 @@ pub fn canonicalize_preserving_symlinks(path: &Path) -> std::io::Result<PathBuf>
     }
 }
 
+/// # Errors
+///
+/// Returns an error when the path cannot be made absolute or does not exist.
 pub fn canonicalize_existing_preserving_symlinks(path: &Path) -> std::io::Result<PathBuf> {
     let logical = AbsolutePathBuf::from_absolute_path(path)?.into_path_buf();
     let canonical = dunce::canonicalize(path)?;
@@ -194,6 +225,7 @@ pub fn canonicalize_existing_preserving_symlinks(path: &Path) -> std::io::Result
     }
 }
 
+#[must_use]
 fn should_preserve_logical_path(logical: &Path) -> bool {
     logical.ancestors().any(|ancestor| {
         let Ok(metadata) = std::fs::symlink_metadata(ancestor) else {
@@ -228,6 +260,7 @@ pub mod test_support {
     use std::path::Path;
     use std::path::PathBuf;
 
+    #[must_use]
     pub fn test_path_buf(unix_path: &str) -> PathBuf {
         if cfg!(windows) {
             let mut path = PathBuf::from(r"C:\");
@@ -302,9 +335,14 @@ thread_local! {
     static ABSOLUTE_PATH_HOME: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
+#[derive(Debug)]
 pub struct AbsolutePathBufGuard;
 
 impl AbsolutePathBufGuard {
+    /// # Errors
+    ///
+    /// Returns an error message when no base path is installed and `path` is
+    /// relative.
     pub fn deserialization_base(path: &Path) -> Result<Option<PathBuf>, &'static str> {
         let base = ABSOLUTE_PATH_BASE.with(|cell| cell.borrow().clone());
         if base.is_none() && !path.is_absolute() {
@@ -313,12 +351,14 @@ impl AbsolutePathBufGuard {
         Ok(base)
     }
 
+    #[must_use]
     pub fn home_directory() -> Option<PathBuf> {
         ABSOLUTE_PATH_HOME
             .with(|cell| cell.borrow().clone())
             .or_else(home_dir)
     }
 
+    #[must_use]
     pub fn new(base_path: &Path) -> Self {
         ABSOLUTE_PATH_BASE.with(|cell| {
             *cell.borrow_mut() = Some(base_path.to_path_buf());
@@ -414,7 +454,7 @@ mod tests {
         let temp_dir = tempdir().expect("temp dir");
         let removed_cwd = temp_dir.path().to_path_buf();
         std::env::set_current_dir(&removed_cwd).expect("enter temp dir");
-        std::fs::remove_dir(&removed_cwd).expect("remove current dir");
+        fs::remove_dir(&removed_cwd).expect("remove current dir");
         std::env::current_dir().expect_err("current dir should be unavailable");
 
         let path = AbsolutePathBuf::from_absolute_path(test_path_buf(
@@ -669,7 +709,7 @@ mod tests {
         let temp_dir = tempdir().expect("temp dir");
         let real = temp_dir.path().join("real");
         let link = temp_dir.path().join("link");
-        std::fs::create_dir_all(&real).expect("create real dir");
+        fs::create_dir_all(&real).expect("create real dir");
         std::os::unix::fs::symlink(&real, &link).expect("create symlink");
 
         let canonicalized =
@@ -684,7 +724,7 @@ mod tests {
         let temp_dir = tempdir().expect("temp dir");
         let real = temp_dir.path().join("real");
         let link = temp_dir.path().join("link");
-        std::fs::create_dir_all(&real).expect("create real dir");
+        fs::create_dir_all(&real).expect("create real dir");
         std::os::unix::fs::symlink(&real, &link).expect("create symlink");
         let missing = link.join("missing.txt");
 
@@ -711,7 +751,7 @@ mod tests {
         let temp_dir = tempdir().expect("temp dir");
         let real = temp_dir.path().join("real");
         let link = temp_dir.path().join("link");
-        std::fs::create_dir_all(&real).expect("create real dir");
+        fs::create_dir_all(&real).expect("create real dir");
         std::os::unix::fs::symlink(&real, &link).expect("create symlink");
 
         let canonicalized =
@@ -730,7 +770,7 @@ mod tests {
         let abs_path_buf = {
             let _guard = AbsolutePathBufGuard::new(temp_dir.path());
             let input =
-                serde_json::to_string(r#"~\code"#).expect("string should serialize as JSON");
+                serde_json::to_string(r"~\code").expect("string should serialize as JSON");
             serde_json::from_str::<AbsolutePathBuf>(&input).expect("is valid abs path")
         };
         assert_eq!(abs_path_buf.as_path(), home.join("code").as_path());

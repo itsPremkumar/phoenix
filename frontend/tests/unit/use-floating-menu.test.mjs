@@ -324,15 +324,15 @@ test("Escape hands focus back to the trigger", () => {
 
 const PORTALLED = [
   ["components/ApexModePicker.tsx", "ApexModePicker"],
+  ["components/chat-shell/BotDropdownMenu.tsx", "BotDropdownMenu"],
   ["components/FreeCatalogMenu.tsx", "FreeCatalogMenu"],
   ["components/InsertMenu.tsx", "InsertMenu"],
   ["components/ModelMenu.tsx", "ModelMenu"],
   ["components/NavTabs.tsx", "NavTabs"],
+  ["components/chat-shell/ProjectDropdownMenu.tsx", "ProjectDropdownMenu"],
 ];
 
 const IN_PLACE = [
-  ["components/chat-shell/BotDropdownMenu.tsx", "BotDropdownMenu"],
-  ["components/chat-shell/ProjectDropdownMenu.tsx", "ProjectDropdownMenu"],
   ["components/chat-shell/Menu.tsx", "Menu"],
 ];
 
@@ -350,10 +350,27 @@ test("all eight menus delegate dismissal to useFloatingMenu and keep no private 
 test("the portalled menus pass their width and keep no private placement", () => {
   for (const [rel, name] of PORTALLED) {
     const source = read(rel);
-    assert.match(source, /panelWidth: PANEL_WIDTH/, `${name} must hand its pinned width to the hook`);
+    assert.match(source, /panelWidth:/, `${name} must hand its pinned width to the hook`);
     assert.doesNotMatch(source, /addEventListener\("resize"/, `${name} must not re-place itself`);
     assert.doesNotMatch(source, /addEventListener\("scroll"/, `${name} must not re-place itself`);
   }
+});
+
+test("chat pickers use an opaque viewport-bounded dialog surface", () => {
+  for (const [rel, name] of [
+    ["components/chat-shell/BotDropdownMenu.tsx", "BotDropdownMenu"],
+    ["components/chat-shell/ProjectDropdownMenu.tsx", "ProjectDropdownMenu"],
+  ]) {
+    const source = read(rel);
+    assert.match(source, /FloatingMenuDialog/, `${name} renders the shared dialog`);
+    assert.match(source, /panelWidth:/, `${name} asks the shared hook for viewport placement`);
+  }
+  const dialog = read("components/chat-shell/FloatingMenuDialog.tsx");
+  assert.match(dialog, /createPortal\(/, "the shared dialog leaves clipped layout ancestors");
+  assert.match(dialog, /document\.body/, "the dialog is attached at the viewport root");
+  assert.match(dialog, /maxHeight: panel\?\.maxHeight/, "the dialog is bounded to the available viewport height");
+  assert.match(dialog, /overflow-y-auto/, "long menus scroll inside their own panel");
+  assert.match(dialog, /bg-card/, "the dialog background is opaque over the transcript");
 });
 
 test("menus that returned focus to the trigger keep doing so, via the hook options", () => {

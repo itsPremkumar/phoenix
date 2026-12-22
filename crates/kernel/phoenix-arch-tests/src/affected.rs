@@ -18,6 +18,7 @@ pub struct AffectedPlan {
 }
 
 impl AffectedPlan {
+    #[must_use]
     pub fn is_actionable(&self) -> bool {
         self.unclassified.is_empty()
     }
@@ -52,6 +53,7 @@ impl Default for Planner {
     }
 }
 
+#[must_use]
 pub fn classify_path(planner: &Planner, path: &str) -> Origin {
     let normalized = path.replace('\\', "/");
     let path = normalized.as_str();
@@ -74,6 +76,7 @@ pub fn classify_path(planner: &Planner, path: &str) -> Origin {
     Origin::Unclassified
 }
 
+#[must_use]
 pub fn package_for_path(planner: &Planner, path: &str) -> Option<String> {
     let normalized = path.replace('\\', "/");
     let path = normalized.as_str();
@@ -101,6 +104,7 @@ pub fn package_for_path(planner: &Planner, path: &str) -> Option<String> {
     None
 }
 
+#[must_use]
 pub fn plan(planner: &Planner, paths: &[String]) -> AffectedPlan {
     let mut result = AffectedPlan::default();
     for path in paths {
@@ -139,7 +143,7 @@ pub fn plan(planner: &Planner, paths: &[String]) -> AffectedPlan {
     result.packages = expanded;
 
     if result.exhaustive {
-        result.packages = planner.packages.clone();
+        result.packages.clone_from(&planner.packages);
         result
             .reasons
             .push("the plan widened to the whole workspace".to_string());

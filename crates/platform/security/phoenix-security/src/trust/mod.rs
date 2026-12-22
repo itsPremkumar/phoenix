@@ -44,6 +44,7 @@ pub enum DispatchOutcome {
     },
 }
 
+#[derive(Debug)]
 pub struct Dispatcher {
     policy: HostTrustPolicy,
     matrix: OriginGateMatrix,
@@ -53,6 +54,7 @@ pub struct Dispatcher {
 }
 
 impl Dispatcher {
+    #[must_use]
     pub fn new(
         policy: HostTrustPolicy,
         matrix: OriginGateMatrix,
@@ -69,18 +71,22 @@ impl Dispatcher {
         }
     }
 
+    #[must_use]
     pub fn policy(&self) -> &HostTrustPolicy {
         &self.policy
     }
 
+    #[must_use]
     pub fn matrix(&self) -> &OriginGateMatrix {
         &self.matrix
     }
 
+    #[must_use]
     pub fn standing(&self) -> &PersistentApprovalPolicy {
         &self.standing
     }
 
+    #[must_use]
     pub fn decide(
         &self,
         capability: &str,

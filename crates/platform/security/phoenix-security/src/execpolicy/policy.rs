@@ -26,10 +26,12 @@ pub struct Policy {
 }
 
 impl Policy {
+    #[must_use]
     pub fn empty() -> Self {
         Self::default()
     }
 
+    #[must_use]
     pub fn from_parts(
         rules_by_program: HashMap<String, Vec<RuleRef>>,
         network_rules: Vec<NetworkRule>,
@@ -42,20 +44,24 @@ impl Policy {
         }
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.rules_by_program.is_empty()
             && self.network_rules.is_empty()
             && self.host_executables_by_name.is_empty()
     }
 
+    #[must_use]
     pub fn rules(&self) -> &HashMap<String, Vec<RuleRef>> {
         &self.rules_by_program
     }
 
+    #[must_use]
     pub fn network_rules(&self) -> &[NetworkRule] {
         &self.network_rules
     }
 
+    #[must_use]
     pub fn host_executables(&self) -> &HashMap<String, Arc<[PathBuf]>> {
         &self.host_executables_by_name
     }
@@ -78,6 +84,12 @@ impl Policy {
         prefixes
     }
 
+    /// Append a prefix rule for `prefix` (the program followed by its leading
+    /// arguments).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::invalid_pattern`] when `prefix` is empty.
     pub fn add_prefix_rule(&mut self, prefix: &[String], decision: Decision) -> Result<()> {
         let (first_token, rest) = prefix
             .split_first()
@@ -101,6 +113,12 @@ impl Policy {
         Ok(())
     }
 
+    /// Append a network rule for `host`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `host` cannot be normalized as a host name or the
+    /// justification is present but blank.
     pub fn add_network_rule(
         &mut self,
         host: &str,
@@ -127,6 +145,7 @@ impl Policy {
         self.host_executables_by_name.insert(name, paths.into());
     }
 
+    #[must_use]
     pub fn merge_overlay(&self, overlay: &Policy) -> Policy {
         let mut rules_by_program = self.rules_by_program.clone();
         for (program, rules) in &overlay.rules_by_program {
@@ -147,6 +166,7 @@ impl Policy {
         Policy::from_parts(rules_by_program, network_rules, host_executables_by_name)
     }
 
+    #[must_use]
     pub fn compiled_network_domains(&self) -> (Vec<String>, Vec<String>) {
         let mut allowed = Vec::new();
         let mut denied = Vec::new();
@@ -222,6 +242,7 @@ impl Policy {
         Evaluation::from_matches(matched_rules)
     }
 
+    #[must_use]
     pub fn matches_for_command(
         &self,
         cmd: &[String],
@@ -230,6 +251,7 @@ impl Policy {
         self.matches_for_command_with_options(cmd, heuristics_fallback, &MatchOptions::default())
     }
 
+    #[must_use]
     pub fn matches_for_command_with_options(
         &self,
         cmd: &[String],
@@ -311,6 +333,7 @@ pub struct Evaluation {
 }
 
 impl Evaluation {
+    #[must_use]
     pub fn is_match(&self) -> bool {
         self.matched_rules
             .iter()
@@ -318,11 +341,13 @@ impl Evaluation {
     }
 
     fn from_matches(matched_rules: Vec<RuleMatch>) -> Self {
+        // Callers always include at least the heuristics match; an empty list
+        // would mean no rule and no heuristic, so fail closed.
         let decision = matched_rules
             .iter()
             .map(RuleMatch::decision)
             .max()
-            .expect("invariant: matched rules must be non-empty");
+            .unwrap_or(Decision::Forbidden);
         Self {
             decision,
             matched_rules,
@@ -335,7 +360,7 @@ mod tests {
     use super::*;
 
     fn tokens(tokens: &[&str]) -> Vec<String> {
-        tokens.iter().map(|token| token.to_string()).collect()
+        tokens.iter().map(ToString::to_string).collect()
     }
 
     fn allow_all(_: &[String]) -> Decision {
@@ -409,7 +434,8 @@ mod tests {
             error.to_string(),
             "invalid pattern element: prefix cannot be empty"
         );
-        assert!(policy.matches_for_command(&[], None).is_empty());
+        let matched = policy.matches_for_command(&[], None);
+        assert!(matched.is_empty(), "unexpected matches: {matched:?}");
     }
 
     #[test]
@@ -506,7 +532,8 @@ mod tests {
             resolve_host_executables: true,
         };
 
-        assert!(policy.matches_for_command(&command, None).is_empty());
+        let matched = policy.matches_for_command(&command, None);
+        assert!(matched.is_empty(), "unexpected matches: {matched:?}");
         let matched = policy.matches_for_command_with_options(&command, None, &options);
         assert_eq!(matched.len(), 1);
         match &matched[0] {
@@ -521,7 +548,9 @@ mod tests {
                 );
                 assert_eq!(matched_prefix, &tokens(&["git", "status"]));
             }
-            other => panic!("expected a prefix rule match, got {other:?}"),
+            other @ RuleMatch::HeuristicsRuleMatch { .. } => {
+                panic!("expected a prefix rule match, got {other:?}")
+            }
         }
     }
 
@@ -558,9 +587,9 @@ mod tests {
                 .len(),
             1
         );
-        assert!(policy
-            .matches_for_command_with_options(&[other.to_string(), "status".into()], None, &options)
-            .is_empty());
+        let matched = policy
+            .matches_for_command_with_options(&[other.to_string(), "status".into()], None, &options);
+        assert!(matched.is_empty(), "unexpected matches: {matched:?}");
     }
 
     #[test]

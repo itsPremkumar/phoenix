@@ -30,7 +30,8 @@ fn main() {
     }
 
     if let Err(err) = try_build_bwrap() {
-        panic!("failed to compile bubblewrap for Linux target: {err}");
+        println!("cargo::error=failed to compile bubblewrap for Linux target: {err}");
+        std::process::exit(1);
     }
 }
 

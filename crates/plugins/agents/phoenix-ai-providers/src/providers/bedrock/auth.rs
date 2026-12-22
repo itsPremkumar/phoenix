@@ -10,7 +10,7 @@ use crate::types::Model;
 type HmacSha256 = Hmac<Sha256>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AwsCredentials {
+pub(crate) struct AwsCredentials {
     pub access_key_id: String,
     pub secret_access_key: String,
     pub session_token: Option<String>,
@@ -77,7 +77,7 @@ fn aws_file_paths(lookup: impl Fn(&str) -> Option<String>, home: Option<&Path>) 
     }
 }
 
-pub async fn resolve_credentials(profile: Option<&str>) -> Option<AwsCredentials> {
+pub(crate) async fn resolve_credentials(profile: Option<&str>) -> Option<AwsCredentials> {
     if std::env::var("AWS_BEDROCK_SKIP_AUTH").as_deref() == Ok("1") {
         return Some(AwsCredentials {
             access_key_id: "dummy-access-key".to_string(),
@@ -95,7 +95,7 @@ pub async fn resolve_credentials(profile: Option<&str>) -> Option<AwsCredentials
         });
     }
     let profile = profile
-        .map(std::string::ToString::to_string)
+        .map(ToString::to_string)
         .or_else(|| env("AWS_PROFILE"))
         .unwrap_or_else(|| "default".to_string());
     let paths = aws_file_paths(env, phoenix_agent_types::platform::home_dir().as_deref());
@@ -117,7 +117,9 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut mac = HmacSha256::new_from_slice(key).expect("hmac accepts any key length");
+    let Ok(mut mac) = HmacSha256::new_from_slice(key) else {
+        return Vec::new();
+    };
     mac.update(data);
     mac.finalize().into_bytes().to_vec()
 }
@@ -131,29 +133,29 @@ fn utc_parts(seconds: u64) -> (String, String) {
 }
 
 fn civil_from_unix(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
-    let days = i64::try_from(secs / 86_400).expect("days since the epoch fit i64");
-    let secs_of_day = secs % 86_400;
+    let days = i64::try_from(secs.div_euclid(86_400)).unwrap_or(i64::MAX);
+    let secs_of_day = secs.rem_euclid(86_400);
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let yoe = (doe - doe.div_euclid(1460) + doe.div_euclid(36_524) - doe.div_euclid(146_096)).div_euclid(365);
     let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = u32::try_from(doy - (153 * mp + 2) / 5 + 1).expect("day of month is 1..=31");
-    let m = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).expect("month is 1..=12");
+    let doy = doe - (365 * yoe + yoe.div_euclid(4) - yoe.div_euclid(100));
+    let mp = (5 * doy + 2).div_euclid(153);
+    let d = u32::try_from(doy - (153 * mp + 2).div_euclid(5) + 1).unwrap_or_default();
+    let m = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).unwrap_or_default();
     let year = if m <= 2 { y + 1 } else { y };
     (
         year,
         m,
         d,
-        (secs_of_day / 3600) as u32,
-        ((secs_of_day % 3600) / 60) as u32,
-        (secs_of_day % 60) as u32,
+        u32::try_from(secs_of_day.div_euclid(3600)).unwrap_or_default(),
+        u32::try_from(secs_of_day.rem_euclid(3600).div_euclid(60)).unwrap_or_default(),
+        u32::try_from(secs_of_day.rem_euclid(60)).unwrap_or_default(),
     )
 }
 
-pub struct SigV4Params<'a> {
+pub(crate) struct SigV4Params<'a> {
     pub method: &'a str,
     pub path: &'a str,
     pub host: &'a str,
@@ -166,7 +168,7 @@ pub struct SigV4Params<'a> {
 fn uri_encode_path(path: &str) -> String {
     let mut encoded = String::new();
     for byte in path.bytes() {
-        let c = byte as char;
+        let c = char::from(byte);
         if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~' | '/') {
             encoded.push(c);
         } else {
@@ -189,7 +191,7 @@ fn canonical_request(
     )
 }
 
-pub fn sigv4_headers(
+pub(crate) fn sigv4_headers(
     params: &SigV4Params<'_>,
     credentials: &AwsCredentials,
 ) -> (String, String, Option<String>) {
@@ -268,18 +270,18 @@ fn sigv4_headers_at(
     (amz_date, authorization, credentials.session_token.clone())
 }
 
-pub fn get_configured_bedrock_region(region: Option<&str>) -> Option<String> {
+pub(crate) fn get_configured_bedrock_region(region: Option<&str>) -> Option<String> {
     region
-        .map(std::string::ToString::to_string)
+        .map(ToString::to_string)
         .or_else(|| env("AWS_REGION"))
         .or_else(|| env("AWS_DEFAULT_REGION"))
 }
 
-pub fn has_configured_bedrock_profile() -> bool {
+pub(crate) fn has_configured_bedrock_profile() -> bool {
     env("AWS_PROFILE").is_some()
 }
 
-pub fn get_standard_bedrock_endpoint_region(base_url: &str) -> Option<String> {
+pub(crate) fn get_standard_bedrock_endpoint_region(base_url: &str) -> Option<String> {
     let hostname = url::Url::parse(base_url).ok()?.host_str()?.to_lowercase();
     let suffix_stripped = hostname
         .strip_prefix("bedrock-runtime-fips")
@@ -298,7 +300,7 @@ pub fn get_standard_bedrock_endpoint_region(base_url: &str) -> Option<String> {
     Some(region.to_string())
 }
 
-pub fn should_use_explicit_bedrock_endpoint(
+pub(crate) fn should_use_explicit_bedrock_endpoint(
     base_url: &str,
     configured_region: Option<&str>,
     has_configured_profile: bool,
@@ -322,7 +324,7 @@ pub(crate) fn resolve_endpoint(model: &Model, options: &BedrockOptions) -> (Stri
     if use_explicit_endpoint && !model.base_url.is_empty() {
         let region = configured_region
             .or_else(|| {
-                crate::providers::bedrock::auth::get_standard_bedrock_endpoint_region(
+                get_standard_bedrock_endpoint_region(
                     &model.base_url,
                 )
             })

@@ -18,6 +18,10 @@ pub enum EgressError {
     NoHost,
 }
 
+/// Hostname suffixes that stay unreachable unless private networks are
+/// allowed. Matched against the already-lowercased host.
+const LOCAL_HOST_SUFFIXES: [&str; 3] = [".localhost", ".local", ".internal"];
+
 #[derive(Debug, Clone)]
 pub struct EgressPolicy {
     pub allow_private_networks: bool,
@@ -38,6 +42,7 @@ impl Default for EgressPolicy {
 }
 
 impl EgressPolicy {
+    #[must_use]
     pub fn local() -> Self {
         Self {
             allow_private_networks: true,
@@ -45,6 +50,14 @@ impl EgressPolicy {
         }
     }
 
+    /// Check a parsed URL against the scheme, credential, deny/allow and
+    /// private-network policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EgressError`] when the scheme is not allowed, the URL embeds
+    /// credentials, the host is denied or not allowed, or it resolves to a
+    /// blocked address.
     pub fn check_url(&self, url: &Url) -> Result<(), EgressError> {
         match url.scheme() {
             "https" => {}
@@ -58,6 +71,13 @@ impl EgressPolicy {
         self.check_host(host)
     }
 
+    /// Check a host name against the deny/allow lists and private-network
+    /// policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EgressError`] when the host is denied, not in the allow-list,
+    /// or is a blocked local name or address.
     pub fn check_host(&self, host: &str) -> Result<(), EgressError> {
         self.check_denied(host)?;
         let host_lower = host.to_ascii_lowercase();
@@ -69,9 +89,9 @@ impl EgressPolicy {
         if !self.allow_private_networks {
             let bare = host_lower.trim_start_matches('[').trim_end_matches(']');
             if bare == "localhost"
-                || bare.ends_with(".localhost")
-                || bare.ends_with(".local")
-                || bare.ends_with(".internal")
+                || LOCAL_HOST_SUFFIXES
+                    .iter()
+                    .any(|suffix| bare.ends_with(suffix))
             {
                 return Err(EgressError::BlockedAddress(
                     host.to_string(),
@@ -90,6 +110,12 @@ impl EgressPolicy {
         Ok(())
     }
 
+    /// Check the addresses `host` resolved to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EgressError::BlockedAddress`] when any address is blocked and
+    /// private networks are not allowed.
     pub fn check_resolved(&self, host: &str, addrs: &[IpAddr]) -> Result<(), EgressError> {
         if self.allow_private_networks {
             return Ok(());
@@ -109,6 +135,10 @@ impl EgressPolicy {
     ///
     /// The deny list is the operator's hard stop, so it is checked before the
     /// allow list and before any private-network allowance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EgressError::DeniedHost`] when `host` matches a denied entry.
     pub fn check_denied(&self, host: &str) -> Result<(), EgressError> {
         let host_lower = host.to_ascii_lowercase();
         if self
@@ -131,12 +161,13 @@ fn host_matches(host: &str, pattern: &str) -> bool {
     }
 }
 
+#[must_use]
 pub fn is_blocked_ip(ip: &IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => is_blocked_v4(v4),
+        IpAddr::V4(v4) => is_blocked_v4(*v4),
         IpAddr::V6(v6) => {
             if let Some(mapped) = v6.to_ipv4_mapped() {
-                return is_blocked_v4(&mapped);
+                return is_blocked_v4(mapped);
             }
             v6.is_loopback()
                 || v6.is_unspecified()
@@ -147,7 +178,7 @@ pub fn is_blocked_ip(ip: &IpAddr) -> bool {
     }
 }
 
-fn is_blocked_v4(ip: &Ipv4Addr) -> bool {
+fn is_blocked_v4(ip: Ipv4Addr) -> bool {
     ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()

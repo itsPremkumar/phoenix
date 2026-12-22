@@ -45,6 +45,7 @@ impl Default for PermissionPolicy {
 }
 
 impl PermissionPolicy {
+    #[must_use]
     pub fn local_default() -> Self {
         Self {
             default_action: PolicyAction::Ask,
@@ -56,6 +57,7 @@ impl PermissionPolicy {
         }
     }
 
+    #[must_use]
     pub fn sandbox() -> Self {
         let mut denied = HashSet::new();
         denied.insert("shell_exec".to_string());
@@ -72,6 +74,7 @@ impl PermissionPolicy {
         }
     }
 
+    #[must_use]
     pub fn evaluate(&self, spec: &ToolSpec) -> ToolDecision {
         if self.denied.contains(&spec.name) {
             return ToolDecision::Deny {
@@ -89,7 +92,7 @@ impl PermissionPolicy {
             };
         }
         if let Some(rule) = self.rules.get(&spec.name) {
-            return self.rule_to_decision(rule, &spec.name);
+            return Self::rule_to_decision(rule, &spec.name);
         }
         if spec.risk <= self.max_auto_risk {
             return ToolDecision::Allow;
@@ -110,7 +113,7 @@ impl PermissionPolicy {
         }
     }
 
-    fn rule_to_decision(&self, rule: &Rule, tool: &str) -> ToolDecision {
+    fn rule_to_decision(rule: &Rule, tool: &str) -> ToolDecision {
         match rule.action {
             PolicyAction::Allow => ToolDecision::Allow,
             PolicyAction::Deny => ToolDecision::Deny {

@@ -28,10 +28,10 @@ pub enum StandalonePlatform {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CodexPackageLayout {
-    pub package_dir: AbsolutePathBuf,
-    pub bin_dir: AbsolutePathBuf,
-    pub resources_dir: Option<AbsolutePathBuf>,
-    pub path_dir: Option<AbsolutePathBuf>,
+    pub package: AbsolutePathBuf,
+    pub bin: AbsolutePathBuf,
+    pub resources: Option<AbsolutePathBuf>,
+    pub path: Option<AbsolutePathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -61,6 +61,7 @@ pub enum InstallMethod {
 }
 
 impl InstallContext {
+    #[must_use]
     pub fn from_exe(
         is_macos: bool,
         current_exe: Option<&Path>,
@@ -118,18 +119,20 @@ impl InstallContext {
         })
     }
 
+    #[must_use]
     pub fn package_manifest(&self) -> Option<CodexPackageManifest> {
         let package_layout = self.package_layout.as_ref()?;
         let manifest =
-            std::fs::read_to_string(package_layout.package_dir.join(PACKAGE_METADATA_FILENAME))
+            std::fs::read_to_string(package_layout.package.join(PACKAGE_METADATA_FILENAME))
                 .ok()?;
         serde_json::from_str(&manifest).ok()
     }
 
+    #[must_use]
     pub fn rg_command(&self) -> PathBuf {
         if let Some(package_layout) = &self.package_layout {
-            if let Some(path_dir) = &package_layout.path_dir {
-                let bundled_rg = path_dir.join(default_rg_command());
+            if let Some(path) = &package_layout.path {
+                let bundled_rg = path.join(default_rg_command());
                 if bundled_rg.is_file() {
                     return bundled_rg.into_path_buf();
                 }
@@ -160,7 +163,7 @@ impl InstallContext {
 
     fn code_mode_host_program_from_exe(&self, current_exe: Option<&Path>) -> PathBuf {
         let executable_dir = if let Some(package_layout) = &self.package_layout {
-            Some(package_layout.bin_dir.clone())
+            Some(package_layout.bin.clone())
         } else if let InstallMethod::Standalone { release_dir, .. } = &self.method {
             Some(release_dir.clone())
         } else {
@@ -177,14 +180,16 @@ impl InstallContext {
 
         current_exe
             .and_then(Path::parent)
-            .map(|parent| parent.join(CODE_MODE_HOST_EXECUTABLE_NAME))
-            .unwrap_or_else(|| PathBuf::from(CODE_MODE_HOST_EXECUTABLE_NAME))
+            .map_or_else(
+                || PathBuf::from(CODE_MODE_HOST_EXECUTABLE_NAME),
+                |parent| parent.join(CODE_MODE_HOST_EXECUTABLE_NAME),
+            )
     }
 
     pub fn bundled_resource(&self, file_name: impl AsRef<Path>) -> Option<AbsolutePathBuf> {
         if let Some(package_layout) = &self.package_layout {
-            if let Some(resources_dir) = &package_layout.resources_dir {
-                let resource = resources_dir.join(file_name.as_ref());
+            if let Some(resources) = &package_layout.resources {
+                let resource = resources.join(file_name.as_ref());
                 if resource.is_file() {
                     return Some(resource);
                 }
@@ -213,14 +218,18 @@ impl CodexPackageLayout {
         #[cfg(windows)]
         if let Ok(contents) = std::fs::read(exe_dir.join(PACKAGE_METADATA_FILENAME)) {
             if let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&contents) {
-                if metadata["layoutVersion"] == 1
-                    && metadata["entrypoint"].as_str().map(OsStr::new) == canonical_exe.file_name()
+                if metadata.get("layoutVersion").and_then(serde_json::Value::as_u64) == Some(1)
+                    && metadata
+                        .get("entrypoint")
+                        .and_then(serde_json::Value::as_str)
+                        .map(OsStr::new)
+                        == canonical_exe.file_name()
                 {
                     return Some(Self {
-                        resources_dir: existing_dir(exe_dir.join(RESOURCES_DIRNAME)),
-                        path_dir: existing_dir(exe_dir.join(PATH_DIRNAME)),
-                        package_dir: exe_dir.clone(),
-                        bin_dir: exe_dir,
+                        resources: existing_dir(exe_dir.join(RESOURCES_DIRNAME)),
+                        path: existing_dir(exe_dir.join(PATH_DIRNAME)),
+                        package: exe_dir.clone(),
+                        bin: exe_dir,
                     });
                 }
             }
@@ -255,10 +264,10 @@ impl CodexPackageLayout {
         }
 
         Some(Self {
-            resources_dir: existing_dir(package_dir.join(RESOURCES_DIRNAME)),
-            path_dir: existing_dir(package_dir.join(PATH_DIRNAME)),
-            package_dir,
-            bin_dir,
+            resources: existing_dir(package_dir.join(RESOURCES_DIRNAME)),
+            path: existing_dir(package_dir.join(PATH_DIRNAME)),
+            package: package_dir,
+            bin: bin_dir,
         })
     }
 }
@@ -288,7 +297,7 @@ fn standalone_install_method(
 ) -> Option<InstallMethod> {
     let canonical_codex_home = canonical_absolute_path(codex_home?)?;
     let release_dir = if let Some(package_layout) = package_layout {
-        package_layout.package_dir.clone()
+        package_layout.package.clone()
     } else {
         canonical_absolute_path(exe_path)?.parent()?
     };

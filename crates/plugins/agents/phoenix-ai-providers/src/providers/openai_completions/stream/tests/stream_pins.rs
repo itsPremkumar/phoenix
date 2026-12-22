@@ -23,7 +23,7 @@ async fn stream_events(
     let mut model = model;
     model["baseUrl"] = json!(format!("http://{addr}"));
     let model: Model = serde_json::from_value(model).unwrap();
-    let options = OpenAICompletionsOptions::from_base(crate::types::StreamOptions {
+    let options = OpenAICompletionsOptions::from_base(StreamOptions {
         api_key: Some("test".into()),
         ..Default::default()
     });

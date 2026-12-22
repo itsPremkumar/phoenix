@@ -707,10 +707,10 @@ export function ThreadSidebar({
            a plain column and claims no dialog role. */
         role={isOverlay ? "dialog" : undefined}
         aria-labelledby={isOverlay ? "thread-sidebar-title" : undefined}
-        className="w-64 border-r border-border bg-card/40 flex flex-col h-full shrink-0 motion-safe:transition-all motion-reduce:transition-none max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:elev-3"
+        className="flex h-full w-64 shrink-0 flex-col border-r border-border/80 bg-agent-surface-panel motion-safe:transition-all motion-reduce:transition-none max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:elev-3"
       >
         {/* Top Header */}
-        <div className="p-3 border-b border-border/60 flex items-center justify-between shrink-0">
+        <div className="flex shrink-0 items-center justify-between border-b border-border/70 px-4 py-3">
           <div className="flex items-center gap-2 min-w-0">
             <span id="thread-sidebar-title" className="text-xs font-semibold text-foreground truncate">
               {scopeLabel ? `${scopeLabel}'s Space` : "Agent Workspace"}
@@ -992,13 +992,13 @@ export function ThreadSidebar({
                 storageError
                   ? `Local history storage error: ${storageError}`
                   : serverOnline
-                    ? "Bounded local copy (IndexedDB) plus live server history"
+                    ? "Counts are local to this browser; server history is available"
                     : "No server connection — this browser keeps a bounded local copy until the Gateway is reachable"
               }
             >
               💾{" "}
               {storage
-                ? `${storage.threads} chats • ${storage.messages} msgs • ${storage.backend}${storage.evicted + storage.expired > 0 ? ` • ${storage.evicted} evicted, ${storage.expired} expired` : ""}`
+                ? `${storage.threads} local chats • ${storage.messages} local msgs${storage.evicted + storage.expired > 0 ? ` • ${storage.evicted} evicted, ${storage.expired} expired` : ""}`
                 : storageError
                   ? "local history unavailable"
                   : "loading local history…"}{" "}
@@ -1006,8 +1006,8 @@ export function ThreadSidebar({
               {storageError
                 ? "storage error"
                 : serverOnline
-                  ? "bounded local + server copy"
-                  : "bounded local copy"}
+                  ? "server history available"
+                  : "local only"}
             </p>
             {importMsg && (
               <p className="text-xs text-agent-status-online">{importMsg}</p>
@@ -1055,38 +1055,39 @@ export function ThreadSidebar({
                 }}
               />
             </div>
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <div className="flex items-center gap-1.5">
-                <span>{branding.name}</span>
-                {onOpenSettings && (
-                  /* `min-h-6` below: measured 56x19. */
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="inline-flex items-center justify-center gap-1 min-h-6 text-muted-foreground hover:text-foreground p-0.5 rounded hover:bg-muted"
-                    title="Open Settings"
-                  >
-                    <Settings className="size-3" />
-                    <span className="text-xs">Settings</span>
-                  </button>
-                )}
-              </div>
-              <span className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setEraseOpen(true)}
-                  className="min-h-6 inline-flex flex-col items-end justify-center text-right font-semibold leading-tight text-destructive/80 hover:text-destructive"
-                  title="Erases only the archive saved in this browser on this computer. Server copies are kept."
-                >
-                  <span>Erase local history</span>
-                  <span className="text-[11px] font-normal text-muted-foreground">
-                    this computer only
-                  </span>
-                </button>
+            <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span>{branding.name}</span>
+                  {onOpenSettings && (
+                    /* `min-h-6` below: measured 56x19. */
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="inline-flex items-center justify-center gap-1 min-h-6 text-muted-foreground hover:text-foreground p-0.5 rounded hover:bg-muted"
+                      title="Open Settings"
+                    >
+                      <Settings className="size-3" />
+                      <span className="text-xs">Settings</span>
+                    </button>
+                  )}
+                </div>
                 <span className="text-xs px-1.5 py-0.5 rounded bg-muted/80">
                   v{packageJson.version}
                 </span>
-              </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEraseOpen(true)}
+                className="inline-flex min-h-7 w-full items-center justify-between gap-2 rounded-lg px-1.5 text-left font-semibold text-destructive/80 hover:bg-destructive/5 hover:text-destructive"
+                title="Erases only the archive saved in this browser on this computer. Server copies are kept."
+                aria-label="Erase local history on this computer only"
+              >
+                <span className="whitespace-nowrap">Erase local history</span>
+                <span className="whitespace-nowrap text-[11px] font-normal text-muted-foreground">
+                  this computer only
+                </span>
+              </button>
             </div>
           </div>
         </div>

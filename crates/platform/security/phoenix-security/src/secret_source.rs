@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -49,20 +49,24 @@ impl Secret {
     }
 
     /// Deliberately explicit: the only way to read the value.
+    #[must_use]
     pub fn expose_secret(&self) -> &str {
         &self.0
     }
 
     /// Alias kept for parity with the legacy [`crate::secret::Secret`]
     /// accessor. Prefer [`Secret::expose_secret`] at new call sites.
+    #[must_use]
     pub fn expose(&self) -> &str {
         self.expose_secret()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.trim().is_empty()
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -111,7 +115,8 @@ pub enum SecretSourceId {
 }
 
 impl SecretSourceId {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Env => "env",
             Self::File => "file",
@@ -248,6 +253,7 @@ pub struct MemorySource {
 }
 
 impl MemorySource {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -255,14 +261,14 @@ impl MemorySource {
     pub fn insert(&self, name: impl Into<String>, value: impl Into<String>) {
         self.values
             .lock()
-            .expect("memory source lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .insert(name.into(), value.into());
     }
 
     pub fn remove(&self, name: &str) {
         self.values
             .lock()
-            .expect("memory source lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .remove(name);
     }
 }
@@ -271,7 +277,10 @@ impl MemorySource {
 impl SecretSource for MemorySource {
     async fn resolve(&self, reference: &SecretRef) -> Result<Secret, SecretError> {
         require_source(reference, SecretSourceId::Memory)?;
-        let values = self.values.lock().expect("memory source lock poisoned");
+        let values = self
+            .values
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         match values.get(&reference.name) {
             Some(value) if !value.trim().is_empty() => Ok(Secret::new(value.clone())),
             Some(_) => Err(SecretError::EmptyValue(reference.to_string())),
@@ -317,6 +326,14 @@ pub struct SecretCache {
     in_flight: Mutex<HashMap<SecretRef, Arc<tokio::sync::Mutex<()>>>>,
 }
 
+impl fmt::Debug for SecretCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SecretCache")
+            .field("ttl", &self.ttl)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Removes its reference from the in-flight map when dropped, so a resolved,
 /// failed, or cancelled resolution never leaves an entry behind.
 struct InFlightGuard<'a> {
@@ -357,12 +374,18 @@ impl SecretCache {
         self.ttl
     }
 
+    /// Resolve `reference`, returning a cached value when one is still fresh.
+    ///
+    /// # Errors
+    ///
+    /// Returns the source's [`SecretError`] when the secret cannot be resolved;
+    /// failures are not cached, so the next call retries the source.
     pub async fn get_or_resolve(&self, reference: &SecretRef) -> Result<Secret, SecretError> {
         if let Some(secret) = self.cached(reference) {
             return Ok(secret);
         }
         let key_lock = {
-            let mut in_flight = self.in_flight.lock().expect("secret cache lock poisoned");
+            let mut in_flight = self.in_flight.lock().unwrap_or_else(PoisonError::into_inner);
             Arc::clone(
                 in_flight
                     .entry(reference.clone())
@@ -380,11 +403,11 @@ impl SecretCache {
         let generation = self
             .state
             .lock()
-            .expect("secret cache lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .generation;
         let secret = self.source.resolve(reference).await?;
         let expires_at = (self.clock)() + self.ttl;
-        let mut state = self.state.lock().expect("secret cache lock poisoned");
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.generation == generation {
             state.entries.insert(
                 reference.clone(),
@@ -398,7 +421,7 @@ impl SecretCache {
     }
 
     pub fn invalidate(&self, reference: &SecretRef) {
-        let mut state = self.state.lock().expect("secret cache lock poisoned");
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.entries.remove(reference);
         state.generation = state.generation.wrapping_add(1);
         drop(state);
@@ -410,7 +433,7 @@ impl SecretCache {
     }
 
     pub fn invalidate_all(&self) {
-        let mut state = self.state.lock().expect("secret cache lock poisoned");
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.entries.clear();
         state.generation = state.generation.wrapping_add(1);
         drop(state);
@@ -424,7 +447,7 @@ impl SecretCache {
     pub fn len(&self) -> usize {
         self.state
             .lock()
-            .expect("secret cache lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .entries
             .len()
     }
@@ -435,7 +458,7 @@ impl SecretCache {
 
     fn cached(&self, reference: &SecretRef) -> Option<Secret> {
         let now = (self.clock)();
-        let state = self.state.lock().expect("secret cache lock poisoned");
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state
             .entries
             .get(reference)
@@ -474,8 +497,10 @@ mod tests {
         }
 
         fn advance(&self, duration: Duration) {
-            self.offset_ms
-                .fetch_add(duration.as_millis() as u64, Ordering::SeqCst);
+            self.offset_ms.fetch_add(
+                u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
+                Ordering::SeqCst,
+            );
         }
 
         fn now(&self) -> Instant {
@@ -553,9 +578,12 @@ mod tests {
 
         impl<T> NoDisplay for Probe<T> {}
 
-        impl<T: std::fmt::Display> Probe<T> {
+        impl<T: fmt::Display> Probe<T> {
             fn prints(&self) -> bool {
-                true
+                // The probe exists to observe that `T: Display` selects this
+                // inherent method over the trait default; comparing the phantom
+                // keeps the receiver meaningful without needing a `T` value.
+                self.0 == std::marker::PhantomData
             }
         }
 
@@ -596,7 +624,7 @@ mod tests {
         for error in cases {
             let rendered = error.to_string();
             assert!(!rendered.contains("sk-live"), "{rendered}");
-            assert!(!rendered.is_empty());
+            assert!(!rendered.is_empty(), "the error rendered nothing");
         }
     }
 

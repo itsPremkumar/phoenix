@@ -34,8 +34,17 @@ pub use validate::{validate_endpoints_json, validate_owner_json};
 pub use versions::{bun_version, node_version, rust_version, surrealdb_version};
 
 pub mod serde_secret {
-    use super::*;
+    use super::{Deserialize, Deserializer, Secret, Serializer};
 
+    /// Deserialize a [`Secret`], resolving `env:`/`file:` references.
+    ///
+    /// The literal `***` mask deserializes to the default secret so that a
+    /// serialized config round-trips without corrupting the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the underlying deserializer fails or when the
+    /// secret reference cannot be resolved.
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Secret, D::Error> {
         let raw = String::deserialize(deserializer)?;
         // `serialize` writes "***"; accepting it back as the literal key would
@@ -46,14 +55,28 @@ pub mod serde_secret {
         Secret::resolve(&raw).map_err(serde::de::Error::custom)
     }
 
+    /// Serialize a [`Secret`] as the `***` mask, never the key itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the underlying serializer fails.
     pub fn serialize<S: Serializer>(_value: &Secret, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str("***")
     }
 }
 
 pub mod serde_optional_secret {
-    use super::*;
+    use super::{Deserialize, Deserializer, Secret, Serializer};
 
+    /// Deserialize an optional [`Secret`], resolving `env:`/`file:` references.
+    ///
+    /// The literal `***` mask deserializes to the default secret so that a
+    /// serialized config round-trips without corrupting the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the underlying deserializer fails or when a
+    /// secret reference cannot be resolved.
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<Secret>, D::Error> {
@@ -68,6 +91,15 @@ pub mod serde_optional_secret {
             .transpose()
     }
 
+    /// Serialize an optional [`Secret`] as the `***` mask, never the key itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the underlying serializer fails.
+    #[expect(
+        clippy::ref_option,
+        reason = "serde serialize_with requires the &Option<T> signature; changing it would break the wire contract"
+    )]
     pub fn serialize<S: Serializer>(
         value: &Option<Secret>,
         serializer: S,
@@ -174,9 +206,9 @@ pub struct Config {
 pub struct PhoenixLinkConfig {
     pub enabled: bool,
     pub relays: Vec<String>,
-    /// secret: use "env:PHOENIX_LINK_KEY" or "file:/path/to/key" — never inline.
+    /// secret: use "`env:PHOENIX_LINK_KEY`" or "<file:/path/to/key>" — never inline.
     #[serde(with = "serde_optional_secret")]
-    pub private_key: Option<phoenix_security::Secret>,
+    pub private_key: Option<Secret>,
     pub name: String,
     pub board_topic: String,
 }
@@ -226,7 +258,7 @@ impl Default for PeerNetworkConfig {
 }
 
 fn default_peer_agent_turn_limit() -> usize {
-    crate::defaults::configured("defaults.peer_agent_turn_limit", 4)
+    defaults::configured("defaults.peer_agent_turn_limit", 4)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -332,34 +364,34 @@ impl PeerPairingThrottleConfig {
 }
 
 fn default_peer_pair_attempts() -> u32 {
-    crate::defaults::configured("defaults.peer_pair_attempts", 5)
+    defaults::configured("defaults.peer_pair_attempts", 5)
 }
 fn default_peer_pair_window() -> u64 {
-    crate::defaults::configured("defaults.peer_pair_window", 300)
+    defaults::configured("defaults.peer_pair_window", 300)
 }
 fn default_peer_pair_failures() -> u32 {
-    crate::defaults::configured("defaults.peer_pair_failures", 3)
+    defaults::configured("defaults.peer_pair_failures", 3)
 }
 fn default_peer_pair_lockout() -> u64 {
-    crate::defaults::configured("defaults.peer_pair_lockout", 5)
+    defaults::configured("defaults.peer_pair_lockout", 5)
 }
 fn default_peer_pair_max_lockout() -> u64 {
-    crate::defaults::configured("defaults.peer_pair_max_lockout", 900)
+    defaults::configured("defaults.peer_pair_max_lockout", 900)
 }
 fn default_peer_pair_global_attempts() -> u32 {
-    crate::defaults::configured("defaults.peer_pair_global_attempts", 30)
+    defaults::configured("defaults.peer_pair_global_attempts", 30)
 }
 fn default_peer_pair_global_window() -> u64 {
-    crate::defaults::configured("defaults.peer_pair_global_window", 60)
+    defaults::configured("defaults.peer_pair_global_window", 60)
 }
 fn default_peer_pair_breaker_failures() -> u32 {
-    crate::defaults::configured("defaults.peer_pair_breaker_failures", 10)
+    defaults::configured("defaults.peer_pair_breaker_failures", 10)
 }
 fn default_peer_pair_breaker_cooldown() -> u64 {
-    crate::defaults::configured("defaults.peer_pair_breaker_cooldown", 60)
+    defaults::configured("defaults.peer_pair_breaker_cooldown", 60)
 }
 fn default_peer_pair_tracked_keys() -> usize {
-    crate::defaults::configured("defaults.peer_pair_tracked_keys", 256)
+    defaults::configured("defaults.peer_pair_tracked_keys", 256)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -402,8 +434,8 @@ impl PeerGitHubConfig {
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
             };
-            if !parts.next().is_some_and(|part| valid_component(part))
-                || !parts.next().is_some_and(|part| valid_component(part))
+            if !parts.next().is_some_and(&valid_component)
+                || !parts.next().is_some_and(valid_component)
                 || parts.next().is_some()
             {
                 errors.push(ValidationError {
@@ -442,20 +474,21 @@ impl PeerGitHubConfig {
 }
 
 fn default_peer_github_branch() -> String {
-    crate::defaults::configured("defaults.peer_github_branch", "main".into())
+    defaults::configured("defaults.peer_github_branch", "main".into())
 }
 
 fn default_peer_github_directory() -> String {
-    crate::defaults::configured(
+    defaults::configured(
         "defaults.peer_github_directory",
         ".alpha-network/peers".into(),
     )
 }
 
 fn default_peer_github_timeout() -> u64 {
-    crate::defaults::configured("defaults.peer_github_timeout", 8)
+    defaults::configured("defaults.peer_github_timeout", 8)
 }
 
+#[must_use]
 pub fn valid_peer_github_branch(branch: &str) -> bool {
     !branch.trim().is_empty()
         && branch.len() <= 255
@@ -466,7 +499,9 @@ pub fn valid_peer_github_branch(branch: &str) -> bool {
         && !branch.contains("..")
         && !branch.contains("@{")
         && !branch.contains("//")
-        && !branch.ends_with(".lock")
+        && branch
+            .rsplit_once('.')
+            .is_none_or(|(_, extension)| !extension.eq_ignore_ascii_case("lock"))
         && !branch.chars().any(|c| {
             c.is_ascii_control() || matches!(c, ' ' | '~' | '^' | ':' | '?' | '*' | '[' | '\\')
         })
@@ -497,7 +532,7 @@ impl Default for LlmSettings {
 }
 
 fn default_llm_file() -> String {
-    crate::defaults::configured("defaults.llm_file", "llm.yaml".into())
+    defaults::configured("defaults.llm_file", "llm.yaml".into())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -566,6 +601,7 @@ pub struct ToolsetConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(Default)]
 pub struct AuxiliarySettings {
     #[serde(default)]
     pub routes: Vec<AuxiliaryRouteConfig>,
@@ -575,17 +611,6 @@ pub struct AuxiliarySettings {
     pub fallback_model: Option<String>,
     #[serde(default)]
     pub credentials: CredentialSettings,
-}
-
-impl Default for AuxiliarySettings {
-    fn default() -> Self {
-        Self {
-            routes: Vec::new(),
-            free_only: false,
-            fallback_model: None,
-            credentials: CredentialSettings::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -615,7 +640,7 @@ impl Default for CredentialSettings {
 }
 
 fn default_credential_cooldown_seconds() -> u64 {
-    crate::defaults::configured(
+    defaults::configured(
         "defaults.credential_cooldown_seconds",
         phoenix_security::credential_pool::UNAUTHORIZED_COOLDOWN.as_secs(),
     )
@@ -638,6 +663,10 @@ impl Default for SkillsConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema"
+)]
 pub struct LearningConfig {
     #[serde(default)]
     pub background_review_enabled: bool,
@@ -697,7 +726,7 @@ pub struct AutomationsSettings {
 }
 
 fn default_automations_tick_seconds() -> u64 {
-    crate::defaults::configured("defaults.automations_tick_seconds", 5)
+    defaults::configured("defaults.automations_tick_seconds", 5)
 }
 
 impl Default for AutomationsSettings {
@@ -711,14 +740,17 @@ impl Default for AutomationsSettings {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum RestartPolicy {
     Never,
     OnFailure,
+    #[default]
     Always,
 }
 
 impl RestartPolicy {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             RestartPolicy::Never => "never",
             RestartPolicy::OnFailure => "on-failure",
@@ -726,6 +758,7 @@ impl RestartPolicy {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "never" | "no" | "off" => Some(RestartPolicy::Never),
@@ -736,43 +769,31 @@ impl RestartPolicy {
     }
 }
 
-impl Default for RestartPolicy {
-    fn default() -> Self {
-        RestartPolicy::Always
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum ServiceScope {
     User,
+    #[default]
     System,
 }
 
 impl ServiceScope {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             ServiceScope::User => "user",
             ServiceScope::System => "system",
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "user" | "per-user" | "login" => Some(ServiceScope::User),
             "system" | "machine" | "system-wide" => Some(ServiceScope::System),
             _ => None,
         }
-    }
-}
-
-impl Default for ServiceScope {
-    fn default() -> Self {
-        // SL-07: out of the box the always-on service must survive a reboot
-        // without an interactive logon. On Windows that is the session-0
-        // ONSTART/SYSTEM path; elsewhere it is the machine-wide service
-        // manager. A per-user tray install opts into `user` scope explicitly.
-        ServiceScope::System
     }
 }
 
@@ -876,63 +897,63 @@ impl Default for StoreServiceConfig {
 }
 
 fn default_service_enabled() -> bool {
-    crate::defaults::configured("defaults.service_enabled", true)
+    defaults::configured("defaults.service_enabled", true)
 }
 
 fn default_service_scope() -> ServiceScope {
-    crate::defaults::configured("defaults.service_scope", ServiceScope::System)
+    defaults::configured("defaults.service_scope", ServiceScope::System)
 }
 
 fn default_service_store_bind() -> String {
-    crate::ports::service_store_bind()
+    ports::service_store_bind()
 }
 
 fn default_service_store_startup_seconds() -> u64 {
-    crate::defaults::configured("defaults.service_store_startup_seconds", 120)
+    defaults::configured("defaults.service_store_startup_seconds", 120)
 }
 
 fn default_service_store_check_interval_seconds() -> u64 {
-    crate::defaults::configured("defaults.service_store_check_interval_seconds", 15)
+    defaults::configured("defaults.service_store_check_interval_seconds", 15)
 }
 
 fn default_service_max_restarts() -> u32 {
-    crate::defaults::configured("defaults.service_max_restarts", 10)
+    defaults::configured("defaults.service_max_restarts", 10)
 }
 
 fn default_service_restart_window_seconds() -> u64 {
-    crate::defaults::configured("defaults.service_restart_window_seconds", 300)
+    defaults::configured("defaults.service_restart_window_seconds", 300)
 }
 
 fn default_service_backoff_base_ms() -> u64 {
-    crate::defaults::configured("defaults.service_backoff_base_ms", 1_000)
+    defaults::configured("defaults.service_backoff_base_ms", 1_000)
 }
 
 fn default_service_backoff_max_ms() -> u64 {
-    crate::defaults::configured("defaults.service_backoff_max_ms", 60_000)
+    defaults::configured("defaults.service_backoff_max_ms", 60_000)
 }
 
 fn default_service_backoff_multiplier() -> f64 {
-    crate::defaults::configured("defaults.service_backoff_multiplier", 2.0)
+    defaults::configured("defaults.service_backoff_multiplier", 2.0)
 }
 
 fn default_service_backoff_jitter() -> f64 {
-    crate::defaults::configured("defaults.service_backoff_jitter", 0.5)
+    defaults::configured("defaults.service_backoff_jitter", 0.5)
 }
 
 fn default_service_health_interval_seconds() -> u64 {
-    crate::defaults::configured("defaults.service_health_interval_seconds", 15)
+    defaults::configured("defaults.service_health_interval_seconds", 15)
 }
 
 fn default_service_health_timeout_seconds() -> u64 {
-    crate::defaults::configured("defaults.service_health_timeout_seconds", 5)
+    defaults::configured("defaults.service_health_timeout_seconds", 5)
 }
 
 fn default_service_health_failure_threshold() -> u32 {
-    crate::defaults::configured("defaults.service_health_failure_threshold", 3)
+    defaults::configured("defaults.service_health_failure_threshold", 3)
 }
 
 fn default_service_startup_grace_seconds() -> u64 {
-    crate::defaults::configured("defaults.service_startup_grace_seconds", 120)
+    defaults::configured("defaults.service_startup_grace_seconds", 120)
 }
 
 fn parse_service_startup_grace(value: &str) -> Result<u64, ConfigError> {
@@ -953,27 +974,27 @@ fn parse_service_startup_grace(value: &str) -> Result<u64, ConfigError> {
 }
 
 fn default_service_shutdown_grace_seconds() -> u64 {
-    crate::defaults::configured("defaults.service_shutdown_grace_seconds", 30)
+    defaults::configured("defaults.service_shutdown_grace_seconds", 30)
 }
 
 fn default_service_min_free_disk_mb() -> u64 {
-    crate::defaults::configured("defaults.service_min_free_disk_mb", 512)
+    defaults::configured("defaults.service_min_free_disk_mb", 512)
 }
 
 fn default_service_log_max_bytes() -> u64 {
-    crate::defaults::configured("defaults.service_log_max_bytes", 64 * 1024 * 1024)
+    defaults::configured("defaults.service_log_max_bytes", 64 * 1024 * 1024)
 }
 
 fn default_service_log_max_files() -> u32 {
-    crate::defaults::configured("defaults.service_log_max_files", 10)
+    defaults::configured("defaults.service_log_max_files", 10)
 }
 
 fn default_service_recovery_interval_seconds() -> u64 {
-    crate::defaults::configured("defaults.service_recovery_interval_seconds", 300)
+    defaults::configured("defaults.service_recovery_interval_seconds", 300)
 }
 
 fn default_service_vacuum_interval_seconds() -> u64 {
-    crate::defaults::configured("defaults.service_vacuum_interval_seconds", 3_600)
+    defaults::configured("defaults.service_vacuum_interval_seconds", 3_600)
 }
 
 impl Default for ServiceConfig {
@@ -1010,6 +1031,7 @@ impl ServiceConfig {
     /// advisory note, not a hard error: existing installs commonly have
     /// `enabled=false` with `autostart=true`, and refusing to load their
     /// configuration would be a worse surprise than the gate itself.
+    #[must_use]
     pub fn lifecycle_explanation(&self) -> Option<&'static str> {
         if self.enabled {
             None
@@ -1085,6 +1107,13 @@ impl ServiceConfig {
                 message: "must be between 1 and 100".into(),
             });
         }
+        self.validate_limits(&mut errors);
+        self.validate_store(&mut errors);
+        errors
+    }
+
+    /// Disk, log, recovery and vacuum limits.
+    fn validate_limits(&self, errors: &mut Vec<ValidationError>) {
         if self.startup_grace_seconds > 3_600 {
             errors.push(ValidationError {
                 path: "service.startup_grace_seconds".into(),
@@ -1127,6 +1156,10 @@ impl ServiceConfig {
                 message: "must be between 0 and 86400 seconds".into(),
             });
         }
+    }
+
+    /// The datastore server block, validated only when it is enabled.
+    fn validate_store(&self, errors: &mut Vec<ValidationError>) {
         if self.store.enabled == Some(true) {
             if self.store.program.trim().is_empty() {
                 errors.push(ValidationError {
@@ -1159,7 +1192,6 @@ impl ServiceConfig {
                 });
             }
         }
-        errors
     }
 }
 
@@ -1220,46 +1252,46 @@ pub struct EvolutionSettings {
 }
 
 fn default_evolution_iterations() -> usize {
-    crate::defaults::configured("defaults.evolution_iterations", 10)
+    defaults::configured("defaults.evolution_iterations", 10)
 }
 fn default_evolution_population() -> usize {
-    crate::defaults::configured("defaults.evolution_population", 5)
+    defaults::configured("defaults.evolution_population", 5)
 }
 fn default_evolution_max_skill_size() -> usize {
-    crate::defaults::configured("defaults.evolution_max_skill_size", 15_000)
+    defaults::configured("defaults.evolution_max_skill_size", 15_000)
 }
 fn default_evolution_max_tool_desc_size() -> usize {
-    crate::defaults::configured("defaults.evolution_max_tool_desc_size", 500)
+    defaults::configured("defaults.evolution_max_tool_desc_size", 500)
 }
 fn default_evolution_max_growth() -> f64 {
-    crate::defaults::configured("defaults.evolution_max_growth", 0.2)
+    defaults::configured("defaults.evolution_max_growth", 0.2)
 }
 fn default_evolution_dataset_size() -> usize {
-    crate::defaults::configured("defaults.evolution_dataset_size", 20)
+    defaults::configured("defaults.evolution_dataset_size", 20)
 }
 fn default_evolution_train_ratio() -> f64 {
-    crate::defaults::configured("defaults.evolution_train_ratio", 0.5)
+    defaults::configured("defaults.evolution_train_ratio", 0.5)
 }
 fn default_evolution_val_ratio() -> f64 {
-    crate::defaults::configured("defaults.evolution_val_ratio", 0.25)
+    defaults::configured("defaults.evolution_val_ratio", 0.25)
 }
 fn default_evolution_holdout_ratio() -> f64 {
-    crate::defaults::configured("defaults.evolution_holdout_ratio", 0.25)
+    defaults::configured("defaults.evolution_holdout_ratio", 0.25)
 }
 fn default_evolution_max_regression() -> f64 {
-    crate::defaults::configured("defaults.evolution_max_regression", 0.02)
+    defaults::configured("defaults.evolution_max_regression", 0.02)
 }
 fn default_evolution_iteration_timeout() -> u64 {
-    crate::defaults::configured("defaults.evolution_iteration_timeout", 300)
+    defaults::configured("defaults.evolution_iteration_timeout", 300)
 }
 fn default_evolution_run_timeout() -> u64 {
-    crate::defaults::configured("defaults.evolution_run_timeout", 3_600)
+    defaults::configured("defaults.evolution_run_timeout", 3_600)
 }
 fn default_evolution_max_retries() -> u32 {
-    crate::defaults::configured("defaults.evolution_max_retries", 2)
+    defaults::configured("defaults.evolution_max_retries", 2)
 }
 fn default_evolution_max_concurrent() -> usize {
-    crate::defaults::configured("defaults.evolution_max_concurrent", 1)
+    defaults::configured("defaults.evolution_max_concurrent", 1)
 }
 
 impl Default for EvolutionSettings {
@@ -1324,70 +1356,70 @@ pub struct HarnessSettings {
 }
 
 fn default_harness_k() -> usize {
-    crate::defaults::configured("defaults.harness_k", 1)
+    defaults::configured("defaults.harness_k", 1)
 }
 fn default_harness_modes() -> Vec<String> {
-    crate::defaults::configured("defaults.harness_modes", vec!["agg".to_string()])
+    defaults::configured("defaults.harness_modes", vec!["agg".to_string()])
 }
 fn default_harness_split() -> String {
-    crate::defaults::configured("defaults.harness_split", "all".to_string())
+    defaults::configured("defaults.harness_split", "all".to_string())
 }
 fn default_harness_runs_dir() -> String {
-    crate::defaults::configured("defaults.harness_runs_dir", "runs/harness".to_string())
+    defaults::configured("defaults.harness_runs_dir", "runs/harness".to_string())
 }
 fn default_harness_library_dir() -> String {
-    crate::defaults::configured(
+    defaults::configured(
         "defaults.harness_library_dir",
         "runs/harness/library".to_string(),
     )
 }
 fn default_harness_base_harness_dir() -> String {
-    crate::defaults::configured(
+    defaults::configured(
         "defaults.harness_base_harness_dir",
         "harness/base".to_string(),
     )
 }
 fn default_harness_tasks_file() -> String {
-    crate::defaults::configured(
+    defaults::configured(
         "defaults.harness_tasks_file",
         "harness/tasks.json".to_string(),
     )
 }
 fn default_harness_substrate() -> String {
-    crate::defaults::configured("defaults.harness_substrate", "phoenix".to_string())
+    defaults::configured("defaults.harness_substrate", "phoenix".to_string())
 }
 fn default_harness_channel() -> String {
-    crate::defaults::configured("defaults.harness_channel", "phoenix".to_string())
+    defaults::configured("defaults.harness_channel", "phoenix".to_string())
 }
 fn default_harness_opencode_dir() -> String {
-    crate::defaults::configured(
+    defaults::configured(
         "defaults.harness_opencode_dir",
         "vendor/opencode".to_string(),
     )
 }
 fn default_harness_bun_path() -> String {
-    crate::defaults::configured("defaults.harness_bun_path", "bun".to_string())
+    defaults::configured("defaults.harness_bun_path", "bun".to_string())
 }
 fn default_harness_claude_path() -> String {
-    crate::defaults::configured("defaults.harness_claude_path", "claude".to_string())
+    defaults::configured("defaults.harness_claude_path", "claude".to_string())
 }
 fn default_harness_codex_path() -> String {
-    crate::defaults::configured("defaults.harness_codex_path", "codex".to_string())
+    defaults::configured("defaults.harness_codex_path", "codex".to_string())
 }
 fn default_harness_codex_home() -> String {
-    crate::defaults::configured("defaults.harness_codex_home", ".codex".to_string())
+    defaults::configured("defaults.harness_codex_home", ".codex".to_string())
 }
 fn default_harness_max_steps() -> usize {
-    crate::defaults::configured("defaults.harness_max_steps", 24)
+    defaults::configured("defaults.harness_max_steps", 24)
 }
 fn default_harness_session_timeout() -> u64 {
-    crate::defaults::configured("defaults.harness_session_timeout", 3_600)
+    defaults::configured("defaults.harness_session_timeout", 3_600)
 }
 fn default_harness_rollout_timeout() -> u64 {
-    crate::defaults::configured("defaults.harness_rollout_timeout", 3_600)
+    defaults::configured("defaults.harness_rollout_timeout", 3_600)
 }
 fn default_harness_always_on_max() -> usize {
-    crate::defaults::configured("defaults.harness_always_on_max", 24_000)
+    defaults::configured("defaults.harness_always_on_max", 24_000)
 }
 
 impl Default for HarnessSettings {
@@ -1424,6 +1456,7 @@ impl Default for HarnessSettings {
 }
 
 impl HarnessSettings {
+    #[must_use]
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errors = Vec::new();
         if self.k < 1 {
@@ -1522,70 +1555,70 @@ impl Default for AuthConfig {
 }
 
 fn default_syntax_guard() -> bool {
-    crate::defaults::configured("defaults.syntax_guard", true)
+    defaults::configured("defaults.syntax_guard", true)
 }
 
 fn default_plan_lint() -> String {
-    crate::defaults::configured("defaults.plan_lint", "warn".to_string())
+    defaults::configured("defaults.plan_lint", "warn".to_string())
 }
 
 fn default_curator_interval_hours() -> u64 {
-    crate::defaults::configured("defaults.curator_interval_hours", 24)
+    defaults::configured("defaults.curator_interval_hours", 24)
 }
 
 fn default_curator_stale_days() -> u64 {
-    crate::defaults::configured("defaults.curator_stale_days", 90)
+    defaults::configured("defaults.curator_stale_days", 90)
 }
 
 fn default_curator_archive_days() -> u64 {
-    crate::defaults::configured("defaults.curator_archive_days", 180)
+    defaults::configured("defaults.curator_archive_days", 180)
 }
 
 fn default_curator_backup_keep() -> usize {
-    crate::defaults::configured("defaults.curator_backup_keep", 2)
+    defaults::configured("defaults.curator_backup_keep", 2)
 }
 
 fn default_nudge_interval() -> u64 {
-    crate::defaults::configured("defaults.nudge_interval", 10)
+    defaults::configured("defaults.nudge_interval", 10)
 }
 
 fn default_review_max_turns() -> u64 {
-    crate::defaults::configured("defaults.review_max_turns", 8)
+    defaults::configured("defaults.review_max_turns", 8)
 }
 fn default_scheduler_max_parallel_jobs() -> usize {
-    crate::defaults::configured("defaults.scheduler_max_parallel_jobs", 2)
+    defaults::configured("defaults.scheduler_max_parallel_jobs", 2)
 }
 fn default_scheduler_catch_up_grace_seconds() -> i64 {
-    crate::defaults::configured("defaults.scheduler_catch_up_grace_seconds", 120)
+    defaults::configured("defaults.scheduler_catch_up_grace_seconds", 120)
 }
 fn default_scheduler_inactivity_timeout_seconds() -> i64 {
-    crate::defaults::configured("defaults.scheduler_inactivity_timeout_seconds", 600)
+    defaults::configured("defaults.scheduler_inactivity_timeout_seconds", 600)
 }
 fn default_scheduler_tick_seconds() -> u64 {
-    crate::defaults::configured("defaults.scheduler_tick_seconds", 30)
+    defaults::configured("defaults.scheduler_tick_seconds", 30)
 }
 
 fn default_session_ttl_hours() -> i64 {
-    crate::defaults::configured("defaults.session_ttl_hours", 24)
+    defaults::configured("defaults.session_ttl_hours", 24)
 }
 
 fn default_session_cookie() -> String {
     // Identity values have one source of truth (config/owner.json + the
     // PHOENIX_* overrides); reading them from defaults/*.toml made the cookie
     // name disagree with `owner::session_cookie()` on custom installs.
-    crate::owner::session_cookie().to_string()
+    owner::session_cookie().to_string()
 }
 
 fn default_owner_role() -> String {
-    crate::owner::owner_role().to_string()
+    owner::owner_role().to_string()
 }
 
 fn default_sandbox_network_access() -> bool {
-    crate::defaults::configured("defaults.sandbox_network_access", true)
+    defaults::configured("defaults.sandbox_network_access", true)
 }
 
 fn default_true() -> bool {
-    crate::defaults::configured("defaults.true", true)
+    defaults::configured("defaults.true", true)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1596,17 +1629,62 @@ pub struct ConfigLoadOptions {
     pub overrides: Vec<String>,
 }
 
+/// Stable memory type names accepted by the retention and capture policies.
+const MEMORY_TYPE_KEYS: &[&str] = &[
+    "working",
+    "episodic",
+    "semantic",
+    "procedural",
+    "prospective",
+    "short_term",
+    "long_term",
+    "conversational",
+    "summary",
+    "goal",
+    "task",
+    "preference",
+    "project",
+    "workspace",
+    "agent",
+    "shared",
+    "knowledge",
+    "temporal",
+    "event",
+    "sensory",
+    "parametric",
+    "reflective",
+    "note",
+    "declarative",
+];
+
 impl Config {
+    /// Load the effective configuration from the standard discovery chain.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] when config discovery, reading, parsing or
+    /// validation fails.
     pub fn load() -> Result<Self, ConfigError> {
         Self::load_with_options(ConfigLoadOptions::default())
     }
 
+    /// Load the effective configuration honoring explicit options (ignored
+    /// user config, strict mode, profile and dotted-key overrides).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] when config discovery, reading, parsing or
+    /// validation fails, or when a requested profile or override is invalid.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     pub fn load_with_options(options: ConfigLoadOptions) -> Result<Self, ConfigError> {
         if options.ignore_user_config {
             let mut config = Config::default();
             // Env-only deployments (containers/systemd) have no TOML file;
             // the env overrides still have to be applied to the defaults.
-            config.finalize_env_overrides(std::path::Path::new("."))?;
+            config.finalize_env_overrides(Path::new("."))?;
             // The shipped model authority still applies: ignoring USER config
             // must not mean ignoring the catalog that defines what a model is.
             model_authority::apply_authority(&mut config);
@@ -1618,7 +1696,7 @@ impl Config {
                 // No config file is legal: every setting can come from the
                 // environment (external SurrealDB endpoint, credentials, ...).
                 let mut config = Config::default();
-                config.finalize_env_overrides(std::path::Path::new("."))?;
+                config.finalize_env_overrides(Path::new("."))?;
                 model_authority::apply_authority(&mut config);
                 return Ok(config);
             }
@@ -1647,8 +1725,8 @@ impl Config {
 
     /// Apply environment overrides, credentials and relative-path resolution.
     /// Shared by file-based loads and the env-only (no TOML) path so both
-    /// behave identically for external SurrealDB deployments.
-    fn finalize_env_overrides(&mut self, base: &std::path::Path) -> Result<(), ConfigError> {
+    /// behave identically for external `SurrealDB` deployments.
+    fn finalize_env_overrides(&mut self, base: &Path) -> Result<(), ConfigError> {
         self.apply_service_startup_grace_env_override()?;
         self.database
             .surreal
@@ -1684,16 +1762,14 @@ impl Config {
     }
 
     fn from_toml_layers(
-        path: &std::path::Path,
+        path: &Path,
         contents: &str,
         options: &ConfigLoadOptions,
     ) -> Result<Config, ConfigError> {
-        let value: toml::Value =
-            toml::from_str(contents)
-                .map_err(|e| ConfigError::Parse {
-                    path: path.display().to_string(),
-                    message: e.to_string(),
-                })?;
+        let value: toml::Value = toml::from_str(contents).map_err(|e| ConfigError::Parse {
+            path: path.display().to_string(),
+            message: e.to_string(),
+        })?;
         let toml::Value::Table(mut table) = value else {
             return Err(ConfigError::Parse {
                 path: path.display().to_string(),
@@ -1780,21 +1856,15 @@ impl Config {
             path: path.display().to_string(),
             message: e.to_string(),
         })?;
-        config
-            .finalize_env_overrides(path.parent().unwrap_or_else(|| std::path::Path::new(".")))?;
+        config.finalize_env_overrides(path.parent().unwrap_or_else(|| Path::new(".")))?;
         Ok(config)
     }
 
-    fn reject_unknown_top_level_keys(
-        path: &std::path::Path,
-        contents: &str,
-    ) -> Result<(), ConfigError> {
-        let value: toml::Value =
-            toml::from_str(contents)
-                .map_err(|e| ConfigError::Parse {
-                    path: path.display().to_string(),
-                    message: e.to_string(),
-                })?;
+    fn reject_unknown_top_level_keys(path: &Path, contents: &str) -> Result<(), ConfigError> {
+        let value: toml::Value = toml::from_str(contents).map_err(|e| ConfigError::Parse {
+            path: path.display().to_string(),
+            message: e.to_string(),
+        })?;
         let toml::Value::Table(table) = value else {
             return Ok(());
         };
@@ -1845,6 +1915,13 @@ impl Config {
         path.is_file().then_some(path)
     }
 
+    /// Resolve the config file path from `PHOENIX_CONFIG` or the standard
+    /// per-user and working-directory candidates.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::NotFound`] listing the tried candidates when no
+    /// config file exists.
     pub fn discover_path() -> Result<PathBuf, ConfigError> {
         if let Ok(env) = std::env::var("PHOENIX_CONFIG") {
             return Ok(env.into());
@@ -1869,8 +1946,47 @@ impl Config {
         Err(ConfigError::NotFound(candidates))
     }
 
+    #[must_use]
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errs = Vec::new();
+        self.validate_core_settings(&mut errs);
+        let mut model_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let model_id_lookup: std::collections::HashSet<&str> =
+            self.models.iter().map(|model| model.id.as_str()).collect();
+        let provider_id_lookup: std::collections::HashSet<&str> = self
+            .providers
+            .iter()
+            .map(|provider| provider.id.as_str())
+            .collect();
+        let mut model_aliases: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        errs.extend(self.harness.validate());
+        self.validate_permissions_and_messaging(&mut errs);
+        self.validate_tools_and_code_mode(&mut errs);
+        self.validate_toolsets(&mut errs);
+        self.validate_evolution(&mut errs);
+        self.validate_model_bridge(
+            &mut model_ids,
+            &model_id_lookup,
+            &provider_id_lookup,
+            &mut model_aliases,
+            &mut errs,
+        );
+        self.validate_agent(&mut errs);
+        self.validate_provider_and_model_entries(&model_id_lookup, &mut errs);
+        self.validate_server(&mut errs);
+        self.validate_orchestrator(&mut errs);
+        self.validate_verification_recipes(&mut errs);
+        self.validate_delegation_and_tools(&mut errs);
+        self.validate_workspace_roots(&mut errs);
+        self.validate_memory_retention(&mut errs);
+        self.validate_security_risk_policies(&mut errs);
+        self.validate_security_shell_policy(&mut errs);
+        self.validate_shell_allowlist(&mut errs);
+        self.validate_memory_limits(&mut errs);
+        errs
+    }
+
+    fn validate_core_settings(&self, errs: &mut Vec<ValidationError>) {
         if self.database.engine != DatabaseEngine::Surreal {
             errs.push(ValidationError {
                 path: "database.engine".into(),
@@ -1923,16 +2039,9 @@ impl Config {
                 });
             }
         }
-        let mut model_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        let model_id_lookup: std::collections::HashSet<&str> =
-            self.models.iter().map(|model| model.id.as_str()).collect();
-        let provider_id_lookup: std::collections::HashSet<&str> = self
-            .providers
-            .iter()
-            .map(|provider| provider.id.as_str())
-            .collect();
-        let mut model_aliases: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        errs.extend(self.harness.validate());
+    }
+
+    fn validate_permissions_and_messaging(&self, errs: &mut Vec<ValidationError>) {
         if let Some(raw) = self.permissions.default_mode.as_deref() {
             if phoenix_security::trust::SessionMode::parse(raw).is_none() {
                 errs.push(ValidationError {
@@ -1974,6 +2083,9 @@ impl Config {
             });
         }
         errs.extend(self.service.validate());
+    }
+
+    fn validate_tools_and_code_mode(&self, errs: &mut Vec<ValidationError>) {
         if !matches!(
             self.tools.tool_search.trim(),
             "off" | "on" | "auto" | "false" | "true" | "always" | "disabled"
@@ -2031,6 +2143,9 @@ impl Config {
                 message: "must be one of allow, require_approval or deny".into(),
             });
         }
+    }
+
+    fn validate_toolsets(&self, errs: &mut Vec<ValidationError>) {
         let mut known_toolsets: std::collections::BTreeSet<&str> = [
             "core",
             "filesystem",
@@ -2094,6 +2209,9 @@ impl Config {
                 }
             }
         }
+    }
+
+    fn validate_evolution(&self, errs: &mut Vec<ValidationError>) {
         if self.evolution.iterations == 0 || self.evolution.iterations > 1_000 {
             errs.push(ValidationError {
                 path: "evolution.iterations".into(),
@@ -2144,6 +2262,16 @@ impl Config {
                 message: "must not be negative".into(),
             });
         }
+    }
+
+    fn validate_model_bridge<'a>(
+        &'a self,
+        model_ids: &mut std::collections::HashSet<&'a str>,
+        model_id_lookup: &std::collections::HashSet<&'a str>,
+        provider_id_lookup: &std::collections::HashSet<&'a str>,
+        model_aliases: &mut std::collections::HashSet<&'a str>,
+        errs: &mut Vec<ValidationError>,
+    ) {
         for m in &self.models {
             if !model_ids.insert(m.id.as_str()) {
                 errs.push(ValidationError {
@@ -2192,6 +2320,9 @@ impl Config {
                 ),
             });
         }
+    }
+
+    fn validate_agent(&self, errs: &mut Vec<ValidationError>) {
         if !(1..=200).contains(&self.agent.max_steps) {
             errs.push(ValidationError {
                 path: "agent.max_steps".into(),
@@ -2228,6 +2359,13 @@ impl Config {
                 message: "must be between 1 and 5000".into(),
             });
         }
+    }
+
+    fn validate_provider_and_model_entries(
+        &self,
+        model_id_lookup: &std::collections::HashSet<&str>,
+        errs: &mut Vec<ValidationError>,
+    ) {
         for provider in &self.providers {
             if provider.retry_base_delay_ms == 0 || provider.retry_base_delay_ms > 300_000 {
                 errs.push(ValidationError {
@@ -2283,12 +2421,7 @@ impl Config {
                     });
                 }
                 if let Some(extra_body) = setting.get("extra_body") {
-                    if !extra_body.is_object() {
-                        errs.push(ValidationError {
-                            path: format!("{path}.extra_body"),
-                            message: "must be an object".into(),
-                        });
-                    } else if let Some(fields) = extra_body.as_object() {
+                    if let Some(fields) = extra_body.as_object() {
                         const RESERVED: &[&str] = &[
                             "model",
                             "messages",
@@ -2311,6 +2444,11 @@ impl Config {
                                     .into(),
                             });
                         }
+                    } else {
+                        errs.push(ValidationError {
+                            path: format!("{path}.extra_body"),
+                            message: "must be an object".into(),
+                        });
                     }
                 }
             }
@@ -2339,7 +2477,9 @@ impl Config {
                         path: format!("models.{}.fallbacks", model.id),
                         message: "a model cannot fall back to itself".into(),
                     });
-                } else if !model_id_lookup.contains(fallback.as_str()) {
+                    continue;
+                }
+                if !model_id_lookup.contains(fallback.as_str()) {
                     errs.push(ValidationError {
                         path: format!("models.{}.fallbacks", model.id),
                         message: format!("unknown fallback model `{fallback}`"),
@@ -2347,6 +2487,9 @@ impl Config {
                 }
             }
         }
+    }
+
+    fn validate_server(&self, errs: &mut Vec<ValidationError>) {
         if self.providers.is_empty() {
             errs.push(ValidationError {
                 path: "providers".into(),
@@ -2405,6 +2548,9 @@ impl Config {
                 message: "must be between 1 and 4096".into(),
             });
         }
+    }
+
+    fn validate_orchestrator(&self, errs: &mut Vec<ValidationError>) {
         if !(1..=128).contains(&self.orchestrator.max_concurrency) {
             errs.push(ValidationError {
                 path: "orchestrator.max_concurrency".into(),
@@ -2440,6 +2586,9 @@ impl Config {
                 message: "must not exceed 10".into(),
             });
         }
+    }
+
+    fn validate_verification_recipes(&self, errs: &mut Vec<ValidationError>) {
         if self.orchestrator.verification_recipes.len() > 64 {
             errs.push(ValidationError {
                 path: "orchestrator.verification_recipes".into(),
@@ -2510,6 +2659,9 @@ impl Config {
                 });
             }
         }
+    }
+
+    fn validate_delegation_and_tools(&self, errs: &mut Vec<ValidationError>) {
         let backend = self.delegation.configured_backend();
         if !is_valid_delegation_backend_name(backend) {
             errs.push(ValidationError {
@@ -2634,6 +2786,9 @@ impl Config {
             });
         }
         errs.extend(self.tools.validate());
+    }
+
+    fn validate_workspace_roots(&self, errs: &mut Vec<ValidationError>) {
         for root in &self.security.workspace_roots {
             if !root.is_dir() {
                 errs.push(ValidationError {
@@ -2645,38 +2800,15 @@ impl Config {
                 });
             }
         }
+    }
+
+    fn validate_memory_retention(&self, errs: &mut Vec<ValidationError>) {
         if self.memory.retention_days > 36_500 {
             errs.push(ValidationError {
                 path: "memory.retention_days".into(),
                 message: "must not exceed 36500 days".into(),
             });
         }
-        const MEMORY_TYPE_KEYS: &[&str] = &[
-            "working",
-            "episodic",
-            "semantic",
-            "procedural",
-            "prospective",
-            "short_term",
-            "long_term",
-            "conversational",
-            "summary",
-            "goal",
-            "task",
-            "preference",
-            "project",
-            "workspace",
-            "agent",
-            "shared",
-            "knowledge",
-            "temporal",
-            "event",
-            "sensory",
-            "parametric",
-            "reflective",
-            "note",
-            "declarative",
-        ];
         for (memory_type, days) in &self.memory.type_retention_days {
             if !MEMORY_TYPE_KEYS.contains(&memory_type.as_str()) {
                 errs.push(ValidationError {
@@ -2691,6 +2823,9 @@ impl Config {
                 });
             }
         }
+    }
+
+    fn validate_security_risk_policies(&self, errs: &mut Vec<ValidationError>) {
         for (setting, policies) in [
             ("type_capture_enabled", &self.memory.type_capture_enabled),
             (
@@ -2707,6 +2842,9 @@ impl Config {
                 }
             }
         }
+    }
+
+    fn validate_security_shell_policy(&self, errs: &mut Vec<ValidationError>) {
         if !self.security.max_auto_risk.trim().is_empty()
             && phoenix_core::RiskLevel::parse(self.security.max_auto_risk.trim()).is_none()
         {
@@ -2768,6 +2906,9 @@ impl Config {
                 });
             }
         }
+    }
+
+    fn validate_shell_allowlist(&self, errs: &mut Vec<ValidationError>) {
         let mut allowlist = std::collections::HashSet::new();
         for command in &self.tools.shell_allowlist {
             let trimmed = command.trim();
@@ -2791,6 +2932,9 @@ impl Config {
                 });
             }
         }
+    }
+
+    fn validate_memory_limits(&self, errs: &mut Vec<ValidationError>) {
         if !(1..=8).contains(&self.memory.retrieval_limit) {
             errs.push(ValidationError {
                 path: "memory.retrieval_limit".into(),
@@ -2827,7 +2971,6 @@ impl Config {
                 message: "must not exceed 100000 items per type".into(),
             });
         }
-        errs
     }
 }
 
@@ -2885,7 +3028,7 @@ pub struct ServerConfig {
 }
 
 fn default_peer_name() -> String {
-    crate::defaults::configured("defaults.peer_name", "Phoenix".to_owned())
+    defaults::configured("defaults.peer_name", "Phoenix".to_owned())
 }
 
 fn known_top_level_keys() -> Vec<String> {
@@ -2930,7 +3073,10 @@ fn apply_topology_env_overrides(
         return Ok(());
     }
     if !root.contains_key("server") {
-        root.insert("server".into(), toml::Value::Table(Default::default()));
+        root.insert(
+            "server".into(),
+            toml::Value::Table(toml::map::Map::default()),
+        );
     }
     let server = root
         .get_mut("server")
@@ -2996,11 +3142,15 @@ fn llm_error(path: &Path, field: &str, message: impl Into<String>) -> ConfigErro
     }])
 }
 
-fn apply_llm_file(
-    config_path: &Path,
-    root: &mut toml::Value,
-    cli_profile: Option<&str>,
-) -> Result<Option<String>, ConfigError> {
+/// The `[llm]` settings that drive the separate LLM file.
+struct LlmFileSettings {
+    file: String,
+    profile: Option<String>,
+    require_env_keys: bool,
+}
+
+/// Read the `[llm]` table, returning `None` when the separate file is disabled.
+fn llm_file_settings(root: &toml::Value) -> Result<Option<LlmFileSettings>, ConfigError> {
     let Some(llm) = root.get("llm") else {
         return Ok(None);
     };
@@ -3030,7 +3180,7 @@ fn apply_llm_file(
             ));
         }
     };
-    let settings_profile = match table.get("profile") {
+    let profile = match table.get("profile") {
         None => None,
         Some(toml::Value::String(value)) => Some(value.clone()),
         Some(_) => return Err(llm_validation("profile", "`llm.profile` must be a string")),
@@ -3045,6 +3195,26 @@ fn apply_llm_file(
             ));
         }
     };
+    Ok(Some(LlmFileSettings {
+        file,
+        profile,
+        require_env_keys,
+    }))
+}
+
+fn apply_llm_file(
+    config_path: &Path,
+    root: &mut toml::Value,
+    cli_profile: Option<&str>,
+) -> Result<Option<String>, ConfigError> {
+    let Some(settings) = llm_file_settings(root)? else {
+        return Ok(None);
+    };
+    let LlmFileSettings {
+        file,
+        profile: settings_profile,
+        require_env_keys,
+    } = settings;
 
     let configured = Path::new(&file);
     let path = if configured.is_absolute() {
@@ -3096,67 +3266,26 @@ fn apply_llm_file(
         return Err(llm_error(&path, "defaults", "`defaults` must be a mapping"));
     }
     let profiles = object.remove("profiles");
-    let mut applied_profile: Option<String> = None;
 
-    let mut layer;
-    let specific_intent;
-    if let Some(profiles) = profiles {
-        if !object.is_empty() {
-            let mut keys = object.keys().cloned().collect::<Vec<_>>();
-            keys.sort();
-            return Err(llm_error(
-                &path,
-                &keys[0],
-                "when `profiles` is used, shared settings belong under `defaults` and \
-                 profile-specific settings under `profiles.<name>`",
-            ));
-        }
-        let profiles = profiles.as_object().ok_or_else(|| {
-            llm_error(
-                &path,
-                "profiles",
-                "`profiles` must be a mapping of profiles",
-            )
-        })?;
-        let selected = cli_profile
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-            .or_else(|| {
-                std::env::var("PHOENIX_LLM_PROFILE")
-                    .ok()
-                    .map(|value| value.trim().to_string())
-                    .filter(|value| !value.is_empty())
-            })
-            .or(settings_profile)
-            .or(file_profile)
-            .unwrap_or_else(|| "default".to_string());
-        let profile = profiles.get(&selected).ok_or_else(|| {
-            let mut names = profiles.keys().cloned().collect::<Vec<_>>();
-            names.sort();
-            llm_error(
-                &path,
-                "profiles",
-                format!(
-                    "profile `{selected}` does not exist; available profiles: {}",
-                    names.join(", ")
-                ),
-            )
-        })?;
-        if !profile.is_object() {
-            return Err(llm_error(
-                &path,
-                &format!("profiles.{selected}"),
-                "a profile must be a mapping",
-            ));
-        }
-        specific_intent = embeddings_intent(profile);
-        applied_profile = Some(selected);
-        layer = deep_merge_json(defaults.clone(), profile.clone());
+    let (mut layer, specific_intent, applied_profile) = if let Some(profiles) = profiles {
+        select_llm_profile(
+            object,
+            &profiles,
+            &defaults,
+            cli_profile,
+            settings_profile,
+            file_profile,
+            &path,
+        )?
     } else {
         let specific = JsonValue::Object(object.clone());
-        specific_intent = embeddings_intent(&specific);
-        layer = deep_merge_json(defaults.clone(), specific);
-    }
+        let specific_intent = embeddings_intent(&specific);
+        (
+            deep_merge_json(defaults.clone(), specific),
+            specific_intent,
+            None,
+        )
+    };
 
     let force_local_embeddings = match specific_intent {
         EmbeddingIntent::Local => true,
@@ -3216,6 +3345,69 @@ fn apply_llm_file(
     Ok(applied_profile)
 }
 
+/// Select the active profile from a `profiles` document and merge it over
+/// `defaults`.
+///
+/// Returns the merged layer, the profile-specific embedding intent and the
+/// applied profile name.
+fn select_llm_profile(
+    object: &serde_json::Map<String, JsonValue>,
+    profiles: &JsonValue,
+    defaults: &JsonValue,
+    cli_profile: Option<&str>,
+    settings_profile: Option<String>,
+    file_profile: Option<String>,
+    path: &Path,
+) -> Result<(JsonValue, EmbeddingIntent, Option<String>), ConfigError> {
+    if let Some(first) = object.keys().min() {
+        return Err(llm_error(
+            path,
+            first,
+            "when `profiles` is used, shared settings belong under `defaults` and \
+             profile-specific settings under `profiles.<name>`",
+        ));
+    }
+    let profiles = profiles
+        .as_object()
+        .ok_or_else(|| llm_error(path, "profiles", "`profiles` must be a mapping of profiles"))?;
+    let selected = cli_profile
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            std::env::var("PHOENIX_LLM_PROFILE")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        })
+        .or(settings_profile)
+        .or(file_profile)
+        .unwrap_or_else(|| "default".to_string());
+    let profile = profiles.get(&selected).ok_or_else(|| {
+        let mut names = profiles.keys().cloned().collect::<Vec<_>>();
+        names.sort();
+        llm_error(
+            path,
+            "profiles",
+            format!(
+                "profile `{selected}` does not exist; available profiles: {}",
+                names.join(", ")
+            ),
+        )
+    })?;
+    if !profile.is_object() {
+        return Err(llm_error(
+            path,
+            &format!("profiles.{selected}"),
+            "a profile must be a mapping",
+        ));
+    }
+    Ok((
+        deep_merge_json(defaults.clone(), profile.clone()),
+        embeddings_intent(profile),
+        Some(selected),
+    ))
+}
+
 fn parse_llm_document(path: &Path, contents: &str) -> Result<JsonValue, ConfigError> {
     let extension = path
         .extension()
@@ -3232,8 +3424,8 @@ fn parse_llm_document(path: &Path, contents: &str) -> Result<JsonValue, ConfigEr
             message: error.to_string(),
         }),
         "toml" => {
-            let value = toml::from_str::<toml::Value>(contents)
-                .map_err(|error| ConfigError::Parse {
+            let value =
+                toml::from_str::<toml::Value>(contents).map_err(|error| ConfigError::Parse {
                     path: path.display().to_string(),
                     message: error.to_string(),
                 })?;
@@ -3436,12 +3628,12 @@ fn legacy_provider_preset(name: &str) -> Option<ProviderPreset> {
         },
         "ollama" => ProviderPreset {
             kind: "ollama",
-            base_url: crate::ports::ollama_base_url(),
+            base_url: ports::ollama_base_url(),
             api_key_env: "",
         },
         "lmstudio" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: crate::ports::lm_studio_base_url(),
+            base_url: ports::lm_studio_base_url(),
             api_key_env: "",
         },
         "groq" => ProviderPreset {
@@ -3486,7 +3678,7 @@ fn legacy_provider_preset(name: &str) -> Option<ProviderPreset> {
         },
         "openai_compatible" | "custom" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "".to_string(),
+            base_url: String::new(),
             api_key_env: "",
         },
         _ => return None,
@@ -3631,41 +3823,16 @@ const PROVIDER_KEYS: &[&str] = &[
     "generation_model",
 ];
 
+/// Normalized provider entries plus per-provider extra environment keys.
+type NormalizedProviders = (Vec<JsonValue>, BTreeMap<String, Vec<String>>);
+
 fn normalize_providers(
     value: JsonValue,
     defaults: &serde_json::Map<String, JsonValue>,
     path: &Path,
     require_env_keys: bool,
-) -> Result<(Vec<JsonValue>, BTreeMap<String, Vec<String>>), ConfigError> {
-    let mut entries: Vec<(String, JsonValue)> = Vec::new();
-    match value {
-        JsonValue::Null => {}
-        JsonValue::Object(map) => {
-            for (id, entry) in map {
-                entries.push((id, entry));
-            }
-        }
-        JsonValue::Array(items) => {
-            for item in items {
-                let object = item.as_object().ok_or_else(|| {
-                    llm_error(path, "providers", "each provider must be a mapping")
-                })?;
-                let id = json_string(object, "id")
-                    .map_err(|message| llm_error(path, "providers", message))?
-                    .ok_or_else(|| {
-                        llm_error(path, "providers", "a provider in list form needs an `id`")
-                    })?;
-                entries.push((id, item));
-            }
-        }
-        _ => {
-            return Err(llm_error(
-                path,
-                "providers",
-                "`providers` must be a mapping of id -> provider, or a list",
-            ));
-        }
-    }
+) -> Result<NormalizedProviders, ConfigError> {
+    let entries = collect_provider_entries(value, path)?;
 
     let mut providers = Vec::new();
     let mut extra_keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -3706,35 +3873,7 @@ fn normalize_providers(
             object.insert(key.clone(), value.clone());
         }
 
-        let preset_value = match object.remove("preset") {
-            Some(value) => Some(value),
-            None => object.remove("type"),
-        };
-        let preset_name = match preset_value {
-            None => None,
-            Some(JsonValue::String(value)) => Some(value),
-            Some(_) => {
-                return Err(llm_error(
-                    path,
-                    &format!("providers.{id}.preset"),
-                    "`preset` must be a string",
-                ));
-            }
-        };
-        let preset = match preset_name.as_deref() {
-            None => None,
-            Some(name) => Some(provider_preset(name).ok_or_else(|| {
-                llm_error(
-                    path,
-                    &format!("providers.{id}.preset"),
-                    format!(
-                        "unknown preset `{name}`; known presets: openrouter, openai, anthropic, \
-                         gemini, ollama, lmstudio, groq, deepseek, mistral, together, fireworks, \
-                         xai, cerebras, perplexity, openai_compatible, custom"
-                    ),
-                )
-            })?),
-        };
+        let preset = resolve_provider_preset(&mut object, &id, path)?;
 
         object.insert("id".into(), JsonValue::String(id.clone()));
         if !object.contains_key("enabled") {
@@ -3752,81 +3891,16 @@ fn normalize_providers(
             }
         }
 
-        let mut key_envs: Vec<String> = Vec::new();
-        if let Some(value) = object.remove("api_key_env") {
-            match value {
-                JsonValue::String(name) => key_envs.push(normalize_env_reference(&name)),
-                JsonValue::Array(items) => {
-                    for item in items {
-                        let name = item.as_str().ok_or_else(|| {
-                            llm_error(
-                                path,
-                                &format!("providers.{id}.api_key_env"),
-                                "every entry must be an environment variable name",
-                            )
-                        })?;
-                        key_envs.push(normalize_env_reference(name));
-                    }
-                }
-                _ => {
-                    return Err(llm_error(
-                        path,
-                        &format!("providers.{id}.api_key_env"),
-                        "`api_key_env` must be a name or a list of names",
-                    ));
-                }
-            }
-        } else if let Some(ref preset) = preset {
-            if !preset.api_key_env.is_empty() {
-                key_envs.push(preset.api_key_env.to_string());
-            }
-        }
+        let key_envs = collect_key_envs(&mut object, preset.as_ref(), &id, path)?;
 
-        if let Some(inline) = object.get("api_key") {
-            if !inline.is_string() {
-                return Err(llm_error(
-                    path,
-                    &format!("providers.{id}.api_key"),
-                    "`api_key` must be a string",
-                ));
-            }
-            if require_env_keys {
-                return Err(llm_error(
-                    path,
-                    &format!("providers.{id}.api_key"),
-                    "inline API keys are refused; put the secret in `.env` and use \
-                     `api_key_env: ENV_NAME` instead",
-                ));
-            }
-        } else if let Some(first) = key_envs.first() {
-            let enabled = object
-                .get("enabled")
-                .and_then(JsonValue::as_bool)
-                .unwrap_or(true);
-            let present = std::env::var(first).is_ok_and(|value| !value.trim().is_empty());
-            if !present && enabled {
-                return Err(llm_error(
-                    path,
-                    &format!("providers.{id}.api_key_env"),
-                    format!(
-                        "environment variable `{first}` is not set; add `{first}=...` to `.env` \
-                         (or export it) and restart"
-                    ),
-                ));
-            }
-            if present {
-                object.insert("api_key".into(), JsonValue::String(format!("env:{first}")));
-                if key_envs.len() > 1 {
-                    extra_keys.insert(
-                        id.clone(),
-                        key_envs[1..]
-                            .iter()
-                            .map(|name| format!("env:{name}"))
-                            .collect(),
-                    );
-                }
-            }
-        }
+        resolve_api_key(
+            &mut object,
+            &key_envs,
+            &id,
+            path,
+            require_env_keys,
+            &mut extra_keys,
+        )?;
 
         for key in object.keys() {
             if !PROVIDER_KEYS.contains(&key.as_str()) {
@@ -3843,6 +3917,170 @@ fn normalize_providers(
         providers.push(JsonValue::Object(object));
     }
     Ok((providers, extra_keys))
+}
+
+/// Flatten the mapping or list form of `providers` into `(id, entry)` pairs.
+fn collect_provider_entries(
+    value: JsonValue,
+    path: &Path,
+) -> Result<Vec<(String, JsonValue)>, ConfigError> {
+    let mut entries: Vec<(String, JsonValue)> = Vec::new();
+    match value {
+        JsonValue::Null => {}
+        JsonValue::Object(map) => {
+            for (id, entry) in map {
+                entries.push((id, entry));
+            }
+        }
+        JsonValue::Array(items) => {
+            for item in items {
+                let object = item.as_object().ok_or_else(|| {
+                    llm_error(path, "providers", "each provider must be a mapping")
+                })?;
+                let id = json_string(object, "id")
+                    .map_err(|message| llm_error(path, "providers", message))?
+                    .ok_or_else(|| {
+                        llm_error(path, "providers", "a provider in list form needs an `id`")
+                    })?;
+                entries.push((id, item));
+            }
+        }
+        _ => {
+            return Err(llm_error(
+                path,
+                "providers",
+                "`providers` must be a mapping of id -> provider, or a list",
+            ));
+        }
+    }
+    Ok(entries)
+}
+
+/// Resolve the `preset`/`type` key of one provider entry.
+fn resolve_provider_preset(
+    object: &mut serde_json::Map<String, JsonValue>,
+    id: &str,
+    path: &Path,
+) -> Result<Option<ProviderPreset>, ConfigError> {
+    let preset_value = match object.remove("preset") {
+        Some(value) => Some(value),
+        None => object.remove("type"),
+    };
+    match preset_value {
+        None => Ok(None),
+        Some(JsonValue::String(name)) => Ok(Some(provider_preset(&name).ok_or_else(|| {
+            llm_error(
+                path,
+                &format!("providers.{id}.preset"),
+                format!(
+                    "unknown preset `{name}`; known presets: openrouter, openai, anthropic, \
+                     gemini, ollama, lmstudio, groq, deepseek, mistral, together, fireworks, \
+                     xai, cerebras, perplexity, openai_compatible, custom"
+                ),
+            )
+        })?)),
+        Some(_) => Err(llm_error(
+            path,
+            &format!("providers.{id}.preset"),
+            "`preset` must be a string",
+        )),
+    }
+}
+
+/// Read `api_key_env` from the entry, falling back to the preset default.
+fn collect_key_envs(
+    object: &mut serde_json::Map<String, JsonValue>,
+    preset: Option<&ProviderPreset>,
+    id: &str,
+    path: &Path,
+) -> Result<Vec<String>, ConfigError> {
+    let mut key_envs: Vec<String> = Vec::new();
+    if let Some(value) = object.remove("api_key_env") {
+        match value {
+            JsonValue::String(name) => key_envs.push(normalize_env_reference(&name)),
+            JsonValue::Array(items) => {
+                for item in items {
+                    let name = item.as_str().ok_or_else(|| {
+                        llm_error(
+                            path,
+                            &format!("providers.{id}.api_key_env"),
+                            "every entry must be an environment variable name",
+                        )
+                    })?;
+                    key_envs.push(normalize_env_reference(name));
+                }
+            }
+            _ => {
+                return Err(llm_error(
+                    path,
+                    &format!("providers.{id}.api_key_env"),
+                    "`api_key_env` must be a name or a list of names",
+                ));
+            }
+        }
+    } else if let Some(preset) = preset.filter(|preset| !preset.api_key_env.is_empty()) {
+        key_envs.push(preset.api_key_env.to_string());
+    } else {
+        // No preset default and no explicit api_key_env: nothing to add.
+    }
+    Ok(key_envs)
+}
+
+/// Validate the inline key (refused when `require_env_keys`) or resolve the
+/// first environment key into `api_key`, recording the rest in `extra_keys`.
+fn resolve_api_key(
+    object: &mut serde_json::Map<String, JsonValue>,
+    key_envs: &[String],
+    id: &str,
+    path: &Path,
+    require_env_keys: bool,
+    extra_keys: &mut BTreeMap<String, Vec<String>>,
+) -> Result<(), ConfigError> {
+    if let Some(inline) = object.get("api_key") {
+        if !inline.is_string() {
+            return Err(llm_error(
+                path,
+                &format!("providers.{id}.api_key"),
+                "`api_key` must be a string",
+            ));
+        }
+        if require_env_keys {
+            return Err(llm_error(
+                path,
+                &format!("providers.{id}.api_key"),
+                "inline API keys are refused; put the secret in `.env` and use \
+                 `api_key_env: ENV_NAME` instead",
+            ));
+        }
+    } else if let Some(first) = key_envs.first() {
+        let enabled = object
+            .get("enabled")
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(true);
+        let is_set = std::env::var(first).is_ok_and(|value| !value.trim().is_empty());
+        if !is_set && enabled {
+            return Err(llm_error(
+                path,
+                &format!("providers.{id}.api_key_env"),
+                format!(
+                    "environment variable `{first}` is not set; add `{first}=...` to `.env` \
+                     (or export it) and restart"
+                ),
+            ));
+        }
+        if is_set {
+            object.insert("api_key".into(), JsonValue::String(format!("env:{first}")));
+            if let Some(rest) = key_envs.get(1..).filter(|rest| !rest.is_empty()) {
+                extra_keys.insert(
+                    id.to_string(),
+                    rest.iter().map(|name| format!("env:{name}")).collect(),
+                );
+            }
+        }
+    } else {
+        // No inline key and no environment key: nothing to resolve.
+    }
+    Ok(())
 }
 
 fn normalize_env_reference(raw: &str) -> String {
@@ -3910,7 +4148,7 @@ fn capability_state(value: &JsonValue, field: &str, path: &Path) -> Result<Strin
 }
 
 fn normalize_model(
-    id: String,
+    id: &str,
     entry: JsonValue,
     defaults: &serde_json::Map<String, JsonValue>,
     default_provider: Option<&str>,
@@ -3950,7 +4188,7 @@ fn normalize_model(
         }
     }
     object.remove("enabled");
-    object.insert("id".into(), JsonValue::String(id.clone()));
+    object.insert("id".into(), JsonValue::String(id.to_string()));
 
     let provider = match json_string(&object, "provider")
         .map_err(|message| llm_error(path, &field("provider"), message))?
@@ -3958,7 +4196,10 @@ fn normalize_model(
         Some(provider) if !provider.trim().is_empty() => provider,
         _ => default_provider
             .map(str::to_string)
-            .or_else(|| (provider_ids.len() == 1).then(|| provider_ids[0].clone()))
+            .or_else(|| match provider_ids {
+                [only] => Some(only.clone()),
+                _ => None,
+            })
             .ok_or_else(|| {
                 llm_error(
                     path,
@@ -3971,16 +4212,16 @@ fn normalize_model(
     if object
         .get("model")
         .and_then(JsonValue::as_str)
-        .map_or(true, str::is_empty)
+        .is_none_or(str::is_empty)
     {
-        object.insert("model".into(), JsonValue::String(id.clone()));
+        object.insert("model".into(), JsonValue::String(id.to_string()));
     }
     if object
         .get("display_name")
         .and_then(JsonValue::as_str)
-        .map_or(true, str::is_empty)
+        .is_none_or(str::is_empty)
     {
-        object.insert("display_name".into(), JsonValue::String(id.clone()));
+        object.insert("display_name".into(), JsonValue::String(id.to_string()));
     }
 
     for list in ["aliases", "tags", "fallbacks"] {
@@ -3994,122 +4235,9 @@ fn normalize_model(
         }
     }
 
-    let shorthand = [
-        ("vision", "image_input"),
-        ("tools", "tool_calling"),
-        ("reasoning", "reasoning"),
-        ("json", "structured_output"),
-        ("embeddings", "embeddings"),
-        ("streaming", "streaming"),
-        ("audio", "audio_input"),
-        ("video", "video_input"),
-        ("files", "file_input"),
-    ];
-    let has_capabilities = object.contains_key("capabilities");
-    let has_shorthand = shorthand.iter().any(|(key, _)| object.contains_key(*key));
-    if has_capabilities || has_shorthand {
-        let mut capabilities = match object.remove("capabilities") {
-            Some(JsonValue::Object(map)) => map,
-            None => serde_json::Map::new(),
-            Some(_) => {
-                return Err(llm_error(
-                    path,
-                    &field("capabilities"),
-                    "`capabilities` must be a mapping",
-                ));
-            }
-        };
-        for (key, target) in shorthand {
-            if let Some(value) = object.remove(key) {
-                capabilities.insert(
-                    target.to_string(),
-                    JsonValue::String(capability_state(&value, &field(key), path)?),
-                );
-            }
-        }
-        let preset = Capabilities::default();
-        let known = [
-            ("text_input", preset.text_input),
-            ("text_output", preset.text_output),
-            ("image_input", preset.image_input),
-            ("image_output", preset.image_output),
-            ("audio_input", preset.audio_input),
-            ("audio_output", preset.audio_output),
-            ("video_input", preset.video_input),
-            ("file_input", preset.file_input),
-            ("tool_calling", preset.tool_calling),
-            ("structured_output", preset.structured_output),
-            ("embeddings", preset.embeddings),
-            ("rerank", preset.rerank),
-            ("reasoning", preset.reasoning),
-            ("streaming", preset.streaming),
-        ];
-        for &(name, state) in &known {
-            capabilities
-                .entry(name.to_string())
-                .or_insert_with(|| JsonValue::String(state.as_str().to_string()));
-        }
-        let names = capabilities.keys().cloned().collect::<Vec<_>>();
-        for name in names {
-            if !known.iter().any(|(known, _)| *known == name.as_str()) {
-                return Err(llm_error(
-                    path,
-                    &field(&format!("capabilities.{name}")),
-                    "unrecognized capability",
-                ));
-            }
-            let value = capabilities
-                .get(&name)
-                .cloned()
-                .expect("the key came from the same map");
-            let normalized =
-                capability_state(&value, &field(&format!("capabilities.{name}")), path)?;
-            capabilities.insert(name, JsonValue::String(normalized));
-        }
-        object.insert("capabilities".into(), JsonValue::Object(capabilities));
-    }
+    normalize_capabilities(&mut object, id, path)?;
 
-    if let Some(pricing) = object.remove("pricing") {
-        let pricing = match pricing {
-            JsonValue::Object(map) => map,
-            _ => {
-                return Err(llm_error(
-                    path,
-                    &field("pricing"),
-                    "`pricing` must be a mapping",
-                ));
-            }
-        };
-        let mut normalized = serde_json::Map::new();
-        for (key, value) in pricing {
-            match key.as_str() {
-                "input_per_million" | "output_per_million" | "cached_input_per_million" => {
-                    if !value.is_number() {
-                        return Err(llm_error(
-                            path,
-                            &field(&format!("pricing.{key}")),
-                            "a price must be a number of USD per million tokens",
-                        ));
-                    }
-                    normalized.insert(key, value);
-                }
-                other => {
-                    return Err(llm_error(
-                        path,
-                        &field(&format!("pricing.{other}")),
-                        "unrecognized price; use input_per_million, output_per_million or cached_input_per_million",
-                    ));
-                }
-            }
-        }
-        normalized
-            .entry("input_per_million".to_string())
-            .or_insert_with(|| JsonValue::from(0.0));
-        normalized
-            .entry("output_per_million".to_string())
-            .or_insert_with(|| JsonValue::from(0.0));
-        object.insert("pricing".into(), JsonValue::Object(normalized));
-    }
+    normalize_pricing(&mut object, id, path)?;
 
     for key in object.keys() {
         if !MODEL_KEYS.contains(&key.as_str()) {
@@ -4124,6 +4252,139 @@ fn normalize_model(
         }
     }
     Ok(Some(JsonValue::Object(object)))
+}
+
+/// Fold the capability shorthands into the `capabilities` map and validate
+/// every entry against the known capability names.
+fn normalize_capabilities(
+    object: &mut serde_json::Map<String, JsonValue>,
+    model_id: &str,
+    path: &Path,
+) -> Result<(), ConfigError> {
+    let field = |name: &str| format!("models.{model_id}.{name}");
+    let shorthand = [
+        ("vision", "image_input"),
+        ("tools", "tool_calling"),
+        ("reasoning", "reasoning"),
+        ("json", "structured_output"),
+        ("embeddings", "embeddings"),
+        ("streaming", "streaming"),
+        ("audio", "audio_input"),
+        ("video", "video_input"),
+        ("files", "file_input"),
+    ];
+    let has_capabilities = object.contains_key("capabilities");
+    let has_shorthand = shorthand.iter().any(|(key, _)| object.contains_key(*key));
+    if !has_capabilities && !has_shorthand {
+        return Ok(());
+    }
+    let mut capabilities = match object.remove("capabilities") {
+        Some(JsonValue::Object(map)) => map,
+        None => serde_json::Map::new(),
+        Some(_) => {
+            return Err(llm_error(
+                path,
+                &field("capabilities"),
+                "`capabilities` must be a mapping",
+            ));
+        }
+    };
+    for (key, target) in shorthand {
+        if let Some(value) = object.remove(key) {
+            capabilities.insert(
+                target.to_string(),
+                JsonValue::String(capability_state(&value, &field(key), path)?),
+            );
+        }
+    }
+    let preset = Capabilities::default();
+    let known = [
+        ("text_input", preset.text_input),
+        ("text_output", preset.text_output),
+        ("image_input", preset.image_input),
+        ("image_output", preset.image_output),
+        ("audio_input", preset.audio_input),
+        ("audio_output", preset.audio_output),
+        ("video_input", preset.video_input),
+        ("file_input", preset.file_input),
+        ("tool_calling", preset.tool_calling),
+        ("structured_output", preset.structured_output),
+        ("embeddings", preset.embeddings),
+        ("rerank", preset.rerank),
+        ("reasoning", preset.reasoning),
+        ("streaming", preset.streaming),
+    ];
+    for &(name, state) in &known {
+        capabilities
+            .entry(name.to_string())
+            .or_insert_with(|| JsonValue::String(state.as_str().to_string()));
+    }
+    let entries = capabilities
+        .iter()
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect::<Vec<_>>();
+    for (name, value) in entries {
+        if !known.iter().any(|(known, _)| *known == name.as_str()) {
+            return Err(llm_error(
+                path,
+                &field(&format!("capabilities.{name}")),
+                "unrecognized capability",
+            ));
+        }
+        let normalized = capability_state(&value, &field(&format!("capabilities.{name}")), path)?;
+        capabilities.insert(name, JsonValue::String(normalized));
+    }
+    object.insert("capabilities".into(), JsonValue::Object(capabilities));
+    Ok(())
+}
+
+/// Validate the `pricing` map and fill the two required per-million prices.
+fn normalize_pricing(
+    object: &mut serde_json::Map<String, JsonValue>,
+    model_id: &str,
+    path: &Path,
+) -> Result<(), ConfigError> {
+    let field = |name: &str| format!("models.{model_id}.{name}");
+    let Some(pricing) = object.remove("pricing") else {
+        return Ok(());
+    };
+    let JsonValue::Object(pricing) = pricing else {
+        return Err(llm_error(
+            path,
+            &field("pricing"),
+            "`pricing` must be a mapping",
+        ));
+    };
+    let mut normalized = serde_json::Map::new();
+    for (key, value) in pricing {
+        match key.as_str() {
+            "input_per_million" | "output_per_million" | "cached_input_per_million" => {
+                if !value.is_number() {
+                    return Err(llm_error(
+                        path,
+                        &field(&format!("pricing.{key}")),
+                        "a price must be a number of USD per million tokens",
+                    ));
+                }
+                normalized.insert(key, value);
+            }
+            other => {
+                return Err(llm_error(
+                    path,
+                    &field(&format!("pricing.{other}")),
+                    "unrecognized price; use input_per_million, output_per_million or cached_input_per_million",
+                ));
+            }
+        }
+    }
+    normalized
+        .entry("input_per_million".to_string())
+        .or_insert_with(|| JsonValue::from(0.0));
+    normalized
+        .entry("output_per_million".to_string())
+        .or_insert_with(|| JsonValue::from(0.0));
+    object.insert("pricing".into(), JsonValue::Object(normalized));
+    Ok(())
 }
 
 fn normalize_models(
@@ -4177,7 +4438,7 @@ fn normalize_models(
             ));
         }
         if let Some(model) =
-            normalize_model(id, entry, defaults, default_provider, provider_ids, path)?
+            normalize_model(&id, entry, defaults, default_provider, provider_ids, path)?
         {
             models.push(model);
         }
@@ -4196,7 +4457,7 @@ const BUDGET_KEYS: &[&str] = &[
     "max_wall_clock_secs",
 ];
 
-fn normalize_budget(value: JsonValue, path: &Path) -> Result<JsonValue, ConfigError> {
+fn normalize_budget(value: &JsonValue, path: &Path) -> Result<JsonValue, ConfigError> {
     let budget = value
         .as_object()
         .ok_or_else(|| llm_error(path, "budgets", "`budgets` must be a mapping"))?;
@@ -4234,10 +4495,13 @@ fn normalize_budget(value: JsonValue, path: &Path) -> Result<JsonValue, ConfigEr
                     "set `max_cost_usd` or `max_cost_micros`, not both",
                 ));
             }
-            normalized.insert(
-                "max_cost_micros".into(),
-                JsonValue::from((usd * 1_000_000.0).round() as u64),
-            );
+            let micros = (usd * 1_000_000.0).round();
+            // `usd` is finite and non-negative; the decimal round-trip keeps the
+            // conversion explicit and rejects values that overflow `u64`.
+            let micros = micros.to_string().parse::<u64>().map_err(|_| {
+                llm_error(path, "budgets.max_cost_usd", "the cost budget is too large")
+            })?;
+            normalized.insert("max_cost_micros".into(), JsonValue::from(micros));
             continue;
         }
         let number = value.as_u64().ok_or_else(|| {
@@ -4267,10 +4531,6 @@ fn normalize_llm_layer(
     path: &Path,
     require_env_keys: bool,
 ) -> Result<(), ConfigError> {
-    let object = layer
-        .as_object_mut()
-        .ok_or_else(|| llm_error(path, "root", "the selected profile must be a mapping"))?;
-
     const ALLOWED: &[&str] = &[
         "default_model",
         "default_provider",
@@ -4290,6 +4550,10 @@ fn normalize_llm_layer(
         "orchestrator",
         "provider_profiles",
     ];
+    let object = layer
+        .as_object_mut()
+        .ok_or_else(|| llm_error(path, "root", "the selected profile must be a mapping"))?;
+
     for key in object.keys() {
         if !ALLOWED.contains(&key.as_str()) {
             return Err(llm_error(
@@ -4314,28 +4578,8 @@ fn normalize_llm_layer(
             ));
         }
     };
-    let provider_defaults = match object.remove("provider_defaults") {
-        None | Some(JsonValue::Null) => serde_json::Map::new(),
-        Some(JsonValue::Object(map)) => map,
-        Some(_) => {
-            return Err(llm_error(
-                path,
-                "provider_defaults",
-                "`provider_defaults` must be a mapping",
-            ));
-        }
-    };
-    let model_defaults = match object.remove("model_defaults") {
-        None | Some(JsonValue::Null) => serde_json::Map::new(),
-        Some(JsonValue::Object(map)) => map,
-        Some(_) => {
-            return Err(llm_error(
-                path,
-                "model_defaults",
-                "`model_defaults` must be a mapping",
-            ));
-        }
-    };
+    let provider_defaults = take_json_object(object, "provider_defaults", path)?;
+    let model_defaults = take_json_object(object, "model_defaults", path)?;
 
     let providers = object
         .remove("providers")
@@ -4370,7 +4614,7 @@ fn normalize_llm_layer(
     object.insert("models".into(), JsonValue::Array(models));
 
     if let Some(budgets) = object.remove("budgets") {
-        let budgets = normalize_budget(budgets, path)?;
+        let budgets = normalize_budget(&budgets, path)?;
         let agent = nested_object(object, "agent", path)?;
         let existing = agent
             .remove("budget")
@@ -4378,63 +4622,109 @@ fn normalize_llm_layer(
         agent.insert("budget".into(), deep_merge_json(existing, budgets));
     }
 
-    if let Some(embeddings) = object.remove("embeddings") {
-        let embeddings = embeddings
-            .as_object()
-            .ok_or_else(|| llm_error(path, "embeddings", "`embeddings` must be a mapping"))?;
-        let memory = nested_object(object, "memory", path)?;
-        for (key, target) in [
-            ("provider", "embedding_provider"),
-            ("model", "embedding_model"),
-            ("base_url", "embedding_base_url"),
-            ("dimensions", "vector_dim"),
-            ("timeout_ms", "embedding_timeout_ms"),
-            ("local", "local_embedder"),
-            ("enabled", "local_embedder"),
-        ] {
-            if let Some(value) = embeddings.get(key) {
-                match key {
-                    "enabled" if value == &JsonValue::Bool(false) => {
-                        memory.insert("embedding_provider".into(), JsonValue::Null);
-                        memory.insert("embedding_model".into(), JsonValue::Null);
-                        memory.insert("local_embedder".into(), JsonValue::Bool(true));
-                    }
-                    "enabled" if value == &JsonValue::Bool(true) => {}
-                    "enabled" => {
-                        return Err(llm_error(
-                            path,
-                            "embeddings.enabled",
-                            "`enabled` must be true or false",
-                        ));
-                    }
-                    _ => {
-                        memory.insert(target.into(), value.clone());
-                    }
-                }
-            }
-        }
-        for key in embeddings.keys() {
-            if ![
-                "provider",
-                "model",
-                "base_url",
-                "dimensions",
-                "timeout_ms",
-                "local",
-                "enabled",
-            ]
-            .contains(&key.as_str())
-            {
+    normalize_embeddings(object, path)?;
+
+    normalize_modal_settings(object, path)?;
+
+    merge_extra_provider_keys(object, extra_keys, path)?;
+
+    for section in LLM_SECTIONS {
+        if let Some(value) = object.get(*section) {
+            if !value.is_object() {
                 return Err(llm_error(
                     path,
-                    &format!("embeddings.{key}"),
-                    "unrecognized embedding key; use provider, model, base_url, dimensions, \
-                     timeout_ms, local or enabled",
+                    section,
+                    format!("`{section}` must be a mapping"),
                 ));
             }
         }
     }
+    Ok(())
+}
 
+/// Remove `key` from `object`, yielding an empty map when absent or null.
+fn take_json_object(
+    object: &mut serde_json::Map<String, JsonValue>,
+    key: &str,
+    path: &Path,
+) -> Result<serde_json::Map<String, JsonValue>, ConfigError> {
+    match object.remove(key) {
+        None | Some(JsonValue::Null) => Ok(serde_json::Map::new()),
+        Some(JsonValue::Object(map)) => Ok(map),
+        Some(_) => Err(llm_error(path, key, format!("`{key}` must be a mapping"))),
+    }
+}
+
+/// Fold the legacy `embeddings` section into the `memory` settings.
+fn normalize_embeddings(
+    object: &mut serde_json::Map<String, JsonValue>,
+    path: &Path,
+) -> Result<(), ConfigError> {
+    let Some(embeddings) = object.remove("embeddings") else {
+        return Ok(());
+    };
+    let embeddings = embeddings
+        .as_object()
+        .ok_or_else(|| llm_error(path, "embeddings", "`embeddings` must be a mapping"))?;
+    let memory = nested_object(object, "memory", path)?;
+    for (key, target) in [
+        ("provider", "embedding_provider"),
+        ("model", "embedding_model"),
+        ("base_url", "embedding_base_url"),
+        ("dimensions", "vector_dim"),
+        ("timeout_ms", "embedding_timeout_ms"),
+        ("local", "local_embedder"),
+        ("enabled", "local_embedder"),
+    ] {
+        if let Some(value) = embeddings.get(key) {
+            match key {
+                "enabled" if value == &JsonValue::Bool(false) => {
+                    memory.insert("embedding_provider".into(), JsonValue::Null);
+                    memory.insert("embedding_model".into(), JsonValue::Null);
+                    memory.insert("local_embedder".into(), JsonValue::Bool(true));
+                }
+                "enabled" if value == &JsonValue::Bool(true) => {}
+                "enabled" => {
+                    return Err(llm_error(
+                        path,
+                        "embeddings.enabled",
+                        "`enabled` must be true or false",
+                    ));
+                }
+                _ => {
+                    memory.insert(target.into(), value.clone());
+                }
+            }
+        }
+    }
+    for key in embeddings.keys() {
+        if ![
+            "provider",
+            "model",
+            "base_url",
+            "dimensions",
+            "timeout_ms",
+            "local",
+            "enabled",
+        ]
+        .contains(&key.as_str())
+        {
+            return Err(llm_error(
+                path,
+                &format!("embeddings.{key}"),
+                "unrecognized embedding key; use provider, model, base_url, dimensions, \
+                 timeout_ms, local or enabled",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Fold `vision` and `image_generation` into the matching `tools` switches.
+fn normalize_modal_settings(
+    object: &mut serde_json::Map<String, JsonValue>,
+    path: &Path,
+) -> Result<(), ConfigError> {
     for (section, target, enabled_target, label) in [
         ("vision", "vision_model", "vision", "vision"),
         (
@@ -4484,41 +4774,38 @@ fn normalize_llm_layer(
             }
         }
     }
+    Ok(())
+}
 
-    if !extra_keys.is_empty() {
-        let auxiliary = nested_object(object, "auxiliary", path)?;
-        let credentials = nested_object(auxiliary, "credentials", path)?;
-        let extras = nested_object(credentials, "extra_keys", path)?;
-        for (provider, keys) in extra_keys {
-            match extras.get_mut(&provider) {
-                Some(JsonValue::Array(existing)) => {
-                    existing.extend(keys.into_iter().map(JsonValue::String));
-                }
-                Some(_) => {
-                    return Err(llm_error(
-                        path,
-                        &format!("auxiliary.credentials.extra_keys.{provider}"),
-                        "the credential pool entry must be a list of environment references",
-                    ));
-                }
-                None => {
-                    extras.insert(
-                        provider,
-                        JsonValue::Array(keys.into_iter().map(JsonValue::String).collect()),
-                    );
-                }
-            }
-        }
+/// Merge the per-provider extra environment keys into the credential pool.
+fn merge_extra_provider_keys(
+    object: &mut serde_json::Map<String, JsonValue>,
+    extra_keys: BTreeMap<String, Vec<String>>,
+    path: &Path,
+) -> Result<(), ConfigError> {
+    if extra_keys.is_empty() {
+        return Ok(());
     }
-
-    for section in LLM_SECTIONS {
-        if let Some(value) = object.get(*section) {
-            if !value.is_object() {
+    let auxiliary = nested_object(object, "auxiliary", path)?;
+    let credentials = nested_object(auxiliary, "credentials", path)?;
+    let extras = nested_object(credentials, "extra_keys", path)?;
+    for (provider, keys) in extra_keys {
+        match extras.get_mut(&provider) {
+            Some(JsonValue::Array(existing)) => {
+                existing.extend(keys.into_iter().map(JsonValue::String));
+            }
+            Some(_) => {
                 return Err(llm_error(
                     path,
-                    section,
-                    format!("`{section}` must be a mapping"),
+                    &format!("auxiliary.credentials.extra_keys.{provider}"),
+                    "the credential pool entry must be a list of environment references",
                 ));
+            }
+            None => {
+                extras.insert(
+                    provider,
+                    JsonValue::Array(keys.into_iter().map(JsonValue::String).collect()),
+                );
             }
         }
     }
@@ -4588,10 +4875,7 @@ fn parse_dotenv(contents: &str) -> Vec<(String, String)> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let line = line
-            .strip_prefix("export ")
-            .map(str::trim_start)
-            .unwrap_or(line);
+        let line = line.strip_prefix("export ").map_or(line, str::trim_start);
         let Some((key, raw_value)) = line.split_once('=') else {
             continue;
         };
@@ -4613,8 +4897,7 @@ fn parse_dotenv(contents: &str) -> Vec<(String, String)> {
         } else {
             raw_value
                 .split_once(" #")
-                .map(|(value, _)| value.trim_end())
-                .unwrap_or(raw_value)
+                .map_or(raw_value, |(value, _)| value.trim_end())
                 .to_string()
         };
         values.push((key.to_string(), value));
@@ -4643,8 +4926,7 @@ fn unescape_double_quoted(value: &str) -> String {
             Some('n') => output.push('\n'),
             Some('r') => output.push('\r'),
             Some('t') => output.push('\t'),
-            Some('\\') => output.push('\\'),
-            Some('"') => output.push('"'),
+            Some(character @ ('\\' | '"')) => output.push(character),
             Some(other) => {
                 output.push('\\');
                 output.push(other);
@@ -4694,12 +4976,14 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
     if segments.iter().any(|segment| segment.is_empty()) {
         return Err(format!("override `{raw}` has an empty path segment"));
     }
+    let Some(head) = segments.first().copied() else {
+        return Err(format!("override `{raw}` has an empty path segment"));
+    };
     let known = known_top_level_keys();
     let present = root
         .as_table()
-        .map(|table| table.contains_key(segments[0]))
-        .unwrap_or(false);
-    if !present && !known.iter().any(|candidate| candidate == segments[0]) {
+        .is_some_and(|table| table.contains_key(head));
+    if !present && !known.iter().any(|candidate| candidate == head) {
         return Err(unknown_path());
     }
     let mut cursor = &*root;
@@ -4707,10 +4991,13 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
         match cursor.as_table().and_then(|table| table.get(*segment)) {
             Some(value) if value.is_table() => cursor = value,
             Some(_) => {
-                return Err(format!(
-                    "`{key}` cannot be set: `{}` is not a table",
-                    segments[..=index].join(".")
-                ));
+                let prefix = segments
+                    .iter()
+                    .take(index + 1)
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(".");
+                return Err(format!("`{key}` cannot be set: `{prefix}` is not a table"));
             }
             None => break,
         }
@@ -4725,17 +5012,20 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
     Ok(())
 }
 pub const OLLAMA_ID: &str = "ollama";
+#[must_use]
 pub fn ollama_base_url() -> String {
-    crate::ports::ollama_base_url()
+    ports::ollama_base_url()
 }
 pub const OLLAMA_DEFAULT_MODEL: &str = "gpt-oss:20b";
 pub const LMSTUDIO_ID: &str = "lmstudio";
+#[must_use]
 pub fn lm_studio_base_url() -> String {
-    crate::ports::lm_studio_base_url()
+    ports::lm_studio_base_url()
 }
 pub const LMSTUDIO_DEFAULT_MODEL: &str = "openai/gpt-oss-20b";
 
 impl Config {
+    #[must_use]
     pub fn provider_profiles(&self) -> ProviderProfileRegistry {
         let mut registry = ProviderProfileRegistry::builtin();
         for profile in self.provider_profiles.values() {
@@ -4744,6 +5034,13 @@ impl Config {
         registry
     }
 
+    /// The configured model catalog, or the bundled catalogue when none is
+    /// configured.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when the catalogue text cannot be parsed or an
+    /// entry carries invalid model metadata.
     pub fn model_catalog(&self) -> Result<Vec<ModelCatalogProvider>, String> {
         let entries = if self.model_catalog.is_empty() {
             serde_yaml::from_str::<Vec<ModelCatalogProvider>>(model_catalog_text())
@@ -4787,10 +5084,21 @@ impl Config {
     /// authority, with their enabled models. This is the set the free
     /// catalog and free chat router serve; legacy-configured keyless
     /// providers are unioned in by those callers, not here.
+    #[must_use]
+    #[expect(
+        clippy::unused_self,
+        reason = "public API; making this an associated function ripples across the workspace and is tracked as a follow-up"
+    )]
     pub fn keyless_authority_providers(&self) -> Vec<model_authority::KeylessAuthorityProvider> {
         model_authority::keyless_authority_providers()
     }
 
+    /// Resolve every configured provider against its profile.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when a provider names a profile that is not known
+    /// to the registry.
     pub fn resolve_providers(&self) -> Result<Vec<ProviderConfig>, String> {
         let registry = self.provider_profiles();
         let mut resolved = Vec::with_capacity(self.providers.len());
@@ -4800,13 +5108,14 @@ impl Config {
                 let profile = registry
                     .get(name)
                     .ok_or_else(|| format!("`{name}` is not a known provider profile"))?;
-                apply_profile(&mut provider, profile)?;
+                apply_profile(&mut provider, profile);
             }
             resolved.push(provider);
         }
         Ok(resolved)
     }
 
+    #[must_use]
     pub fn resolve_model_id(&self, name: &str) -> Option<String> {
         if self.models.iter().any(|model| model.id == name) {
             return Some(name.to_string());
@@ -4820,6 +5129,7 @@ impl Config {
     /// The one resolver for the effective default model. `phoenix.toml` and
     /// `llm.yaml` are merged at load time (and a disagreement is rejected), so
     /// doctor, agent and UI must all ask this method instead of guessing.
+    #[must_use]
     pub fn default_model_id(&self) -> Option<&str> {
         let name = self.default_model.as_deref()?;
         if self.models.iter().any(|model| model.id == name) {
@@ -4833,6 +5143,10 @@ impl Config {
 
     /// Validate that a model id is actually configured before advertising or
     /// assigning it. Never invent a fallback id: callers report "unconfigured".
+    ///
+    /// # Errors
+    ///
+    /// Returns a description listing the configured ids when `id` is unknown.
     pub fn validate_model_id(&self, id: &str) -> Result<(), String> {
         if self.models.iter().any(|model| model.id == id) {
             return Ok(());
@@ -4843,10 +5157,18 @@ impl Config {
         ))
     }
 
+    #[must_use]
     pub fn configured_model_ids(&self) -> Vec<&str> {
         self.models.iter().map(|model| model.id.as_str()).collect()
     }
 
+    /// Enable a local provider (`ollama` or `lmstudio`) and ensure its default
+    /// model is configured, returning the model id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Validation`] when `provider` is not a known
+    /// local provider, and propagates errors from [`Self::ensure_local_model`].
     pub fn apply_local_provider(&mut self, provider: &str) -> Result<String, ConfigError> {
         let (id, base_url, default_model, kind) = match provider {
             OLLAMA_ID => (
@@ -4873,7 +5195,7 @@ impl Config {
         if let Some(provider) = self.providers.iter_mut().find(|entry| entry.id == id) {
             provider.enabled = true;
             if provider.base_url.trim().is_empty() {
-                provider.base_url = base_url.to_string();
+                provider.base_url.clone_from(&base_url);
             }
             provider.kind = kind;
         } else {
@@ -4881,7 +5203,7 @@ impl Config {
                 id: id.to_string(),
                 enabled: true,
                 kind,
-                base_url: base_url.to_string(),
+                base_url: base_url.clone(),
                 ..ProviderConfig::default()
             });
         }
@@ -4892,6 +5214,11 @@ impl Config {
         Ok(model_id)
     }
 
+    /// Ensure `model` is listed under `provider`, returning the full model id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Validation`] when `provider` is not configured.
     pub fn ensure_local_model(
         &mut self,
         provider: &str,
@@ -4924,13 +5251,13 @@ impl Config {
 fn default_bind() -> String {
     // The listener address belongs to the endpoint resolver. The old
     // defaults.toml literal silently overrode PHOENIX_HOST / endpoints.json.
-    crate::ports::host().to_string()
+    ports::host().to_string()
 }
 fn default_port() -> u16 {
-    crate::ports::phoenix_port()
+    ports::phoenix_port()
 }
 fn default_max_in_flight_runs() -> usize {
-    crate::defaults::configured("defaults.max_in_flight_runs", 128)
+    defaults::configured("defaults.max_in_flight_runs", 128)
 }
 
 impl Default for ServerConfig {
@@ -4959,21 +5286,17 @@ pub struct DatabaseConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum DatabaseEngine {
     Sqlite,
+    #[default]
     Surreal,
-}
-
-impl Default for DatabaseEngine {
-    fn default() -> Self {
-        Self::Surreal
-    }
 }
 
 pub use phoenix_storage_surrealdb::config::DatabaseSettings as SurrealDatabaseConfig;
 
 fn default_database_url() -> String {
-    crate::defaults::configured("defaults.database_url", "phoenix.db".into())
+    defaults::configured("defaults.database_url", "phoenix.db".into())
 }
 
 impl Default for DatabaseConfig {
@@ -4988,19 +5311,16 @@ impl Default for DatabaseConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum WireApi {
+    #[default]
     ChatCompletions,
     Responses,
 }
 
-impl Default for WireApi {
-    fn default() -> Self {
-        Self::ChatCompletions
-    }
-}
-
 impl WireApi {
-    pub fn path(&self) -> &'static str {
+    #[must_use]
+    pub fn path(self) -> &'static str {
         match self {
             WireApi::ChatCompletions => "/v1/chat/completions",
             WireApi::Responses => "/v1/responses",
@@ -5148,23 +5468,21 @@ pub struct ModelConfig {
 /// approval dispatcher or refuses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum ComputerConfirmPolicy {
+    #[default]
     Destructive,
     Always,
     Never,
-}
-
-impl Default for ComputerConfirmPolicy {
-    fn default() -> Self {
-        Self::Destructive
-    }
 }
 
 /// The desktop driver backend. `auto` picks the native backend for the host;
 /// the named variants force one, mostly for testing and diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum ComputerBackend {
+    #[default]
     Auto,
     X11,
     Wayland,
@@ -5172,15 +5490,10 @@ pub enum ComputerBackend {
     Macos,
 }
 
-impl Default for ComputerBackend {
-    fn default() -> Self {
-        Self::Auto
-    }
-}
-
 impl ComputerBackend {
     /// The wire name written in configuration files and diagnostics.
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             ComputerBackend::Auto => "auto",
             ComputerBackend::X11 => "x11",
@@ -5192,7 +5505,8 @@ impl ComputerBackend {
 
     /// Whether this backend can serve on the host the code is compiled for.
     /// `auto` resolves to the native backend, so it is always available.
-    pub fn is_available_on_this_host(&self) -> bool {
+    #[must_use]
+    pub fn is_available_on_this_host(self) -> bool {
         match self {
             ComputerBackend::Auto => true,
             ComputerBackend::Win32 => cfg!(windows),
@@ -5219,7 +5533,8 @@ pub enum BrowserBackendSetting {
 
 impl BrowserBackendSetting {
     /// The wire name written in configuration files and diagnostics.
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::ChromeCdp => "chrome_cdp",
             Self::AgentBrowser => "agent_browser",
@@ -5246,6 +5561,10 @@ const fn default_computer_max_actions_per_second() -> u32 {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema"
+)]
 pub struct ToolsConfig {
     #[serde(default)]
     pub enabled_builtins: Option<Vec<String>>,
@@ -5299,7 +5618,7 @@ pub struct ToolsConfig {
     #[serde(default = "default_tts_voice")]
     pub tts_voice: String,
     #[serde(default, with = "serde_optional_secret")]
-    pub tts_api_key: Option<phoenix_security::Secret>,
+    pub tts_api_key: Option<Secret>,
     #[serde(default)]
     pub stt: bool,
     #[serde(default)]
@@ -5307,7 +5626,7 @@ pub struct ToolsConfig {
     #[serde(default = "default_stt_model")]
     pub stt_model: String,
     #[serde(default, with = "serde_optional_secret")]
-    pub stt_api_key: Option<phoenix_security::Secret>,
+    pub stt_api_key: Option<Secret>,
     /// Local-first speech: run the sherpa-onnx engines inside phoenix-voice.
     #[serde(default)]
     pub speech_local: bool,
@@ -5491,6 +5810,11 @@ impl Default for RealtimeVoiceConfig {
 }
 
 impl RealtimeVoiceConfig {
+    /// Validate the voice capture settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of the first out-of-range setting.
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=256).contains(&self.max_sessions) {
             return Err("max_sessions must be between 1 and 256".into());
@@ -5502,7 +5826,7 @@ impl RealtimeVoiceConfig {
             return Err("wake_word_window_frames must be between 1 and 500".into());
         }
         if let Some(endpoint) = &self.wake_word_endpoint {
-            let ok = url::Url::parse(endpoint).ok().is_some_and(|url| {
+            let ok = url::Url::parse(endpoint).is_ok_and(|url| {
                 matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
             });
             if !ok {
@@ -5510,7 +5834,7 @@ impl RealtimeVoiceConfig {
             }
         }
         if let Some(endpoint) = &self.stt_local_endpoint {
-            let ok = url::Url::parse(endpoint).ok().is_some_and(|url| {
+            let ok = url::Url::parse(endpoint).is_ok_and(|url| {
                 matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
             });
             if !ok {
@@ -5523,9 +5847,8 @@ impl RealtimeVoiceConfig {
         if ![10, 20, 30].contains(&self.frame_ms) {
             return Err("frame_ms must be 10, 20, or 30".into());
         }
-        if !(self.sample_rate as usize / 10 * 2..=48_000 * 2 * 60)
-            .contains(&self.max_utterance_bytes)
-        {
+        let max_utterance_bytes = u32::try_from(self.max_utterance_bytes).unwrap_or(u32::MAX);
+        if !(self.sample_rate.div_euclid(10) * 2..=48_000 * 2 * 60).contains(&max_utterance_bytes) {
             return Err("max_utterance_bytes must bound at least one frame and not exceed 60 seconds at 48 kHz".into());
         }
         if !(1..=32_767).contains(&self.energy_threshold) {
@@ -5546,12 +5869,11 @@ impl RealtimeVoiceConfig {
         if !(64 * 1024..=8 * 1024 * 1024).contains(&self.max_message_bytes) {
             return Err("max_message_bytes must be between 65536 and 8388608".into());
         }
-        let effective_max_bytes = self
-            .max_utterance_bytes
-            .min(self.sample_rate as usize * 2 * 60);
-        let max_duration_ms =
-            effective_max_bytes.saturating_mul(1_000) / (self.sample_rate as usize * 2);
-        if max_duration_ms < self.min_speech_ms as usize + self.endpoint_silence_ms as usize {
+        let effective_max_bytes = max_utterance_bytes.min(self.sample_rate * 2 * 60);
+        let max_duration_ms = u64::from(effective_max_bytes)
+            .saturating_mul(1_000)
+            .div_euclid(u64::from(self.sample_rate * 2));
+        if max_duration_ms < u64::from(self.min_speech_ms) + u64::from(self.endpoint_silence_ms) {
             return Err(
                 "max_utterance_bytes must fit min_speech_ms plus endpoint_silence_ms".into(),
             );
@@ -5596,24 +5918,14 @@ const fn default_voice_wake_threshold() -> f64 {
 const fn default_voice_wake_window_frames() -> u32 {
     50
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WebhooksConfig {
-    #[serde(default)]
-    pub github_secret: Option<phoenix_security::Secret>,
-    #[serde(default)]
-    pub github_events: Vec<String>,
-    #[serde(default)]
-    pub github_workspace: Option<PathBuf>,
-}
-
-impl Default for WebhooksConfig {
-    fn default() -> Self {
-        Self {
-            github_secret: None,
-            github_events: Vec::new(),
-            github_workspace: None,
-        }
-    }
+    #[serde(default, rename = "github_secret")]
+    pub secret: Option<Secret>,
+    #[serde(default, rename = "github_events")]
+    pub events: Vec<String>,
+    #[serde(default, rename = "github_workspace")]
+    pub workspace: Option<PathBuf>,
 }
 
 impl Default for ToolsConfig {
@@ -5636,7 +5948,7 @@ impl Default for ToolsConfig {
             vision: false,
             vision_model: None,
             ocr_tesseract_binary: None,
-            ocr_local: false,
+            ocr_local: defaults::configured("defaults.ocr_local", false),
             ocr_models_dir: None,
             ocr_threads: default_ocr_threads(),
             tts: false,
@@ -5648,7 +5960,7 @@ impl Default for ToolsConfig {
             stt_endpoint: None,
             stt_model: default_stt_model(),
             stt_api_key: None,
-            speech_local: false,
+            speech_local: defaults::configured("defaults.speech_local", false),
             speech_models_dir: None,
             speech_threads: default_speech_threads(),
             deep_research: false,
@@ -5705,6 +6017,7 @@ impl ToolsConfig {
     /// here so a misconfigured capture rate or input rate cannot reach the
     /// desktop loop, and a backend the host build cannot serve is refused
     /// instead of failing later at driver selection.
+    #[must_use]
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errors = Vec::new();
         if !(1..=60).contains(&self.computer_capture_fps) {
@@ -5773,23 +6086,23 @@ impl Default for CodeModeSettings {
 }
 
 fn default_code_mode_mode() -> String {
-    crate::defaults::configured("defaults.code_mode_mode", "off".to_string())
+    defaults::configured("defaults.code_mode_mode", "off".to_string())
 }
 
 fn default_code_mode_timeout_ms() -> u64 {
-    crate::defaults::configured("defaults.code_mode_timeout_ms", 120_000)
+    defaults::configured("defaults.code_mode_timeout_ms", 120_000)
 }
 
 fn default_code_mode_max_output_bytes() -> usize {
-    crate::defaults::configured("defaults.code_mode_max_output_bytes", 1024 * 1024)
+    defaults::configured("defaults.code_mode_max_output_bytes", 1024 * 1024)
 }
 
 fn default_code_mode_max_code_bytes() -> usize {
-    crate::defaults::configured("defaults.code_mode_max_code_bytes", 128 * 1024)
+    defaults::configured("defaults.code_mode_max_code_bytes", 128 * 1024)
 }
 
 fn default_code_mode_worker_slots() -> usize {
-    crate::defaults::configured("defaults.code_mode_worker_slots", 4)
+    defaults::configured("defaults.code_mode_worker_slots", 4)
 }
 
 fn default_code_mode_dynamic_call_policy() -> String {
@@ -5882,6 +6195,7 @@ pub const MIN_SCHEDULER_TICK_SECONDS: u64 = 5;
 
 impl SchedulerConfig {
     /// The tick the scheduler actually runs at, clamped to the documented floor.
+    #[must_use]
     pub fn effective_tick_seconds(&self) -> u64 {
         self.tick_seconds.max(MIN_SCHEDULER_TICK_SECONDS)
     }
@@ -5973,20 +6287,12 @@ impl Default for AgentConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(Default)]
 pub struct GraphConfig {
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub path: Option<String>,
-}
-
-impl Default for GraphConfig {
-    fn default() -> Self {
-        GraphConfig {
-            enabled: false,
-            path: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6026,7 +6332,7 @@ impl Default for LettaConfig {
 }
 
 fn default_letta_memory_layout() -> String {
-    crate::defaults::configured("defaults.letta_memory_layout", "root_marker".to_string())
+    defaults::configured("defaults.letta_memory_layout", "root_marker".to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6054,15 +6360,15 @@ impl Default for LettaConstraintsConfig {
 }
 
 fn default_letta_max_depth() -> usize {
-    crate::defaults::configured("defaults.letta_max_depth", 2)
+    defaults::configured("defaults.letta_max_depth", 2)
 }
 
 fn default_letta_max_file_characters() -> usize {
-    crate::defaults::configured("defaults.letta_max_file_characters", 20_000)
+    defaults::configured("defaults.letta_max_file_characters", 20_000)
 }
 
 fn default_letta_max_core_characters() -> usize {
-    crate::defaults::configured("defaults.letta_max_core_characters", 65_536)
+    defaults::configured("defaults.letta_max_core_characters", 65_536)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6096,15 +6402,15 @@ impl Default for LettaDreamingConfig {
 }
 
 fn default_letta_dream_trigger() -> String {
-    crate::defaults::configured("defaults.letta_dream_trigger", "steps".to_string())
+    defaults::configured("defaults.letta_dream_trigger", "steps".to_string())
 }
 
 fn default_letta_dream_interval() -> u32 {
-    crate::defaults::configured("defaults.letta_dream_interval", 20)
+    defaults::configured("defaults.letta_dream_interval", 20)
 }
 
 fn default_letta_max_proposals() -> usize {
-    crate::defaults::configured("defaults.letta_max_proposals", 16)
+    defaults::configured("defaults.letta_max_proposals", 16)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6132,15 +6438,15 @@ impl Default for LettaSubagentConfig {
 }
 
 fn default_letta_max_concurrent_subagents() -> usize {
-    crate::defaults::configured("defaults.letta_max_concurrent_subagents", 4)
+    defaults::configured("defaults.letta_max_concurrent_subagents", 4)
 }
 
 fn default_letta_max_subagent_steps() -> u32 {
-    crate::defaults::configured("defaults.letta_max_subagent_steps", 64)
+    defaults::configured("defaults.letta_max_subagent_steps", 64)
 }
 
 fn default_letta_max_subagent_depth() -> u8 {
-    crate::defaults::configured("defaults.letta_max_subagent_depth", 2)
+    defaults::configured("defaults.letta_max_subagent_depth", 2)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6165,11 +6471,11 @@ impl Default for LettaSearchConfig {
 }
 
 fn default_letta_search_limit() -> usize {
-    crate::defaults::configured("defaults.letta_search_limit", 20)
+    defaults::configured("defaults.letta_search_limit", 20)
 }
 
 fn default_letta_search_mode() -> String {
-    crate::defaults::configured("defaults.letta_search_mode", "hybrid".to_string())
+    defaults::configured("defaults.letta_search_mode", "hybrid".to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6192,6 +6498,10 @@ impl Default for LettaModsConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema"
+)]
 pub struct MemoryConfig {
     #[serde(default)]
     pub embedding_provider: Option<String>,
@@ -6251,6 +6561,10 @@ pub struct MemoryConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema"
+)]
 pub struct CognitionConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -6382,6 +6696,7 @@ impl Default for CognitionConfig {
 }
 
 impl MemoryConfig {
+    #[must_use]
     pub fn scope_name(&self) -> String {
         self.scope
             .clone()
@@ -6446,15 +6761,15 @@ pub struct MessagingConfig {
 }
 
 fn default_cross_session_inbound() -> String {
-    crate::defaults::configured("defaults.cross_session_inbound", "accept".to_string())
+    defaults::configured("defaults.cross_session_inbound", "accept".to_string())
 }
 
 fn default_web_search_mode() -> String {
-    crate::defaults::configured("defaults.web_search_mode", "standard".to_string())
+    defaults::configured("defaults.web_search_mode", "standard".to_string())
 }
 
 fn default_web_crawl_max_pages() -> usize {
-    crate::defaults::configured("defaults.web_crawl_max_pages", 10)
+    defaults::configured("defaults.web_crawl_max_pages", 10)
 }
 
 impl Default for MessagingConfig {
@@ -6469,6 +6784,7 @@ impl Default for MessagingConfig {
 }
 
 impl Config {
+    #[must_use]
     pub fn permissions_default_mode(&self) -> Option<phoenix_security::trust::SessionMode> {
         let raw = self.permissions.default_mode.as_deref()?;
         let mode = phoenix_security::trust::SessionMode::parse(raw)?;
@@ -6478,16 +6794,19 @@ impl Config {
         Some(mode)
     }
 
+    #[must_use]
     pub fn permissions_default_mode_request(&self) -> Option<phoenix_security::trust::SessionMode> {
         let raw = self.permissions.default_mode.as_deref()?;
         phoenix_security::trust::SessionMode::parse(raw)
     }
 
+    #[must_use]
     pub fn permissions_auto_max_risk(&self) -> Option<phoenix_core::RiskLevel> {
         let raw = self.permissions.auto_max_risk.as_deref()?;
         phoenix_core::RiskLevel::parse(raw)
     }
 
+    #[must_use]
     pub fn messaging_policy(&self) -> phoenix_security::trust::MessagingPolicy {
         let mut policy = phoenix_security::trust::MessagingPolicy::default();
         if let Some(inbound) =
@@ -6508,6 +6827,7 @@ impl Config {
     /// This is the single reader of those fields. A deny entry always wins,
     /// an allow list only restricts when it is non-empty, and private
     /// addresses stay blocked unless `egress_allow_private` allows them.
+    #[must_use]
     pub fn egress_policy(&self) -> phoenix_security::EgressPolicy {
         phoenix_security::EgressPolicy {
             allow_private_networks: self.security.egress_allow_private,
@@ -6524,6 +6844,10 @@ impl Config {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema"
+)]
 pub struct SecurityConfig {
     #[serde(default)]
     pub workspace_roots: Vec<PathBuf>,
@@ -6622,7 +6946,7 @@ pub struct ObservabilityConfig {
 }
 
 fn default_capture_dir() -> String {
-    crate::defaults::configured("defaults.capture_dir", ".phoenix/captures".into())
+    defaults::configured("defaults.capture_dir", ".phoenix/captures".into())
 }
 
 impl Default for ObservabilityConfig {
@@ -6680,6 +7004,10 @@ pub struct VerificationRecipeConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema"
+)]
 pub struct OrchestratorConfig {
     #[serde(default = "default_concurrency")]
     pub max_concurrency: usize,
@@ -6718,6 +7046,10 @@ pub struct OrchestratorConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire serde DTO: each bool is an independent TOML flag and grouping them would change the public config schema"
+)]
 pub struct AutonomyConfig {
     #[serde(default)]
     pub enabled: bool,
@@ -6762,31 +7094,31 @@ impl Default for AutonomyConfig {
 }
 
 fn default_autonomy_mode() -> String {
-    crate::defaults::configured("defaults.autonomy_mode", "supervised".to_string())
+    defaults::configured("defaults.autonomy_mode", "supervised".to_string())
 }
 
 fn default_autonomy_tick_seconds() -> u64 {
-    crate::defaults::configured("defaults.autonomy_tick_seconds", 15)
+    defaults::configured("defaults.autonomy_tick_seconds", 15)
 }
 
 fn default_autonomy_max_goals() -> usize {
-    crate::defaults::configured("defaults.autonomy_max_goals", 8)
+    defaults::configured("defaults.autonomy_max_goals", 8)
 }
 
 fn default_autonomy_max_bots() -> usize {
-    crate::defaults::configured("defaults.autonomy_max_bots", 8)
+    defaults::configured("defaults.autonomy_max_bots", 8)
 }
 
 fn default_autonomy_max_replans() -> u32 {
-    crate::defaults::configured("defaults.autonomy_max_replans", 3)
+    defaults::configured("defaults.autonomy_max_replans", 3)
 }
 
 fn default_autonomy_max_repair_tasks() -> usize {
-    crate::defaults::configured("defaults.autonomy_max_repair_tasks", 8)
+    defaults::configured("defaults.autonomy_max_repair_tasks", 8)
 }
 
 fn default_autonomy_stalled_ticks() -> u32 {
-    crate::defaults::configured("defaults.autonomy_stalled_ticks", 8)
+    defaults::configured("defaults.autonomy_stalled_ticks", 8)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6794,7 +7126,7 @@ pub struct DelegationConfig {
     #[serde(default)]
     pub backend: String,
     #[serde(default)]
-    pub backends: std::collections::BTreeMap<String, toml::Value>,
+    pub backends: BTreeMap<String, toml::Value>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -6806,7 +7138,7 @@ pub struct DelegationConfig {
     #[serde(default)]
     pub api_key: Option<String>,
     #[serde(default)]
-    pub request_overrides: std::collections::BTreeMap<String, serde_json::Value>,
+    pub request_overrides: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub reasoning_effort: String,
     #[serde(default = "default_delegation_max_iterations")]
@@ -6833,13 +7165,13 @@ impl Default for DelegationConfig {
     fn default() -> Self {
         Self {
             backend: String::new(),
-            backends: std::collections::BTreeMap::new(),
+            backends: BTreeMap::new(),
             model: None,
             provider: None,
             fallback_providers: None,
             base_url: None,
             api_key: None,
-            request_overrides: std::collections::BTreeMap::new(),
+            request_overrides: BTreeMap::new(),
             reasoning_effort: String::new(),
             max_iterations: default_delegation_max_iterations(),
             max_summary_chars: default_delegation_max_summary_chars(),
@@ -6855,6 +7187,7 @@ impl Default for DelegationConfig {
 }
 
 impl DelegationConfig {
+    #[must_use]
     pub fn configured_backend(&self) -> &str {
         let name = self.backend.trim();
         if name.is_empty() {
@@ -6869,6 +7202,7 @@ pub const DEFAULT_DELEGATION_BACKEND: &str = "default";
 
 pub const DELEGATION_BACKEND_NAME_PATTERN: &str = "^[a-z0-9][a-z0-9_-]{0,63}$";
 
+#[must_use]
 pub fn is_valid_delegation_backend_name(name: &str) -> bool {
     let mut characters = name.chars();
     match characters.next() {
@@ -6883,31 +7217,31 @@ pub fn is_valid_delegation_backend_name(name: &str) -> bool {
 }
 
 fn default_delegation_max_iterations() -> u32 {
-    crate::defaults::configured("defaults.delegation_max_iterations", 250)
+    defaults::configured("defaults.delegation_max_iterations", 250)
 }
 fn default_delegation_max_summary_chars() -> usize {
-    crate::defaults::configured("defaults.delegation_max_summary_chars", 24_000)
+    defaults::configured("defaults.delegation_max_summary_chars", 24_000)
 }
 fn default_delegation_max_children() -> usize {
-    crate::defaults::configured("defaults.delegation_max_children", 10)
+    defaults::configured("defaults.delegation_max_children", 10)
 }
 
 fn default_batch_max_result_chars() -> usize {
-    crate::defaults::configured("defaults.batch_max_result_chars", 100_000)
+    defaults::configured("defaults.batch_max_result_chars", 100_000)
 }
 
 fn default_batch_max_attempts() -> usize {
-    crate::defaults::configured("defaults.batch_max_attempts", 3)
+    defaults::configured("defaults.batch_max_attempts", 3)
 }
 
 fn default_batch_result_preview_chars() -> usize {
-    crate::defaults::configured("defaults.batch_result_preview_chars", 2_000)
+    defaults::configured("defaults.batch_result_preview_chars", 2_000)
 }
 fn default_delegation_max_spawn_depth() -> u8 {
-    crate::defaults::configured("defaults.delegation_max_spawn_depth", 1)
+    defaults::configured("defaults.delegation_max_spawn_depth", 1)
 }
 fn default_delegation_oneshot_children() -> usize {
-    crate::defaults::configured("defaults.delegation_oneshot_children", 2)
+    defaults::configured("defaults.delegation_oneshot_children", 2)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6916,14 +7250,14 @@ pub struct TuiConfig {
     #[serde(default = "default_tui_theme")]
     pub theme: String,
     #[serde(default)]
-    pub keymap: std::collections::BTreeMap<String, String>,
+    pub keymap: BTreeMap<String, String>,
 }
 
 impl Default for TuiConfig {
     fn default() -> Self {
         Self {
             theme: default_tui_theme(),
-            keymap: std::collections::BTreeMap::new(),
+            keymap: BTreeMap::new(),
         }
     }
 }
@@ -6950,44 +7284,44 @@ impl Default for OrchestratorConfig {
 }
 
 fn default_auto_review_enabled() -> bool {
-    crate::defaults::configured("defaults.auto_review_enabled", true)
+    defaults::configured("defaults.auto_review_enabled", true)
 }
 
 fn default_auto_review_min_age_secs() -> u64 {
-    crate::defaults::configured("defaults.auto_review_min_age_secs", 900)
+    defaults::configured("defaults.auto_review_min_age_secs", 900)
 }
 
 fn default_auto_review_max_attempts() -> u32 {
-    crate::defaults::configured("defaults.auto_review_max_attempts", 2)
+    defaults::configured("defaults.auto_review_max_attempts", 2)
 }
 
 fn default_verification_timeout_ms() -> u64 {
-    crate::defaults::configured("defaults.verification_timeout_ms", 120_000)
+    defaults::configured("defaults.verification_timeout_ms", 120_000)
 }
 
 pub(crate) fn default_timeout_ms() -> u64 {
-    crate::defaults::configured("defaults.timeout_ms", 120_000)
+    defaults::configured("defaults.timeout_ms", 120_000)
 }
 pub(crate) fn default_max_retries() -> u32 {
-    crate::defaults::configured("defaults.max_retries", 2)
+    defaults::configured("defaults.max_retries", 2)
 }
 fn default_tool_timeout_ms() -> u64 {
-    crate::defaults::configured("defaults.tool_timeout_ms", 60_000)
+    defaults::configured("defaults.tool_timeout_ms", 60_000)
 }
 fn default_max_output_bytes() -> usize {
-    crate::defaults::configured("defaults.max_output_bytes", 256 * 1024)
+    defaults::configured("defaults.max_output_bytes", 256 * 1024)
 }
 fn default_tool_search_mode() -> String {
-    crate::defaults::configured("defaults.tool_search_mode", "off".to_string())
+    defaults::configured("defaults.tool_search_mode", "off".to_string())
 }
 fn default_commands_path() -> PathBuf {
-    crate::defaults::configured("defaults.commands_path", PathBuf::from("commands.toml"))
+    defaults::configured("defaults.commands_path", PathBuf::from("commands.toml"))
 }
 fn default_brain_root() -> PathBuf {
-    crate::defaults::configured("defaults.brain_root", PathBuf::from("brain"))
+    defaults::configured("defaults.brain_root", PathBuf::from("brain"))
 }
 fn default_brain_core_files() -> Vec<String> {
-    crate::defaults::configured(
+    defaults::configured(
         "defaults.brain_core_files",
         ["SOUL.md", "USER.md", "AGENTS.md"]
             .into_iter()
@@ -6996,7 +7330,7 @@ fn default_brain_core_files() -> Vec<String> {
     )
 }
 fn default_brain_contextual_files() -> Vec<String> {
-    crate::defaults::configured(
+    defaults::configured(
         "defaults.brain_contextual_files",
         [
             "CODE.md",
@@ -7012,269 +7346,266 @@ fn default_brain_contextual_files() -> Vec<String> {
     )
 }
 fn default_brain_preamble() -> String {
-    crate::defaults::configured("defaults.brain_preamble", "default".into())
+    defaults::configured("defaults.brain_preamble", "default".into())
 }
 fn default_brain_max_bytes() -> usize {
-    crate::defaults::configured("defaults.brain_max_bytes", 256 * 1024)
+    defaults::configured("defaults.brain_max_bytes", 256 * 1024)
 }
 fn default_tool_search_threshold() -> usize {
-    crate::defaults::configured("defaults.tool_search_threshold", 24)
+    defaults::configured("defaults.tool_search_threshold", 24)
 }
 fn default_context_file_max_chars() -> usize {
-    crate::defaults::configured("defaults.context_file_max_chars", 16 * 1024)
+    defaults::configured("defaults.context_file_max_chars", 16 * 1024)
 }
 fn default_context_files_total_max_chars() -> usize {
-    crate::defaults::configured("defaults.context_files_total_max_chars", 48 * 1024)
+    defaults::configured("defaults.context_files_total_max_chars", 48 * 1024)
 }
 fn default_context_file_read_timeout_ms() -> u64 {
-    crate::defaults::configured("defaults.context_file_read_timeout_ms", 5_000)
+    defaults::configured("defaults.context_file_read_timeout_ms", 5_000)
 }
 fn default_max_steps() -> u64 {
-    crate::defaults::configured("defaults.max_steps", 60)
+    defaults::configured("defaults.max_steps", 60)
 }
 fn default_agent_request_timeout_seconds() -> u64 {
-    crate::defaults::configured("defaults.agent_request_timeout_seconds", 120)
+    defaults::configured("defaults.agent_request_timeout_seconds", 120)
 }
 fn default_memory_recall_budget_ms() -> u64 {
-    crate::defaults::configured("defaults.memory_recall_budget_ms", 1_500)
+    defaults::configured("defaults.memory_recall_budget_ms", 1_500)
 }
 
 fn default_goal_loop_max_turns() -> usize {
-    crate::defaults::configured("defaults.goal_loop_max_turns", 32)
+    defaults::configured("defaults.goal_loop_max_turns", 32)
 }
 
 fn default_self_heal_max_retries() -> usize {
-    crate::defaults::configured("defaults.self_heal_max_retries", 3)
+    defaults::configured("defaults.self_heal_max_retries", 3)
 }
 
 fn default_history_message_limit() -> usize {
-    crate::defaults::configured("defaults.history_message_limit", 500)
+    defaults::configured("defaults.history_message_limit", 500)
 }
 fn default_max_consecutive_tool_errors() -> u64 {
-    crate::defaults::configured("defaults.max_consecutive_tool_errors", 3)
+    defaults::configured("defaults.max_consecutive_tool_errors", 3)
 }
 pub(crate) fn default_retry_base_delay_ms() -> u64 {
-    crate::defaults::configured("defaults.retry_base_delay_ms", 250)
+    defaults::configured("defaults.retry_base_delay_ms", 250)
 }
 pub(crate) fn default_retry_max_delay_ms() -> u64 {
-    crate::defaults::configured("defaults.retry_max_delay_ms", 30_000)
+    defaults::configured("defaults.retry_max_delay_ms", 30_000)
 }
 pub(crate) fn default_cache_ttl_secs() -> u32 {
-    crate::defaults::configured("defaults.cache_ttl_secs", 300)
+    defaults::configured("defaults.cache_ttl_secs", 300)
 }
 fn default_interrupt_message() -> bool {
-    crate::defaults::configured("defaults.interrupt_message", true)
+    defaults::configured("defaults.interrupt_message", true)
 }
 fn default_retention_days() -> u64 {
-    crate::defaults::configured("defaults.retention_days", 90)
+    defaults::configured("defaults.retention_days", 90)
 }
 fn default_memory_retrieval_enabled() -> bool {
-    crate::defaults::configured("defaults.memory_retrieval_enabled", true)
+    defaults::configured("defaults.memory_retrieval_enabled", true)
 }
 fn default_memory_retrieval_limit() -> usize {
-    crate::defaults::configured("defaults.memory_retrieval_limit", 4)
+    defaults::configured("defaults.memory_retrieval_limit", 4)
 }
 fn default_memory_context_budget_bytes() -> usize {
-    crate::defaults::configured("defaults.memory_context_budget_bytes", 4096)
+    defaults::configured("defaults.memory_context_budget_bytes", 4096)
 }
 fn default_memory_parametric_budget_bytes() -> usize {
-    crate::defaults::configured("defaults.memory_parametric_budget_bytes", 1024)
+    defaults::configured("defaults.memory_parametric_budget_bytes", 1024)
 }
 fn default_memory_preference_budget_bytes() -> usize {
-    crate::defaults::configured("defaults.memory_preference_budget_bytes", 512)
+    defaults::configured("defaults.memory_preference_budget_bytes", 512)
 }
 fn default_memory_consolidation_interval_hours() -> u64 {
-    crate::defaults::configured("defaults.memory_consolidation_interval_hours", 24)
+    defaults::configured("defaults.memory_consolidation_interval_hours", 24)
 }
 fn default_memory_maintenance_owners() -> Vec<String> {
-    crate::defaults::configured(
+    defaults::configured(
         "defaults.memory_maintenance_owners",
         vec![phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()],
     )
 }
 fn default_memory_embedding_timeout_ms() -> u64 {
-    crate::defaults::configured("defaults.memory_embedding_timeout_ms", 30_000)
+    defaults::configured("defaults.memory_embedding_timeout_ms", 30_000)
 }
 fn default_cognition_w_recency() -> f64 {
-    crate::defaults::configured("defaults.cognition_w_recency", 0.2)
+    defaults::configured("defaults.cognition_w_recency", 0.2)
 }
 fn default_cognition_w_importance() -> f64 {
-    crate::defaults::configured("defaults.cognition_w_importance", 0.3)
+    defaults::configured("defaults.cognition_w_importance", 0.3)
 }
 fn default_cognition_w_relevance() -> f64 {
-    crate::defaults::configured("defaults.cognition_w_relevance", 0.5)
+    defaults::configured("defaults.cognition_w_relevance", 0.5)
 }
 fn default_cognition_half_life_days() -> f64 {
-    crate::defaults::configured("defaults.cognition_half_life_days", 7.0)
+    defaults::configured("defaults.cognition_half_life_days", 7.0)
 }
 fn default_cognition_stability_days() -> f64 {
-    crate::defaults::configured("defaults.cognition_stability_days", 7.0)
+    defaults::configured("defaults.cognition_stability_days", 7.0)
 }
 fn default_cognition_bandit_c() -> f64 {
-    crate::defaults::configured("defaults.cognition_bandit_c", 1.2)
+    defaults::configured("defaults.cognition_bandit_c", 1.2)
 }
 fn default_cognition_affect_bias() -> f64 {
-    crate::defaults::configured("defaults.cognition_affect_bias", 0.15)
+    defaults::configured("defaults.cognition_affect_bias", 0.15)
 }
 fn default_cognition_sensory_capacity() -> usize {
-    crate::defaults::configured("defaults.cognition_sensory_capacity", 256)
+    defaults::configured("defaults.cognition_sensory_capacity", 256)
 }
 fn default_cognition_sensory_top_k() -> usize {
-    crate::defaults::configured("defaults.cognition_sensory_top_k", 6)
+    defaults::configured("defaults.cognition_sensory_top_k", 6)
 }
 fn default_cognition_working_budget_bytes() -> usize {
-    crate::defaults::configured("defaults.cognition_working_budget_bytes", 12_288)
+    defaults::configured("defaults.cognition_working_budget_bytes", 12_288)
 }
 fn default_cognition_reflection_threshold() -> f64 {
-    crate::defaults::configured("defaults.cognition_reflection_threshold", 0.65)
+    defaults::configured("defaults.cognition_reflection_threshold", 0.65)
 }
 fn default_cognition_reflection_min_episodes() -> usize {
-    crate::defaults::configured("defaults.cognition_reflection_min_episodes", 5)
+    defaults::configured("defaults.cognition_reflection_min_episodes", 5)
 }
 fn default_cognition_skill_promote() -> usize {
-    crate::defaults::configured("defaults.cognition_skill_promote", 3)
+    defaults::configured("defaults.cognition_skill_promote", 3)
 }
 fn default_cognition_skill_retire() -> usize {
-    crate::defaults::configured("defaults.cognition_skill_retire", 2)
+    defaults::configured("defaults.cognition_skill_retire", 2)
 }
 fn default_cognition_hierarchy_window() -> u64 {
-    crate::defaults::configured("defaults.cognition_hierarchy_window", 24)
+    defaults::configured("defaults.cognition_hierarchy_window", 24)
 }
 fn default_log_level() -> String {
-    crate::defaults::configured("defaults.log_level", "info".into())
+    defaults::configured("defaults.log_level", "info".into())
 }
 fn default_log_format() -> String {
-    crate::defaults::configured("defaults.log_format", "text".into())
+    defaults::configured("defaults.log_format", "text".into())
 }
 fn default_metrics_interval_sec() -> u64 {
-    crate::defaults::configured("defaults.metrics_interval_sec", 60)
+    defaults::configured("defaults.metrics_interval_sec", 60)
 }
 fn default_python_enabled() -> bool {
-    crate::defaults::configured("defaults.python_enabled", true)
+    defaults::configured("defaults.python_enabled", true)
 }
 fn default_python_port() -> u16 {
-    crate::defaults::configured("defaults.python_port", 0)
+    defaults::configured("defaults.python_port", 0)
 }
 fn default_python_startup_timeout_ms() -> u64 {
-    crate::defaults::configured("defaults.python_startup_timeout_ms", 30_000)
+    defaults::configured("defaults.python_startup_timeout_ms", 30_000)
 }
 fn default_python_max_output_bytes() -> usize {
-    crate::defaults::configured("defaults.python_max_output_bytes", 512 * 1024)
+    defaults::configured("defaults.python_max_output_bytes", 512 * 1024)
 }
 fn default_concurrency() -> usize {
-    crate::defaults::configured("defaults.concurrency", 4)
+    defaults::configured("defaults.concurrency", 4)
 }
 fn default_heartbeat_seconds() -> u64 {
-    crate::defaults::configured("defaults.heartbeat_seconds", 30)
+    defaults::configured("defaults.heartbeat_seconds", 30)
 }
 fn default_delegation_depth() -> u8 {
-    crate::defaults::configured("defaults.delegation_depth", 2)
+    defaults::configured("defaults.delegation_depth", 2)
 }
 
 fn default_collaboration_mode() -> String {
-    crate::defaults::configured("defaults.collaboration_mode", "single".into())
+    defaults::configured("defaults.collaboration_mode", "single".into())
 }
 
 fn default_compaction_threshold() -> usize {
-    crate::defaults::configured("defaults.compaction_threshold", 120)
+    defaults::configured("defaults.compaction_threshold", 120)
 }
 
 fn default_compaction_keep_recent() -> usize {
-    crate::defaults::configured("defaults.compaction_keep_recent", 40)
+    defaults::configured("defaults.compaction_keep_recent", 40)
 }
 
 fn default_micro_compaction_threshold() -> usize {
-    crate::defaults::configured("defaults.micro_compaction_threshold", 20)
+    defaults::configured("defaults.micro_compaction_threshold", 20)
 }
 
 fn default_micro_compaction_keep_recent() -> usize {
-    crate::defaults::configured("defaults.micro_compaction_keep_recent", 4)
+    defaults::configured("defaults.micro_compaction_keep_recent", 4)
 }
 
 fn default_micro_compaction_min_bytes() -> usize {
-    crate::defaults::configured("defaults.micro_compaction_min_bytes", 1_024)
+    defaults::configured("defaults.micro_compaction_min_bytes", 1_024)
 }
 
 fn default_context_archive_window_span() -> usize {
-    crate::defaults::configured("defaults.context_archive_window_span", 40)
+    defaults::configured("defaults.context_archive_window_span", 40)
 }
 
 fn default_context_archive_max_windows() -> usize {
-    crate::defaults::configured("defaults.context_archive_max_windows", 64)
+    defaults::configured("defaults.context_archive_max_windows", 64)
 }
 
 fn default_context_archive_lineage_windows() -> usize {
-    crate::defaults::configured("defaults.context_archive_lineage_windows", 20)
+    defaults::configured("defaults.context_archive_lineage_windows", 20)
 }
 
 fn default_context_archive_max_window_bytes() -> usize {
-    crate::defaults::configured("defaults.context_archive_max_window_bytes", 4 * 1024 * 1024)
+    defaults::configured("defaults.context_archive_max_window_bytes", 4 * 1024 * 1024)
 }
 
 fn default_code_timeout_ms() -> u64 {
-    crate::defaults::configured("defaults.code_timeout_ms", 30_000)
+    defaults::configured("defaults.code_timeout_ms", 30_000)
 }
 
 fn default_browser_headless() -> bool {
-    crate::defaults::configured("defaults.browser_headless", true)
+    defaults::configured("defaults.browser_headless", true)
 }
 
 fn default_browser_timeout_ms() -> u64 {
-    crate::defaults::configured("defaults.browser_timeout_ms", 30_000)
+    defaults::configured("defaults.browser_timeout_ms", 30_000)
 }
 
 fn default_browser_backend() -> BrowserBackendSetting {
-    crate::defaults::configured(
-        "defaults.browser_backend",
-        BrowserBackendSetting::ChromeCdp,
-    )
+    defaults::configured("defaults.browser_backend", BrowserBackendSetting::ChromeCdp)
 }
 
 fn default_browser_engine_allowlist() -> Vec<String> {
-    crate::defaults::configured(
+    defaults::configured(
         "defaults.browser_engine_allowlist",
         vec!["chrome".to_string()],
     )
 }
 
 fn default_browser_idle_timeout_s() -> u64 {
-    crate::defaults::configured("defaults.browser_idle_timeout_s", 300)
+    defaults::configured("defaults.browser_idle_timeout_s", 300)
 }
 
 fn default_browser_snapshot_max_depth() -> u32 {
-    crate::defaults::configured("defaults.browser_snapshot_max_depth", 8)
+    defaults::configured("defaults.browser_snapshot_max_depth", 8)
 }
 
 fn default_browser_snapshot_max_nodes() -> u32 {
-    crate::defaults::configured("defaults.browser_snapshot_max_nodes", 500)
+    defaults::configured("defaults.browser_snapshot_max_nodes", 500)
 }
 
 fn default_tts_model() -> String {
-    crate::defaults::configured("defaults.tts_model", "tts-1".into())
+    defaults::configured("defaults.tts_model", "tts-1".into())
 }
 
 fn default_tts_voice() -> String {
-    crate::defaults::configured("defaults.tts_voice", "alloy".into())
+    defaults::configured("defaults.tts_voice", "alloy".into())
 }
 
 fn default_stt_model() -> String {
-    crate::defaults::configured("defaults.stt_model", "whisper-1".into())
+    defaults::configured("defaults.stt_model", "whisper-1".into())
 }
 
 fn default_speech_threads() -> i32 {
-    crate::defaults::configured("defaults.speech_threads", 2)
+    defaults::configured("defaults.speech_threads", 2)
 }
 
 fn default_ocr_threads() -> i32 {
-    crate::defaults::configured("defaults.ocr_threads", 2)
+    defaults::configured("defaults.ocr_threads", 2)
 }
 
 fn default_web_search_backend() -> String {
-    crate::defaults::configured("defaults.web_search_backend", "duckduckgo".into())
+    defaults::configured("defaults.web_search_backend", "duckduckgo".into())
 }
 
 fn default_tui_theme() -> String {
-    crate::defaults::configured("defaults.tui_theme", "default".into())
+    defaults::configured("defaults.tui_theme", "default".into())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -7307,7 +7638,7 @@ mod tests {
         config.providers.push(ProviderConfig {
             id: "test-local".into(),
             kind: ProviderKind::Ollama,
-            base_url: crate::ports::ollama_base_url(),
+            base_url: ports::ollama_base_url(),
             ..ProviderConfig::default()
         });
         config
@@ -7382,7 +7713,10 @@ mod tests {
         )
         .expect("parse");
         assert!(parsed.speech_local);
-        assert_eq!(parsed.speech_models_dir.as_deref(), Some("C:/models/speech"));
+        assert_eq!(
+            parsed.speech_models_dir.as_deref(),
+            Some("C:/models/speech")
+        );
         assert_eq!(parsed.speech_threads, 2);
     }
 
@@ -7400,7 +7734,7 @@ mod tests {
             base_url: "https://openrouter.ai/api/v1".into(),
             ..ProviderConfig::default()
         });
-        crate::model_authority::apply_authority(&mut config);
+        model_authority::apply_authority(&mut config);
         let bundled = config.model_catalog().unwrap();
         assert!(!bundled.is_empty());
         assert!(bundled.iter().any(|provider| provider.id == "openrouter"));
@@ -7418,18 +7752,20 @@ mod tests {
         assert_eq!(keyless.category, "keyless_free");
         assert!(!keyless.models.is_empty());
 
-        let mut configured = Config::default();
-        configured.model_catalog = vec![ModelCatalogProvider {
-            id: "private-gateway".into(),
-            name: "Private Gateway".into(),
-            category: "custom".into(),
-            key_env: None,
-            portal_url: String::new(),
-            free_tier_note: String::new(),
-            base_url: Some("https://gateway.example/v1".into()),
-            default_use: None,
-            models: Vec::new(),
-        }];
+        let configured = Config {
+            model_catalog: vec![ModelCatalogProvider {
+                id: "private-gateway".into(),
+                name: "Private Gateway".into(),
+                category: "custom".into(),
+                key_env: None,
+                portal_url: String::new(),
+                free_tier_note: String::new(),
+                base_url: Some("https://gateway.example/v1".into()),
+                default_use: None,
+                models: Vec::new(),
+            }],
+            ..Config::default()
+        };
         assert_eq!(configured.model_catalog().unwrap()[0].id, "private-gateway");
     }
 
@@ -7487,6 +7823,18 @@ mod tests {
             .validate()
             .iter()
             .any(|error| error.path == "peer_network.github.branch"));
+    }
+
+    #[test]
+    fn peer_github_branch_rejects_lock_suffixes_case_insensitively() {
+        assert!(valid_peer_github_branch("main"));
+        assert!(valid_peer_github_branch("release/v1.2"));
+        // Git refuses any ref ending in `.lock`, including the bare name and
+        // case variants on case-insensitive filesystems.
+        assert!(!valid_peer_github_branch(".lock"));
+        assert!(!valid_peer_github_branch("feature.lock"));
+        assert!(!valid_peer_github_branch("feature.Lock"));
+        assert!(!valid_peer_github_branch("feature.LOCK"));
     }
 
     #[test]
@@ -7812,12 +8160,12 @@ mod tests {
 
     #[test]
     fn the_context_archive_section_parses_and_defaults_to_the_same_values() {
-        let raw = r#"
+        let raw = r"
             [agent.context_archive]
             window_span = 10
             max_windows = 5
             lineage_windows = 3
-        "#;
+        ";
         let config: Config = toml::from_str(raw).unwrap();
         let archive = &config.agent.context_archive;
         assert_eq!(archive.window_span, 10);
@@ -7855,10 +8203,10 @@ mod tests {
     fn agent_memory_recall_budget_is_configurable_and_defaults_to_1500() {
         assert_eq!(Config::default().agent.memory_recall_budget_ms, 1_500);
         let config: Config = toml::from_str(
-            r#"
+            r"
             [agent]
             memory_recall_budget_ms = 2500
-        "#,
+        ",
         )
         .unwrap();
         assert_eq!(config.agent.memory_recall_budget_ms, 2_500);
@@ -7872,12 +8220,12 @@ mod tests {
         assert_eq!(defaults.agent.history_message_limit, 500);
 
         let config: Config = toml::from_str(
-            r#"
+            r"
             [agent]
             goal_loop_max_turns = 7
             self_heal_max_retries = 1
             history_message_limit = 42
-        "#,
+        ",
         )
         .unwrap();
         assert_eq!(config.agent.goal_loop_max_turns, 7);
@@ -7911,7 +8259,15 @@ mod tests {
             "/../../../phoenix.toml.example"
         ))
         .unwrap();
-        for key in ["namespace", "database", "endpoint", "path", "username", "password", "tuning"] {
+        for key in [
+            "namespace",
+            "database",
+            "endpoint",
+            "path",
+            "username",
+            "password",
+            "tuning",
+        ] {
             assert!(
                 template.contains(key),
                 "phoenix.toml.example must document database.surreal.{key}"
@@ -8271,11 +8627,11 @@ api_token = "a-long-test-token-value"
             .all(|error| !error.path.starts_with("orchestrator.auto_review")));
 
         let parsed: Config = toml::from_str(
-            r#"[orchestrator]
+            r"[orchestrator]
 auto_review_enabled = false
 auto_review_min_age_secs = 60
 auto_review_max_attempts = 10
-"#,
+",
         )
         .unwrap();
         assert!(!parsed.orchestrator.auto_review_enabled);
@@ -8468,7 +8824,7 @@ auto_review_max_attempts = 10
         let default_policy = Config::default().egress_policy();
         assert!(!default_policy.allow_private_networks);
         assert!(default_policy.allowed_hosts.is_none());
-        assert!(default_policy.denied_hosts.is_empty());
+        assert_eq!(default_policy.denied_hosts, Vec::<String>::new());
         assert!(default_policy.allow_http);
 
         let configured: Config = toml::from_str(
@@ -8488,7 +8844,8 @@ egress_denied_hosts = ["blocked.example.com"]
         );
         assert_eq!(policy.denied_hosts, ["blocked.example.com"]);
 
-        let empty_allow: Config = toml::from_str("[security]\negress_allowed_hosts = []\n").unwrap();
+        let empty_allow: Config =
+            toml::from_str("[security]\negress_allowed_hosts = []\n").unwrap();
         assert!(
             empty_allow.egress_policy().allowed_hosts.is_none(),
             "an empty allow list means no allow-list restriction"
@@ -8551,7 +8908,7 @@ default_model = "fast-model"
 [security]
 read_only = true
 "#;
-        let path = std::path::Path::new("phoenix.toml");
+        let path = Path::new("phoenix.toml");
         let options = ConfigLoadOptions {
             profile: Some("fast".into()),
             overrides: vec!["security.read_only=false".into()],
@@ -8573,7 +8930,7 @@ read_only = true
     #[test]
     fn config_overrides_reject_unknown_keys_and_parse_toml_values() {
         let base = "[security]\nread_only = true\n";
-        let path = std::path::Path::new("phoenix.toml");
+        let path = Path::new("phoenix.toml");
         let options = ConfigLoadOptions {
             overrides: vec!["security.read_only=false".into()],
             ..ConfigLoadOptions::default()
@@ -8836,16 +9193,16 @@ read_only = true
         let mut config = Config::default();
         config.provider_profiles.insert(
             "openai".to_string(),
-            profile::ProviderProfile {
+            ProviderProfile {
                 name: "openai".into(),
                 display_name: "My gateway".into(),
                 description: String::new(),
                 aliases: Vec::new(),
                 base_url: Some("http://127.0.0.1:9/v1".into()),
                 models_url: None,
-                auth_type: profile::AuthType::None,
+                auth_type: AuthType::None,
                 env_vars: Vec::new(),
-                wire_api: profile::ProfileWireApi::ChatCompletions,
+                wire_api: ProfileWireApi::ChatCompletions,
                 signup_url: None,
                 hidden: false,
                 supports_health_check: false,
@@ -8961,7 +9318,7 @@ read_only = true
         let dir = tempfile::tempdir().unwrap();
         let (path, phoenix) = write_llm_case(
             &dir,
-            r#"
+            r"
 version: 1
 profile: default
 defaults:
@@ -8998,7 +9355,7 @@ profiles:
           input_per_million: 0.15
     vision:
       model: chat
-"#,
+",
         );
         let config =
             Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default()).unwrap();
@@ -9045,7 +9402,7 @@ profiles:
         let dir = tempfile::tempdir().unwrap();
         let (path, phoenix) = write_llm_case(
             &dir,
-            r#"
+            r"
 default_provider: openai
 default_model: mini
 providers:
@@ -9054,7 +9411,7 @@ providers:
     api_key_env: PHOENIX_TEST_LLM_FLAT_KEY_3A9D
 models:
   mini: gpt-4o-mini
-"#,
+",
         );
         let mut options = ConfigLoadOptions::default();
         let phoenix = phoenix.replace("profile = \"fast\"\n", "");
@@ -9074,7 +9431,7 @@ models:
         let dir = tempfile::tempdir().unwrap();
         let (path, mut phoenix) = write_llm_case(
             &dir,
-            r#"
+            r"
 version: 1
 defaults:
   default_provider: openrouter
@@ -9088,7 +9445,7 @@ profiles:
     models:
       chat:
         model: openai/gpt-4o-mini
-"#,
+",
         );
         phoenix = format!("default_model = \"other\"\n{phoenix}");
         phoenix = phoenix.replace("profile = \"fast\"", "profile = \"default\"");
@@ -9130,7 +9487,7 @@ profiles:
         // Reading through the one resolver does not mutate the operator value.
         assert_eq!(config.default_model.as_deref(), Some("chat"));
         config
-            .finalize_env_overrides(std::path::Path::new("."))
+            .finalize_env_overrides(Path::new("."))
             .expect("finalizing an alias-valued default must not rewrite or reject it");
         assert_eq!(
             config.default_model.as_deref(),
@@ -9174,7 +9531,7 @@ profiles:
         let dir = tempfile::tempdir().unwrap();
         let (path, phoenix) = write_llm_case(
             &dir,
-            r#"
+            r"
 default_provider: openai
 providers:
   openai:
@@ -9182,7 +9539,7 @@ providers:
     api_key_env: PHOENIX_TEST_LLM_NO_DEFAULT_KEY
 models:
   mini: gpt-4o-mini
-"#,
+",
         );
         let error = Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default())
             .expect_err("a profile with models must declare exactly one default_model");
@@ -9270,7 +9627,7 @@ models:
         let dir = tempfile::tempdir().unwrap();
         let (path, phoenix) = write_llm_case(
             &dir,
-            r#"
+            r"
 providers:
   openai:
     preset: openai
@@ -9278,7 +9635,7 @@ providers:
 models:
   mini:
     model: gpt-4o-mini
-"#,
+",
         );
         let error =
             Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default()).unwrap_err();
@@ -9287,8 +9644,7 @@ models:
         };
         assert!(
             errors[0].path.contains("providers.openai.api_key"),
-            "{:?}",
-            errors
+            "{errors:?}"
         );
         assert!(errors[0].message.contains(".env"));
     }
@@ -9298,7 +9654,7 @@ models:
         let dir = tempfile::tempdir().unwrap();
         let (path, phoenix) = write_llm_case(
             &dir,
-            r#"
+            r"
 providers:
   openrouter:
     preset: openrouter
@@ -9307,7 +9663,7 @@ models:
   chat:
     provider: openrouter
     model: openai/gpt-4o-mini
-"#,
+",
         );
         std::env::remove_var("PHOENIX_TEST_LLM_DEFINITELY_MISSING_4B2A");
         let error =
@@ -9319,8 +9675,7 @@ models:
             errors[0]
                 .message
                 .contains("PHOENIX_TEST_LLM_DEFINITELY_MISSING_4B2A"),
-            "{:?}",
-            errors
+            "{errors:?}"
         );
     }
 
@@ -9409,8 +9764,10 @@ models:
 
     #[test]
     fn the_scheduler_tick_is_floored_at_the_documented_minimum() {
-        let mut scheduler = SchedulerConfig::default();
-        scheduler.tick_seconds = 0;
+        let mut scheduler = SchedulerConfig {
+            tick_seconds: 0,
+            ..SchedulerConfig::default()
+        };
         assert_eq!(
             scheduler.effective_tick_seconds(),
             MIN_SCHEDULER_TICK_SECONDS

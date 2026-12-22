@@ -41,6 +41,9 @@ pub struct ExecOutcome {
     pub stderr: String,
     pub exit_code: Option<i32>,
     pub truncated: bool,
+    /// True when the execution deadline killed the child; the captured output
+    /// is then whatever it produced before it was killed.
+    pub timed_out: bool,
     pub duration_ms: u64,
 }
 
@@ -65,6 +68,12 @@ pub trait EnvFactory: Send + Sync {
 
 pub struct SharedEnvFactory {
     env: Arc<dyn ExecutionEnv>,
+}
+
+impl std::fmt::Debug for SharedEnvFactory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedEnvFactory").finish_non_exhaustive()
+    }
 }
 
 impl SharedEnvFactory {

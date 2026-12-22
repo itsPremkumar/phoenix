@@ -7,7 +7,7 @@ use phoenix_durable_core::env::{EnvFactory, SharedEnvFactory};
 use phoenix_durable_core::harness::HarnessOptions;
 use phoenix_durable_core::registry::Registry;
 use phoenix_durable_core::{Harness, HarnessError};
-use phoenix_durable_env::process::ProcessEnv;
+use phoenix_durable_env::process::{ProcessEnv, DEFAULT_EXEC_TIMEOUT_MS};
 use phoenix_durable_storage::{SurrealEndpoint, SurrealStorage};
 use phoenix_plugins::{PhoenixPlugin, PluginContext, PluginManifest, PLUGIN_API_VERSION};
 use serde::Deserialize;
@@ -23,6 +23,9 @@ pub struct DurablePluginSettings {
     pub read_only: bool,
     pub takeover: bool,
     pub workspace_root: String,
+    /// Deadline for one bash-tool command, in milliseconds. The default is a
+    /// safety net for a hung child, not a normal command budget.
+    pub exec_timeout_ms: u64,
     pub enabled_extensions: Vec<String>,
 }
 
@@ -37,6 +40,7 @@ impl Default for DurablePluginSettings {
             read_only: false,
             takeover: false,
             workspace_root: ".".into(),
+            exec_timeout_ms: DEFAULT_EXEC_TIMEOUT_MS,
             enabled_extensions: Vec::new(),
         }
     }
@@ -58,6 +62,15 @@ fn ensure_durable_storage(kind: &str) -> Result<(), String> {
 impl DurablePluginSettings {
     pub fn from_value(value: &serde_json::Value) -> Result<Self, String> {
         serde_json::from_value(value.clone()).map_err(|e| format!("invalid durable settings: {e}"))
+    }
+
+    /// The validated bash-tool execution deadline. Zero or sub-second values
+    /// are rejected so a command is never killed before it can start.
+    fn exec_timeout_ms(&self) -> Result<u64, String> {
+        if self.exec_timeout_ms < 1_000 {
+            return Err("exec_timeout_ms must be at least 1000".into());
+        }
+        Ok(self.exec_timeout_ms)
     }
 
     /// Resolve the endpoint from the operator's settings or the shared
@@ -220,7 +233,10 @@ impl PhoenixPlugin for DurablePlugin {
             services.put::<Arc<dyn ModelClient>>(Arc::new(model_client.clone()));
         }
         let env: Option<Arc<dyn EnvFactory>> = Some(Arc::new(SharedEnvFactory::new(
-            ProcessEnv::shared(self.settings.workspace_root.clone()),
+            ProcessEnv::shared_with_timeout(
+                self.settings.workspace_root.clone(),
+                self.settings.exec_timeout_ms()?,
+            ),
         )));
         let executor = Arc::new(ToolExecutor::new(registry.clone(), env.clone()));
 

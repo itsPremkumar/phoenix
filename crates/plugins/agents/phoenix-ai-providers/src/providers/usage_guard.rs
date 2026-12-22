@@ -17,7 +17,9 @@
 use phoenix_provider_types::conversation::token_usage::Usage as CanonicalUsage;
 use serde_json::Value;
 
-const I32_MAX_U64: u64 = i32::MAX as u64;
+// `i32::MAX` widened to `u64`; written out because `From` is not usable in a
+// const context and a cast would be a silent conversion.
+const I32_MAX_U64: u64 = 2_147_483_647;
 
 /// Maps a provider's JSON field list onto the five canonical counters (by
 /// position) and asks the canonical `usage_has_any_field` through
@@ -238,7 +240,7 @@ mod tests {
 
     #[test]
     fn huge_counters_keep_the_exact_u64_total() {
-        let huge = i32::MAX as u64 + 7_000_000_000;
+        let huge = u64::try_from(i32::MAX).unwrap_or(0) + 7_000_000_000;
         assert_eq!(
             reported_total_or_sum(None, Some(huge), Some(3), None, None),
             Some(huge + 3)

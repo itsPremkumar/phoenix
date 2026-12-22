@@ -1,6 +1,6 @@
 use std::fmt;
 
-pub type Result<T> = std::result::Result<T, Error>;
+pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextPosition {
@@ -55,10 +55,12 @@ impl Error {
         }
     }
 
+    #[must_use]
     pub fn message(&self) -> &str {
         &self.message
     }
 
+    #[must_use]
     pub fn location(&self) -> Option<&ErrorLocation> {
         self.location.as_ref()
     }

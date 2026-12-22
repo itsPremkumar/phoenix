@@ -21,6 +21,7 @@ pub struct CommitBatch {
 }
 
 impl CommitBatch {
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.conversations.is_empty()
             && self.entries.is_empty()
@@ -33,6 +34,7 @@ impl CommitBatch {
     }
 }
 
+#[derive(Debug)]
 pub struct Tx {
     batch: CommitBatch,
     now: i64,
@@ -40,6 +42,7 @@ pub struct Tx {
 }
 
 impl Tx {
+    #[must_use]
     pub fn new(now: i64) -> Self {
         Self {
             batch: CommitBatch::default(),
@@ -48,6 +51,7 @@ impl Tx {
         }
     }
 
+    #[must_use]
     pub fn now(&self) -> i64 {
         self.now
     }
@@ -67,7 +71,7 @@ impl Tx {
         let id = entry.id.clone();
         self.batch.entries.push(EntryRow {
             seq: 0,
-            idx: self.batch.entries.len() as u32,
+            idx: u32::try_from(self.batch.entries.len()).unwrap_or(u32::MAX),
             conversation_id: conversation_id.to_string(),
             entry,
         });
@@ -85,11 +89,8 @@ impl Tx {
     }
 
     pub fn doc_set(&mut self, conversation_id: &str, kind: &str, data: Value) {
-        self.doc_versions.push((
-            conversation_id.to_string(),
-            kind.to_string(),
-            u64::MAX,
-        ));
+        self.doc_versions
+            .push((conversation_id.to_string(), kind.to_string(), u64::MAX));
         self.batch.doc_sets.push(DocumentRow {
             conversation_id: conversation_id.to_string(),
             kind: kind.to_string(),
@@ -115,7 +116,21 @@ impl Tx {
         });
     }
 
+    /// Finishes the transaction and returns its batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommitError::Rejected`] when the tracked document versions do
+    /// not line up with the queued document writes, which would make the
+    /// version assignment in `Harness::resolve_batch` silently truncate.
     pub fn into_batch(self) -> Result<CommitBatch, CommitError> {
+        if self.doc_versions.len() != self.batch.doc_sets.len() {
+            return Err(CommitError::Rejected(format!(
+                "{} tracked document versions for {} document writes",
+                self.doc_versions.len(),
+                self.batch.doc_sets.len()
+            )));
+        }
         Ok(self.batch)
     }
 

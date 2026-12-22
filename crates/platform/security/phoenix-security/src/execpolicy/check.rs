@@ -3,6 +3,11 @@ use serde::Serialize;
 use crate::execpolicy::decision::Decision;
 use crate::execpolicy::rule::RuleMatch;
 
+/// Render matched rules as JSON, pretty-printed when `pretty` is set.
+///
+/// # Errors
+///
+/// Returns [`serde_json::Error`] when the output cannot be serialized.
 pub fn format_matches_json(
     matched_rules: &[RuleMatch],
     pretty: bool,
@@ -33,7 +38,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn tokens(tokens: &[&str]) -> Vec<String> {
-        tokens.iter().map(|token| token.to_string()).collect()
+        tokens.iter().map(ToString::to_string).collect()
     }
 
     #[test]

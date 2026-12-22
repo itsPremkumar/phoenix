@@ -17,6 +17,7 @@ pub struct FeedbackStats {
 }
 
 impl FeedbackStats {
+    #[must_use]
     pub fn from_ratings(ratings: &[(i64, Option<&str>)]) -> FeedbackStats {
         let mut stats = FeedbackStats::default();
         for (rating, category) in ratings {

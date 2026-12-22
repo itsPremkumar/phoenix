@@ -7,7 +7,7 @@ use super::{
 };
 use crate::types::StopReason;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct FauxScript {
     pub model: FauxModelDefinition,
     pub tokens_per_second: Option<f64>,
@@ -15,6 +15,12 @@ pub struct FauxScript {
     pub repeat_last_response: bool,
 }
 
+/// Parses a faux provider script from its JSON representation.
+///
+/// # Errors
+///
+/// Returns an error when the script is not a JSON object, when `responses` is
+/// not an array, or when a response or content block is malformed.
 pub fn parse_faux_script(script: &Value) -> Result<FauxScript, String> {
     let Some(object) = script.as_object() else {
         return Err("the faux script must be a JSON object".to_string());

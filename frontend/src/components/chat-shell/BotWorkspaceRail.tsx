@@ -236,7 +236,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const [expandedProjects, setExpandedProjects] = useState<
     Record<string, boolean>
-  >({});
+  >(() => (activeProjectId ? { [activeProjectId]: true } : {}));
   const generationRef = useRef(0);
 
   const botName = activeBot ? activeBot.name : null;
@@ -360,9 +360,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   const [lastActiveProjectId, setLastActiveProjectId] = useState(activeProjectId);
   if (lastActiveProjectId !== activeProjectId) {
     setLastActiveProjectId(activeProjectId);
-    if (activeProjectId) {
-      setExpandedProjects((prev) => ({ ...prev, [activeProjectId]: true }));
-    }
+    setExpandedProjects(activeProjectId ? { [activeProjectId]: true } : {});
   }
 
   const groups = groupConversations(threads, projects);
@@ -482,7 +480,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
 
   const toggleProjectExpand = (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    setExpandedProjects((prev) => ({ ...prev, [id]: !prev[id] }));
+    setExpandedProjects((prev) => (prev[id] ? {} : { [id]: true }));
   };
 
   const currentBotDisplayName = activeBot
@@ -926,21 +924,18 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                         </button>
 
                         <div className="flex items-center gap-1 shrink-0">
-                          {/* Measured count badge */}
-                          <span
-                            className={`text-[11px] px-1.5 py-0.2 rounded-full tabular-nums ${
-                              isSelected
-                                ? "bg-primary/20 text-primary font-bold"
-                                : "bg-muted text-muted-foreground"
-                            }`}
-                            title={
-                              count !== null
-                                ? `${pluralCount(count, "conversation")} loaded with ${currentBotDisplayName}`
-                                : "No conversation count was loaded for this project"
-                            }
-                          >
-                            {count !== null ? count : "—"}
-                          </span>
+                          {count !== null && (
+                            <span
+                              className={`whitespace-nowrap rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+                                isSelected
+                                  ? "bg-primary/15 font-semibold text-primary"
+                                  : "bg-muted text-muted-foreground"
+                              }`}
+                              title={`${pluralCount(count, "conversation")} loaded with ${currentBotDisplayName}`}
+                            >
+                              {pluralCount(count, "chat")}
+                            </span>
+                          )}
 
                           {/* Start a conversation in THIS project, without first
                               expanding the row. The expanded panel already
@@ -977,6 +972,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                             activeThreadId={activeThreadId}
                             onSwitchProject={onPickProject}
                             onNewConversation={(id) => onNewConversation(id)}
+                            hideProjectSwitch
                             onSelectThread={onSelectThread}
                             {...(onOpenProjectDetails ? { onOpenDetails: onOpenProjectDetails } : {})}
                             onOpenOverview={() => onOpenProjectDetails?.(row.projectId)}
@@ -1074,12 +1070,12 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                                 title={row.crewError ?? undefined}
                               >
                                 {row.crewError
-                                  ? "Crew not read."
-                                  : "Crew not reported."}
+                                  ? "Agent list unavailable."
+                                  : "Agent assignments not reported."}
                               </span>
                             ) : row.members.length === 0 ? (
                               <span className="block mt-0.5 text-[11px] italic text-muted-foreground/80">
-                                No agents attached to this project.
+                                No agents assigned.
                               </span>
                             ) : (
                               <ul className="mt-0.5 space-y-0.5">
@@ -1120,7 +1116,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                                 {row.conversationCount === null ? (
                                   // No count was loaded, so nothing is known about
                                   // this project's conversations - not even zero.
-                                  "Conversations not reported."
+                                  "Conversation count unavailable."
                                 ) : row.conversationCount > 0 ? (
                                   // The count is the bot-scoped loaded set, never
                                   // the project's total: name the bot it counts.

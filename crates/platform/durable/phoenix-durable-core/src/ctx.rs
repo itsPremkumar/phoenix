@@ -7,6 +7,7 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    #[must_use]
     pub fn background() -> Self {
         Self {
             cancel: CancellationToken::new(),
@@ -14,10 +15,12 @@ impl Ctx {
         }
     }
 
+    #[must_use]
     pub fn new() -> Self {
         Self::with_cancel(CancellationToken::new())
     }
 
+    #[must_use]
     pub fn with_cancel(cancel: CancellationToken) -> Self {
         Self {
             cancel,
@@ -25,11 +28,13 @@ impl Ctx {
         }
     }
 
+    #[must_use]
     pub fn with_span(mut self, span: tracing::Span) -> Self {
         self.span = span;
         self
     }
 
+    #[must_use]
     pub fn child(&self) -> Self {
         Self {
             cancel: self.cancel.child_token(),
@@ -37,6 +42,7 @@ impl Ctx {
         }
     }
 
+    #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.cancel.is_cancelled()
     }
