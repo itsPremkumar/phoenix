@@ -4,7 +4,7 @@
 // tenants by omission. The base defaults to the same-origin /api proxy the rest
 // of the app uses.
 
-import { apiUrl } from "./api-client";
+import { apiUrl, readApiErrorDetail } from "./api-client";
 
 const PLUGIN = "/api/plugins/phoenix.company.workspace/v1";
 
@@ -163,13 +163,7 @@ async function call<T>(path: string, init: RequestInit, options: ApiOptions): Pr
   if (!headers.has("content-type")) headers.set("content-type", "application/json");
   const response = await fetchImpl(apiUrl(path, options.base), { ...init, headers });
   if (!response.ok) {
-    let detail: string | null = null;
-    try {
-      const body = (await response.json()) as { error?: string };
-      detail = body.error ?? null;
-    } catch {
-      detail = null;
-    }
+    const detail = await readApiErrorDetail(response, "json");
     throw new Error(detail ?? `Workspace request failed (HTTP ${response.status})`);
   }
   return (await response.json()) as T;

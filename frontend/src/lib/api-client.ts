@@ -157,7 +157,7 @@ function isRetryable(error: unknown): boolean {
   return true; // network / timeout / unreadable response
 }
 
-async function errorDetail(
+export async function readApiErrorDetail(
   response: Response,
   mode?: ClientOptions["parseBody"],
 ): Promise<string | null> {
@@ -298,7 +298,11 @@ export function createApiClient(options: ClientOptions = {}) {
     if (!response.ok) {
       if (response.status === 401) options.onSessionExpired?.();
       throw withErrorText(
-        new ApiClientError("http", response.status, await errorDetail(response, options.parseBody)),
+        new ApiClientError(
+          "http",
+          response.status,
+          await readApiErrorDetail(response, options.parseBody),
+        ),
         options.errorText,
       );
     }
