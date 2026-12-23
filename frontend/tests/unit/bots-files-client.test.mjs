@@ -177,16 +177,62 @@ test("file uploads send JSON bodies and normalize envelopes", async () => {
     { filename: "notes.txt", bytes: 5, content_type: "text/plain" }, // bare row
     { files: [{ filename: "notes.txt", bytes: "5", content_type: "text/plain" }] },
   ]) {
-    const f = fixture(() => Response.json(payload));
+    const f = fixture((url) => url.endsWith("/uploads/limits")
+      ? Response.json({ max_bytes: 16 * 1024 * 1024, max_files: 32, allowed_types: ["text/plain"] })
+      : url.endsWith("/uploads/list") ? Response.json({ data: [] }) : Response.json(payload));
     assert.deepEqual(await f.files.uploadFiles("thread/1", [file]), [{ name: "notes.txt", size: 5, type: "text/plain" }]);
-    assertRequest(f.calls[0], "POST", "/api/threads/thread%2F1/uploads");
-    assert.equal(f.calls[0].headers.get("Content-Type"), "application/json");
+    assertRequest(f.calls[0], "GET", "/api/threads/thread%2F1/uploads/limits");
+    assertRequest(f.calls[1], "GET", "/api/threads/thread%2F1/uploads/list");
+    assertRequest(f.calls[2], "POST", "/api/threads/thread%2F1/uploads");
+    assert.equal(f.calls[2].headers.get("Content-Type"), "application/json");
     // The route accepts a JSON object, not multipart FormData.
-    const body = JSON.parse(String(f.calls[0].body));
+    const body = JSON.parse(String(f.calls[2].body));
     assert.equal(body.filename, "notes.txt");
     assert.equal(body.content, "hello");
     assert.equal(body.content_type, "text/plain");
   }
+});
+
+test("file upload preflight rejects oversized, unsupported and excessive batches before reading files", async () => {
+  const f = fixture((url) => url.endsWith("/uploads/limits")
+    ? Response.json({ max_bytes: 4, max_files: 2, allowed_types: ["text/plain"] })
+    : url.endsWith("/uploads/list") ? Response.json({ data: [] }) : assert.fail("An invalid upload must not be posted"));
+  const unreadFile = (name, size, type) => ({
+    name,
+    size,
+    type,
+    text() { assert.fail("Rejected files must not be read into memory"); },
+  });
+
+  await assert.rejects(
+    f.files.uploadFiles("thread/1", [unreadFile("large.txt", 5, "text/plain")]),
+    /larger than the 4-byte upload limit/,
+  );
+  await assert.rejects(
+    f.files.uploadFiles("thread/1", [unreadFile("image.png", 1, "image/png")]),
+    /unsupported file type/,
+  );
+  await assert.rejects(
+    f.files.uploadFiles("thread/1", [
+      unreadFile("one.txt", 1, "text/plain"),
+      unreadFile("two.txt", 1, "text/plain"),
+      unreadFile("three.txt", 1, "text/plain"),
+    ]),
+    /at most 2 uploads/,
+  );
+  assert.equal(f.calls.filter((call) => call.method === "POST").length, 0);
+  assert.equal(f.calls.filter((call) => call.url.endsWith("/uploads/limits")).length, 3);
+});
+
+test("upload preflight preserves the API error shape when the existing list cannot be read", async () => {
+  const f = fixture((url) => url.endsWith("/uploads/limits")
+    ? Response.json({ max_bytes: 4, max_files: 2, allowed_types: ["text/plain"] })
+    : { ok: false, status: 503, json() { assert.fail("Error body must not be read"); } });
+  await assert.rejects(
+    f.files.uploadFiles("thread/1", [new File(["x"], "notes.txt", { type: "text/plain" })]),
+    shaped("http", 503),
+  );
+  assert.equal(f.calls.filter((call) => call.method === "POST").length, 0);
 });
 
 test("artifact preview uses a relative route with a configured base and preserves text and URLs", async () => {

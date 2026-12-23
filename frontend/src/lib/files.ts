@@ -7,6 +7,12 @@ export interface UploadedFile {
   type: string;
 }
 
+interface UploadLimits {
+  maxBytes: number;
+  maxFiles: number;
+  allowedTypes: ReadonlySet<string>;
+}
+
 const MAX_ARTIFACT_PREVIEW_BYTES = 200_000;
 
 class ArtifactPreviewTooLargeError extends Error {
@@ -49,15 +55,12 @@ async function readArtifactPreview(response: Response): Promise<string> {
   }
 }
 
-export async function listUploads(threadId: string): Promise<UploadedFile[]> {
-  const data = await get<unknown>(`/threads/${encodeURIComponent(threadId)}/uploads/list`);
+function normalizeUploadList(data: unknown): UploadedFile[] | null {
   const hasEnvelopeList =
     data &&
     typeof data === "object" &&
     ["files", "uploads", "data"].some((key) => Array.isArray((data as Record<string, unknown>)[key]));
-  if (!Array.isArray(data) && !hasEnvelopeList) {
-    throw new Error("The server returned an unreadable upload list.");
-  }
+  if (!Array.isArray(data) && !hasEnvelopeList) return null;
   return asList(data, ["files", "uploads", "data"]).map((file) => ({
     name: String(pick(file, ["filename", "name", "path"], "")),
     size: Number(pick(file, ["size", "size_bytes", "bytes"], 0)),
@@ -65,12 +68,70 @@ export async function listUploads(threadId: string): Promise<UploadedFile[]> {
   }));
 }
 
+export async function listUploads(threadId: string): Promise<UploadedFile[]> {
+  const data = await get<unknown>(`/threads/${encodeURIComponent(threadId)}/uploads/list`);
+  const uploads = normalizeUploadList(data);
+  if (!uploads) throw new Error("The server returned an unreadable upload list.");
+  return uploads;
+}
+
+async function listUploadsForPreflight(threadId: string): Promise<UploadedFile[]> {
+  const response = await apiFetch(`/threads/${encodeURIComponent(threadId)}/uploads/list`);
+  const data = await response.json().catch(() => { throw new ApiClientError("response"); });
+  const uploads = normalizeUploadList(data);
+  if (!uploads) throw new ApiClientError("response");
+  return uploads;
+}
+
+async function getUploadLimits(threadId: string): Promise<UploadLimits> {
+  const response = await apiFetch(`/threads/${encodeURIComponent(threadId)}/uploads/limits`);
+  const body = await response.json().catch(() => { throw new ApiClientError("response"); });
+  const maxBytes = Number(pick(body, ["max_bytes"], Number.NaN));
+  const maxFiles = Number(pick(body, ["max_files"], Number.NaN));
+  const rawAllowedTypes: unknown = pick(body, ["allowed_types"], null);
+  const allowedTypes: string[] = Array.isArray(rawAllowedTypes)
+    ? rawAllowedTypes.filter(
+        (type: unknown): type is string => typeof type === "string" && type.length > 0,
+      )
+    : [];
+  if (
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes <= 0 ||
+    !Number.isSafeInteger(maxFiles) ||
+    maxFiles <= 0 ||
+    !Array.isArray(rawAllowedTypes) ||
+    allowedTypes.length !== rawAllowedTypes.length ||
+    allowedTypes.length === 0
+  ) {
+    throw new ApiClientError("response");
+  }
+  return { maxBytes, maxFiles, allowedTypes: new Set(allowedTypes) };
+}
+
 export async function uploadFiles(threadId: string, files: FileList | File[]): Promise<UploadedFile[]> {
   // The uploads route takes JSON {filename, content, content_type}, not
   // multipart. Use apiFetch directly (as before) so transport failures keep
   // the ApiClientError type the rest of the chat shell recognizes.
+  const selected = Array.from(files);
+  if (selected.length === 0) return [];
+
+  const limits = await getUploadLimits(threadId);
+  const existing = await listUploadsForPreflight(threadId);
+  if (existing.length + selected.length > limits.maxFiles) {
+    throw new Error(`This thread can contain at most ${limits.maxFiles} uploads.`);
+  }
+  for (const file of selected) {
+    const contentType = file.type || "application/octet-stream";
+    if (file.size > limits.maxBytes) {
+      throw new Error(`\`${file.name}\` is larger than the ${limits.maxBytes}-byte upload limit.`);
+    }
+    if (!limits.allowedTypes.has(contentType)) {
+      throw new Error(`\`${file.name}\` has an unsupported file type (${contentType}).`);
+    }
+  }
+
   const results: UploadedFile[] = [];
-  for (const file of Array.from(files)) {
+  for (const file of selected) {
     const res = await apiFetch(`/threads/${encodeURIComponent(threadId)}/uploads`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
