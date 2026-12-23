@@ -81,7 +81,7 @@ function replayNotFoundBody(
 /**
  * Distinguish the runtime's empty route-miss response without buffering a
  * resource error body. Whitespace-only bodies retain the old route-miss
- * behavior up to the lookahead limit; larger bodies are passed through.
+ * behavior below the lookahead limit; larger bodies are passed through.
  */
 async function inspectNotFoundBody(response: Response): Promise<InspectedNotFoundBody> {
   const reader = response.body?.getReader();
@@ -103,7 +103,7 @@ async function inspectNotFoundBody(response: Response): Promise<InspectedNotFoun
     prefix.push(result.value);
     prefixBytes += result.value.byteLength;
     const decoded = decoder.decode(result.value, { stream: true });
-    if (decoded.trim() || prefixBytes > NOT_FOUND_BODY_LOOKAHEAD_LIMIT_BYTES) {
+    if (decoded.trim() || prefixBytes >= NOT_FOUND_BODY_LOOKAHEAD_LIMIT_BYTES) {
       return { routeMissing: false, body: replayNotFoundBody(prefix, reader) };
     }
   }

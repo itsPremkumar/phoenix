@@ -831,6 +831,54 @@ test("a large resource 404 is returned before its body is fully read", async () 
   }
 });
 
+test("a whitespace-only 404 stops looking ahead at the configured byte limit", async () => {
+  let pulls = 0;
+  let releaseStalledPull;
+  const lookaheadChunk = new Uint8Array(16 * 1024).fill(32);
+  const stub = stubFetch(
+    async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (pulls < 4) {
+              pulls += 1;
+              controller.enqueue(lookaheadChunk);
+              return;
+            }
+            return new Promise((resolve) => {
+              let released = false;
+              releaseStalledPull = () => {
+                if (released) return;
+                released = true;
+                controller.close();
+                resolve();
+              };
+            });
+          },
+        }),
+        { status: 404 },
+      ),
+  );
+  try {
+    const relayPromise = relay(relayRequest("/unknown-resource"), "/unknown-resource");
+    let timeoutId;
+    const result = await Promise.race([
+      relayPromise.then((response) => ({ response })),
+      new Promise((resolve) => {
+        timeoutId = setTimeout(() => resolve({ response: null }), 100);
+      }),
+    ]);
+    clearTimeout(timeoutId);
+    releaseStalledPull?.();
+    assert.ok(result.response, "classification must not wait for data beyond the byte limit");
+    assert.equal(result.response.status, 404, "a capped non-empty body is kept as a resource response");
+    await result.response.body?.cancel();
+  } finally {
+    releaseStalledPull?.();
+    stub.restore();
+  }
+});
+
 test("a route the runtime has is forwarded and its body published", async () => {
   const stub = stubFetch(
     async () =>
