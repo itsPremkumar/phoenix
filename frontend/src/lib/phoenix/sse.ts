@@ -100,6 +100,8 @@ export function translateRunStream(
   upstream: ReadableStream<Uint8Array>,
   threadId: string,
 ): ReadableStream<Uint8Array> {
+  const maxFrameBytes = 1024 * 1024;
+  const decodeChunkBytes = 64 * 1024;
   const encoder = new TextEncoder();
   const state: StreamState = {
     runId: "",
@@ -116,20 +118,62 @@ export function translateRunStream(
   // unterminated tail is carried into the next chunk.
   const decoder = new TextDecoder("utf-8");
   let pending = "";
+  const emitFrames = (
+    frames: GatewayFrame[],
+    controller: TransformStreamDefaultController<Uint8Array>,
+  ) => {
+    for (const frame of frames) {
+      state.nextEventId += 1;
+      controller.enqueue(encoder.encode(encodeFrame(frame, state.nextEventId)));
+    }
+  };
+  const terminateForOversizedFrame = (
+    controller: TransformStreamDefaultController<Uint8Array>,
+  ) => {
+    emitFrames(
+      translateOne(
+        {
+          data: null,
+          malformed: true,
+          reason: "Runtime SSE frame exceeded the 1 MiB limit.",
+        },
+        state,
+        threadId,
+      ),
+      controller,
+    );
+    if (!state.ended) {
+      state.ended = true;
+      emitFrames([{ event: "end", data: {} }], controller);
+    }
+    controller.terminate();
+  };
+  const drain = (controller: TransformStreamDefaultController<Uint8Array>): boolean => {
+    const complete = pending.split(/\r?\n\r?\n/);
+    pending = complete.pop() ?? "";
+    for (const block of complete) {
+      if (encoder.encode(block).byteLength > maxFrameBytes) {
+        terminateForOversizedFrame(controller);
+        return false;
+      }
+      for (const frame of decodeUpstreamFrames(block)) {
+        emitFrames(translateOne(frame, state, threadId), controller);
+      }
+    }
+    if (encoder.encode(pending).byteLength > maxFrameBytes) {
+      terminateForOversizedFrame(controller);
+      return false;
+    }
+    return true;
+  };
 
   return upstream.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
-        pending += decoder.decode(chunk, { stream: true });
-        const complete = pending.split(/\r?\n\r?\n/);
-        pending = complete.pop() ?? "";
-        for (const block of complete) {
-          for (const frame of decodeUpstreamFrames(block)) {
-            for (const out of translateOne(frame, state, threadId)) {
-              state.nextEventId += 1;
-              controller.enqueue(encoder.encode(encodeFrame(out, state.nextEventId)));
-            }
-          }
+        for (let offset = 0; offset < chunk.byteLength; offset += decodeChunkBytes) {
+          const end = Math.min(offset + decodeChunkBytes, chunk.byteLength);
+          pending += decoder.decode(chunk.subarray(offset, end), { stream: true });
+          if (!drain(controller)) return;
         }
       },
       flush(controller) {

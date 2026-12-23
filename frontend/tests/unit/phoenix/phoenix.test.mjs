@@ -504,6 +504,25 @@ test("the relay reads CRLF frames even across individual UTF-8 bytes", async () 
   assert.equal(frames[2].data.message_id, "msg-1");
 });
 
+test("oversized runtime frames terminate with a gap without unbounded buffering", async () => {
+  const prefix = `data: ${JSON.stringify({ type: "started", run_id: "run-1" })}\n\n`;
+  const bytes = new TextEncoder().encode(`${prefix}data: ${"x".repeat(1_100_000)}`);
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) {
+      controller.enqueue(bytes);
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+
+  const frames = await framesOf(translateRunStream(stream, "thread-1"));
+  assert.deepEqual(frames.map((frame) => frame.event), ["metadata", "gap", "end"]);
+  assert.match(frames[1].data.reason, /exceeded the 1 MiB limit/);
+  assert.equal(cancelled, true, "the malformed upstream stream is cancelled after the gap");
+});
+
 test("late deltas and duplicate outcomes cannot reopen a terminal run", async () => {
   for (const type of ["completed", "error"]) {
     const frames = await framesOf(translateRunStream(upstreamOf([
