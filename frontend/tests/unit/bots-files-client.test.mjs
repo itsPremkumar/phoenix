@@ -160,6 +160,13 @@ test("upload listings preserve real envelopes and reject unreadable responses", 
   assert.deepEqual(await listed.files.listUploads("thread/1"), [{ name: "notes.txt", size: 5, type: "text/plain" }]);
   assertRequest(listed.calls[0], "GET", "/api/threads/thread%2F1/uploads/list");
 
+  const backendRow = fixture(() => Response.json({
+    data: [{ filename: "report.md", bytes: 4096, content_type: "text/markdown" }],
+  }));
+  assert.deepEqual(await backendRow.files.listUploads("thread/1"), [
+    { name: "report.md", size: 4096, type: "text/markdown" },
+  ]);
+
   const unreadable = fixture(() => Response.json({ detail: "broken" }));
   await assert.rejects(unreadable.files.listUploads("thread/1"), /unreadable upload list/);
 });

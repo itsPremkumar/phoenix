@@ -60,7 +60,7 @@ export async function listUploads(threadId: string): Promise<UploadedFile[]> {
   }
   return asList(data, ["files", "uploads", "data"]).map((file) => ({
     name: String(pick(file, ["filename", "name", "path"], "")),
-    size: Number(pick(file, ["size", "size_bytes"], 0)),
+    size: Number(pick(file, ["size", "size_bytes", "bytes"], 0)),
     type: String(pick(file, ["content_type", "type"], "")),
   }));
 }
