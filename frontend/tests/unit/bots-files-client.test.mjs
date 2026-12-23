@@ -196,10 +196,9 @@ for (const method of ["uploadFiles", "previewArtifact"]) {
     await assert.rejects(http.files[method](...args), shaped("http", 500));
     const network = fixture(() => { throw new Error("Bearer secret private diagnostics"); });
     await assert.rejects(network.files[method](...args), shaped("network"));
-    const response = fixture(() => ({ ok: true,
-      json: async () => { throw new Error("secret JSON"); },
-      blob: async () => { throw new Error("secret body"); },
-    }));
+    const response = fixture(() => method === "uploadFiles"
+      ? { ok: true, json: async () => { throw new Error("secret JSON"); } }
+      : new Response(new ReadableStream({ pull() { throw new Error("secret body"); } })));
     await assert.rejects(response.files[method](...args), shaped("response"));
   });
 }
@@ -209,6 +208,35 @@ test("artifact preview retains binary and size limits", async () => {
   await assert.rejects(binary.files.previewArtifact("thread", "image.png"), /Binary file/);
   const large = fixture(() => new Response("x".repeat(200001)));
   await assert.rejects(large.files.previewArtifact("thread", "notes.txt"), /too large/);
+});
+
+test("artifact preview cancels an oversized stream at its byte limit", async () => {
+  let pulls = 0;
+  let cancelled = false;
+  const chunkCount = 32;
+  const chunk = new TextEncoder().encode("x".repeat(16 * 1024));
+  const f = fixture(
+    () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (pulls >= chunkCount) {
+              controller.close();
+              return;
+            }
+            pulls += 1;
+            controller.enqueue(chunk);
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+      ),
+  );
+
+  await assert.rejects(f.files.previewArtifact("thread", "notes.txt"), /too large/);
+  assert.equal(cancelled, true, "oversized downloads should stop consuming network and memory");
+  assert.ok(pulls < chunkCount, "preview must stop before reading the full artifact");
 });
 
 test("workforce already uses the unified client through http and preserves response shapes", async () => {

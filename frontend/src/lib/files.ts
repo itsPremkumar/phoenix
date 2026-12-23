@@ -1,10 +1,47 @@
-import { get, send, asList, pick, GATEWAY_BASE } from "./http";
-import { apiFetch, ApiClientError } from "./api-client";
+import { ApiClientError, apiFetch } from "./api-client";
+import { asList, GATEWAY_BASE, get, pick, send } from "./http";
 
 export interface UploadedFile {
   name: string;
   size: number;
   type: string;
+}
+
+const MAX_ARTIFACT_PREVIEW_BYTES = 200_000;
+
+class ArtifactPreviewTooLargeError extends Error {
+  constructor() {
+    super("File is too large to preview — use download.");
+  }
+}
+
+async function readArtifactPreview(response: Response): Promise<string> {
+  const contentLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > MAX_ARTIFACT_PREVIEW_BYTES) {
+    throw new ArtifactPreviewTooLargeError();
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+
+  let byteCount = 0;
+  let text = "";
+  const decoder = new TextDecoder();
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) return text + decoder.decode();
+      byteCount += chunk.value.byteLength;
+      if (byteCount > MAX_ARTIFACT_PREVIEW_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new ArtifactPreviewTooLargeError();
+      }
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+  } catch (error) {
+    if (error instanceof ArtifactPreviewTooLargeError) throw error;
+    throw new ApiClientError("response");
+  }
 }
 
 export async function listUploads(threadId: string): Promise<UploadedFile[]> {
@@ -70,15 +107,13 @@ export function artifactUrl(threadId: string, path: string, download = false): s
 /** Fetch a text artifact for inline preview. Throws for binary/oversized content. */
 export async function previewArtifact(threadId: string, path: string): Promise<string> {
   const res = await apiFetch(artifactPath(threadId, path));
-  const blob = await res.blob().catch(() => { throw new ApiClientError("response"); });
-  if (blob.size > 200_000) throw new Error("File is too large to preview — use download.");
-  const type = blob.type || "";
+  const type = (res.headers.get("content-type") || "").toLowerCase();
   if (!type.startsWith("text/") && !type.includes("json") && !type.includes("markdown") && type !== "") {
     // Try decoding anyway for typical code/text without content-type
     if (!/\.(txt|md|json|yaml|yml|csv|log|py|ts|tsx|js|jsx|css|html|xml|sh)$/i.test(path)) {
       throw new Error("Binary file — use download instead of preview.");
     }
   }
-  return await blob.text().catch(() => { throw new ApiClientError("response"); });
+  return readArtifactPreview(res);
 }
 
