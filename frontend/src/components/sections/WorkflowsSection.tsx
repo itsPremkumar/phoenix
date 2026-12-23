@@ -356,6 +356,11 @@ function WorkflowsPanel(props: {
   const [definition, setDefinition] = useState<WorkflowDefinition | null>(null);
   const [runs, setRuns] = useState<Record<string, WorkflowRun>>({});
   const [runErrors, setRunErrors] = useState<Record<string, string>>({});
+  // Per-run event-log read failures. Kept apart from `runErrors`: the run row
+  // itself was read, only its approval revision could not be.
+  const [approvalRevisionErrors, setApprovalRevisionErrors] = useState<
+    Record<string, string>
+  >({});
   // The persisted run-list read's own failure. Kept apart from `error` (the
   // workflow-definition read) and from `runErrors` (per-run detail reads): a
   // failed list is not "no runs", and it must not blank the runs already known.
@@ -406,25 +411,77 @@ function WorkflowsPanel(props: {
     setDetailRetry(retry ? () => retry : null);
   };
 
-  const loadRun = useCallback(async (runId: string) => {
-    setActiveRunId(runId);
-    clearDetailError();
-    setEvents(null);
-    setDurableEvents(null);
-    setReplay(null);
-    setProject(null);
-    try {
-      const run = await getWorkflowRun(runId);
+  const loadRun = useCallback(
+    async (runId: string): Promise<WorkflowRun | null> => {
+      setActiveRunId(runId);
+      clearDetailError();
+      setEvents(null);
+      setDurableEvents(null);
+      setReplay(null);
+      setProject(null);
+      let run: WorkflowRun;
+      try {
+        run = await getWorkflowRun(runId);
+      } catch (e) {
+        setRunErrors((prev) => ({ ...prev, [runId]: errMsg(e) }));
+        return null;
+      }
+      // The run row itself was read: show it even if the event read below
+      // fails. A failed revision read is not a failed run read.
       setRuns((prev) => ({ ...prev, [runId]: run }));
       setRunErrors((prev) => {
         const next = { ...prev };
         delete next[runId];
         return next;
       });
-    } catch (e) {
-      setRunErrors((prev) => ({ ...prev, [runId]: errMsg(e) }));
-    }
-  }, [clearDetailError]);
+      if (run.status !== "waiting_approval") {
+        setApprovalRevisionErrors((prev) => {
+          const next = { ...prev };
+          delete next[runId];
+          return next;
+        });
+        return run;
+      }
+      // The approval revision is the seq of the durable run.awaiting_approval
+      // event; the decision route fences on exactly that number.
+      try {
+        const runEvents = await getRunEvents(runId);
+        const approvalRevisions: Record<string, number> = {};
+        for (const event of runEvents.events) {
+          const existingRevision = event.node
+            ? approvalRevisions[event.node]
+            : undefined;
+          if (
+            event.event_type === "run.awaiting_approval" &&
+            event.node &&
+            event.seq !== null &&
+            (existingRevision === undefined || event.seq > existingRevision)
+          ) {
+            approvalRevisions[event.node] = event.seq;
+          }
+        }
+        setRuns((prev) => {
+          const current = prev[runId];
+          if (!current) return prev;
+          return {
+            ...prev,
+            [runId]: { ...current, approval_revisions: approvalRevisions },
+          };
+        });
+        setApprovalRevisionErrors((prev) => {
+          const next = { ...prev };
+          delete next[runId];
+          return next;
+        });
+      } catch (e) {
+        // Keep the run on screen; record which read failed so the approval
+        // controls can say why they are disabled instead of vanishing.
+        setApprovalRevisionErrors((prev) => ({ ...prev, [runId]: errMsg(e) }));
+      }
+      return run;
+    },
+    [clearDetailError],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -442,7 +499,8 @@ function WorkflowsPanel(props: {
       setRuns((prev) => {
         const next = { ...prev };
         for (const r of rl) {
-          if (!next[r.run_id]) {
+          const existing = next[r.run_id];
+          if (!existing) {
             next[r.run_id] = {
               run_id: r.run_id,
               workflow_id: r.workflow_id,
@@ -458,11 +516,38 @@ function WorkflowsPanel(props: {
               metrics: {},
               history: [],
               waiting_reason: r.waiting_reason,
+              approval_revisions: {},
               approval_request_id: null,
               created_at: r.created_at,
               updated_at: r.updated_at,
             };
+            continue;
           }
+          // A re-read of the list is the freshest reading of the run's own
+          // status, so it updates the row instead of being ignored once the
+          // run is known (a finished run used to keep its "running" tab
+          // forever). Detail-only fields loaded by `loadRun` are kept, and a
+          // changed waiting step drops the cached approval revision - it is
+          // bound to one step and would be refused as stale anyway.
+          const waitingChanged =
+            existing.waiting_nodes.join("\u0000") !==
+            r.waiting_nodes.join("\u0000");
+          next[r.run_id] = {
+            ...existing,
+            workflow_id: r.workflow_id || existing.workflow_id,
+            graph_version: r.graph_version,
+            status: r.status,
+            active_nodes: r.active_nodes,
+            completed_nodes: r.completed_nodes,
+            failed_nodes: r.failed_nodes,
+            waiting_nodes: r.waiting_nodes,
+            waiting_reason: r.waiting_reason,
+            approval_revisions: waitingChanged
+              ? {}
+              : existing.approval_revisions,
+            created_at: r.created_at || existing.created_at,
+            updated_at: r.updated_at || existing.updated_at,
+          };
         }
         return next;
       });
@@ -485,10 +570,14 @@ function WorkflowsPanel(props: {
 
   useEffect(() => {
     // External reads: the loaders update state only after the API answers.
+    // `props.refreshKey` is the header Refresh nonce and is read here so each
+    // click re-reads: before this dependency existed the button re-rendered
+    // the page but re-read nothing.
+    void props.refreshKey;
     void (async () => {
       await load();
     })();
-  }, [load]);
+  }, [load, props.refreshKey]);
 
   const onHydrate = async () => {
     const workflowId = hydrateWorkflowId.trim();
@@ -552,9 +641,15 @@ function WorkflowsPanel(props: {
     clearDetailError();
     try {
       const run = await startWorkflowRun(workflowId);
-      setRuns((prev) => ({ ...prev, [run.run_id]: run }));
-      setActiveRunId(run.run_id);
-      props.onNotice(`Run ${run.run_id} started — status "${run.status}".`);
+      // A response with no run id must not create an "" entry that collapses
+      // the runs map (the same guard `applyRun` carries).
+      applyRun(run);
+      if (run.run_id) setActiveRunId(run.run_id);
+      props.onNotice(
+        run.run_id
+          ? `Run ${run.run_id} started — status "${run.status}".`
+          : `Run started, but the Gateway reported no run id (status "${run.status}").`,
+      );
     } catch (e) {
       failDetail(e, () => void onStartRun(workflowId));
     }
@@ -633,17 +728,29 @@ function WorkflowsPanel(props: {
   const onApproval = (nodeId: string, approved: boolean) =>
     runAct(async () => {
       if (!activeRunId) return;
-      const run = await resolveRunApproval(
+      const expectedRevision = runs[activeRunId]?.approval_revisions[nodeId];
+      if (expectedRevision === undefined) {
+        throw new Error(
+          "The displayed approval revision is unavailable. Reload this run before deciding.",
+        );
+      }
+      await resolveRunApproval(
         activeRunId,
         nodeId,
         approved,
+        expectedRevision,
         approvalFeedback,
         runs[activeRunId]?.approval_request_id ?? undefined,
       );
-      applyRun(run);
       setApprovalFeedback("");
+      // The approval route answers with the decision envelope, not the run:
+      // writing it into the runs map would replace the real run with an empty
+      // one (the defect the sweep-waits path is pinned for). Re-read the run
+      // instead, which also refreshes the waiting revision of every node still
+      // parked after this decision.
+      const refreshed = await loadRun(activeRunId);
       props.onNotice(
-        `Node "${nodeId}" ${approved ? "approved" : "denied"} — run "${run.status}".`,
+        `Node "${nodeId}" ${approved ? "approved" : "denied"}${refreshed ? ` — run "${refreshed.status}"` : ""}.`,
       );
     });
 
@@ -984,8 +1091,17 @@ function WorkflowsPanel(props: {
                         <p className="text-sm font-semibold flex-1 min-w-40">
                           {w.name}
                         </p>
-                        <Badge tone="blue">v{w.version}</Badge>
-                        <Badge tone="gray">{w.node_count} node(s)</Badge>
+                        {/* The Rust list rows carry neither version nor
+                            node_count: a bare "v" badge and "0 node(s)"
+                            claimed two measurements the server never made. */}
+                        {w.version !== null && (
+                          <Badge tone="blue">v{w.version}</Badge>
+                        )}
+                        {w.node_count !== null ? (
+                          <Badge tone="gray">{w.node_count} node(s)</Badge>
+                        ) : (
+                          <Badge tone="gray">node count not reported</Badge>
+                        )}
                       </div>
                       <p className="text-xs font-mono text-muted-foreground mt-0.5">
                         {w.id}
@@ -1322,6 +1438,14 @@ function WorkflowsPanel(props: {
                     <p className="text-xs font-semibold text-agent-status-attention">
                       Waiting for approval: {activeRun.waiting_nodes.join(", ")}
                     </p>
+                    {activeRunId && approvalRevisionErrors[activeRunId] && (
+                      <p className="text-xs text-destructive">
+                        The run&apos;s event log could not be read (
+                        {approvalRevisionErrors[activeRunId]}), so the displayed
+                        approval revision is unavailable and a decision is
+                        disabled. Reload the run to try the read again.
+                      </p>
+                    )}
                     <input
                       value={approvalFeedback}
                       onChange={(e) => setApprovalFeedback(e.target.value)}
@@ -1329,26 +1453,50 @@ function WorkflowsPanel(props: {
                       className={inputCls}
                     />
                     <div className="flex gap-2 flex-wrap">
-                      {activeRun.waiting_nodes.map((nodeId) => (
-                        <span key={nodeId} className="flex gap-1.5">
-                          <Btn
-                            variant="ghost"
-                            onClick={() => void onApproval(nodeId, true)}
-                            title={`Approve ${nodeId}`}
-                          >
-                            <Check className="size-3.5" /> Approve {nodeId}
-                          </Btn>
-                          <Btn
-                            variant="danger"
-                            onClick={() => void onApproval(nodeId, false)}
-                            title={`Deny ${nodeId}`}
-                          >
-                            <X className="size-3.5" /> Deny
-                          </Btn>
-                        </span>
-                      ))}
+                      {activeRun.waiting_nodes.map((nodeId) => {
+                        const revision = activeRun.approval_revisions[nodeId];
+                        const unavailable = revision === undefined;
+                        return (
+                          <span key={nodeId} className="flex gap-1.5">
+                            <Btn
+                              variant="ghost"
+                              disabled={unavailable}
+                              onClick={() => void onApproval(nodeId, true)}
+                              title={
+                                unavailable
+                                  ? `No approval revision for ${nodeId} is loaded; reload the run before deciding`
+                                  : `Approve ${nodeId}`
+                              }
+                            >
+                              <Check className="size-3.5" /> Approve {nodeId}
+                            </Btn>
+                            <Btn
+                              variant="danger"
+                              disabled={unavailable}
+                              onClick={() => void onApproval(nodeId, false)}
+                              title={
+                                unavailable
+                                  ? `No approval revision for ${nodeId} is loaded; reload the run before deciding`
+                                  : `Deny ${nodeId}`
+                              }
+                            >
+                              <X className="size-3.5" /> Deny
+                            </Btn>
+                          </span>
+                        );
+                      })}
                     </div>
                   </div>
+                )}
+              {/* A waiting run whose node list is empty: say the Gateway named
+                  none instead of rendering no approval surface at all. */}
+              {activeRun.status === "waiting_approval" &&
+                activeRun.waiting_nodes.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    This run is waiting for approval, but the Gateway named no
+                    waiting node, so there is nothing to decide here. Reload the
+                    run or open its event log.
+                  </p>
                 )}
 
               {/* Per-node states (server truth) */}
@@ -1605,10 +1753,13 @@ function GoalsPanel(props: {
 
   useEffect(() => {
     // External reads: the loaders update state only after the API answers.
+    // `props.refreshKey` is the header Refresh nonce; reading it here keeps
+    // the dependency honest (each click re-reads).
+    void props.refreshKey;
     void (async () => {
       await Promise.all([loadContracts(), loadMissions()]);
     })();
-  }, [loadMissions, loadContracts]);
+  }, [loadMissions, loadContracts, props.refreshKey]);
 
   const act = async (fn: () => Promise<void>) => {
     setActionError(null);
@@ -2181,10 +2332,13 @@ function OpsPanel(props: {
 
   useEffect(() => {
     // External reads: the loaders update state only after the API answers.
+    // `props.refreshKey` is the header Refresh nonce; reading it here keeps
+    // the dependency honest (each click re-reads).
+    void props.refreshKey;
     void (async () => {
       await Promise.all([loadCheckpoints(), loadJobs()]);
     })();
-  }, [loadJobs, loadCheckpoints]);
+  }, [loadJobs, loadCheckpoints, props.refreshKey]);
 
   const act = async (fn: () => Promise<void>) => {
     setActionError(null);

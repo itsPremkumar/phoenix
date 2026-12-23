@@ -176,8 +176,11 @@ export function WorkflowRunInspector(props: {
             disabled={busy !== null || isSuspended || !run || run.status === "completed" || run.status === "failed"}
             onClick={() =>
               void act("suspend", async () => {
-                const next = await suspendWorkflowRun(runId, "suspended from the Workflows inspector");
-                onRunChange(next);
+                await suspendWorkflowRun(runId, "suspended from the Workflows inspector");
+                // The route answers {id, state}, not the run: writing that
+                // envelope into the runs map would blank the run's nodes and
+                // states. Re-read the run instead.
+                onRunChange(await getWorkflowRun(runId));
                 onNotice(`Run ${runId} suspended. Stepping it now returns the real status without doing work.`);
                 await load();
               })
@@ -191,8 +194,9 @@ export function WorkflowRunInspector(props: {
             disabled={busy !== null || !isSuspended}
             onClick={() =>
               void act("resume", async () => {
-                const next = await resumeWorkflowRun(runId, "resumed from the Workflows inspector");
-                onRunChange(next);
+                await resumeWorkflowRun(runId, "resumed from the Workflows inspector");
+                // Same control envelope as suspend: re-read the run.
+                onRunChange(await getWorkflowRun(runId));
                 onNotice(`Run ${runId} resumed.`);
                 await load();
               })

@@ -80,6 +80,8 @@ export interface FleetHealthSummary {
   sleeping: number | null;
   suspended: number | null;
   archived: number | null;
+  /** Stopped by an operator. The Gateway sends this key; dropping it hid a real state. */
+  paused: number | null;
 }
 
 export interface FleetHealthOverview {
@@ -182,6 +184,7 @@ export function normalizeHealthOverview(
       sleeping: optNum(summaryRaw["sleeping"]),
       suspended: optNum(summaryRaw["suspended"]),
       archived: optNum(summaryRaw["archived"]),
+      paused: optNum(summaryRaw["paused"]),
     },
     fleet_health_score: optNum(raw["fleet_health_score"]),
     bots: rows,

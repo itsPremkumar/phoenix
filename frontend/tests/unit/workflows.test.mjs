@@ -32,6 +32,36 @@ test("a non-array workflows payload maps to an empty list — no fabricated rows
   assert.deepEqual(await wf.listWorkflows(), []);
 });
 
+test("a Rust workflow row reports no version and counts its graph nodes", async () => {
+  // workflow_json sends id/name/description/graph/executor/state/owner_id/
+  // timestamps - no version, no node_count. The old defaults printed a bare
+  // "v" badge and "0 node(s)" for a workflow whose graph has nodes.
+  setHttpHandler((path) => {
+    assert.equal(path, "/workflows");
+    return {
+      data: [
+        {
+          id: "wfl_1",
+          name: "Ship it",
+          description: "d",
+          graph: { version: 1, nodes: { n1: { id: "n1" }, n2: { id: "n2" } }, edges: [] },
+          executor: "default",
+          state: "draft",
+          owner_id: null,
+          created_at: "t",
+          updated_at: null,
+        },
+        { id: "wfl_2", name: "No graph" },
+      ],
+    };
+  });
+  const list = await wf.listWorkflows();
+  assert.equal(list[0].version, null, "no version was sent, so none may be shown");
+  assert.equal(list[0].node_count, 2, "the graph's own nodes are counted, not a fabricated 0");
+  assert.equal(list[1].node_count, null, "an absent graph and counter is null, not 0");
+  assert.equal(list[1].version, null);
+});
+
 test("getWorkflowRun preserves an honest waiting_approval state", async () => {
   setHttpHandler((path, method) => {
     assert.equal(path, "/workflows/runs/run_abc");
@@ -55,10 +85,23 @@ test("getWorkflowRun preserves an honest waiting_approval state", async () => {
   const run = await wf.getWorkflowRun("run_abc");
   assert.equal(run.status, "waiting_approval");
   assert.deepEqual(run.waiting_nodes, ["n2"]);
+  assert.deepEqual(run.approval_revisions, {});
   assert.deepEqual(run.failed_nodes, []);
   assert.equal(run.node_states.n2, "waiting");
   assert.match(run.waiting_reason ?? "", /requires human approval/);
   assert.equal(run.graph_version, 2);
+});
+
+test("the Rust run row exposes its current approval node", async () => {
+  setHttpHandler(() => ({
+    id: "run_abc",
+    workflow_id: "wf-1",
+    state: "awaiting_approval",
+    current_node: "gate",
+  }));
+  const run = await wf.getWorkflowRun("run_abc");
+  assert.equal(run.status, "waiting_approval");
+  assert.deepEqual(run.waiting_nodes, ["gate"]);
 });
 
 test("absent waiting fields stay null — never invented strings", async () => {
@@ -119,6 +162,8 @@ test("getRunEvents unwraps the {data} envelope and maps event_json", async () =>
     workflow_run_id: "run_abc",
     event_type: "node.completed",
     timestamp: "t1",
+    seq: 1,
+    node: "n1",
     payload: { ok: true },
   });
 });
@@ -189,15 +234,61 @@ test("a failed step rejects instead of returning a fake run", async () => {
   await assert.rejects(() => wf.stepWorkflowRun("run_abc"), /HTTP 500 from gateway/);
 });
 
-test("resolveRunApproval posts {approved,feedback} to the exact approvals path", async () => {
+test("resolveRunApproval posts the displayed waiting revision to the exact approvals path", async () => {
   setHttpHandler((path, method, payload) => {
     assert.equal(path, "/workflows/runs/run_abc/approvals/n2");
     assert.equal(method, "POST");
-    assert.deepEqual(payload, { decision: "rejected", approved: false, feedback: "too risky" });
+    assert.deepEqual(payload, {
+      decision: "rejected",
+      expected_revision: 7,
+      approved: false,
+      feedback: "too risky",
+    });
     return { run_id: "run_abc", status: "failed", waiting_nodes: [] };
   });
-  const run = await wf.resolveRunApproval("run_abc", "n2", false, "too risky");
+  const run = await wf.resolveRunApproval("run_abc", "n2", false, 7, "too risky");
   assert.equal(run.status, "failed");
+});
+
+test("the Rust approval envelope is not mistaken for a run", async () => {
+  // workflows.rs:approve_node answers {id, node, decision, approved,
+  // awaiting_seq} - a decision record, not a run_json. Only the run id is a
+  // run field; nothing else may be invented from it.
+  setHttpHandler(() => ({
+    id: "run_abc",
+    node: "n2",
+    decision: "approved",
+    approved: true,
+    awaiting_seq: 7,
+  }));
+  const run = await wf.resolveRunApproval("run_abc", "n2", true, 7);
+  assert.equal(run.run_id, "run_abc");
+  assert.equal(run.status, "unknown", "the route reports a decision, not a run state");
+  assert.deepEqual(run.waiting_nodes, []);
+  assert.equal(run.waiting_reason, null);
+  assert.equal(run.approval_request_id, null);
+});
+
+test("getRunEvents retains the durable event sequence and node", async () => {
+  setHttpHandler((path, method) => {
+    assert.equal(path, "/workflows/runs/run_abc/events");
+    assert.equal(method, "GET");
+    return {
+      data: [
+        {
+          id: "wre_waiting",
+          seq: 7,
+          kind: "run.awaiting_approval",
+          node: "gate",
+          created_at: "2026-12-22T00:00:00Z",
+          payload: {},
+        },
+      ],
+    };
+  });
+  const result = await wf.getRunEvents("run_abc");
+  assert.equal(result.events[0].seq, 7);
+  assert.equal(result.events[0].node, "gate");
 });
 
 test("startWorkflowRun posts the fields the ext start route reads", async () => {

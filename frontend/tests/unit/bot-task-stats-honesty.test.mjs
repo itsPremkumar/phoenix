@@ -132,11 +132,19 @@ test("reputation and task counters stay independent", () => {
 
 /* ══ 4. The rendered markup ════════════════════════════════════════════ */
 
+const statTileUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(
+  transpile(read("../../src/components/bots/StatTile.tsx"), { jsx: ts.JsxEmit.ReactJSX }).replace(
+    /from\s+"react\/jsx-runtime"/,
+    `from "${resolveUrl("react/jsx-runtime")}"`,
+  ),
+)}`;
+
 const renderBar = async (health) => {
   const code = transpile(read("../../src/components/bots/FleetHealthBar.tsx"), { jsx: ts.JsxEmit.ReactJSX })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
-    .replace(/from\s+"lucide-react"/, `from "${lucideReactUrl}"`);
+    .replace(/from\s+"lucide-react"/, `from "${lucideReactUrl}"`)
+    .replace(/from\s+"\.\/StatTile"/, `from "${statTileUrl}"`);
   const mod = await load(code);
   const { createElement } = await import(resolveUrl("react"));
   const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));

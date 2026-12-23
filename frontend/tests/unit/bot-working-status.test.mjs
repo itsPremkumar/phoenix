@@ -150,6 +150,16 @@ test("a summary block that omits a state reads null, not 0", () => {
   assert.equal(normalized.timestamp, "2026-10-09T10:00:00+00:00");
 });
 
+test("the Gateway's paused summary is read, not dropped", () => {
+  // The overview sends `summary.paused` (phoenix-bot health_summary). The
+  // interface omitted the key, so every consumer saw undefined instead of the
+  // measured count.
+  const normalized = status.normalizeHealthOverview({
+    summary: { total: 3, paused: 2 },
+  });
+  assert.equal(normalized.summary.paused, 2);
+});
+
 test("no summary at all leaves every counter null", () => {
   const normalized = status.normalizeHealthOverview({});
   for (const key of [
@@ -161,6 +171,7 @@ test("no summary at all leaves every counter null", () => {
     "sleeping",
     "suspended",
     "archived",
+    "paused",
   ]) {
     assert.equal(normalized.summary[key], null, `${key} must stay null`);
   }

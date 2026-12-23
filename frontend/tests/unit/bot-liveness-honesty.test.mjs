@@ -150,6 +150,11 @@ test("the idle verdict names the task it cannot prove is running", () => {
 
 
 
+const statTileCode = transpile(
+  read("../../src/components/bots/StatTile.tsx"),
+  { jsx: ts.JsxEmit.ReactJSX },
+).replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`);
+
 const stripCode = transpile(
   read("../../src/components/bots/BotLivenessStrip.tsx"),
   { jsx: ts.JsxEmit.ReactJSX },
@@ -161,7 +166,8 @@ const stripCode = transpile(
     /from\s+"@\/components\/ui"/,
     `from "${dataUrl("export function ErrorBox() { return null; }")}"`,
   )
-  .replace(/from\s+"@\/lib\/bot-working-status"/, `from "${statusUrl}"`);
+  .replace(/from\s+"@\/lib\/bot-working-status"/, `from "${statusUrl}"`)
+  .replace(/from\s+"\.\/StatTile"/, `from "${dataUrl(statTileCode)}"`);
 
 const strip = await load(stripCode);
 const { createElement } = await import(resolveUrl("react"));
@@ -237,6 +243,22 @@ test("with no rows the strip still renders the server summary and its own score 
     markup,
     /Idle — not reported/,
     "a counter with no rows behind it is never invented as 0",
+  );
+});
+
+test("with no rows, a paused summary is disclosed instead of dropped", () => {
+  const markup = renderStrip({
+    state: "ok",
+    overview: overview({
+      summary: { total: 2, healthy: 1, paused: 1 },
+      bots: [],
+      fleet_health_score: 0.5,
+    }),
+  });
+  assert.match(
+    markup,
+    /1 paused/,
+    "the Gateway reported a paused bot; the grid has no cell for it, so it must be named",
   );
 });
 

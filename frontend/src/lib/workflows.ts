@@ -14,19 +14,41 @@ import { text } from "./api-envelope";
 export interface WorkflowListItem {
   id: string;
   name: string;
-  version: string;
+  /** The server's version, or null when this Gateway sends none. */
+  version: string | null;
   description: string;
-  node_count: number;
+  /**
+   * The server's node count, else the graph's own node count, else null.
+   * The Rust list rows carry no `node_count` field but do carry the graph;
+   * defaulting to 0 printed "0 node(s)" for a workflow that has nodes.
+   */
+  node_count: number | null;
+}
+
+/** Count the nodes of a graph object, or null when the graph has no readable nodes. */
+function graphNodeCount(graph: unknown): number | null {
+  if (!graph || typeof graph !== "object" || Array.isArray(graph)) return null;
+  const nodes = (graph as Record<string, unknown>)["nodes"];
+  if (Array.isArray(nodes)) return nodes.length;
+  if (nodes && typeof nodes === "object") {
+    return Object.keys(nodes as Record<string, unknown>).length;
+  }
+  return null;
 }
 
 function toWorkflowListItem(w: Record<string, unknown>): WorkflowListItem {
-  const count = Number(pick(w, ["node_count"], 0));
+  const reportedCount = w["node_count"];
+  const nodeCount =
+    typeof reportedCount === "number" && Number.isFinite(reportedCount)
+      ? reportedCount
+      : graphNodeCount(w["graph"]);
+  const version = w["version"];
   return {
     id: String(pick(w, ["id"], "")),
     name: String(pick(w, ["name"], "")),
-    version: String(pick(w, ["version"], "")),
+    version: typeof version === "string" && version.length > 0 ? version : null,
     description: String(pick(w, ["description"], "")),
-    node_count: Number.isFinite(count) ? count : 0,
+    node_count: nodeCount,
   };
 }
 
@@ -130,6 +152,8 @@ export interface WorkflowRun {
   completed_nodes: string[];
   failed_nodes: string[];
   waiting_nodes: string[];
+  /** Latest approval event sequence for each node, hydrated from the durable event log. */
+  approval_revisions: Record<string, number>;
   iteration_counts: Record<string, number>;
   metrics: Record<string, unknown>;
   history: Array<Record<string, unknown>>;
@@ -169,10 +193,13 @@ function toRun(r: Record<string, unknown>): WorkflowRun {
   // collapsed every listed run into a single map entry in the UI.
   const runId = String(pick(r, ["run_id", "id"], ""));
   const rawState = r["state"];
-  const status = String(
+  const rawStatus = String(
     pick(r, ["status"], typeof rawState === "string" ? rawState : undefined) ?? "unknown",
   );
+  const status = rawStatus === "awaiting_approval" ? "waiting_approval" : rawStatus;
   const graphVersion = Number(pick(r, ["graph_version", "plan_version"], 1));
+  const currentNode = typeof r["current_node"] === "string" ? r["current_node"] : null;
+  const reportedWaitingNodes = toStringArray(r["waiting_nodes"]);
   // Map backend's per-node result map into the node_states view when present.
   const nodeStates = r["node_states"] && typeof r["node_states"] === "object"
     ? r["node_states"]
@@ -189,7 +216,12 @@ function toRun(r: Record<string, unknown>): WorkflowRun {
     active_nodes: toStringArray(pick(r, ["active_nodes"], r["current_node"] ? [r["current_node"]] : undefined)),
     completed_nodes: toStringArray(r["completed_nodes"]),
     failed_nodes: toStringArray(r["failed_nodes"]),
-    waiting_nodes: toStringArray(r["waiting_nodes"]),
+    waiting_nodes: reportedWaitingNodes.length > 0
+      ? reportedWaitingNodes
+      : status === "waiting_approval" && currentNode
+        ? [currentNode]
+        : [],
+    approval_revisions: toNumberRecord(r["approval_revisions"]),
     iteration_counts: toNumberRecord(r["iteration_counts"]),
     metrics: r["metrics"] && typeof r["metrics"] === "object" ? (r["metrics"] as Record<string, unknown>) : {},
     history: Array.isArray(r["history"]) ? (r["history"] as Array<Record<string, unknown>>) : [],
@@ -259,20 +291,30 @@ export async function listWorkflowRuns(
   if (opts.limit !== undefined) params.push(`limit=${opts.limit}`);
   const query = params.length > 0 ? `?${params.join("&")}` : "";
   const d = await get<unknown>(`/workflows/runs${query}`);
-  return asList(d, ["runs", "data"]).map((r) => ({
+  return asList(d, ["runs", "data"]).map((r) => {
     // Rust run_json emits id/state/plan_version, not run_id/status/graph_version.
-    run_id: String(pick(r, ["run_id", "id"], "")),
-    workflow_id: String(pick(r, ["workflow_id"], "")),
-    status: String(pick(r, ["status", "state"], "unknown")),
-    graph_version: Number(pick(r, ["graph_version", "plan_version"], 1)),
-    active_nodes: toStringArray(r["active_nodes"]),
-    completed_nodes: toStringArray(r["completed_nodes"]),
-    failed_nodes: toStringArray(r["failed_nodes"]),
-    waiting_nodes: toStringArray(r["waiting_nodes"]),
-    waiting_reason: typeof r["waiting_reason"] === "string" ? r["waiting_reason"] : null,
-    created_at: String(pick(r, ["created_at"], "")),
-    updated_at: String(pick(r, ["updated_at"], "")),
-  }));
+    const rawStatus = String(pick(r, ["status", "state"], "unknown"));
+    const status = rawStatus === "awaiting_approval" ? "waiting_approval" : rawStatus;
+    const currentNode = typeof r["current_node"] === "string" ? r["current_node"] : null;
+    const reportedWaitingNodes = toStringArray(r["waiting_nodes"]);
+    return {
+      run_id: String(pick(r, ["run_id", "id"], "")),
+      workflow_id: String(pick(r, ["workflow_id"], "")),
+      status,
+      graph_version: Number(pick(r, ["graph_version", "plan_version"], 1)),
+      active_nodes: toStringArray(r["active_nodes"]),
+      completed_nodes: toStringArray(r["completed_nodes"]),
+      failed_nodes: toStringArray(r["failed_nodes"]),
+      waiting_nodes: reportedWaitingNodes.length > 0
+        ? reportedWaitingNodes
+        : status === "waiting_approval" && currentNode
+          ? [currentNode]
+          : [],
+      waiting_reason: typeof r["waiting_reason"] === "string" ? r["waiting_reason"] : null,
+      created_at: String(pick(r, ["created_at"], "")),
+      updated_at: String(pick(r, ["updated_at"], "")),
+    };
+  });
 }
 
 /** GET /workflows/runs/{run_id} → WorkflowRun.model_dump() (workflows.py:161) */
@@ -557,11 +599,21 @@ export async function listWorkflowExecutors(): Promise<ExecutorListing> {
   };
 }
 
-/** POST /workflows/runs/{run_id}/approvals/{node_id} → WorkflowRun.model_dump() (workflows.py:205) */
+/**
+ * POST /workflows/runs/{run_id}/approvals/{node_id}.
+ *
+ * The Rust route answers with the decision envelope `{id, node, decision,
+ * approved, awaiting_seq}` (workflows.rs:approve_node), not a run_json; the
+ * legacy Python route answered WorkflowRun.model_dump() (workflows.py:205).
+ * Only fields the response actually carries are mapped: against the Rust route
+ * the result has the run id and `status: "unknown"`, never a fabricated state.
+ * Callers that need the run afterwards must re-read it.
+ */
 export async function resolveRunApproval(
   runId: string,
   nodeId: string,
   approved: boolean,
+  expectedRevision: number,
   feedback = "",
   approvalRequestId?: string,
 ): Promise<WorkflowRun> {
@@ -570,7 +622,13 @@ export async function resolveRunApproval(
     "POST",
     // Rust reads `decision` (approved/rejected); the old `approved` field was
     // ignored so rejections were always recorded as approvals.
-    { decision: approved ? "approved" : "rejected", approved, feedback, ...(approvalRequestId ? { approval_request_id: approvalRequestId } : {}) },
+    {
+      decision: approved ? "approved" : "rejected",
+      expected_revision: expectedRevision,
+      approved,
+      feedback,
+      ...(approvalRequestId ? { approval_request_id: approvalRequestId } : {}),
+    },
   );
   return toRun(d);
 }
@@ -802,17 +860,22 @@ interface WorkflowEvent {
   workflow_run_id: string;
   event_type: string;
   timestamp: string;
+  seq: number | null;
+  node: string | null;
   payload: Record<string, unknown>;
 }
 
 function toEvent(e: Record<string, unknown>, runId: string): WorkflowEvent {
   // Rust event_json uses id/kind/node/message/created_at; the legacy names are
   // still accepted so an older Gateway response keeps working.
+  const sequence = Number(e["seq"]);
   return {
     event_id: String(pick(e, ["event_id", "id"], "")),
     workflow_run_id: String(pick(e, ["workflow_run_id"], runId)),
     event_type: String(pick(e, ["event_type", "kind"], "")),
     timestamp: String(pick(e, ["timestamp", "created_at"], "")),
+    seq: Number.isSafeInteger(sequence) && sequence > 0 ? sequence : null,
+    node: typeof e["node"] === "string" ? e["node"] : null,
     payload: e["payload"] && typeof e["payload"] === "object" ? (e["payload"] as Record<string, unknown>) : {},
   };
 }

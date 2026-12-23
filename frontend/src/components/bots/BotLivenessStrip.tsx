@@ -12,6 +12,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { ErrorBox } from "@/components/ui";
+import { StatTile } from "./StatTile";
 import {
   healthCountsFromRows,
   measuredFleetHealthScore,
@@ -80,25 +81,18 @@ function Count(props: {
 }) {
   const reported = props.value !== null;
   return (
-    <div className="rounded-xl border border-border/60 bg-card px-3 py-2.5 flex items-center gap-2.5">
-      <div
-        className={`size-8 rounded-lg flex items-center justify-center ${props.tone ?? "bg-muted text-foreground"}`}
-      >
-        {props.icon}
-      </div>
-      <div className="min-w-0">
-        <div className="text-sm font-bold leading-none">
-          {reported ? (
-            props.value
-          ) : (
-            <span title="The Gateway did not report this counter">—</span>
-          )}
-        </div>
-        <div className="text-xs text-muted-foreground mt-1 truncate">
-          {reported ? props.label : `${props.label} — not reported`}
-        </div>
-      </div>
-    </div>
+    <StatTile
+      icon={props.icon}
+      value={
+        reported ? (
+          props.value
+        ) : (
+          <span title="The Gateway did not report this counter">—</span>
+        )
+      }
+      label={reported ? props.label : `${props.label} — not reported`}
+      tone={props.tone}
+    />
   );
 }
 
@@ -112,7 +106,7 @@ export function BotLivenessStrip({
 }: BotLivenessStripProps) {
   if (state === "loading") {
     return (
-      <div className="grid grid-cols-2 sm:grid-cols-7 gap-2" aria-busy="true">
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2" aria-busy="true">
         {Array.from({ length: 7 }, (_, slot) => slot).map((slot) => (
           <div
             key={slot}
@@ -157,23 +151,23 @@ export function BotLivenessStrip({
   // liveness word this build cannot read - including a null heartbeat whose
   // timestamp was unreadable) is named here rather than silently missing from
   // a total that still counts it.
-  const unshownStates: string[] = rowCounts
-    ? [
-        rowCounts.paused > 0 ? `${rowCounts.paused} paused` : null,
-        rowCounts.suspended > 0 ? `${rowCounts.suspended} suspended` : null,
-        rowCounts.archived > 0 ? `${rowCounts.archived} archived` : null,
-        rowCounts.unclassified > 0
-          ? `${rowCounts.unclassified} with no readable liveness state`
-          : null,
-      ].filter((line): line is string => line !== null)
-    : [
-        (s.suspended ?? 0) > 0 ? `${s.suspended} suspended` : null,
-        (s.archived ?? 0) > 0 ? `${s.archived} archived` : null,
-      ].filter((line): line is string => line !== null);
+  const unshownStates: string[] = [
+    // `paused` is a real Gateway summary key and a real row word; neither path
+    // may drop it just because the grid has no cell for it.
+    (s.paused ?? 0) > 0 ? `${s.paused ?? 0} paused` : null,
+    (s.suspended ?? 0) > 0 ? `${s.suspended ?? 0} suspended` : null,
+    (s.archived ?? 0) > 0 ? `${s.archived ?? 0} archived` : null,
+    rowCounts && rowCounts.unclassified > 0
+      ? `${rowCounts.unclassified} with no readable liveness state`
+      : null,
+  ].filter((line): line is string => line !== null);
 
   return (
     <div className="space-y-2" data-liveness-strip="">
-      <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
+      {/* Four across on a laptop, seven only when the window can give seven
+          labels their full width - the fixed seven is what truncated every
+          label to "He…" at 940px. */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2">
         <Count
           label="Healthy"
           value={s.healthy}

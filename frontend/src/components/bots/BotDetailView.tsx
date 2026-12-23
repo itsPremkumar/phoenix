@@ -205,6 +205,7 @@ const FLEET_SUMMARY_KEYS: ReadonlyArray<keyof FleetHealthSummary> = [
   "sleeping",
   "suspended",
   "archived",
+  "paused",
 ];
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
