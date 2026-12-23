@@ -861,16 +861,20 @@ export function runIdFromLocation(location: string | null | undefined, threadId:
   }
 }
 
+const MAX_SSE_FRAME_BYTES = 1024 * 1024;
+const SSE_DECODE_CHUNK_BYTES = 64 * 1024;
+
 export function createSseDecoder(consume: (frame: SseFrame) => void, onRetry?: (delay: number) => void) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
+  const byteLengthEncoder = new TextEncoder();
   let buffer = "";
   let event = "message";
   let id: string | undefined;
   let data: string[] = [];
-  let size = 0;
-  const line = (value: string) => {
-    size += value.length;
-    if (size > 1048576) throw new Error("SSE frame exceeds the limit.");
+  let frameBytes = 0;
+  const line = (value: string, delimiterBytes: number) => {
+    frameBytes += byteLengthEncoder.encode(value).byteLength + delimiterBytes;
+    if (frameBytes > MAX_SSE_FRAME_BYTES) throw new Error("SSE frame exceeds the limit.");
     if (!value) {
       if (data.length) {
         const text = data.join("\n");
@@ -885,7 +889,7 @@ export function createSseDecoder(consume: (frame: SseFrame) => void, onRetry?: (
       event = "message";
       id = undefined;
       data = [];
-      size = 0;
+      frameBytes = 0;
       return;
     }
     if (value.startsWith(":")) return;
@@ -902,15 +906,20 @@ export function createSseDecoder(consume: (frame: SseFrame) => void, onRetry?: (
       const index = buffer.search(/[\r\n]/);
       if (index < 0 || (!final && buffer[index] === "\r" && index === buffer.length - 1)) break;
       const length = buffer[index] === "\r" && buffer[index + 1] === "\n" ? 2 : 1;
-      line(buffer.slice(0, index));
+      line(buffer.slice(0, index), length);
       buffer = buffer.slice(index + length);
     }
-    if (buffer.length + size > 1048576) throw new Error("SSE frame exceeds the limit.");
+    if (byteLengthEncoder.encode(buffer).byteLength + frameBytes > MAX_SSE_FRAME_BYTES) {
+      throw new Error("SSE frame exceeds the limit.");
+    }
   };
   return {
     push(chunk: Uint8Array) {
-      buffer += decoder.decode(chunk, { stream: true });
-      drain(false);
+      for (let offset = 0; offset < chunk.byteLength; offset += SSE_DECODE_CHUNK_BYTES) {
+        const end = Math.min(offset + SSE_DECODE_CHUNK_BYTES, chunk.byteLength);
+        buffer += decoder.decode(chunk.subarray(offset, end), { stream: true });
+        drain(false);
+      }
     },
     finish() {
       buffer += decoder.decode();

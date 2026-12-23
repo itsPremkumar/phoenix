@@ -90,6 +90,12 @@ test("malformed JSON and truncated frames are rejected without echoing content",
   assert.throws(() => truncated.finish(), /Incomplete SSE frame/);
 });
 
+test("SSE frame limit counts UTF-8 bytes even when the network delivers one large chunk", () => {
+  const decoder = createSseDecoder(() => {});
+  const oversized = new TextEncoder().encode(`data: "${"😀".repeat(300_000)}"\n\n`);
+  assert.throws(() => decoder.push(oversized), /SSE frame exceeds the limit/);
+});
+
 test("structured-only chunks expose tools and thinking without changing text extraction", () => {
   const state = reduce([delta("100-1", [
     { type: "thinking", thinking: "Considering" },
