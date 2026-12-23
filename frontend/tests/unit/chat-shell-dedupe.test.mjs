@@ -244,10 +244,10 @@ test("project rail counts loaded threads without fetching project histories", as
   assert.deepEqual(rows.map((row) => row.projectId), ["p1"]);
   const implementation = flat(chatShellSource.slice(
     chatShellSource.indexOf("export async function readProjectRailRows"),
-    chatShellSource.indexOf("function withDeadline"),
+    chatShellSource.indexOf("function withAbort"),
   ));
   assert.doesNotMatch(implementation, /projectThreads\(/, "history must not be re-read per project");
-  assert.match(implementation, /listProjectAgents\(project\.id, controller\.signal\)/, "crew presence stays abortable");
+  assert.match(implementation, /listProjectAgents\(project\.id, deadline\.signal\)/, "crew presence stays abortable");
 });
 
 test("a timed-out project crew read aborts its request", async () => {
@@ -288,6 +288,31 @@ test("project rail crew reads stay under a fixed concurrency bound", async () =>
     const rows = await readProjectRailRows(projects, null, 100);
     assert.equal(rows.length, projects.length);
     assert.equal(maximumActiveReads, 8, "bounded parallelism should still use the configured worker pool");
+  } finally {
+    cachedProjects.setProjectAgentReader(async () => []);
+  }
+});
+
+test("a project rail deadline stops queued reads and returns every row", async () => {
+  const { readProjectRailRows } = await loadChatShell();
+  const signals = [];
+  let started = 0;
+  cachedProjects.setProjectAgentReader((_projectId, signal) => {
+    started += 1;
+    signals.push(signal);
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("the request was aborted")), {
+        once: true,
+      });
+    });
+  });
+  try {
+    const projects = Array.from({ length: 25 }, (_, index) => ({ id: `p${index}` }));
+    const rows = await readProjectRailRows(projects, null, 10);
+    assert.equal(started, 8, "only the bounded worker pool starts network requests");
+    assert.equal(rows.length, projects.length, "queued projects still receive an honest timeout row");
+    assert.ok(rows.every((row) => /Timed out reading this project's team/.test(row.crewError ?? "")));
+    assert.ok(signals.every((signal) => signal.aborted), "active requests are cancelled at the shared deadline");
   } finally {
     cachedProjects.setProjectAgentReader(async () => []);
   }

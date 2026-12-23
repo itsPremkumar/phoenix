@@ -32,6 +32,7 @@ import { absoluteStamp, isRecent, PRESENCE_WINDOW_SECONDS, relTime } from "./tim
 
 /** Keep a 500-project rail refresh from opening hundreds of requests at once. */
 const PROJECT_RAIL_MAX_CONCURRENT_READS = 8;
+const PROJECT_RAIL_TIMEOUT_MESSAGE = "Timed out reading this project's team.";
 
 /**
  * The marker for a value the Gateway did not report.
@@ -233,6 +234,10 @@ export interface ProjectRailRow {
  * `leadsSelectedBot` is `null` for a null bot name — with no bot selected the
  * question is not asked, and answering "no" would claim the project belongs to
  * nobody.
+ *
+ * Crew reads use a small worker pool and one deadline for the full refresh. At
+ * the deadline, active requests are aborted and queued projects receive timeout
+ * rows without opening more connections.
  */
 export async function readProjectRailRows(
   projects: ReadonlyArray<Pick<Project, "id">>,
@@ -241,6 +246,8 @@ export async function readProjectRailRows(
 ): Promise<ProjectRailRow[]> {
   const rows: ProjectRailRow[] = [];
   let nextProjectIndex = 0;
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), deadlineMs);
   const readNextProject = async (): Promise<void> => {
     while (true) {
       const projectIndex = nextProjectIndex;
@@ -248,21 +255,18 @@ export async function readProjectRailRows(
       const project = projects[projectIndex];
       if (!project) return;
 
-      const controller = new AbortController();
-      const crew = await withDeadline(
-        listProjectAgents(project.id, controller.signal),
-        deadlineMs,
-        () => controller.abort(),
-      ).then(
-        (members) => ({
-          members: members.map((member) => member.bot_name) as string[] | null,
-          error: null as string | null,
-        }),
-        (error: unknown) => ({
-          members: null as string[] | null,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
+      const crew = deadline.signal.aborted
+        ? { members: null, error: PROJECT_RAIL_TIMEOUT_MESSAGE }
+        : await withAbort(listProjectAgents(project.id, deadline.signal), deadline.signal).then(
+            (members) => ({
+              members: members.map((member) => member.bot_name) as string[] | null,
+              error: null as string | null,
+            }),
+            (error: unknown) => ({
+              members: null as string[] | null,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
       rows[projectIndex] = {
         projectId: project.id,
         conversationCount: null,
@@ -276,8 +280,12 @@ export async function readProjectRailRows(
   };
 
   const workerCount = Math.min(PROJECT_RAIL_MAX_CONCURRENT_READS, projects.length);
-  await Promise.all(Array.from({ length: workerCount }, () => readNextProject()));
-  return rows;
+  try {
+    await Promise.all(Array.from({ length: workerCount }, () => readNextProject()));
+    return rows;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Count only conversations in the thread list currently loaded by ChatView. */
@@ -293,19 +301,21 @@ export function countLoadedProjectConversations(
   return counts;
 }
 
-function withDeadline<T>(work: Promise<T>, ms: number, onTimeout: () => void): Promise<T> {
+function withAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error(PROJECT_RAIL_TIMEOUT_MESSAGE));
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      onTimeout();
-      reject(new Error("Timed out reading this project's team."));
-    }, ms);
+    const onAbort = () => {
+      signal.removeEventListener("abort", onAbort);
+      reject(new Error(PROJECT_RAIL_TIMEOUT_MESSAGE));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
     work.then(
       (value) => {
-        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
         resolve(value);
       },
       (error) => {
-        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
         reject(error);
       },
     );
