@@ -37,6 +37,78 @@ const NOT_IMPLEMENTED_DETAIL =
   "This surface is not implemented by the Phoenix runtime. The request was relayed to the " +
   "local Phoenix server and the server does not serve this route.";
 
+/** Bound the lookahead needed to classify a whitespace-only route miss. */
+const NOT_FOUND_BODY_LOOKAHEAD_LIMIT_BYTES = 64 * 1024;
+
+interface InspectedNotFoundBody {
+  routeMissing: boolean;
+  body: ReadableStream<Uint8Array> | null;
+}
+
+function replayNotFoundBody(
+  prefix: Uint8Array[],
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  upstreamDone = false,
+): ReadableStream<Uint8Array> {
+  let prefixIndex = 0;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const chunk = prefix[prefixIndex];
+      if (chunk !== undefined) {
+        controller.enqueue(chunk);
+        prefixIndex += 1;
+        return;
+      }
+      if (upstreamDone) {
+        controller.close();
+        return;
+      }
+
+      try {
+        const next = await reader.read();
+        if (next.done) controller.close();
+        else controller.enqueue(next.value);
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      await reader.cancel(reason);
+    },
+  });
+}
+
+/**
+ * Distinguish the runtime's empty route-miss response without buffering a
+ * resource error body. Whitespace-only bodies retain the old route-miss
+ * behavior up to the lookahead limit; larger bodies are passed through.
+ */
+async function inspectNotFoundBody(response: Response): Promise<InspectedNotFoundBody> {
+  const reader = response.body?.getReader();
+  if (!reader) return { routeMissing: true, body: null };
+
+  const prefix: Uint8Array[] = [];
+  const decoder = new TextDecoder();
+  let prefixBytes = 0;
+
+  while (true) {
+    const result = await reader.read();
+    if (result.done) {
+      if (decoder.decode().trim()) {
+        return { routeMissing: false, body: replayNotFoundBody(prefix, reader, true) };
+      }
+      return { routeMissing: true, body: null };
+    }
+
+    prefix.push(result.value);
+    prefixBytes += result.value.byteLength;
+    const decoded = decoder.decode(result.value, { stream: true });
+    if (decoded.trim() || prefixBytes > NOT_FOUND_BODY_LOOKAHEAD_LIMIT_BYTES) {
+      return { routeMissing: false, body: replayNotFoundBody(prefix, reader) };
+    }
+  }
+}
+
 /** Build the backend that talks to the Phoenix runtime. */
 function createBackend(requestHeaders: Headers, signal?: AbortSignal): RelayBackend {
   const token = phoenixApiToken();
@@ -163,12 +235,13 @@ export async function relay(request: Request, path: string): Promise<Response> {
   if (response.status === 404) {
     // The runtime answers a route it does not have with an empty body, and
     // a resource it does have with a reason. An empty 404 is a routing
-    // miss, and it is reported as such rather than as "not found".
-    const text = await response.text();
-    if (!text.trim()) {
+    // miss, and it is reported as such rather than as "not found". Inspect
+    // only a bounded prefix so a large resource error stays streaming.
+    const inspected = await inspectNotFoundBody(response);
+    if (inspected.routeMissing) {
       return jsonResponse({ detail: NOT_IMPLEMENTED_DETAIL }, 501);
     }
-    return new Response(text, {
+    return new Response(inspected.body, {
       status: response.status,
       headers: pickResponseHeaders(response.headers),
     });

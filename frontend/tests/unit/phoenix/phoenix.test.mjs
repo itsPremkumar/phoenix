@@ -786,6 +786,51 @@ test("a resource the runtime does not have keeps its own reason", async () => {
   }
 });
 
+test("a resource 404 with malformed UTF-8 keeps its original bytes", async () => {
+  const stub = stubFetch(async () => new Response(new Uint8Array([0xff]), { status: 404 }));
+  try {
+    const response = await relay(relayRequest("/threads/nope/messages"), "/threads/nope/messages");
+    assert.equal(response.status, 404);
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), new Uint8Array([0xff]));
+  } finally {
+    stub.restore();
+  }
+});
+
+test("a large resource 404 is returned before its body is fully read", async () => {
+  let pulls = 0;
+  const chunkCount = 32;
+  const chunkBytes = 16 * 1024;
+  const encoder = new TextEncoder();
+  const stub = stubFetch(
+    async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (pulls >= chunkCount) {
+              controller.close();
+              return;
+            }
+            const content = pulls === 0 ? '{"detail":"resource unavailable"}' : "x".repeat(chunkBytes);
+            controller.enqueue(encoder.encode(content));
+            pulls += 1;
+          },
+        }),
+        { status: 404, headers: { "Content-Type": "application/json" } },
+      ),
+  );
+  try {
+    const response = await relay(relayRequest("/threads/nope/messages"), "/threads/nope/messages");
+    assert.equal(response.status, 404);
+    assert.ok(pulls < chunkCount, "the relay must return before draining the upstream body");
+    const text = await response.text();
+    assert.match(text, /^\{"detail":"resource unavailable"\}/);
+    assert.equal(pulls, chunkCount, "the downstream reader receives the full error body");
+  } finally {
+    stub.restore();
+  }
+});
+
 test("a route the runtime has is forwarded and its body published", async () => {
   const stub = stubFetch(
     async () =>
