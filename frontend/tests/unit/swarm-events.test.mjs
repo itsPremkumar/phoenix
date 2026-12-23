@@ -71,6 +71,23 @@ test("the server error frame is surfaced through onError, not folded into a refr
   assert.equal(error, "the swarm journal is unreadable");
 });
 
+test("CRLF frames split across network chunks still notify and end", async () => {
+  const result = await consume("swm_crlf", [
+    "id: swm_crlf:1\r",
+    "\nevent: swarm.started\r\n",
+    "data: {}\r\r",
+    "\nevent: end\r\ndata: {}\r\n\r\n",
+  ]);
+  assert.deepEqual(result.seen, ["event", "end"]);
+  assert.equal(result.calls[0].init?.headers?.["Last-Event-ID"], undefined);
+});
+
+test("an oversized unterminated event fails instead of growing the stream buffer", async () => {
+  const { seen, error } = await consume("swm_oversized", [`data: ${"x".repeat(1_100_000)}`]);
+  assert.deepEqual(seen, ["error"]);
+  assert.match(error, /swarm event frame exceeds the 1 MiB limit/);
+});
+
 test("a reconnect sends Last-Event-ID and a terminal end clears it", async () => {
   const swarmId = "swm_resume";
   const first = await consume(swarmId, [

@@ -92,6 +92,8 @@ export interface SwarmEventStreamHandle {
  * stream (a terminal swarm has nothing to resume).
  */
 const resumeCursors = new Map<string, string>();
+const MAX_SWARM_EVENT_FRAME_BYTES = 1024 * 1024;
+const SWARM_EVENT_DECODE_CHUNK_BYTES = 64 * 1024;
 
 /** One SSE frame split into the fields this client uses. */
 interface SseFrame {
@@ -191,40 +193,71 @@ export function subscribeSwarmEvents(swarmId: string, handlers: SwarmEventStream
     }
     const reader = body.getReader();
     const decoder = new TextDecoder();
+    const byteLengthEncoder = new TextEncoder();
     let buffer = "";
+    let frameLines: string[] = [];
+    let frameBytes = 0;
+    const consumeFrame = (frame: SseFrame): boolean => {
+      if (frame.id) resumeCursors.set(swarmId, frame.id);
+      if (frame.event === "end") {
+        // Terminal: a later subscription for this swarm must start fresh.
+        resumeCursors.delete(swarmId);
+        close();
+        handlers.onEnd();
+        return false;
+      }
+      if (frame.event === "error") {
+        fail(errorReason(frame.data));
+        return false;
+      }
+      if (frame.event === "gap") {
+        // The server labelled a hole it could not replay. The stream is
+        // still healthy, so this is a notice, not a failure - and not one
+        // more anonymous event either.
+        lastGap = gapNotice(frame.data);
+        handlers.onGap?.(lastGap);
+      }
+      handlers.onEvent();
+      return true;
+    };
+    const drain = (final: boolean): boolean => {
+      for (;;) {
+        const index = buffer.search(/[\r\n]/);
+        if (index < 0 || (!final && buffer[index] === "\r" && index === buffer.length - 1)) break;
+        const delimiterBytes = buffer[index] === "\r" && buffer[index + 1] === "\n" ? 2 : 1;
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + delimiterBytes);
+        frameBytes += byteLengthEncoder.encode(line).byteLength + delimiterBytes;
+        if (frameBytes > MAX_SWARM_EVENT_FRAME_BYTES) {
+          throw new Error("swarm event frame exceeds the 1 MiB limit");
+        }
+        if (!line) {
+          const keepReading = consumeFrame(parseFrame(frameLines.join("\n")));
+          frameLines = [];
+          frameBytes = 0;
+          if (!keepReading) return false;
+        } else {
+          frameLines.push(line);
+        }
+      }
+      if (byteLengthEncoder.encode(buffer).byteLength + frameBytes > MAX_SWARM_EVENT_FRAME_BYTES) {
+        throw new Error("swarm event frame exceeds the 1 MiB limit");
+      }
+      return true;
+    };
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (closed) return;
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let boundary = buffer.indexOf("\n\n");
-        while (boundary !== -1) {
-          const frame = parseFrame(buffer.slice(0, boundary));
-          buffer = buffer.slice(boundary + 2);
-          if (frame.id) resumeCursors.set(swarmId, frame.id);
-          if (frame.event === "end") {
-            // Terminal: a later subscription for this swarm must start fresh.
-            resumeCursors.delete(swarmId);
-            close();
-            handlers.onEnd();
-            return;
-          }
-          if (frame.event === "error") {
-            fail(errorReason(frame.data));
-            return;
-          }
-          if (frame.event === "gap") {
-            // The server labelled a hole it could not replay. The stream is
-            // still healthy, so this is a notice, not a failure - and not one
-            // more anonymous event either.
-            lastGap = gapNotice(frame.data);
-            handlers.onGap?.(lastGap);
-          }
-          handlers.onEvent();
-          boundary = buffer.indexOf("\n\n");
+        for (let offset = 0; offset < value.byteLength; offset += SWARM_EVENT_DECODE_CHUNK_BYTES) {
+          const end = Math.min(offset + SWARM_EVENT_DECODE_CHUNK_BYTES, value.byteLength);
+          buffer += decoder.decode(value.subarray(offset, end), { stream: true });
+          if (!drain(false)) return;
         }
       }
+      buffer += decoder.decode();
+      if (!drain(true)) return;
     } catch (err) {
       fail(errMsg(err));
       return;
