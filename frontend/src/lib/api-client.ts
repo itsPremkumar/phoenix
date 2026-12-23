@@ -157,28 +157,37 @@ function isRetryable(error: unknown): boolean {
   return true; // network / timeout / unreadable response
 }
 
+export async function readApiErrorBody(response: Response): Promise<unknown | null> {
+  try {
+    const body = await readResponseTextWithLimit(response);
+    return body.truncated || !body.text ? null : JSON.parse(body.text);
+  } catch {
+    // Unreadable or non-JSON body: callers keep the status sentence only.
+  }
+  return null;
+}
+
 export async function readApiErrorDetail(
   response: Response,
   mode?: ClientOptions["parseBody"],
 ): Promise<string | null> {
-  try {
-    const body = await readResponseTextWithLimit(response);
-    if (mode === "text") {
+  if (mode === "text") {
+    try {
+      const body = await readResponseTextWithLimit(response);
       const text = body.text.trim();
       if (!text) return null;
       return body.truncated ? `${text}\n[response detail truncated]` : text;
+    } catch {
+      return null;
     }
-    // "auto", "json" and omitted keep the original JSON-first extraction.
-    if (body.truncated) return null;
-    const data: unknown = JSON.parse(body.text);
-    if (data && typeof data === "object") {
-      const record = data as Record<string, unknown>;
-      const candidate = record["detail"] ?? record["error"];
-      if (typeof candidate === "string" && candidate !== "") return candidate;
-      if (Array.isArray(candidate)) return candidate.map((item) => String(item)).join("; ");
-    }
-  } catch {
-    // Unreadable or non-JSON body: keep the status sentence only.
+  }
+  // "auto", "json" and omitted keep the original JSON-first extraction.
+  const data = await readApiErrorBody(response);
+  if (data && typeof data === "object") {
+    const record = data as Record<string, unknown>;
+    const candidate = record["detail"] ?? record["error"];
+    if (typeof candidate === "string" && candidate !== "") return candidate;
+    if (Array.isArray(candidate)) return candidate.map((item) => String(item)).join("; ");
   }
   return null;
 }

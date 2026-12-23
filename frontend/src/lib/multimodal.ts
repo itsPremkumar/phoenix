@@ -1,16 +1,17 @@
-import { apiUrl, csrfToken } from "./api-client";
+import { apiUrl, csrfToken, readApiErrorBody } from "./api-client";
 
 /**
  * Typed client for the 5 multimodal HTTP endpoints.
  *
  * Deliberately uses raw `fetch` (not `apiFetch`): `apiFetch` throws a generic
- * `ApiClientError` on any !ok response, which would discard the 503 body that
- * carries the honest `{capability, attempts, message}` chain. Every failure is
- * re-raised as `MultimodalError` preserving status, capability, and attempts —
- * the UI must always be able to show *why* a capability failed.
+ * `ApiClientError` on any !ok response, which would discard the bounded 503
+ * payload carrying the `{capability, attempts, message}` chain. Every failure
+ * is re-raised as `MultimodalError` preserving status, capability, and attempts
+ * when the payload fits the shared diagnostic cap.
  */
 
-type ProbeStatus = "available" | "not_installed" | "not_configured" | "skipped_no_provider" | "probe_failed";
+type ProbeStatus =
+  "available" | "not_installed" | "not_configured" | "skipped_no_provider" | "probe_failed";
 
 interface CapabilityRow {
   capability: string;
@@ -70,8 +71,6 @@ interface SttResult {
   note?: string;
 }
 
-
-
 /** Honest failure: HTTP status + capability + the real attempt chain (may be empty). */
 export class MultimodalError extends Error {
   readonly status: number;
@@ -79,7 +78,13 @@ export class MultimodalError extends Error {
   readonly attempts: AttemptRow[];
   readonly detail: string | undefined;
 
-  constructor(status: number, capability: string, message: string, attempts: AttemptRow[] = [], detail?: string) {
+  constructor(
+    status: number,
+    capability: string,
+    message: string,
+    attempts: AttemptRow[] = [],
+    detail?: string,
+  ) {
     super(message);
     this.name = "MultimodalError";
     this.status = status;
@@ -90,24 +95,30 @@ export class MultimodalError extends Error {
 
   /** Render the attempt chain: "T1/(configured): ImportError(...) → T2/edge-tts: ...". */
   formatAttempts(): string {
-    return this.attempts.map((attempt) => `${attempt.tier}/${attempt.engine}: ${attempt.error}`).join(" → ");
+    return this.attempts
+      .map((attempt) => `${attempt.tier}/${attempt.engine}: ${attempt.error}`)
+      .join(" → ");
   }
 }
 
 /** FastAPI nests `HTTPException(detail=...)` under a top-level "detail" key. */
 async function errorFromResponse(response: Response, capability: string): Promise<MultimodalError> {
-  let payload: unknown;
-  try {
-    payload = await response.json();
-  } catch {
-    return new MultimodalError(response.status, capability, `HTTP ${response.status} ${response.statusText}`.trim());
+  const payload = await readApiErrorBody(response);
+  if (payload === null) {
+    return new MultimodalError(
+      response.status,
+      capability,
+      `HTTP ${response.status} ${response.statusText}`.trim(),
+    );
   }
-  const outer = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+  const outer =
+    payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
   const detail = outer ? outer["detail"] : undefined;
   if (detail && typeof detail === "object" && !Array.isArray(detail)) {
     const d = detail as Record<string, unknown>;
     const attempts = Array.isArray(d["attempts"]) ? (d["attempts"] as AttemptRow[]) : [];
-    const message = typeof d["message"] === "string" && d["message"] ? d["message"] : `HTTP ${response.status}`;
+    const message =
+      typeof d["message"] === "string" && d["message"] ? d["message"] : `HTTP ${response.status}`;
     const cap = typeof d["capability"] === "string" ? d["capability"] : capability;
     const errorKind = typeof d["error"] === "string" ? d["error"] : undefined;
     return new MultimodalError(response.status, cap, message, attempts, errorKind);
@@ -118,15 +129,27 @@ async function errorFromResponse(response: Response, capability: string): Promis
   if (Array.isArray(detail)) {
     // FastAPI request-validation shape: [{loc, msg, type}, ...].
     const message = detail
-      .map((entry) => (entry && typeof entry === "object" && "msg" in entry ? String((entry as { msg: unknown }).msg) : JSON.stringify(entry)))
+      .map((entry) =>
+        entry && typeof entry === "object" && "msg" in entry
+          ? String((entry as { msg: unknown }).msg)
+          : JSON.stringify(entry),
+      )
       .join("; ");
     if (message) return new MultimodalError(response.status, capability, message);
   }
-  return new MultimodalError(response.status, capability, `HTTP ${response.status} ${response.statusText}`.trim());
+  return new MultimodalError(
+    response.status,
+    capability,
+    `HTTP ${response.status} ${response.statusText}`.trim(),
+  );
 }
 
-/** Mirrors apiFetch (CSRF cookie, credentials, no redirects) but keeps error bodies. */
-async function request(path: string, capability: string, init: RequestInit = {}): Promise<Response> {
+/** Mirrors apiFetch (CSRF cookie, credentials, no redirects) with bounded error details. */
+async function request(
+  path: string,
+  capability: string,
+  init: RequestInit = {},
+): Promise<Response> {
   const method = (init.method || "GET").toUpperCase();
   const headers = new Headers(init.headers);
   if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !headers.has("X-CSRF-Token")) {
@@ -145,12 +168,17 @@ async function request(path: string, capability: string, init: RequestInit = {})
     });
   } catch {
     if (init.signal?.aborted) {
-      if (typeof DOMException !== "undefined") throw new DOMException("Request cancelled", "AbortError");
+      if (typeof DOMException !== "undefined")
+        throw new DOMException("Request cancelled", "AbortError");
       const aborted = new Error("Request cancelled");
       aborted.name = "AbortError";
       throw aborted;
     }
-    throw new MultimodalError(0, capability, "The request could not be completed. Check your connection.");
+    throw new MultimodalError(
+      0,
+      capability,
+      "The request could not be completed. Check your connection.",
+    );
   }
   if (!response.ok) throw await errorFromResponse(response, capability);
   return response;
@@ -173,24 +201,27 @@ export interface TtsAudio {
  * POST /api/multimodal/tts → binary audio + X-Alpha-Engine / X-Alpha-Tier headers.
  * Never returns an empty blob: zero-byte responses are raised as exhaustion.
  */
-export async function synthesizeSpeech(text: string, options: { voice?: string; engine?: string; signal?: AbortSignal } = {}): Promise<TtsAudio> {
-  const response = await request(
-    "/api/multimodal/tts",
-    "tts",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      ...(options.signal ? { signal: options.signal } : {}),
-      body: JSON.stringify({
-        text,
-        ...(options.voice ? { voice: options.voice } : {}),
-        ...(options.engine ? { engine: options.engine } : {}),
-      }),
-    },
-  );
+export async function synthesizeSpeech(
+  text: string,
+  options: { voice?: string; engine?: string; signal?: AbortSignal } = {},
+): Promise<TtsAudio> {
+  const response = await request("/api/multimodal/tts", "tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    ...(options.signal ? { signal: options.signal } : {}),
+    body: JSON.stringify({
+      text,
+      ...(options.voice ? { voice: options.voice } : {}),
+      ...(options.engine ? { engine: options.engine } : {}),
+    }),
+  });
   const blob = await response.blob();
   if (blob.size === 0) {
-    throw new MultimodalError(response.status || 503, "tts", "serving engine returned 0 audio bytes");
+    throw new MultimodalError(
+      response.status || 503,
+      "tts",
+      "serving engine returned 0 audio bytes",
+    );
   }
   return {
     blob,
