@@ -239,7 +239,7 @@ export async function readProjectRailRows(
   botName: string | null,
   deadlineMs = 8000,
 ): Promise<ProjectRailRow[]> {
-  const rows = new Array<ProjectRailRow>(projects.length);
+  const rows: ProjectRailRow[] = [];
   let nextProjectIndex = 0;
   const readNextProject = async (): Promise<void> => {
     while (true) {
