@@ -21,12 +21,12 @@
  */
 
 
-import { DEFAULT_AGENT_NAME } from "./default-agent";
-import { absoluteStamp, isRecent, PRESENCE_WINDOW_SECONDS, relTime } from "./time";
-import { listProjectAgents, type Project, type ProjectThread } from "./projects";
-import { threadTitle } from "./threads-ext";
 import type { BotProfile } from "@/types/bots";
 import type { Thread } from "@/types/chat";
+import { DEFAULT_AGENT_NAME } from "./default-agent";
+import { listProjectAgents, type Project, type ProjectThread } from "./projects";
+import { threadTitle } from "./threads-ext";
+import { absoluteStamp, isRecent, PRESENCE_WINDOW_SECONDS, relTime } from "./time";
 
 /* ── counts ─────────────────────────────────────────────────────────────── */
 
@@ -238,7 +238,12 @@ export async function readProjectRailRows(
 ): Promise<ProjectRailRow[]> {
   return Promise.all(
     projects.map(async (project): Promise<ProjectRailRow> => {
-      const crew = await withDeadline(listProjectAgents(project.id), deadlineMs).then(
+      const controller = new AbortController();
+      const crew = await withDeadline(
+        listProjectAgents(project.id, controller.signal),
+        deadlineMs,
+        () => controller.abort(),
+      ).then(
           (members) => ({
             members: members.map((member) => member.bot_name) as string[] | null,
             error: null as string | null,
@@ -274,9 +279,12 @@ export function countLoadedProjectConversations(
   return counts;
 }
 
-function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+function withDeadline<T>(work: Promise<T>, ms: number, onTimeout: () => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Timed out reading this project's team.")), ms);
+    const timer = setTimeout(() => {
+      onTimeout();
+      reject(new Error("Timed out reading this project's team."));
+    }, ms);
     work.then(
       (value) => {
         clearTimeout(timer);

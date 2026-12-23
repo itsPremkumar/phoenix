@@ -72,7 +72,9 @@ const SIBLING_STUBS = {
   ].join(NL),
   "projects.mjs": [
     "export const calls = [];",
-    "export const listProjectAgents = async (projectId) => { calls.push(projectId); return []; };",
+    "export let projectAgentReader = async () => [];",
+    "export const setProjectAgentReader = (reader) => { projectAgentReader = reader; };",
+    "export const listProjectAgents = (projectId, signal) => { calls.push({ projectId, signal }); return projectAgentReader(projectId, signal); };",
   ].join(NL),
   "threads-ext.mjs": "export const threadTitle = () => null;",
   // `chat-shell.ts` reads the default agent's name to build the context
@@ -84,12 +86,14 @@ const SIBLING_STUBS = {
 };
 
 let cached = null;
+let cachedProjects = null;
 async function loadChatShell() {
   if (cached) return cached;
   const dir = mkdtempSync(join(tmpdir(), "alpha-chat-shell-"));
   for (const [name, body] of Object.entries(SIBLING_STUBS)) {
     writeFileSync(join(dir, name), body, "utf8");
   }
+  cachedProjects = await import(pathToFileURL(join(dir, "projects.mjs")).href);
   // Rewrites point at the sibling stubs through an ABSOLUTE file URL: a
   // relative `../../src/lib/...` path only resolves when the OS temp dir
   // happens to sit two levels below `frontend/`, which it does not on every
@@ -243,7 +247,29 @@ test("project rail counts loaded threads without fetching project histories", as
     chatShellSource.indexOf("function withDeadline"),
   ));
   assert.doesNotMatch(implementation, /projectThreads\(/, "history must not be re-read per project");
-  assert.match(implementation, /listProjectAgents\(project\.id\)/, "crew presence stays available");
+  assert.match(implementation, /listProjectAgents\(project\.id, controller\.signal\)/, "crew presence stays abortable");
+});
+
+test("a timed-out project crew read aborts its request", async () => {
+  const { readProjectRailRows } = await loadChatShell();
+  const signals = [];
+  cachedProjects.setProjectAgentReader((projectId, signal) => {
+    assert.equal(projectId, "p1");
+    signals.push(signal);
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("the request was aborted")), {
+        once: true,
+      });
+    });
+  });
+  try {
+    const rows = await readProjectRailRows([{ id: "p1" }], null, 5);
+    assert.match(rows[0].crewError ?? "", /Timed out reading this project's team/);
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0].aborted, true, "the underlying request must observe the deadline");
+  } finally {
+    cachedProjects.setProjectAgentReader(async () => []);
+  }
 });
 
 test("the agent selector is reachable from the keyboard, not click-only", () => {

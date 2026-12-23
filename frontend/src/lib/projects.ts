@@ -1,7 +1,7 @@
-import { get, send, pick } from "./http";
 import { roomMessageCount } from "./comm";
-import { projectRooms } from "./project-hub";
 import { SEED_BLANK_TEMPLATE, SEED_PROJECT_TEMPLATES } from "./generated/project-templates";
+import { get, pick, req, send } from "./http";
+import { projectRooms } from "./project-hub";
 
 export interface Project {
   id: string;
@@ -333,8 +333,14 @@ function toProjectMember(row: unknown, projectId: string): ProjectMember {
   };
 }
 
-export async function listProjectAgents(projectId: string): Promise<ProjectMember[]> {
-  const data = await get<{ members?: unknown }>(`/projects/${encodeURIComponent(projectId)}/presence`);
+export async function listProjectAgents(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<ProjectMember[]> {
+  const path = `/projects/${encodeURIComponent(projectId)}/presence`;
+  const data = signal
+    ? await req<{ members?: unknown }>(path, { signal })
+    : await get<{ members?: unknown }>(path);
   if (!Array.isArray(data.members)) throw new Error("The server returned an unreadable project team.");
   return data.members.map((row) => toProjectMember(row, projectId));
 }

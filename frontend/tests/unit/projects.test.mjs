@@ -31,6 +31,11 @@ function loadProjects(overrides = {}) {
       if (overrides.get) return overrides.get(path, calls.length);
       return {};
     },
+    async req(path, init) {
+      calls.push({ path, method: init?.method ?? "GET", signal: init?.signal });
+      if (overrides.req) return overrides.req(path, init, calls.length);
+      return {};
+    },
     async send(path, method, payload) {
       calls.push({ path, method, payload });
       if (overrides.send) return overrides.send(path, method, payload, calls.length);
@@ -198,6 +203,14 @@ test("project team clients use the real presence, attach, and detach routes", as
     ],
     role: "reviewer",
   });
+});
+
+test("project team lookups forward an abort signal", async () => {
+  const controller = new AbortController();
+  const { projects, calls } = loadProjects({ req: async () => ({ members: [] }) });
+  assert.deepEqual(await projects.listProjectAgents("project/1", controller.signal), []);
+  assert.equal(calls[0].path, "/projects/project%2F1/presence");
+  assert.equal(calls[0].signal, controller.signal);
 });
 
 test("a project scopes conversations only through a non-empty folder", () => {
