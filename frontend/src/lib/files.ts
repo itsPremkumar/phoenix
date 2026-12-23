@@ -15,9 +15,14 @@ class ArtifactPreviewTooLargeError extends Error {
   }
 }
 
+async function cancelArtifactBody(response: Response): Promise<void> {
+  await response.body?.cancel().catch(() => undefined);
+}
+
 async function readArtifactPreview(response: Response): Promise<string> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_ARTIFACT_PREVIEW_BYTES) {
+    await cancelArtifactBody(response);
     throw new ArtifactPreviewTooLargeError();
   }
 
@@ -111,6 +116,7 @@ export async function previewArtifact(threadId: string, path: string): Promise<s
   if (!type.startsWith("text/") && !type.includes("json") && !type.includes("markdown") && type !== "") {
     // Try decoding anyway for typical code/text without content-type
     if (!/\.(txt|md|json|yaml|yml|csv|log|py|ts|tsx|js|jsx|css|html|xml|sh)$/i.test(path)) {
+      await cancelArtifactBody(res);
       throw new Error("Binary file — use download instead of preview.");
     }
   }

@@ -239,6 +239,24 @@ test("artifact preview cancels an oversized stream at its byte limit", async () 
   assert.ok(pulls < chunkCount, "preview must stop before reading the full artifact");
 });
 
+test("artifact preview cancels a response whose declared size is already too large", async () => {
+  let cancelled = false;
+  const f = fixture(
+    () =>
+      new Response(
+        new ReadableStream({
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        { headers: { "Content-Length": "200001" } },
+      ),
+  );
+
+  await assert.rejects(f.files.previewArtifact("thread", "notes.txt"), /too large/);
+  assert.equal(cancelled, true, "early rejection should release the response body");
+});
+
 test("workforce already uses the unified client through http and preserves response shapes", async () => {
   const member = { bot_name: "alice", project_id: "project/1", role_in_project: "worker" };
   const f = fixture((_url, init) => Response.json(init.method === "POST" ? member : { members: [member] }));
