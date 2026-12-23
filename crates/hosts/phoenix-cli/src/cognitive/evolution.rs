@@ -1,25 +1,217 @@
 use anyhow::{bail, Context, Result};
 use phoenix_config::Config;
 use phoenix_evolution::{
-    build_dataset, CandidateRegistry, DatasetSource, EvolutionConfig, EvolutionService,
-    EvolutionTarget, TargetKind,
+    build_dataset, CandidateRegistry, DatasetSource, DecisionRecord, EvolutionConfig,
+    EvolutionOutcome, EvolutionService, EvolutionTarget, StoredVersion, TargetKind,
 };
 use serde_json::{json, Value};
 
 async fn service(config: &Config) -> Result<EvolutionService> {
     let (store, _) = crate::exec::open_store(config, false).await?;
+    let store = std::sync::Arc::new(store);
+    let usage_sink = std::sync::Arc::new(crate::governance::usage::StoreUsageSink::new(
+        store.as_ref().clone(),
+    ));
     let evolution = EvolutionConfig::from(&config.evolution);
     evolution
         .validate()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
-    let registry = CandidateRegistry::new(std::sync::Arc::new(store));
-    let models = phoenix_models::build_router(config, None, None)
+    let registry = CandidateRegistry::new(store);
+    let models = phoenix_models::build_router(config, Some(usage_sink), None)
         .map_err(|error| anyhow::anyhow!("could not build the provider router: {error}"))?;
     Ok(EvolutionService::new(registry, evolution, Some(models)))
 }
 
 fn load_config() -> Result<Config> {
-    Ok(Config::load().unwrap_or_default())
+    match Config::load() {
+        Ok(config) => Ok(config),
+        Err(phoenix_config::ConfigError::NotFound(_)) => Ok(Config::default()),
+        Err(error) => Err(anyhow::anyhow!(
+            "the configuration could not be loaded: {error}. Fix phoenix.toml, or point \
+             PHOENIX_CONFIG at the file to use."
+        )),
+    }
+}
+
+/// The live stored version of a target, if any.
+///
+/// The live pointer is the effective content of the target: a fresh run must
+/// optimize what is actually active rather than stale on-disk text.
+fn live_version(versions: &[StoredVersion]) -> Option<&StoredVersion> {
+    versions.iter().find(|version| version.live)
+}
+
+/// The live version number, or 0 when the target has no live version.
+fn live_version_number(versions: &[StoredVersion]) -> i64 {
+    live_version(versions).map_or(0, |version| version.version)
+}
+
+/// The body of a stored skill version.
+///
+/// A promotion stores a whole reassembled SKILL.md (frontmatter and body),
+/// while a run optimizes only the body. A stored version that cannot be parsed
+/// is refused instead of being truncated into a misleading baseline.
+fn stored_skill_body(target_name: &str, version: &StoredVersion) -> Result<String> {
+    let document = phoenix_evolution::skill::SkillDocument::parse(
+        std::path::PathBuf::from(target_name),
+        version.body.clone(),
+    )
+    .map_err(|error| {
+        anyhow::anyhow!(
+            "the live version {} of the skill `{target_name}` is not a valid skill document: \
+             {error}. Roll the target back or re-promote a reviewed candidate.",
+            version.version
+        )
+    })?;
+    Ok(document.body)
+}
+
+/// The text a fresh run starts from.
+///
+/// When a version is live it is the effective content and wins over the
+/// on-disk skill or the caller's `--baseline`; otherwise the caller-supplied
+/// text is used. Empty content is refused: it would evaluate every candidate
+/// against nothing.
+fn baseline_text(
+    kind: TargetKind,
+    target_name: &str,
+    disk: Option<&str>,
+    live: Option<&StoredVersion>,
+) -> Result<String> {
+    let text = match live {
+        Some(version) => match kind {
+            TargetKind::Skill => stored_skill_body(target_name, version)?,
+            _ => version.body.clone(),
+        },
+        None => match disk {
+            Some(text) => text.to_string(),
+            None if kind == TargetKind::Skill => {
+                bail!("the skill `{target_name}` has no readable SKILL.md and no stored version")
+            }
+            None => bail!("a prompt or tool-description target needs --baseline"),
+        },
+    };
+    if text.trim().is_empty() {
+        bail!("the target's current text is empty");
+    }
+    Ok(text)
+}
+
+/// The live version the latest approval of a candidate was made against.
+///
+/// A promotion is guarded by the state the reviewer actually saw: when the
+/// target has moved since the approval, the service refuses the stale
+/// promotion instead of stacking a new version on a baseline nobody reviewed.
+fn approved_checkpoint(decisions: &[DecisionRecord], candidate_id: &str) -> Option<i64> {
+    decisions
+        .iter()
+        .rev()
+        .find(|decision| {
+            decision.decision == "approved"
+                && decision.candidate_id.as_deref() == Some(candidate_id)
+        })
+        .and_then(|decision| decision.baseline_version)
+}
+
+/// What a non-terminal experiment row needs after a run stopped without
+/// recording its own outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatusRepair {
+    None,
+    RecordCancelled,
+    RecordFailed,
+}
+
+/// The repair a client owes an experiment whose run just ended.
+///
+/// Only a `running` row is repaired: a terminal status is evidence and is
+/// never overwritten, and an unrecognised stored status is left untouched
+/// rather than guessed at.
+fn status_repair(status: &str, interrupted: bool) -> StatusRepair {
+    if status != "running" {
+        return StatusRepair::None;
+    }
+    if interrupted {
+        StatusRepair::RecordCancelled
+    } else {
+        StatusRepair::RecordFailed
+    }
+}
+
+/// Persist a terminal experiment status when the run ended without one.
+///
+/// This is what keeps the status durable when the initiating client stops
+/// waiting (Ctrl+C or a dropped run): the experiment row, not the client
+/// connection, is the record of what happened.
+async fn repair_experiment_status(
+    service: &EvolutionService,
+    experiment_id: &str,
+    interrupted: bool,
+    error: Option<&str>,
+) -> Result<()> {
+    let Some(experiment) = service.registry().experiment(experiment_id).await? else {
+        return Ok(());
+    };
+    let (status, stage, detail) = match status_repair(&experiment.status, interrupted) {
+        StatusRepair::None => return Ok(()),
+        StatusRepair::RecordCancelled => ("cancelled", "cancelled", "interrupted by the operator"),
+        StatusRepair::RecordFailed => (
+            "failed",
+            "failed",
+            error.unwrap_or("the run ended without a recorded outcome"),
+        ),
+    };
+    service
+        .registry()
+        .finish_experiment(
+            experiment_id,
+            status,
+            stage,
+            experiment.baseline_score,
+            experiment.best_score,
+            Some(detail),
+        )
+        .await?;
+    tracing::info!(
+        experiment = experiment_id,
+        status,
+        detail,
+        "recorded a terminal evolution status after the client stopped waiting"
+    );
+    Ok(())
+}
+
+/// Start an evolution run and keep its durable status terminal even when the
+/// operator disconnects the terminal.
+///
+/// Ctrl+C drops the in-flight run (its own guards cancel the agent work) and
+/// records the experiment as cancelled before the process exits.
+async fn run_until_interrupted(
+    service: &EvolutionService,
+    target: &EvolutionTarget,
+    baseline: &str,
+    source: DatasetSource,
+    golden: Option<&str>,
+    experiment_id: &str,
+) -> Result<EvolutionOutcome> {
+    let run = service.start(target, baseline, source, golden, Vec::new(), experiment_id);
+    tokio::select! {
+        result = run => result.map_err(anyhow::Error::from),
+        _ = tokio::signal::ctrl_c() => {
+            if let Err(repair_error) =
+                repair_experiment_status(service, experiment_id, true, None).await
+            {
+                return Err(repair_error.context(format!(
+                    "the evolution run was interrupted and experiment `{experiment_id}` could not \
+                     be marked cancelled"
+                )));
+            }
+            bail!(
+                "the evolution run was interrupted; experiment `{experiment_id}` is recorded as \
+                 cancelled"
+            )
+        }
+    }
 }
 
 pub async fn list(json_output: bool) -> Result<()> {
@@ -81,6 +273,7 @@ pub async fn show(experiment_id: &str) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("there is no experiment `{experiment_id}`"))?;
     let candidates = service.registry().candidates(experiment_id).await?;
     let decisions = service.registry().decisions(experiment_id).await?;
+    let versions = service.registry().versions(&experiment.target).await?;
     let payload = json!({
         "id": experiment.id,
         "target": experiment.target.key(),
@@ -99,11 +292,21 @@ pub async fn show(experiment_id: &str) -> Result<()> {
             "rejection_reason": candidate.rejection_reason,
             "rationale": candidate.rationale,
         })).collect::<Vec<_>>(),
+        "versions": versions.iter().map(|version| json!({
+            "version": version.version,
+            "live": version.live,
+            "source_candidate_id": version.source_candidate_id,
+            "created_at": version.created_at,
+        })).collect::<Vec<_>>(),
         "decisions": decisions.iter().map(|decision| json!({
             "candidate_id": decision.candidate_id,
             "decision": decision.decision,
             "reason": decision.reason,
             "decided_by": decision.decided_by,
+            "actor_role": decision.actor_role,
+            "baseline_version": decision.baseline_version,
+            "candidate_digest": decision.candidate_digest,
+            "result_version": decision.result_version,
             "created_at": decision.created_at,
         })).collect::<Vec<_>>(),
     });
@@ -153,15 +356,21 @@ pub async fn start(
     if target.name.is_empty() {
         bail!("the target name must not be empty");
     }
-    let current = match kind {
+    // The live stored version is the effective content: optimize it, not the
+    // on-disk skill or the caller's baseline, when one exists.
+    let versions = service.registry().versions(&target).await?;
+    let live = live_version(&versions);
+    let disk = match kind {
         TargetKind::Skill => {
             phoenix_evolution::skill::validate_skill_name(&target.name)?;
-            phoenix_evolution::skill::find_skill(&target.name, None)?.body
+            match live {
+                Some(_) => None,
+                None => Some(phoenix_evolution::skill::find_skill(&target.name, None)?.body),
+            }
         }
-        _ => baseline.map(str::to_string).ok_or_else(|| {
-            anyhow::anyhow!("a prompt or tool-description target needs --baseline")
-        })?,
+        _ => baseline.map(str::to_string),
     };
+    let current = baseline_text(kind, &target.name, disk.as_deref(), live)?;
 
     if let Some(iterations) = iterations {
         service = service.with_iterations(iterations);
@@ -193,19 +402,48 @@ pub async fn start(
     )?;
 
     let experiment_id = format!("exp_{}", phoenix_core::EventId::new().simple());
-    let outcome = service
-        .start(
-            &target,
-            &current,
-            source,
-            golden.as_deref(),
-            Vec::new(),
-            &experiment_id,
-        )
-        .await?;
+    let outcome = match run_until_interrupted(
+        &service,
+        &target,
+        &current,
+        source,
+        golden.as_deref(),
+        &experiment_id,
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            if let Err(repair_error) =
+                repair_experiment_status(&service, &experiment_id, false, Some(&error.to_string()))
+                    .await
+            {
+                tracing::warn!(
+                    experiment = %experiment_id,
+                    %repair_error,
+                    "could not record a terminal status for the failed evolution run"
+                );
+            }
+            return Err(error);
+        }
+    };
+    let persisted_status = service
+        .registry()
+        .experiment(&experiment_id)
+        .await?
+        .map(|experiment| experiment.status);
     let payload = json!({
         "experiment_id": experiment_id,
+        "experiment_status": persisted_status,
         "target": target.key(),
+        "baseline_version": live_version_number(&versions),
+        "baseline_source": if live.is_some() {
+            "registry"
+        } else if kind == TargetKind::Skill {
+            "skill_file"
+        } else {
+            "caller"
+        },
         "stage": outcome.stage.as_str(),
         "iterations": outcome.iterations,
         "baseline_score": outcome.baseline_score,
@@ -243,6 +481,7 @@ pub async fn approve(
             "candidate_id": result.candidate_id,
             "state": "approved",
             "decided_by": result.decided_by,
+            "candidate_digest": result.candidate_digest,
         }))?
     );
     Ok(())
@@ -256,8 +495,22 @@ pub async fn promote(
     let config = load_config()?;
     let service = service(&config).await?;
     let actor = phoenix_evolution::DecisionActor::local_operator();
+    // A named candidate is promoted only against the baseline its approval
+    // recorded. The service re-checks this version inside the commit
+    // transaction, so a target that moved since the review is refused.
+    let expected_version = match candidate_id {
+        Some(id) => approved_checkpoint(&service.registry().decisions(experiment_id).await?, id),
+        None => None,
+    };
     let result = service
-        .promote(experiment_id, candidate_id, &actor, reason, None, None)
+        .promote(
+            experiment_id,
+            candidate_id,
+            &actor,
+            reason,
+            expected_version,
+            None,
+        )
         .await?;
     println!(
         "{}",
@@ -268,6 +521,8 @@ pub async fn promote(
             "version": result.version,
             "state": "promoted",
             "decided_by": result.decided_by,
+            "candidate_digest": result.candidate_digest,
+            "approved_baseline": expected_version,
         }))?
     );
     Ok(())
@@ -344,6 +599,10 @@ pub async fn report(experiment_id: &str) -> Result<()> {
             "decision": decision.decision,
             "reason": decision.reason,
             "decided_by": decision.decided_by,
+            "actor_role": decision.actor_role,
+            "baseline_version": decision.baseline_version,
+            "candidate_digest": decision.candidate_digest,
+            "result_version": decision.result_version,
             "created_at": decision.created_at,
         })).collect::<Vec<_>>(),
     });
@@ -435,5 +694,161 @@ fn format_score(value: Option<f64>) -> String {
     match value {
         Some(score) => format!("{score:.3}"),
         None => "-".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn version(number: i64, body: &str, live: bool) -> StoredVersion {
+        StoredVersion {
+            version: number,
+            body: body.to_string(),
+            live,
+            source_candidate_id: None,
+            created_at: "2026-12-23T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn the_live_version_is_the_effective_one() {
+        let versions = [version(1, "one", false), version(2, "two", true)];
+        assert_eq!(
+            live_version(&versions).map(|row| row.version),
+            Some(2),
+            "only the live row is effective"
+        );
+        assert_eq!(live_version_number(&versions), 2);
+    }
+
+    #[test]
+    fn a_target_without_a_live_version_is_version_zero() {
+        assert_eq!(live_version_number(&[]), 0);
+        let versions = [version(1, "one", false)];
+        assert!(live_version(&versions).is_none());
+        assert_eq!(live_version_number(&versions), 0);
+    }
+
+    #[test]
+    fn a_fresh_run_starts_from_the_live_version_not_the_disk_text() {
+        let live = version(4, "the promoted instructions", true);
+        let text = baseline_text(
+            TargetKind::Prompt,
+            "system",
+            Some("old disk text"),
+            Some(&live),
+        )
+        .unwrap();
+        assert_eq!(text, "the promoted instructions");
+    }
+
+    #[test]
+    fn a_fresh_run_without_a_live_version_uses_the_caller_text() {
+        let text =
+            baseline_text(TargetKind::Prompt, "system", Some("the disk text"), None).unwrap();
+        assert_eq!(text, "the disk text");
+    }
+
+    #[test]
+    fn a_prompt_run_without_any_text_is_refused() {
+        let error = baseline_text(TargetKind::Prompt, "system", None, None).unwrap_err();
+        assert!(error.to_string().contains("--baseline"), "{error}");
+    }
+
+    #[test]
+    fn a_live_skill_version_is_split_back_into_its_body() {
+        let live = version(
+            2,
+            "---\nname: release\ndescription: cut a release\n---\n\nStep one.",
+            true,
+        );
+        let text = baseline_text(TargetKind::Skill, "release", None, Some(&live)).unwrap();
+        assert_eq!(text, "Step one.");
+    }
+
+    #[test]
+    fn a_malformed_stored_skill_version_is_refused() {
+        let live = version(3, "no frontmatter at all", true);
+        let error = baseline_text(TargetKind::Skill, "release", None, Some(&live)).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("version 3"), "{message}");
+        assert!(message.contains("release"), "{message}");
+    }
+
+    #[test]
+    fn an_empty_effective_baseline_is_refused() {
+        let live = version(1, "   \n ", true);
+        let error =
+            baseline_text(TargetKind::ToolDescription, "search", None, Some(&live)).unwrap_err();
+        assert!(error.to_string().contains("empty"), "{error}");
+    }
+
+    fn decision(name: &str, candidate: Option<&str>, baseline: Option<i64>) -> DecisionRecord {
+        DecisionRecord {
+            candidate_id: candidate.map(str::to_string),
+            decision: name.to_string(),
+            reason: None,
+            decided_by: Some("usr_reviewer".to_string()),
+            actor_role: Some("operator".to_string()),
+            baseline_version: baseline,
+            candidate_digest: Some("digest".to_string()),
+            result_version: None,
+            created_at: "2026-12-23T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_promotion_is_guarded_by_the_baseline_the_approval_saw() {
+        let decisions = [
+            decision("approved", Some("cand-a"), Some(0)),
+            decision("approved", Some("cand-b"), Some(1)),
+        ];
+        assert_eq!(approved_checkpoint(&decisions, "cand-a"), Some(0));
+        assert_eq!(approved_checkpoint(&decisions, "cand-b"), Some(1));
+        assert_eq!(approved_checkpoint(&decisions, "cand-c"), None);
+    }
+
+    #[test]
+    fn the_latest_approval_is_the_checkpoint() {
+        let decisions = [
+            decision("approved", Some("cand-a"), Some(0)),
+            decision("rejected", Some("cand-a"), Some(1)),
+            decision("approved", Some("cand-a"), Some(2)),
+        ];
+        assert_eq!(approved_checkpoint(&decisions, "cand-a"), Some(2));
+    }
+
+    #[test]
+    fn an_approval_without_a_recorded_baseline_has_no_checkpoint() {
+        let decisions = [decision("approved", Some("cand-a"), None)];
+        assert_eq!(approved_checkpoint(&decisions, "cand-a"), None);
+    }
+
+    #[test]
+    fn a_rejection_is_never_a_promotion_checkpoint() {
+        let decisions = [decision("rejected", Some("cand-a"), Some(3))];
+        assert_eq!(approved_checkpoint(&decisions, "cand-a"), None);
+    }
+
+    #[test]
+    fn only_a_running_experiment_is_repaired() {
+        assert_eq!(
+            status_repair("running", true),
+            StatusRepair::RecordCancelled
+        );
+        assert_eq!(status_repair("running", false), StatusRepair::RecordFailed);
+        for terminal in ["completed", "failed", "cancelled", "not-a-status"] {
+            assert_eq!(
+                status_repair(terminal, true),
+                StatusRepair::None,
+                "{terminal} must not be overwritten"
+            );
+            assert_eq!(
+                status_repair(terminal, false),
+                StatusRepair::None,
+                "{terminal} must not be overwritten"
+            );
+        }
     }
 }

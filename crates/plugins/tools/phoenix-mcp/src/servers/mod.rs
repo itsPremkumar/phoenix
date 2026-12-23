@@ -1,5 +1,4 @@
 use etcetera::AppStrategyArgs;
-use once_cell::sync::Lazy;
 #[cfg(any(
     feature = "autovisualiser",
     feature = "computer-controller",
@@ -8,8 +7,9 @@ use once_cell::sync::Lazy;
 ))]
 use rmcp::{ServerHandler, ServiceExt};
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
-pub static APP_STRATEGY: Lazy<AppStrategyArgs> = Lazy::new(|| AppStrategyArgs {
+pub static APP_STRATEGY: LazyLock<AppStrategyArgs> = LazyLock::new(|| AppStrategyArgs {
     top_level_domain: "Block".to_string(),
     author: "Block".to_string(),
     app_name: "phoenix".to_string(),
@@ -70,7 +70,9 @@ fn spawn_and_serve<S>(
     tokio::spawn(async move {
         match server.serve(transport).await {
             Ok(running) => {
-                let _ = running.waiting().await;
+                if let Err(error) = running.waiting().await {
+                    tracing::debug!(builtin = name, %error, "the built-in MCP server task ended with an error");
+                }
             }
             Err(e) => tracing::error!(builtin = name, error = %e, "server error"),
         }
@@ -92,7 +94,7 @@ macro_rules! builtin {
     }};
 }
 
-pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, SpawnServerFn>> = Lazy::new(|| {
+pub static BUILTIN_EXTENSIONS: LazyLock<HashMap<&'static str, SpawnServerFn>> = LazyLock::new(|| {
     [
         #[cfg(feature = "autovisualiser")]
         builtin!(autovisualiser, AutoVisualiserRouter),

@@ -1314,7 +1314,10 @@ fn http_json_with(
     }) {
         let decoded = decode_chunked(payload);
         // Keep the decoded bytes alive for the borrow below.
-        return Some((status, serde_json::from_slice(&decoded).unwrap_or(Value::Null)));
+        return Some((
+            status,
+            serde_json::from_slice(&decoded).unwrap_or(Value::Null),
+        ));
     }
     if let Some(start) = payload
         .iter()
@@ -1356,6 +1359,22 @@ fn field_u64(value: &Value, keys: &[&str]) -> Option<u64> {
         if nested.is_object() {
             if let Some(number) = field_u64(nested, keys) {
                 return Some(number);
+            }
+        }
+    }
+    None
+}
+
+fn field_bool(value: &Value, keys: &[&str]) -> Option<bool> {
+    for key in keys {
+        if let Some(flag) = value.get(*key).and_then(Value::as_bool) {
+            return Some(flag);
+        }
+    }
+    for nested in value.as_object()?.values() {
+        if nested.is_object() {
+            if let Some(flag) = field_bool(nested, keys) {
+                return Some(flag);
             }
         }
     }
@@ -1552,8 +1571,15 @@ enum ReloadOutcome {
     /// The host accepted the request but the effective generation did not
     /// advance (or could not be read back), so "applied" is not claimed.
     AcceptedNotApplied { status: u16, detail: String },
-    /// The host refused the candidate; the issues say why.
+    /// The host refused the candidate; the issues say why. A `pending`
+    /// response belongs here: the last-good snapshot keeps serving.
     Rejected { status: u16, issues: Vec<String> },
+    /// The candidate was not installed and no last-good snapshot exists, so a
+    /// restart after fixing the authority is the reliable recovery.
+    RestartRequired { status: u16, issues: Vec<String> },
+    /// The host refused the caller itself (authentication or permission), so
+    /// no reload was attempted.
+    Denied { status: u16, detail: String },
     /// The host serves the read route but no reload route answered.
     Unavailable { detail: String },
     /// No host answered the model-config routes.
@@ -1566,6 +1592,8 @@ impl ReloadOutcome {
             Self::AppliedLive { .. } => 0,
             Self::AcceptedNotApplied { .. }
             | Self::Rejected { .. }
+            | Self::RestartRequired { .. }
+            | Self::Denied { .. }
             | Self::Unavailable { .. }
             | Self::NoHost => 1,
         }
@@ -1599,6 +1627,19 @@ fn reload_issues(status: u16, value: &Value) -> Vec<String> {
     issues
 }
 
+/// One-line reason from a host response, used when the caller (not the
+/// candidate) was refused.
+fn reload_reason(status: u16, value: &Value) -> String {
+    for key in ["detail", "error", "message"] {
+        if let Some(text) = value.get(key).and_then(Value::as_str) {
+            if !text.trim().is_empty() {
+                return text.to_string();
+            }
+        }
+    }
+    format!("the host answered HTTP {status} without a reason")
+}
+
 fn reload_outcome(
     previous: Option<u64>,
     status: u16,
@@ -1607,11 +1648,27 @@ fn reload_outcome(
 ) -> ReloadOutcome {
     let state = field_text(response, &["state"]).unwrap_or_default();
     let reported = field_text(response, &["status"]).unwrap_or_default();
+    // The caller was refused, not the candidate: nothing was reloaded.
+    if matches!(status, 401 | 403) {
+        return ReloadOutcome::Denied {
+            status,
+            detail: reload_reason(status, response),
+        };
+    }
+    let restart_required = field_bool(response, &["restart_required"]).unwrap_or(false)
+        || state.eq_ignore_ascii_case("restart_required")
+        || reported.eq_ignore_ascii_case("restart_required");
+    if restart_required {
+        return ReloadOutcome::RestartRequired {
+            status,
+            issues: reload_issues(status, response),
+        };
+    }
     let refused = !(200..300).contains(&status)
         || state.eq_ignore_ascii_case("rejected")
-        || state.eq_ignore_ascii_case("restart_required")
         || reported.eq_ignore_ascii_case("rejected")
-        || reported.eq_ignore_ascii_case("error");
+        || reported.eq_ignore_ascii_case("error")
+        || reported.eq_ignore_ascii_case("no_config");
     if refused {
         return ReloadOutcome::Rejected {
             status,
@@ -1687,6 +1744,11 @@ fn reload_host(authority: &str, credential: Option<&str>, timeout: Duration) -> 
             ReloadOutcome::NoHost
         };
     };
+    // A refusal of the caller cannot have changed anything, so skip the
+    // read-back (which would just be denied again).
+    if matches!(status, 401 | 403) {
+        return reload_outcome(previous, status, &response, previous);
+    }
     let effective = host_generation(authority, credential);
     reload_outcome(previous, status, &response, effective)
 }
@@ -1707,6 +1769,15 @@ fn print_reload_outcome(base: &str, outcome: &ReloadOutcome) {
             for issue in issues {
                 println!("    - {issue}");
             }
+        }
+        ReloadOutcome::RestartRequired { status, issues } => {
+            println!("  outcome: restart required (HTTP {status}); the running process still serves its boot configuration");
+            for issue in issues {
+                println!("    - {issue}");
+            }
+        }
+        ReloadOutcome::Denied { status, detail } => {
+            println!("  outcome: denied by the host (HTTP {status}): {detail}");
         }
         ReloadOutcome::Unavailable { detail } => {
             println!("  outcome: not attempted: {detail}");
@@ -2555,6 +2626,86 @@ default_model = "chat"
     }
 
     #[test]
+    fn an_unauthorized_reload_is_reported_as_denied() {
+        let response = json!({
+            "error": "authentication_required",
+            "detail": "authentication is required to access model configuration",
+        });
+        let outcome = reload_outcome(Some(3), 401, &response, Some(3));
+        match &outcome {
+            ReloadOutcome::Denied { status, detail } => {
+                assert_eq!(*status, 401);
+                assert!(detail.contains("authentication is required"), "{detail}");
+            }
+            other => panic!("expected denial, got {other:?}"),
+        }
+        assert_eq!(outcome.exit_code(), 1);
+    }
+
+    #[test]
+    fn a_forbidden_reload_is_reported_as_denied() {
+        let response = json!({
+            "error": "permission_denied",
+            "detail": "missing permission models:admin",
+        });
+        let outcome = reload_outcome(Some(3), 403, &response, Some(3));
+        match &outcome {
+            ReloadOutcome::Denied { status, detail } => {
+                assert_eq!(*status, 403);
+                assert!(detail.contains("models:admin"), "{detail}");
+            }
+            other => panic!("expected denial, got {other:?}"),
+        }
+        assert_eq!(outcome.exit_code(), 1);
+    }
+
+    #[test]
+    fn a_restart_required_response_is_reported_as_restart_required() {
+        let response = json!({
+            "status": "no_config",
+            "state": "restart_required",
+            "restart_required": true,
+            "issues": ["no source found"],
+        });
+        let outcome = reload_outcome(Some(0), 200, &response, Some(0));
+        match &outcome {
+            ReloadOutcome::RestartRequired { issues, .. } => {
+                assert!(
+                    issues.iter().any(|issue| issue == "no source found"),
+                    "{issues:?}"
+                );
+            }
+            other => panic!("expected restart required, got {other:?}"),
+        }
+        assert_eq!(outcome.exit_code(), 1);
+    }
+
+    #[test]
+    fn the_restart_required_flag_alone_is_enough() {
+        let response = json!({"restart_required": true});
+        assert!(matches!(
+            reload_outcome(Some(3), 200, &response, Some(3)),
+            ReloadOutcome::RestartRequired { .. }
+        ));
+    }
+
+    #[test]
+    fn a_validated_response_is_never_applied() {
+        let response = json!({"status": "validated", "state": "validated"});
+        let outcome = reload_outcome(Some(3), 200, &response, Some(3));
+        assert!(matches!(outcome, ReloadOutcome::AcceptedNotApplied { .. }));
+        assert_eq!(outcome.exit_code(), 1);
+    }
+
+    #[test]
+    fn a_no_config_response_is_a_rejection_not_an_acceptance() {
+        let response = json!({"status": "no_config", "state": "pending"});
+        let outcome = reload_outcome(Some(3), 200, &response, Some(3));
+        assert!(matches!(outcome, ReloadOutcome::Rejected { .. }));
+        assert_eq!(outcome.exit_code(), 1);
+    }
+
+    #[test]
     fn the_host_request_carries_the_credential() {
         let (authority, worker) = spawn_fake_http(vec![(200, "{\"generation\":3}")]);
         let (status, value) = http_json_with(
@@ -2649,6 +2800,55 @@ default_model = "chat"
             ),
             other => panic!("a rejected reload must not become a local validation: {other:?}"),
         }
+        worker.join().expect("the fake host finishes");
+    }
+
+    #[test]
+    fn a_denied_reload_through_the_host_stops_at_the_denial() {
+        let (authority, worker) = spawn_fake_http(vec![
+            (200, "{\"generation\":3}"),
+            (
+                403,
+                "{\"error\":\"permission_denied\",\"detail\":\"missing permission models:admin\"}",
+            ),
+        ]);
+
+        let outcome = reload_host(&authority, Some("reader-token"), Duration::from_secs(2));
+
+        match &outcome {
+            ReloadOutcome::Denied { status, detail } => {
+                assert_eq!(*status, 403);
+                assert!(detail.contains("models:admin"), "{detail}");
+            }
+            other => panic!("expected denial, got {other:?}"),
+        }
+        assert_eq!(outcome.exit_code(), 1);
+        let requests = worker.join().expect("the fake host finishes");
+        assert_eq!(
+            requests.len(),
+            2,
+            "a denial must not trigger a read-back attempt"
+        );
+    }
+
+    #[test]
+    fn a_restart_required_host_response_is_not_reported_as_applied() {
+        let (authority, worker) = spawn_fake_http(vec![
+            (200, "{\"generation\":0}"),
+            (
+                200,
+                "{\"status\":\"no_config\",\"state\":\"restart_required\",\"restart_required\":true,\"issues\":[\"no source found\"]}",
+            ),
+            (200, "{\"generation\":0}"),
+        ]);
+
+        let outcome = reload_host(&authority, None, Duration::from_secs(2));
+
+        assert!(
+            matches!(outcome, ReloadOutcome::RestartRequired { .. }),
+            "a restart-required answer must never be applied: {outcome:?}"
+        );
+        assert_eq!(outcome.exit_code(), 1);
         worker.join().expect("the fake host finishes");
     }
 

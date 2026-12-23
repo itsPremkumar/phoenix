@@ -5,10 +5,12 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
+use phoenix_agent::{AgentLoop, AgentTurnRequest, RunnerProfile};
 use phoenix_channels::adapters::WebhookAdapter;
 use phoenix_channels::manager::ChannelPrincipal;
 use phoenix_channels::ChannelTarget;
 use phoenix_security::identity::Principal;
+use phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE;
 
 use crate::AppState;
 
@@ -107,18 +109,39 @@ pub struct MessageQuery {
     pub limit: Option<usize>,
 }
 
-fn text_of(row: &phoenix_storage_surrealdb::MessageRow) -> String {
-    let Ok(parts) = serde_json::from_str::<Value>(&row.parts) else {
-        return String::new();
-    };
-    let Some(parts) = parts.as_array() else {
-        return String::new();
-    };
-    parts
+fn text_of_parts(raw: &str) -> Result<String, String> {
+    let parts = serde_json::from_str::<Value>(raw)
+        .map_err(|error| format!("stored channel response is invalid JSON: {error}"))?;
+    let parts = parts
+        .as_array()
+        .ok_or_else(|| "stored channel response parts are not an array".to_string())?;
+    Ok(parts
         .iter()
         .filter_map(|part| part.get("text").and_then(Value::as_str))
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n"))
+}
+
+fn channel_reply_idempotency_key(
+    thread_id: phoenix_core::ThreadId,
+    inbound_key: Option<&str>,
+) -> Option<String> {
+    inbound_key.map(|key| format!("reply:{thread_id}:{key}"))
+}
+
+fn channel_turn_request(
+    thread_id: phoenix_core::ThreadId,
+    content: &str,
+    bot_id: Option<&str>,
+) -> AgentTurnRequest {
+    AgentTurnRequest {
+        thread_id,
+        content: content.to_string(),
+        owner_id: Some(LOCAL_OWNER_SCOPE.to_string()),
+        bot: bot_id.map(str::to_string),
+        profile: RunnerProfile::Channel,
+        ..AgentTurnRequest::default()
+    }
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -174,10 +197,25 @@ async fn webhook_inbound(
             .into_response();
     };
     let adapter = WebhookAdapter::new(channel_id.clone(), secret, None);
-    let signature = headers
-        .get(phoenix_channels::adapters::SIGNATURE_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
+    let signature = match headers.get(phoenix_channels::adapters::SIGNATURE_HEADER) {
+        Some(value) => match value.to_str() {
+            Ok(signature) => signature,
+            Err(_) => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({"error": "the signature is missing or invalid"})),
+                )
+                    .into_response();
+            }
+        },
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "the signature is missing or invalid"})),
+            )
+                .into_response();
+        }
+    };
     if !adapter.verify(&body, signature) {
         return (
             StatusCode::UNAUTHORIZED,
@@ -220,18 +258,51 @@ async fn webhook_inbound(
         return (StatusCode::NO_CONTENT, Json(json!({}))).into_response();
     }
 
-    let binding: Option<crate::routes::parity::channels_ext::ChannelBotBinding> = state
+    let raw_binding = match state
         .store
         .kv_get(&format!("channel.bot_binding.v1:{channel_id}"))
         .await
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str(&raw).ok());
+    {
+        Ok(raw_binding) => raw_binding,
+        Err(error) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": format!("could not load channel binding: {error}")})),
+            )
+                .into_response();
+        }
+    };
+    let binding: Option<crate::routes::parity::channels_ext::ChannelBotBinding> = match raw_binding
+    {
+        Some(raw) => match serde_json::from_str(&raw) {
+            Ok(binding) => Some(binding),
+            Err(error) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": format!("stored channel binding is invalid: {error}")})),
+                )
+                    .into_response();
+            }
+        },
+        None => None,
+    };
 
-    let bound_thread = binding
+    let bound_thread = match binding
         .as_ref()
-        .and_then(|b| b.default_thread_id.as_deref())
-        .and_then(|raw| raw.parse::<phoenix_core::ThreadId>().ok());
+        .and_then(|binding| binding.default_thread_id.as_deref())
+    {
+        Some(raw) => match raw.parse::<phoenix_core::ThreadId>() {
+            Ok(thread_id) => Some(thread_id),
+            Err(error) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": format!("stored channel thread id is invalid: {error}")})),
+                )
+                    .into_response();
+            }
+        },
+        None => None,
+    };
 
     let thread_id = if let Some(tid) = bound_thread {
         tid
@@ -253,13 +324,39 @@ async fn webhook_inbound(
     };
     {
         let manager = state.channels.read().await;
-        let _ = manager.record_inbound(&message, thread_id).await;
+        if let Err(error) = manager.record_inbound(&message, thread_id).await {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(
+                    json!({"error": format!("could not persist inbound channel message: {error}")}),
+                ),
+            )
+                .into_response();
+        }
     }
 
-    let bound_bot = if let Some(bot_id) = binding.as_ref().and_then(|b| b.bot_id.as_deref()) {
-        state.bots().get_bot(bot_id).await.ok().flatten()
-    } else {
-        None
+    let bound_bot = match binding
+        .as_ref()
+        .and_then(|binding| binding.bot_id.as_deref())
+    {
+        Some(bot_id) => match state.bots().get_bot(bot_id).await {
+            Ok(Some(bot)) => Some(bot),
+            Ok(None) => {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error": "the configured channel bot no longer exists"})),
+                )
+                    .into_response();
+            }
+            Err(error) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": format!("could not load the configured channel bot: {error}")})),
+                )
+                    .into_response();
+            }
+        },
+        None => None,
     };
 
     if let Some(ref bot) = bound_bot {
@@ -269,7 +366,7 @@ async fn webhook_inbound(
             "thread_id": thread_id.to_string(),
         });
         let topic = format!("channel:{channel_id}");
-        let _ = state
+        if let Err(error) = state
             .store
             .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
                 swarm_id: None,
@@ -281,14 +378,24 @@ async fn webhook_inbound(
                 payload: Some(&payload),
                 correlation_id: None,
             })
-            .await;
+            .await
+        {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": format!("could not record channel agent message: {error}")})),
+            )
+                .into_response();
+        }
     }
 
     let trimmed = message.text.trim();
     let reply = if let Some(cmd_line) = trimmed.strip_prefix('/') {
-        let mut words = cmd_line.trim().splitn(2, char::is_whitespace);
-        let raw_name = words.next().unwrap_or_default().to_ascii_lowercase();
-        let raw_args = words.next().unwrap_or_default().trim();
+        let command_text = cmd_line.trim();
+        let (raw_name, raw_args) = match command_text.find(char::is_whitespace) {
+            Some(separator) => (&command_text[..separator], command_text[separator..].trim()),
+            None => (command_text, ""),
+        };
+        let raw_name = raw_name.to_ascii_lowercase();
         let canonical = crate::routes::command_handlers::canonical_name(&raw_name, raw_args);
         if !authorize_channel_command(&message.sender_id, &canonical, binding.as_ref()) {
             format!("Command '/{canonical}' is not permitted for your channel role.")
@@ -304,7 +411,8 @@ async fn webhook_inbound(
                 } else if cmd.action == phoenix_memory::brain::CommandAction::System
                     && crate::routes::command_handlers::has_handler(cmd)
                 {
-                    let remapped = crate::routes::command_handlers::remapped_arguments(&raw_name, raw_args);
+                    let remapped =
+                        crate::routes::command_handlers::remapped_arguments(&raw_name, raw_args);
                     let ctx = json!({
                         "thread_id": thread_id.to_string(),
                         "channel": channel_id,
@@ -319,21 +427,41 @@ async fn webhook_inbound(
                         Some(&ctx),
                     )
                     .await;
+                    let status = resp.status();
                     match axum::body::to_bytes(resp.into_body(), 256 * 1024).await {
-                        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
-                            .ok()
-                            .and_then(|v| v.get("output").and_then(Value::as_str).map(str::to_string))
-                            .unwrap_or_else(|| "Command executed.".to_string()),
-                        Err(_) => "Command executed.".to_string(),
+                        Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
+                            Ok(value) => value
+                                .get("output")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                                .unwrap_or_else(|| {
+                                    format!("Command returned no output (HTTP {status}).")
+                                }),
+                            Err(error) => {
+                                format!("Command returned an invalid response body: {error}")
+                            }
+                        },
+                        Err(error) => format!("Could not read the command response: {error}"),
                     }
                 } else {
                     let prompt = if raw_args.is_empty() {
                         cmd.prompt.clone()
                     } else {
-                        format!("{}\n\nOperator-provided command input:\n{raw_args}", cmd.prompt)
+                        format!(
+                            "{}\n\nOperator-provided command input:\n{raw_args}",
+                            cmd.prompt
+                        )
                     };
-                    match state.agent.clone().execute_turn(thread_id, &prompt).await {
-                        Ok(row) => text_of(&row),
+                    let request = channel_turn_request(
+                        thread_id,
+                        &prompt,
+                        bound_bot.as_ref().map(|bot| bot.id.as_str()),
+                    );
+                    match AgentLoop::execute_turn(&state.agent, request).await {
+                        Ok(output) => match text_of_parts(&output.parts) {
+                            Ok(text) => text,
+                            Err(error) => format!("The turn response could not be read: {error}"),
+                        },
                         Err(error) => format!("The turn failed: {error}"),
                     }
                 }
@@ -343,38 +471,45 @@ async fn webhook_inbound(
         }
     } else {
         let prompt = if let Some(ref bot) = bound_bot {
-            format!(
-                "[Bot: {} ({})]\n{}",
-                bot.name,
-                bot.role,
-                message.text
-            )
+            format!("[Bot: {} ({})]\n{}", bot.name, bot.role, message.text)
         } else {
             message.text.clone()
         };
-        let agent = state.agent.clone();
-        let run = agent.execute_turn(thread_id, &prompt).await;
+        let request = channel_turn_request(
+            thread_id,
+            &prompt,
+            bound_bot.as_ref().map(|bot| bot.id.as_str()),
+        );
+        let run = AgentLoop::execute_turn(&state.agent, request).await;
         match &run {
-            Ok(row) => text_of(row),
+            Ok(output) => match text_of_parts(&output.parts) {
+                Ok(text) => text,
+                Err(error) => format!("The turn response could not be read: {error}"),
+            },
             Err(error) => format!("The turn failed: {error}"),
         }
     };
     let target = ChannelTarget::new(channel_id.clone(), message.chat_id.clone());
+    let reply_idempotency_key =
+        channel_reply_idempotency_key(thread_id, message.idempotency_key.as_deref());
     {
         let manager = state.channels.read().await;
-        let _ = manager
+        if let Err(error) = manager
             .enqueue(
                 &target,
                 &phoenix_channels::OutboundMessage::Text {
                     text: reply.clone(),
                 },
-                Some(&format!(
-                    "reply:{}:{}",
-                    thread_id,
-                    message.idempotency_key.unwrap_or_default()
-                )),
+                reply_idempotency_key.as_deref(),
             )
-            .await;
+            .await
+        {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": format!("could not queue channel reply: {error}")})),
+            )
+                .into_response();
+        }
         if let Err(error) = manager.flush_outbox().await {
             tracing::warn!(%error, %channel_id, "channel reply was queued but could not be delivered");
         }
@@ -418,6 +553,29 @@ mod tests {
     use crate::routes::parity::channels_ext::ChannelBotBinding;
 
     #[test]
+    fn channel_turn_envelope_keeps_local_owner_bot_and_channel_profile() {
+        let thread_id = phoenix_core::ThreadId::new();
+        let request = channel_turn_request(thread_id, "hello", Some("bot-7"));
+
+        assert_eq!(request.thread_id, thread_id);
+        assert_eq!(request.content, "hello");
+        assert_eq!(request.owner_id.as_deref(), Some(LOCAL_OWNER_SCOPE));
+        assert_eq!(request.bot.as_deref(), Some("bot-7"));
+        assert_eq!(request.profile, RunnerProfile::Channel);
+    }
+
+    #[test]
+    fn channel_replies_only_deduplicate_when_the_inbound_message_has_an_id() {
+        let thread_id = phoenix_core::ThreadId::new();
+
+        assert_eq!(channel_reply_idempotency_key(thread_id, None), None);
+        assert_eq!(
+            channel_reply_idempotency_key(thread_id, Some("telegram:42")),
+            Some(format!("reply:{thread_id}:telegram:42"))
+        );
+    }
+
+    #[test]
     fn channel_command_auth_splits_admin_and_regular_users() {
         let binding = ChannelBotBinding {
             channel: "telegram".into(),
@@ -432,10 +590,26 @@ mod tests {
         };
         assert!(authorize_channel_command("user-1", "help", Some(&binding)));
         assert!(authorize_channel_command("user-1", "bots", Some(&binding)));
-        assert!(!authorize_channel_command("user-1", "fleet:pause", Some(&binding)));
-        assert!(!authorize_channel_command("user-1", "bot:delete", Some(&binding)));
-        assert!(authorize_channel_command("admin-42", "fleet:pause", Some(&binding)));
-        assert!(authorize_channel_command("admin-42", "bot:delete", Some(&binding)));
+        assert!(!authorize_channel_command(
+            "user-1",
+            "fleet:pause",
+            Some(&binding)
+        ));
+        assert!(!authorize_channel_command(
+            "user-1",
+            "bot:delete",
+            Some(&binding)
+        ));
+        assert!(authorize_channel_command(
+            "admin-42",
+            "fleet:pause",
+            Some(&binding)
+        ));
+        assert!(authorize_channel_command(
+            "admin-42",
+            "bot:delete",
+            Some(&binding)
+        ));
     }
 
     #[test]
@@ -451,11 +625,31 @@ mod tests {
             callback_url: None,
             updated_at: String::new(),
         };
-        assert!(authorize_channel_command("user-1", "card:create", Some(&binding)));
-        assert!(authorize_channel_command("user-1", "card:move", Some(&binding)));
-        assert!(authorize_channel_command("user-1", "card:done", Some(&binding)));
-        assert!(!authorize_channel_command("user-1", "fleet:pause", Some(&binding)));
-        assert!(!authorize_channel_command("user-1", "bot:delete", Some(&binding)));
+        assert!(authorize_channel_command(
+            "user-1",
+            "card:create",
+            Some(&binding)
+        ));
+        assert!(authorize_channel_command(
+            "user-1",
+            "card:move",
+            Some(&binding)
+        ));
+        assert!(authorize_channel_command(
+            "user-1",
+            "card:done",
+            Some(&binding)
+        ));
+        assert!(!authorize_channel_command(
+            "user-1",
+            "fleet:pause",
+            Some(&binding)
+        ));
+        assert!(!authorize_channel_command(
+            "user-1",
+            "bot:delete",
+            Some(&binding)
+        ));
     }
 
     #[test]
@@ -463,10 +657,7 @@ mod tests {
         let defaults = crate::routes::parity::channels_ext::default_user_allowed_commands();
         for command in ["card:create", "card:move", "card:list", "card:done"] {
             assert!(
-                crate::routes::parity::channels_ext::command_matches_allow_list(
-                    &defaults,
-                    command
-                ),
+                crate::routes::parity::channels_ext::command_matches_allow_list(&defaults, command),
                 "`{command}` must be allowed by default, or a kanban bot in a chat can do nothing"
             );
         }

@@ -2396,7 +2396,7 @@ The codebase is **not** "duplication-free," despite `docs/DUPLICATE_FEATURES_REP
 
 #### DUP-018 — Stale mirror corpus and mirror manifest
 - **Category:** Testing · **Severity:** HIGH · **Type:** dead artifacts
-- **Files:** actual tracked mirrors `tests/cfg/` 93 files + `tests/test-named-files/` 43; `config/qa/mirror-manifest.json:19-27` claims `mirror_files: 573`, `test_attributes: 2077` and admits `:13` "M2=0: 573 mirror header source path(s) no longer resolve." Manifest generated 06:04 from an older commit; not a blocking CI step (only `gate_self_test.ps1:110-117` uses `-Strict` on temp trees).
+- **Files:** actual tracked mirrors `tests/cfg/` 93 files + `tests/test-named-files/` 41; `config/qa/mirror-manifest.json:19-27` claims `mirror_files: 573`, `test_attributes: 2077` and admits `:13` "M2=0: 573 mirror header source path(s) no longer resolve." Manifest generated 06:04 from an older commit; not a blocking CI step (only `gate_self_test.ps1:110-117` uses `-Strict` on temp trees).
 - **Refactor:** prune unresolvable mirrors (archive first), regenerate manifest in same PR, wire `-Strict` or mark archival. **Complexity:** MED · **Risk:** MED (mirrors are historical evidence).
 
 ---

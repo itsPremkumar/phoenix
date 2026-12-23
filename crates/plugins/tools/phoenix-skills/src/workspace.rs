@@ -48,6 +48,7 @@ pub enum AuthoredSkillState {
 }
 
 impl AuthoredSkillState {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             AuthoredSkillState::Enabled => "enabled",
@@ -80,6 +81,11 @@ impl BotSkillWorkspace {
     /// project root is configured the workspace lives under the project
     /// skills root (`<root>/.phoenix/skills/bots`); otherwise it lives under
     /// the user skills root (`<home>/skills/bots`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the bot id is not a safe path component or no
+    /// skills root is configured.
     pub fn resolve(workspace_root: Option<&Path>, bot_id: &str) -> Result<Self, SkillError> {
         validate_bot_id(bot_id)?;
         let base = bot_skills_base(workspace_root).ok_or_else(|| {
@@ -93,17 +99,20 @@ impl BotSkillWorkspace {
     }
 
     /// The directory that belongs to this bot alone.
+    #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
 
     /// The skill library over this workspace (the bot's own ledger, pending
     /// proposals and archive).
+    #[must_use]
     pub fn library(&self) -> SkillLibrary {
         SkillLibrary::new(self.root.clone(), None)
     }
 
     /// Skills currently loadable from this workspace.
+    #[must_use]
     pub fn discover(&self) -> Vec<Skill> {
         let roots = [SkillRoot {
             dir: self.root.clone(),
@@ -114,6 +123,7 @@ impl BotSkillWorkspace {
 
     /// The loadable skill named `name` (matched case-insensitively, like the
     /// bot's own allowlist).
+    #[must_use]
     pub fn find(&self, name: &str) -> Option<Skill> {
         self.discover()
             .into_iter()
@@ -121,6 +131,7 @@ impl BotSkillWorkspace {
     }
 
     /// Whether `name` is loadable from this bot's workspace right now.
+    #[must_use]
     pub fn is_on_disk(&self, name: &str) -> bool {
         self.find(name).is_some()
     }
@@ -128,6 +139,10 @@ impl BotSkillWorkspace {
     /// The canonical spelling of `name`: the loadable manifest's name when it
     /// exists, otherwise the ledger's recorded spelling. `None` means this
     /// workspace has never known the skill.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the workspace ledger cannot be read.
     pub fn resolve_name(&self, name: &str) -> Result<Option<String>, LibraryError> {
         if let Some(skill) = self.find(name) {
             return Ok(Some(skill.name));
@@ -145,6 +160,10 @@ impl BotSkillWorkspace {
     /// is unrestricted and may load every authored skill). A skill recorded in
     /// the ledger but not loadable from disk is always [`AuthoredSkillState::Missing`],
     /// whatever the selection says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the workspace ledger cannot be read.
     pub fn list_authored(
         &self,
         selected: Option<&[String]>,
@@ -188,6 +207,10 @@ impl BotSkillWorkspace {
 
     /// Stage a new authored skill as a pending proposal inside this bot's
     /// workspace. Nothing is loadable until the proposal is approved.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the proposal cannot be staged.
     pub fn stage(
         &self,
         name: &str,
@@ -199,6 +222,10 @@ impl BotSkillWorkspace {
 
     /// Approve a staged proposal: the skill is written to this bot's
     /// workspace (still disabled until the bot's selection includes it).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the proposal is unknown or cannot be approved.
     pub fn approve(
         &self,
         proposal_id: &str,
@@ -207,6 +234,10 @@ impl BotSkillWorkspace {
     }
 
     /// Reject a staged proposal.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the proposal is unknown or cannot be rejected.
     pub fn reject(&self, proposal_id: &str) -> Result<(), LibraryError> {
         self.library().reject_pending(proposal_id)
     }
@@ -214,6 +245,10 @@ impl BotSkillWorkspace {
     /// Archive an authored skill. Every skill under this root belongs to this
     /// bot, so the shared library's agent-managed gate does not apply; pinned
     /// skills are still refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the skill is unknown, pinned or cannot be archived.
     pub fn archive(&self, name: &str) -> Result<String, LibraryError> {
         self.library().archive_owned(name)
     }
@@ -224,6 +259,7 @@ impl BotSkillWorkspace {
 /// It sits inside the configured skills root, but the catalogue walk reserves
 /// [`BOT_SKILLS_DIR`] and never descends into it, so one bot's authored
 /// skills cannot leak to every bot through the shared catalogue.
+#[must_use]
 pub fn bot_skills_base(workspace_root: Option<&Path>) -> Option<PathBuf> {
     match workspace_root {
         Some(root) => Some(
@@ -281,11 +317,11 @@ mod tests {
 
         assert!(alpha.find("alpha-only").is_some());
         assert!(beta.find("alpha-only").is_none());
-        assert!(beta.list_authored(None).expect("list beta").is_empty());
+        assert_eq!(beta.list_authored(None).expect("list beta").len(), 0);
         // The workspace root sits under the global skills root but is
         // reserved, so the global walk never picks it up.
         let global = temp.path().join(".phoenix").join("skills");
-        assert!(crate::discover_skills(&[global]).is_empty());
+        assert_eq!(crate::discover_skills(&[global]).len(), 0);
     }
 
     #[test]
@@ -325,13 +361,16 @@ mod tests {
         let temp = TempDir::new().expect("temp dir");
         let ws = workspace(temp.path(), "bot-alpha");
 
+        // Decision: the reserved name is refused. `discover_skills` reserves
+        // `bots` at the top of every skills root (the catalogue must never
+        // descend into bot workspaces), so a skill with that name could never
+        // be listed or loaded. Accepting the write and then failing to find
+        // it in the listing would be the worst outcome.
         let created = ws
             .library()
             .create(BOT_SKILLS_DIR, &skill(BOT_SKILLS_DIR), false);
-        assert!(
-            created.is_ok(),
-            "creating the reserved name must succeed today (probe), got {created:?}"
-        );
+        let error = created.expect_err("creating the reserved name must be refused");
+        assert!(matches!(&error, LibraryError::InvalidName), "{error}");
 
         // The refusal happens before the write: no half-written skill on disk
         // and no NotFound-after-write from the listing.
@@ -341,10 +380,8 @@ mod tests {
         // Staging is the other write path; it must refuse the same name and
         // leave no pending proposal behind.
         let staged = ws.stage(BOT_SKILLS_DIR, &skill(BOT_SKILLS_DIR), "reserved edge");
-        assert!(
-            staged.is_ok(),
-            "staging the reserved name must succeed today (probe), got {staged:?}"
-        );
+        let error = staged.expect_err("staging the reserved name must be refused");
+        assert!(matches!(&error, LibraryError::InvalidName), "{error}");
         assert!(ws.library().pending().expect("pending").is_empty());
     }
 
@@ -422,7 +459,7 @@ mod tests {
 
         let archived = alpha.archive("shared-name").expect("archive alpha's copy");
 
-        assert!(!archived.is_empty());
+        assert_ne!(archived.len(), 0);
         assert!(alpha.find("shared-name").is_none());
         assert!(beta.find("shared-name").is_some());
     }

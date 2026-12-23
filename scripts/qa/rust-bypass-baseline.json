@@ -1697,6 +1697,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/hosts/phoenix-cli/src/server/dynamic_tools.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/hosts/phoenix-cli/src/server/mod.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -1925,7 +1929,9 @@
     },
     "crates/kernel/phoenix-arch-tests/src/bin/phoenix-arch-gates.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::print_stdout, clippy::print_stderr, reason = \"gate CLI reports results to the operator on stdout and stderr\""
+      ]
     },
     "crates/kernel/phoenix-arch-tests/src/bin/phoenix-plan-affected.rs": {
       "unsafeSites": [],
@@ -2127,15 +2133,21 @@
     },
     "crates/kernel/phoenix-core/src/budget.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_field_names, reason = \"the shared `max` prefix names the limit dimension; renaming ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/kernel/phoenix-core/src/correlation.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_field_names, reason = \"the shared `_id` suffix names the identifier; renaming ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/kernel/phoenix-core/src/cost.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_field_names, reason = \"the shared `per_million` suffix names the unit; renaming ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/kernel/phoenix-core/src/error.rs": {
       "unsafeSites": [],
@@ -2174,7 +2186,16 @@
     },
     "crates/kernel/phoenix-core/src/model.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::struct_field_names, reason = \"the shared `per_million` suffix names the unit; renaming ripples across the workspace and is tracked as a follow-up\""
+      ]
+    },
+    "crates/kernel/phoenix-core/src/num.rs": {
+      "unsafeSites": [],
+      "suppressions": [
+        "clippy::as_conversions, clippy::cast_precision_loss, reason = \"std has no lossless u64 to f64 conversion; callers only use the result for rate arithmetic or range checks\"",
+        "clippy::as_conversions, clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = \"std has no checked f64 to u64 conversion; callers bound the value and saturation is the intended behavior\""
+      ]
     },
     "crates/kernel/phoenix-core/src/record_id.rs": {
       "unsafeSites": [],
@@ -2680,13 +2701,7 @@
     },
     "crates/platform/runtime/phoenix-utils/src/concurrency/pools.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::needless_pass_by_value, reason = \"public API; by-reference constructor ripples across the workspace and is tracked as a follow-up\"",
-        "clippy::expect_used, reason = \"the semaphore is owned here and never closed; a Result return would ripple across the workspace and is tracked as a follow-up\"",
-        "clippy::expect_used, reason = \"the semaphore is owned here and never closed; a Result return would ripple across the workspace and is tracked as a follow-up\"",
-        "clippy::expect_used, reason = \"the semaphore is owned here and never closed; a Result return would ripple across the workspace and is tracked as a follow-up\"",
-        "clippy::expect_used, reason = \"spawn_blocking only fails when the runtime is shutting down; a Result return would ripple across the workspace and is tracked as a follow-up\""
-      ]
+      "suppressions": []
     },
     "crates/platform/runtime/phoenix-utils/src/concurrency/resources.rs": {
       "unsafeSites": [],
@@ -4465,25 +4480,17 @@
     "crates/plugins/agents/phoenix-ai-providers/src/providers/bedrock/eventstream.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "dead_code",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation"
+        "dead_code"
       ]
     },
     "crates/plugins/agents/phoenix-ai-providers/src/providers/bedrock/goaway.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-providers/src/providers/bedrock/h2.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "clippy::too_many_lines",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation"
+        "clippy::too_many_lines"
       ]
     },
     "crates/plugins/agents/phoenix-ai-providers/src/providers/bedrock/mod.rs": {
@@ -4497,8 +4504,6 @@
       "unsafeSites": [],
       "suppressions": [
         "clippy::large_enum_variant",
-        "clippy::cast_precision_loss",
-        "clippy::cast_possible_truncation, clippy::cast_sign_loss",
         "clippy::too_many_arguments",
         "clippy::too_many_lines",
         "clippy::too_many_lines",
@@ -4524,7 +4529,6 @@
       "unsafeSites": [],
       "suppressions": [
         "dead_code",
-        "clippy::cast_possible_wrap",
         "clippy::too_many_lines"
       ]
     },
@@ -4556,7 +4560,6 @@
     "crates/plugins/agents/phoenix-ai-providers/src/providers/mistral/stream.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "clippy::too_many_lines",
         "clippy::too_many_lines"
       ]
     },
@@ -4576,9 +4579,6 @@
         "dead_code",
         "dead_code",
         "dead_code",
-        "clippy::cast_possible_wrap, clippy::cast_sign_loss",
-        "clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss",
-        "clippy::cast_possible_truncation",
         "clippy::float_cmp",
         "clippy::float_cmp"
       ]
@@ -4589,9 +4589,7 @@
         "dead_code",
         "clippy::too_many_lines",
         "clippy::too_many_arguments",
-        "clippy::too_many_lines",
-        "clippy::cast_possible_truncation",
-        "clippy::cast_possible_truncation"
+        "clippy::too_many_lines"
       ]
     },
     "crates/plugins/agents/phoenix-ai-providers/src/providers/openai_codex_responses/request.rs": {
@@ -4604,9 +4602,7 @@
     },
     "crates/plugins/agents/phoenix-ai-providers/src/providers/openai_codex_responses/websocket.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::cast_possible_truncation"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-providers/src/providers/openai_completions/convert.rs": {
       "unsafeSites": [],
@@ -4635,7 +4631,6 @@
     "crates/plugins/agents/phoenix-ai-providers/src/providers/openai_completions/stream.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "clippy::too_many_lines",
         "clippy::too_many_lines"
       ]
     },
@@ -4685,9 +4680,7 @@
     },
     "crates/plugins/agents/phoenix-ai-providers/src/providers/openai_responses_stream.rs": {
       "unsafeSites": [],
-      "suppressions": [
-        "clippy::too_many_lines"
-      ]
+      "suppressions": []
     },
     "crates/plugins/agents/phoenix-ai-providers/src/providers/opencode_headers.rs": {
       "unsafeSites": [],
@@ -4700,8 +4693,7 @@
     "crates/plugins/agents/phoenix-ai-providers/src/providers/transform_messages.rs": {
       "unsafeSites": [],
       "suppressions": [
-        "clippy::too_many_lines",
-        "clippy::cast_possible_truncation"
+        "clippy::too_many_lines"
       ]
     },
     "crates/plugins/agents/phoenix-ai-providers/src/providers/usage_guard.rs": {
@@ -9306,11 +9298,16 @@
     },
     "crates/plugins/tools/phoenix-apply-patch/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::result_large_err, reason = \"public API; boxing the failure ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::result_large_err, reason = \"public API; boxing the failure ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/plugins/tools/phoenix-apply-patch/src/parser.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::enum_variant_names, reason = \"public API; variant rename ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/plugins/tools/phoenix-apply-patch/src/seek.rs": {
       "unsafeSites": [],
@@ -9446,7 +9443,9 @@
     },
     "crates/plugins/tools/phoenix-documents/src/generate.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/plugins/tools/phoenix-documents/src/lib.rs": {
       "unsafeSites": [],
@@ -9454,7 +9453,9 @@
     },
     "crates/plugins/tools/phoenix-documents/src/parse.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/plugins/tools/phoenix-environments/src/lib.rs": {
       "unsafeSites": [],
@@ -9514,7 +9515,9 @@
     },
     "crates/plugins/tools/phoenix-mcp/src/costs.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::unused_self, reason = \"public API; removing the receiver ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/plugins/tools/phoenix-mcp/src/grants.rs": {
       "unsafeSites": [],
@@ -9634,11 +9637,22 @@
     },
     "crates/plugins/tools/phoenix-office/src/record.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/plugins/tools/phoenix-office/src/signal.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/plugins/tools/phoenix-python/src/lib.rs": {
       "unsafeSites": [],
@@ -9654,11 +9668,17 @@
     },
     "crates/plugins/tools/phoenix-skills/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/plugins/tools/phoenix-skills/src/library.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::unnecessary_wraps, reason = \"public API; dropping Option ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/plugins/tools/phoenix-skills/src/scoring.rs": {
       "unsafeSites": [],
@@ -9666,7 +9686,11 @@
     },
     "crates/plugins/tools/phoenix-skills/src/trust.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/plugins/tools/phoenix-skills/src/workspace.rs": {
       "unsafeSites": [],
@@ -9766,7 +9790,12 @@
     },
     "crates/plugins/tools/phoenix-voice/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\"",
+        "clippy::trivially_copy_pass_by_ref, reason = \"public API; by-value change ripples across the workspace and is tracked as a follow-up\""
+      ]
     },
     "crates/plugins/tools/phoenix-voice/src/plugin.rs": {
       "unsafeSites": [],
@@ -12043,16 +12072,6 @@
       "suppressions": []
     },
     "tests/test-named-files/phoenix-diagnostics/src/tests.rs": {
-      "unsafeSites": [],
-      "suppressions": []
-    },
-    "tests/test-named-files/phoenix-file-search/src/lib_tests.rs": {
-      "unsafeSites": [],
-      "suppressions": [
-        "clippy::unwrap_used"
-      ]
-    },
-    "tests/test-named-files/phoenix-file-search/src/matcher_tests.rs": {
       "unsafeSites": [],
       "suppressions": []
     },

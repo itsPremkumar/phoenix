@@ -38,6 +38,7 @@ pub struct ActivationCriteria {
 }
 
 impl ActivationCriteria {
+    #[must_use]
     pub fn never() -> Self {
         Self {
             max_context_tokens: DEFAULT_MAX_CONTEXT_TOKENS,
@@ -45,26 +46,31 @@ impl ActivationCriteria {
         }
     }
 
+    #[must_use]
     pub fn with_keywords(mut self, keywords: &[&str]) -> Self {
-        self.keywords = keywords.iter().map(|value| value.to_string()).collect();
+        self.keywords = keywords.iter().map(ToString::to_string).collect();
         self
     }
 
+    #[must_use]
     pub fn with_exclude_keywords(mut self, keywords: &[&str]) -> Self {
-        self.exclude_keywords = keywords.iter().map(|value| value.to_string()).collect();
+        self.exclude_keywords = keywords.iter().map(ToString::to_string).collect();
         self
     }
 
+    #[must_use]
     pub fn with_patterns(mut self, patterns: &[&str]) -> Self {
-        self.patterns = patterns.iter().map(|value| value.to_string()).collect();
+        self.patterns = patterns.iter().map(ToString::to_string).collect();
         self
     }
 
+    #[must_use]
     pub fn with_tags(mut self, tags: &[&str]) -> Self {
-        self.tags = tags.iter().map(|value| value.to_string()).collect();
+        self.tags = tags.iter().map(ToString::to_string).collect();
         self
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.keywords.is_empty()
             && self.exclude_keywords.is_empty()
@@ -72,6 +78,10 @@ impl ActivationCriteria {
             && self.tags.is_empty()
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when a keyword, pattern, tag or the declared context
+    /// budget is invalid.
     pub fn enforce_limits(&self) -> Result<(), ActivationError> {
         if self.keywords.len() > MAX_KEYWORDS_PER_SKILL {
             return Err(ActivationError::Invalid {
@@ -181,12 +191,16 @@ impl ActivationCriteria {
                 });
             }
         }
-        let budget = self.effective_max_context_tokens();
-        if !(MIN_MAX_CONTEXT_TOKENS..=MAX_MAX_CONTEXT_TOKENS).contains(&budget) {
+        // Validate the raw declared value: the effective budget is clamped,
+        // so checking it can never detect an out-of-range declaration.
+        if self.max_context_tokens != 0
+            && !(MIN_MAX_CONTEXT_TOKENS..=MAX_MAX_CONTEXT_TOKENS).contains(&self.max_context_tokens)
+        {
             return Err(ActivationError::Invalid {
                 field: "max_context_tokens",
                 reason: format!(
-                    "{budget} is outside the accepted range {MIN_MAX_CONTEXT_TOKENS}..={MAX_MAX_CONTEXT_TOKENS}"
+                    "{} is outside the accepted range {MIN_MAX_CONTEXT_TOKENS}..={MAX_MAX_CONTEXT_TOKENS}",
+                    self.max_context_tokens
                 ),
             });
         }
@@ -198,6 +212,7 @@ impl ActivationCriteria {
     ///
     /// `0` means "unset". A configured budget is returned already clamped into
     /// the accepted range.
+    #[must_use]
     pub fn configured_max_context_tokens(&self) -> Option<u32> {
         if self.max_context_tokens == 0 {
             None
@@ -211,11 +226,16 @@ impl ActivationCriteria {
 
     /// The budget a consumer should use: the configured one, or the default
     /// when the skill never configured one.
+    #[must_use]
     pub fn effective_max_context_tokens(&self) -> u32 {
         self.configured_max_context_tokens()
             .unwrap_or(DEFAULT_MAX_CONTEXT_TOKENS)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when a configured pattern is too long or is not a valid
+    /// regular expression.
     pub fn compile_patterns(&self) -> Result<Vec<Regex>, ActivationError> {
         let mut compiled = Vec::with_capacity(self.patterns.len());
         for pattern in &self.patterns {
@@ -246,16 +266,24 @@ pub struct ActivationBlock {
     pub notes: Vec<String>,
 }
 
+#[must_use]
 pub fn parse_activation_block(front: &str) -> ActivationBlock {
     let mut block = ActivationBlock::default();
     let mut lines = front.lines().enumerate().peekable();
+    let mut top_level_indent: Option<usize> = None;
 
     while let Some((index, line)) = lines.next() {
         let trimmed = line.trim();
-        if !trimmed.starts_with("activation:") {
+        if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
         let base_indent = line.len() - line.trim_start().len();
+        // Only a key of the outermost mapping is a manifest key: an
+        // `activation:` nested under another mapping belongs to that mapping.
+        let top_level = *top_level_indent.get_or_insert(base_indent);
+        if base_indent != top_level || !trimmed.starts_with("activation:") {
+            continue;
+        }
         let inline = trimmed.trim_start_matches("activation:").trim();
         if !inline.is_empty() && !inline.starts_with('#') {
             block.notes.push(
@@ -375,27 +403,54 @@ mod tests {
         assert_eq!(block.criteria.patterns, vec!["^task", "plan$"]);
         assert_eq!(block.criteria.tags, vec!["ops", "review"]);
         assert_eq!(block.criteria.max_context_tokens, 1500);
-        assert!(block.notes.is_empty());
+        assert_eq!(block.notes.len(), 0);
     }
 
     #[test]
     fn an_absent_block_is_empty_and_silent() {
         let block = parse_activation_block("name: demo\ndescription: a demo\n");
         assert!(block.criteria.is_empty());
-        assert!(block.notes.is_empty());
+        assert_eq!(block.notes.len(), 0);
     }
 
     #[test]
     fn an_inline_activation_value_is_reported_not_guessed() {
         let block = parse_activation_block("activation: {keywords: [a]}\n");
-        assert!(block.criteria.keywords.is_empty());
+        assert_eq!(block.criteria.keywords.len(), 0);
         assert_eq!(block.notes.len(), 1);
+    }
+
+    #[test]
+    fn a_nested_activation_key_under_another_mapping_is_ignored() {
+        let front = "metadata:\n  activation:\n    keywords: [nested]\n    auto_activate: true\n";
+        let block = parse_activation_block(front);
+        assert!(block.criteria.is_empty(), "{:?}", block.criteria);
+        assert_eq!(block.auto_activate, None);
+        assert!(block.notes.is_empty(), "{:?}", block.notes);
+    }
+
+    #[test]
+    fn a_top_level_activation_block_after_a_nested_one_is_still_parsed() {
+        let front = "metadata:\n  activation:\n    keywords: [nested]\nactivation:\n  keywords: [top]\n  tags: [alpha]\n";
+        let block = parse_activation_block(front);
+        assert_eq!(block.criteria.keywords, vec!["top"]);
+        assert_eq!(block.criteria.tags, vec!["alpha"]);
+        assert!(block.notes.is_empty(), "{:?}", block.notes);
+    }
+
+    #[test]
+    fn a_malformed_top_level_activation_block_is_still_noted() {
+        let front = "activation:\n  keywords: [alpha]\n  max_context_tokens: many\n";
+        let block = parse_activation_block(front);
+        assert_eq!(block.criteria.keywords, vec!["alpha"]);
+        assert_eq!(block.notes.len(), 1);
+        assert!(block.notes[0].contains("max_context_tokens"));
     }
 
     #[test]
     fn limits_are_enforced_with_the_offending_field_named() {
         let criteria = ActivationCriteria {
-            keywords: (0..MAX_KEYWORDS_PER_SKILL + 1)
+            keywords: (0..=MAX_KEYWORDS_PER_SKILL)
                 .map(|i| format!("word{i}"))
                 .collect(),
             ..Default::default()
@@ -414,7 +469,7 @@ mod tests {
     #[test]
     fn too_many_patterns_are_rejected() {
         let criteria = ActivationCriteria {
-            patterns: (0..MAX_PATTERNS_PER_SKILL + 1)
+            patterns: (0..=MAX_PATTERNS_PER_SKILL)
                 .map(|i| format!("p{i}"))
                 .collect(),
             ..Default::default()
@@ -445,6 +500,36 @@ mod tests {
             criteria.effective_max_context_tokens(),
             DEFAULT_MAX_CONTEXT_TOKENS
         );
+    }
+
+    #[test]
+    fn an_out_of_range_context_budget_is_rejected_by_limit_enforcement() {
+        for value in [
+            MIN_MAX_CONTEXT_TOKENS - 1,
+            MAX_MAX_CONTEXT_TOKENS + 1,
+            u32::MAX,
+        ] {
+            let criteria = ActivationCriteria {
+                max_context_tokens: value,
+                ..Default::default()
+            };
+            let error = criteria.enforce_limits().unwrap_err();
+            assert!(error.to_string().contains("max_context_tokens"), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_context_budget_boundaries_and_the_unset_value_are_accepted() {
+        for value in [0, MIN_MAX_CONTEXT_TOKENS, MAX_MAX_CONTEXT_TOKENS] {
+            let criteria = ActivationCriteria {
+                max_context_tokens: value,
+                ..Default::default()
+            };
+            assert!(
+                criteria.enforce_limits().is_ok(),
+                "{value} must be accepted"
+            );
+        }
     }
 
     #[test]

@@ -23,13 +23,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
-use phoenix_agent::AgentRunner;
+use phoenix_agent::{AgentLoop, AgentRunner, AgentTurnRequest, RunnerProfile};
 use phoenix_core::ThreadId;
 use phoenix_storage_surrealdb::{
     WorkflowQuarantineRow, WorkflowRepository, WorkflowRunEventRow, WorkflowRunRow,
     WorkflowRunUpdate,
 };
-use phoenix_tools::ToolRegistry;
+use phoenix_tools::{ToolInvocation, ToolRegistry};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
@@ -45,6 +45,8 @@ pub const AWAITING_APPROVAL_STATE: &str = "awaiting_approval";
 /// Run state for a node whose external effect may have happened but whose
 /// outcome was never recorded: it must be reconciled, never blindly repeated.
 pub const RECONCILIATION_STATE: &str = "awaiting_reconciliation";
+/// Returned to callers when the executor cannot read the durable run state.
+const UNAVAILABLE_RUN_STATE: &str = "unavailable";
 /// How many run events the executor reads when rebuilding its view.
 pub const RUN_EVENT_READ_LIMIT: usize = 10_000;
 
@@ -78,12 +80,7 @@ pub fn is_resumable_run_state(state: &str) -> bool {
     matches!(state, "created" | "ready" | "running")
 }
 
-fn run_event(
-    run_id: &str,
-    kind: &str,
-    node: Option<&str>,
-    payload: Value,
-) -> WorkflowRunEventRow {
+fn run_event(run_id: &str, kind: &str, node: Option<&str>, payload: Value) -> WorkflowRunEventRow {
     WorkflowRunEventRow {
         id: format!("wre_{}", uuid::Uuid::now_v7().simple()),
         run_id: run_id.to_string(),
@@ -98,8 +95,11 @@ fn run_event(
 
 /// Parse the stored graph into nodes + ordered edges. Accepts the shapes the
 /// UI and API produce: nodes as a map, edges as `[{from,to}|{source,target}|[from,to]]`.
-fn parse_graph(graph_json: &str) -> (BTreeMap<String, Value>, Vec<(String, String)>) {
-    let parsed: Value = serde_json::from_str(graph_json).unwrap_or(Value::Null);
+fn parse_graph(
+    graph_json: &str,
+) -> Result<(BTreeMap<String, Value>, Vec<(String, String)>), String> {
+    let parsed: Value = serde_json::from_str(graph_json)
+        .map_err(|error| format!("stored workflow plan graph is invalid JSON: {error}"))?;
     let mut nodes = BTreeMap::new();
     if let Some(map) = parsed.get("nodes").and_then(Value::as_object) {
         for (key, value) in map {
@@ -138,7 +138,16 @@ fn parse_graph(graph_json: &str) -> (BTreeMap<String, Value>, Vec<(String, Strin
             }
         }
     }
-    (nodes, edges)
+    Ok((nodes, edges))
+}
+
+fn parse_run_results(results_json: &str) -> Result<Value, String> {
+    let results: Value = serde_json::from_str(results_json)
+        .map_err(|error| format!("stored workflow run results are invalid JSON: {error}"))?;
+    if !results.is_object() {
+        return Err("stored workflow run results must be a JSON object".to_string());
+    }
+    Ok(results)
 }
 
 fn node_field(node: &Value, key: &str) -> Option<String> {
@@ -374,15 +383,94 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+struct RunRuntime {
+    token: CancellationToken,
+    advancing: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl RunRuntime {
+    fn new() -> Self {
+        Self {
+            token: CancellationToken::new(),
+            advancing: Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
+}
+
+/// Per-run cancellation and serialization state, retained only while advances
+/// hold or wait for a lease.
+#[derive(Default)]
+struct RunRuntimeRegistry {
+    runs: Mutex<HashMap<String, Arc<RunRuntime>>>,
+}
+
+impl RunRuntimeRegistry {
+    fn lease(&self, run_id: &str) -> RunRuntimeLease<'_> {
+        let runtime = {
+            let mut runs = lock(&self.runs);
+            runs.entry(run_id.to_string())
+                .or_insert_with(|| Arc::new(RunRuntime::new()))
+                .clone()
+        };
+        RunRuntimeLease {
+            registry: self,
+            run_id: run_id.to_string(),
+            runtime,
+            guard: None,
+        }
+    }
+
+    fn cancel(&self, run_id: &str) {
+        let runs = lock(&self.runs);
+        if let Some(runtime) = runs.get(run_id) {
+            runtime.token.cancel();
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        lock(&self.runs).len()
+    }
+}
+
+struct RunRuntimeLease<'a> {
+    registry: &'a RunRuntimeRegistry,
+    run_id: String,
+    runtime: Arc<RunRuntime>,
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl RunRuntimeLease<'_> {
+    async fn acquire(&mut self) {
+        self.guard = Some(self.runtime.advancing.clone().lock_owned().await);
+    }
+
+    fn token(&self) -> &CancellationToken {
+        &self.runtime.token
+    }
+}
+
+impl Drop for RunRuntimeLease<'_> {
+    fn drop(&mut self) {
+        drop(self.guard.take());
+        let mut runs = lock(&self.registry.runs);
+        let is_registered = runs
+            .get(&self.run_id)
+            .is_some_and(|runtime| Arc::ptr_eq(runtime, &self.runtime));
+        // Under the registry lock, two strong references mean only the map
+        // entry and this last lease remain; any queued advance owns another.
+        if is_registered && Arc::strong_count(&self.runtime) == 2 {
+            drop(runs.remove(&self.run_id));
+        }
+    }
+}
+
 pub struct WorkflowExecutor {
     workflows: Arc<dyn WorkflowRepository>,
     store: phoenix_storage_surrealdb::Store,
     agent: Arc<AgentRunner>,
     tools: ToolRegistry,
-    tokens: Mutex<HashMap<String, Arc<CancellationToken>>>,
-    /// One in-process claim per run: only the holder advances the run, so
-    /// concurrent spawns for the same run serialize instead of racing.
-    advancing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    run_runtimes: RunRuntimeRegistry,
 }
 
 impl WorkflowExecutor {
@@ -397,37 +485,19 @@ impl WorkflowExecutor {
             store,
             agent,
             tools,
-            tokens: Mutex::new(HashMap::new()),
-            advancing: Mutex::new(HashMap::new()),
+            run_runtimes: RunRuntimeRegistry::default(),
         }
-    }
-
-    /// Register (or replace) the cancellation token for a run's in-flight work.
-    fn token_for(&self, run_id: &str) -> Arc<CancellationToken> {
-        let mut tokens = lock(&self.tokens);
-        tokens
-            .entry(run_id.to_string())
-            .or_insert_with(|| Arc::new(CancellationToken::new()))
-            .clone()
     }
 
     pub fn cancel(&self, run_id: &str) {
-        let mut tokens = lock(&self.tokens);
-        if let Some(token) = tokens.remove(run_id) {
-            token.cancel();
-        }
+        self.run_runtimes.cancel(run_id);
     }
 
     /// Take the run's in-process claim for the duration of one advance.
-    async fn claim_advance(&self, run_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        let claim = {
-            let mut advancing = lock(&self.advancing);
-            advancing
-                .entry(run_id.to_string())
-                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-                .clone()
-        };
-        claim.lock_owned().await
+    async fn claim_advance(&self, run_id: &str) -> RunRuntimeLease<'_> {
+        let mut lease = self.run_runtimes.lease(run_id);
+        lease.acquire().await;
+        lease
     }
 
     async fn append_event(
@@ -483,12 +553,14 @@ impl WorkflowExecutor {
     }
 
     async fn current_state(&self, run_id: &str) -> String {
-        self.workflows
-            .get_workflow_run(run_id)
-            .await
-            .ok()
-            .flatten()
-            .map_or_else(|| "not_found".to_string(), |run| run.state)
+        match self.workflows.get_workflow_run(run_id).await {
+            Ok(Some(run)) => run.state,
+            Ok(None) => "not_found".to_string(),
+            Err(error) => {
+                tracing::warn!(%error, run = %run_id, "could not read workflow run state");
+                UNAVAILABLE_RUN_STATE.to_string()
+            }
+        }
     }
 
     async fn cancel_in_flight(&self, run_id: &str, fence: &str) -> String {
@@ -569,20 +641,24 @@ impl WorkflowExecutor {
     /// Fail the run at its current revision, unless it already reached a
     /// terminal state.
     async fn fail_run(&self, run_id: &str, reason: &str) -> String {
-        let Some(current) = self
-            .workflows
-            .get_workflow_run(run_id)
-            .await
-            .ok()
-            .flatten()
-        else {
-            return "not_found".to_string();
+        let current = match self.workflows.get_workflow_run(run_id).await {
+            Ok(Some(current)) => current,
+            Ok(None) => return "not_found".to_string(),
+            Err(error) => {
+                tracing::warn!(%error, run = %run_id, "could not read workflow run before failing it");
+                return UNAVAILABLE_RUN_STATE.to_string();
+            }
         };
         if is_terminal_run_state(&current.state) {
             return current.state;
         }
-        self.fail_run_fenced(run_id, current.revision(), current.current_node.as_deref(), reason)
-            .await
+        self.fail_run_fenced(
+            run_id,
+            current.revision(),
+            current.current_node.as_deref(),
+            reason,
+        )
+        .await
     }
 
     /// Persist the waiting step, then move the run to `awaiting_approval`.
@@ -693,22 +769,40 @@ impl WorkflowExecutor {
 
     /// Execute one node. Returns the node result value, or Err with the reason
     /// the node (and therefore the run) failed.
-    async fn execute_node(&self, node_id: &str, node: &Value) -> Result<Value, String> {
+    async fn execute_node(
+        &self,
+        node_id: &str,
+        node: &Value,
+        attempt: &str,
+        owner_id: &str,
+        cancellation: CancellationToken,
+    ) -> Result<Value, String> {
         let node_type = node_field(node, "type").unwrap_or_else(|| "unknown".into());
         let prompt = node_field(node, "prompt").unwrap_or_default();
         match node_type.as_str() {
             "tool" => {
                 // The prompt carries {tool, input} — anything else is an
                 // authoring error and fails honestly.
-                let spec: Value = serde_json::from_str(prompt.trim())
-                    .map_err(|error| format!("tool node `{node_id}`: prompt is not JSON: {error}"))?;
+                let spec: Value = serde_json::from_str(prompt.trim()).map_err(|error| {
+                    format!("tool node `{node_id}`: prompt is not JSON: {error}")
+                })?;
                 let tool = spec
                     .get("tool")
                     .and_then(Value::as_str)
                     .filter(|name| !name.trim().is_empty())
                     .ok_or_else(|| format!("tool node `{node_id}`: prompt must be {{\"tool\": name, \"input\": …}}"))?;
                 let input = spec.get("input").cloned().unwrap_or(Value::Null);
-                let output = self.tools.execute(tool, &input).await;
+                let output = self
+                    .tools
+                    .invoke(
+                        ToolInvocation::new(attempt, tool, input)
+                            .with_owner_id(Some(owner_id.to_string()))
+                            .with_origin(RunnerProfile::BackgroundWorker.origin())
+                            .with_cancellation(cancellation),
+                    )
+                    .await
+                    .into_parts()
+                    .0;
                 if output.is_error || output.tool_failed {
                     Err(format!(
                         "tool node `{node_id}`: tool `{tool}` failed: {}",
@@ -730,19 +824,28 @@ impl WorkflowExecutor {
                 }
                 let thread_id = ThreadId::new();
                 self.store
-                    .create_thread(
+                    .scoped_to(owner_id)
+                    .create_thread(thread_id, Some(&format!("Workflow node {node_id}")), None)
+                    .await
+                    .map_err(|error| {
+                        format!("agent node `{node_id}`: could not create a thread: {error}")
+                    })?;
+                let output = AgentLoop::execute_turn(
+                    self.agent.as_ref(),
+                    AgentTurnRequest {
                         thread_id,
-                        Some(&format!("Workflow node {node_id}")),
-                        None,
-                    )
-                    .await
-                    .map_err(|error| format!("agent node `{node_id}`: could not create a thread: {error}"))?;
-                let message = self
-                    .agent
-                    .execute_turn(thread_id, &prompt)
-                    .await
-                    .map_err(|error| format!("agent node `{node_id}`: the turn failed: {error}"))?;
-                Ok(json!({"ok": true, "thread_id": thread_id.to_string(), "answer": phoenix_storage_surrealdb::assistants::parts_text(&message.parts)}))
+                        content: prompt,
+                        cancellation: Some(cancellation),
+                        owner_id: Some(owner_id.to_string()),
+                        profile: RunnerProfile::BackgroundWorker,
+                        ..AgentTurnRequest::default()
+                    },
+                )
+                .await
+                .map_err(|error| format!("agent node `{node_id}`: the turn failed: {error}"))?;
+                Ok(
+                    json!({"ok": true, "thread_id": output.thread_id.to_string(), "answer": output.parts}),
+                )
             }
             // Pure structural nodes: nothing to run, they exist so authors can
             // chain edges through them.
@@ -761,20 +864,45 @@ impl WorkflowExecutor {
     /// stale worker can never resurrect a cancelled run or overwrite a newer
     /// state.
     pub async fn advance_run(&self, run_id: &str) -> String {
-        let _claim = self.claim_advance(run_id).await;
-        let token = self.token_for(run_id);
-        let Some(initial) = self
-            .workflows
-            .get_workflow_run(run_id)
-            .await
-            .ok()
-            .flatten()
-        else {
-            return "not_found".to_string();
+        let claim = self.claim_advance(run_id).await;
+        let token = claim.token();
+        let initial = match self.workflows.get_workflow_run(run_id).await {
+            Ok(Some(initial)) => initial,
+            Ok(None) => return "not_found".to_string(),
+            Err(error) => {
+                tracing::warn!(%error, run = %run_id, "could not read workflow run before advancing it");
+                return UNAVAILABLE_RUN_STATE.to_string();
+            }
         };
         if is_terminal_run_state(&initial.state) {
             return initial.state;
         }
+        let workflow = match self.workflows.get_workflow(&initial.workflow_id).await {
+            Ok(Some(workflow)) => workflow,
+            Ok(None) => {
+                return self
+                    .fail_run(
+                        run_id,
+                        &format!("workflow `{}` no longer exists", initial.workflow_id),
+                    )
+                    .await;
+            }
+            Err(error) => {
+                tracing::warn!(%error, run = %run_id, workflow = %initial.workflow_id, "could not read workflow owner before execution");
+                return initial.state;
+            }
+        };
+        let workflow_owner_id = match workflow.owner_id {
+            Some(owner_id) if owner_id.trim().is_empty() => {
+                return self
+                    .fail_run(run_id, "the workflow owner identity is empty")
+                    .await;
+            }
+            Some(owner_id) => owner_id,
+            // Legacy ownerless workflows can only be started by an
+            // administrator; keep their existing local service identity.
+            None => phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string(),
+        };
         // The run executes the immutable plan it was admitted with, never the
         // workflow's current graph: a plan edit after admission cannot change
         // what an admitted run executes.
@@ -800,22 +928,36 @@ impl WorkflowExecutor {
                 return initial.state;
             }
         };
-        let (nodes, edges) = parse_graph(&plan.graph);
+        let (nodes, edges) = match parse_graph(&plan.graph) {
+            Ok(graph) => graph,
+            Err(error) => {
+                let reason = format!("{error}; refusing to execute the workflow plan");
+                return self
+                    .fail_run_fenced(
+                        run_id,
+                        initial.revision(),
+                        initial.current_node.as_deref(),
+                        &reason,
+                    )
+                    .await;
+            }
+        };
         if nodes.is_empty() {
-            return self.fail_run(run_id, "the pinned workflow plan has no nodes").await;
+            return self
+                .fail_run(run_id, "the pinned workflow plan has no nodes")
+                .await;
         }
         let node_ids: Vec<String> = nodes.keys().cloned().collect();
         let iteration_cap = node_ids.len() * 2 + 4;
 
         for _ in 0..iteration_cap {
-            let Some(current) = self
-                .workflows
-                .get_workflow_run(run_id)
-                .await
-                .ok()
-                .flatten()
-            else {
-                return "not_found".to_string();
+            let current = match self.workflows.get_workflow_run(run_id).await {
+                Ok(Some(current)) => current,
+                Ok(None) => return "not_found".to_string(),
+                Err(error) => {
+                    tracing::warn!(%error, run = %run_id, "could not re-read workflow run while advancing it");
+                    return UNAVAILABLE_RUN_STATE.to_string();
+                }
             };
             if is_terminal_run_state(&current.state) {
                 return current.state;
@@ -844,8 +986,17 @@ impl WorkflowExecutor {
                     .fail_run_fenced(run_id, &fence, Some(&rejected.node), &reason)
                     .await;
             }
-            let results: Value =
-                serde_json::from_str(&current.results).unwrap_or_else(|_| json!({}));
+            let results = match parse_run_results(&current.results) {
+                Ok(results) => results,
+                Err(error) => {
+                    let reason = format!(
+                        "{error}; refusing to re-execute workflow nodes from an invalid result state"
+                    );
+                    return self
+                        .fail_run_fenced(run_id, &fence, current.current_node.as_deref(), &reason)
+                        .await;
+                }
+            };
             match run_action(&nodes, &edges, &node_ids, &ledger, &results) {
                 RunAction::AllDone => {
                     return self.finish_completed(run_id, &fence, nodes.len()).await;
@@ -882,7 +1033,17 @@ impl WorkflowExecutor {
                         fence: &fence,
                         events: &events,
                     };
-                    match self.execute_ready_node(&view, &node_id, &node, &results).await {
+                    match self
+                        .execute_ready_node(
+                            &view,
+                            &node_id,
+                            &node,
+                            &results,
+                            &workflow_owner_id,
+                            token,
+                        )
+                        .await
+                    {
                         StepOutcome::Continue => {}
                         StepOutcome::Stop(state) => return state,
                     }
@@ -891,8 +1052,11 @@ impl WorkflowExecutor {
         }
         // The cap exists to make authoring mistakes (a self-referential edge
         // that keeps producing "ready" nodes) terminate honestly.
-        self.fail_run(run_id, "the graph did not settle within its node budget (a cycle?)")
-            .await
+        self.fail_run(
+            run_id,
+            "the graph did not settle within its node budget (a cycle?)",
+        )
+        .await
     }
 
     /// Re-dispatch every resumable run: a crash between the run insert and its
@@ -942,7 +1106,12 @@ impl WorkflowExecutor {
         node_id: &str,
         node: &Value,
         results: &Value,
+        owner_id: &str,
+        cancellation: &CancellationToken,
     ) -> StepOutcome {
+        if cancellation.is_cancelled() {
+            return StepOutcome::Stop(self.cancel_in_flight(view.run_id, view.fence).await);
+        }
         if let Some(attempt) = unfinished_attempt(view.events, node_id) {
             return StepOutcome::Stop(
                 self.reconcile_unknown_attempt(
@@ -969,7 +1138,13 @@ impl WorkflowExecutor {
             tracing::warn!(%error, run = %view.run_id, node = %node_id, "could not record the node attempt; it was not executed");
             return StepOutcome::Stop(self.current_state(view.run_id).await);
         }
-        match self.execute_node(node_id, node).await {
+        let execution = self
+            .execute_node(node_id, node, &attempt, owner_id, cancellation.clone())
+            .await;
+        if cancellation.is_cancelled() {
+            return StepOutcome::Stop(self.cancel_in_flight(view.run_id, view.fence).await);
+        }
+        match execution {
             Ok(result) => {
                 let mut results = results.clone();
                 if let Some(map) = results.as_object_mut() {
@@ -1056,6 +1231,76 @@ pub fn spawn_recovery_sweep(executor: &Arc<WorkflowExecutor>, limit: usize) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn persisted_run_results_must_be_valid_json_objects() {
+        assert!(parse_run_results("{").is_err());
+        assert!(parse_run_results("[]").is_err());
+        assert_eq!(
+            parse_run_results(r#"{"node-a":{"ok":true}}"#),
+            Ok(json!({"node-a": {"ok": true}}))
+        );
+    }
+
+    #[test]
+    fn persisted_workflow_graphs_must_be_valid_json() {
+        assert!(parse_graph("{").is_err());
+        assert!(parse_graph(r#"{"nodes":{},"edges":[]}"#).is_ok());
+    }
+
+    #[tokio::test]
+    async fn idle_run_runtime_entries_are_released() {
+        let registry = RunRuntimeRegistry::default();
+        let mut lease = registry.lease("run-1");
+        lease.acquire().await;
+        assert_eq!(registry.len(), 1);
+
+        drop(lease);
+
+        assert_eq!(registry.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn run_runtime_entries_live_until_queued_advances_release_them() {
+        let registry = RunRuntimeRegistry::default();
+        let mut active = registry.lease("run-1");
+        active.acquire().await;
+        let queued = registry.lease("run-1");
+
+        registry.cancel("run-1");
+        assert!(active.token().is_cancelled());
+        drop(active);
+        assert_eq!(registry.len(), 1);
+
+        drop(queued);
+        assert_eq!(registry.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn same_run_runtime_leases_remain_serialized() {
+        let registry = Arc::new(RunRuntimeRegistry::default());
+        let mut active = registry.lease("run-1");
+        active.acquire().await;
+        let queued_registry = Arc::clone(&registry);
+        let acquired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let queued_acquired = Arc::clone(&acquired);
+        let (registered_tx, registered_rx) = tokio::sync::oneshot::channel();
+        let queued = tokio::spawn(async move {
+            let mut lease = queued_registry.lease("run-1");
+            assert!(registered_tx.send(()).is_ok());
+            lease.acquire().await;
+            queued_acquired.store(true, std::sync::atomic::Ordering::Release);
+        });
+
+        assert!(registered_rx.await.is_ok());
+        assert!(!acquired.load(std::sync::atomic::Ordering::Acquire));
+        assert_eq!(registry.len(), 1);
+        drop(active);
+
+        assert!(queued.await.is_ok(), "the waiting advance must complete");
+        assert!(acquired.load(std::sync::atomic::Ordering::Acquire));
+        assert_eq!(registry.len(), 0);
+    }
+
     fn event(seq: i64, kind: &str, node: Option<&str>, payload: Value) -> WorkflowRunEventRow {
         WorkflowRunEventRow {
             id: format!("evt-{seq}"),
@@ -1129,7 +1374,13 @@ mod tests {
         let node_ids = ["node-a".to_string()];
         let results = json!({"node-a": {"approved": true}});
         assert_eq!(
-            run_action(&nodes, &[], &node_ids, &RunApprovalLedger::default(), &results),
+            run_action(
+                &nodes,
+                &[],
+                &node_ids,
+                &RunApprovalLedger::default(),
+                &results
+            ),
             RunAction::Execute {
                 node_id: "node-a".into(),
                 requires_approval: true
@@ -1192,7 +1443,12 @@ mod tests {
         assert_eq!(unfinished_attempt(&events, "node-a"), Some("wfa_1".into()));
 
         let events = vec![
-            event(1, NODE_STARTED_EVENT, Some("node-a"), json!({"attempt": "wfa_1"})),
+            event(
+                1,
+                NODE_STARTED_EVENT,
+                Some("node-a"),
+                json!({"attempt": "wfa_1"}),
+            ),
             event(
                 2,
                 NODE_COMPLETED_EVENT,

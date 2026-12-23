@@ -1,4 +1,4 @@
-﻿{
+{
   "schema_version": 1,
   "consumer": "scripts/qa-plugin-reachability.ps1",
   "purpose": "Time-boxed, evidence-backed acceptance of unresolved plugin registration sites that the static reachability checker cannot resolve. All 12 sites reported by the PA-14 audit are accepted here with dynamic-factory evidence, a runtime smoke command and an expiry. Per the governance behavior introduced in 83fd297d, a complete and unexpired waiver is an accepted governance decision: the site stays visible in the report but stops blocking the gate. Expired, malformed or absent waivers keep blocking. Sites are pinned to path:line; they are renumbered whenever the host source shifts the same registration statements.",

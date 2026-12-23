@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ pub enum DocumentFormat {
 }
 
 impl DocumentFormat {
+    #[must_use]
     pub fn of(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match extension.as_str() {
@@ -37,6 +39,11 @@ impl DocumentFormat {
         })
     }
 
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             DocumentFormat::PlainText => "text",
@@ -62,6 +69,7 @@ pub struct ParsedDocument {
 }
 
 impl ParsedDocument {
+    #[must_use]
     pub fn text_only(format: DocumentFormat, text: String) -> Self {
         Self {
             format,
@@ -85,16 +93,44 @@ pub enum ParseError {
     Malformed(String),
 }
 
+/// # Errors
+///
+/// Returns an error when the format is unsupported, the file is too large,
+/// cannot be read, or is malformed for its claimed format.
 pub fn parse_path(path: &Path) -> Result<ParsedDocument, ParseError> {
     let format = DocumentFormat::of(path).ok_or(ParseError::UnsupportedFormat)?;
-    let metadata = std::fs::metadata(path).map_err(|error| ParseError::Io(error.to_string()))?;
-    if metadata.len() > MAX_DOCUMENT_BYTES {
-        return Err(ParseError::TooLarge);
-    }
-    let bytes = std::fs::read(path).map_err(|error| ParseError::Io(error.to_string()))?;
+    let bytes = read_path_limited(path, MAX_DOCUMENT_BYTES)?;
     parse_bytes(format, &bytes)
 }
 
+/// Read at most `limit` bytes from `path`.
+///
+/// Opening once and reading through the same handle closes the gap between a
+/// size check and the read, and the capped read keeps a file that grows after
+/// the check from being loaded without bound.
+fn read_path_limited(path: &Path, limit: u64) -> Result<Vec<u8>, ParseError> {
+    let file = std::fs::File::open(path).map_err(|error| ParseError::Io(error.to_string()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| ParseError::Io(error.to_string()))?;
+    if metadata.len() > limit {
+        return Err(ParseError::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| ParseError::Io(error.to_string()))?;
+    let read = u64::try_from(bytes.len()).map_err(|_| ParseError::TooLarge)?;
+    if read > limit {
+        return Err(ParseError::TooLarge);
+    }
+    Ok(bytes)
+}
+
+/// # Errors
+///
+/// Returns an error when the bytes are malformed for `format` or the format's
+/// backend is not compiled in.
 pub fn parse_bytes(format: DocumentFormat, bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     match format {
         DocumentFormat::PlainText
@@ -107,7 +143,7 @@ pub fn parse_bytes(format: DocumentFormat, bytes: &[u8]) -> Result<ParsedDocumen
         }
         DocumentFormat::Pdf => parse_pdf(bytes),
         DocumentFormat::Docx => parse_docx(bytes),
-        DocumentFormat::LegacyDoc => parse_legacy_doc(bytes),
+        DocumentFormat::LegacyDoc => Ok(parse_legacy_doc(bytes)),
         DocumentFormat::Spreadsheet => parse_spreadsheet(bytes),
     }
 }
@@ -135,23 +171,22 @@ fn parse_pdf(_bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
 }
 
 fn parse_docx(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
-    use std::io::Read;
-
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
         .map_err(|error| ParseError::Malformed(error.to_string()))?;
-    let mut document = archive
+    let document = archive
         .by_name("word/document.xml")
         .map_err(|error| ParseError::Malformed(error.to_string()))?;
-    let mut xml = String::new();
-    document
-        .read_to_string(&mut xml)
-        .map_err(|error| ParseError::Malformed(error.to_string()))?;
+    let xml = read_decompressed_limited(document, MAX_DOCUMENT_BYTES)?;
 
     let mut text = String::new();
     let mut current = String::new();
     let mut in_text_node = false;
     let mut reader = quick_xml::Reader::from_str(&xml);
-    reader.config_mut().trim_text(true);
+    // Word splits a sentence across arbitrarily many runs, so a run's trailing
+    // space is significant: trimming each text event would turn
+    // `<w:t>Hello </w:t><w:t>world</w:t>` into "Helloworld". Whitespace between
+    // elements is ignored because only text inside <w:t> is collected.
+    reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
     loop {
         match reader.read_event_into(&mut buffer) {
@@ -197,12 +232,30 @@ fn parse_docx(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     Ok(ParsedDocument::text_only(DocumentFormat::Docx, text))
 }
 
-fn parse_legacy_doc(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
+/// Read a decompressed archive entry with a hard cap.
+///
+/// The entry's declared size cannot be trusted and a small compressed input can
+/// expand without bound, so the limit is enforced on the bytes actually
+/// produced.
+fn read_decompressed_limited(reader: impl Read, limit: u64) -> Result<String, ParseError> {
+    let mut xml = String::new();
+    reader
+        .take(limit.saturating_add(1))
+        .read_to_string(&mut xml)
+        .map_err(|error| ParseError::Malformed(error.to_string()))?;
+    let read = u64::try_from(xml.len()).map_err(|_| ParseError::TooLarge)?;
+    if read > limit {
+        return Err(ParseError::TooLarge);
+    }
+    Ok(xml)
+}
+
+fn parse_legacy_doc(bytes: &[u8]) -> ParsedDocument {
     let mut text = String::new();
     let mut run = Vec::new();
     let mut index = 0usize;
-    while index + 1 < bytes.len() {
-        let unit = u16::from_le_bytes([bytes[index], bytes[index + 1]]);
+    while let Some([low, high, ..]) = bytes.get(index..) {
+        let unit = u16::from_le_bytes([*low, *high]);
         if unit == 0x0d || unit == 0x07 {
             if !run.is_empty() {
                 text.push_str(&String::from_utf16_lossy(&run));
@@ -217,6 +270,8 @@ fn parse_legacy_doc(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
         } else if !run.is_empty() {
             text.push_str(&String::from_utf16_lossy(&run));
             run.clear();
+        } else {
+            // A lone surrogate or control unit that is not part of a run.
         }
         index += 2;
     }
@@ -229,7 +284,7 @@ fn parse_legacy_doc(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
          to .docx for an exact rendering"
             .to_string(),
     );
-    Ok(document)
+    document
 }
 
 #[cfg(feature = "xlsx-read")]
@@ -240,13 +295,14 @@ fn parse_spreadsheet(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
         .map_err(|error| ParseError::Malformed(error.to_string()))?;
     let mut text = String::new();
     let mut sheets = Vec::new();
-    let names: Vec<String> = workbook.sheet_names().to_vec();
+    let names: Vec<String> = workbook.sheet_names().clone();
     for name in &names {
         sheets.push(name.clone());
         let Ok(range) = workbook.worksheet_range(name) else {
             continue;
         };
-        text.push_str(&format!("## {name}\n"));
+        let heading = format!("## {name}\n");
+        text.push_str(&heading);
         for row in range.rows() {
             let cells: Vec<String> = row
                 .iter()
@@ -324,5 +380,89 @@ mod tests {
     fn a_malformed_docx_is_reported_rather_than_panicking() {
         let error = parse_bytes(DocumentFormat::Docx, b"not a docx").expect_err("must fail");
         assert!(matches!(error, ParseError::Malformed(_)));
+    }
+
+    fn temp_file(name: &str, contents: &[u8]) -> std::io::Result<std::path::PathBuf> {
+        let dir = std::env::temp_dir().join(format!(
+            "phoenix-documents-parse-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(name);
+        std::fs::write(&path, contents)?;
+        Ok(path)
+    }
+
+    #[test]
+    fn a_file_is_read_only_up_to_the_limit() -> Result<(), Box<dyn std::error::Error>> {
+        let large = temp_file("large.txt", &[b'a'; 32])?;
+        assert!(matches!(
+            read_path_limited(&large, 8),
+            Err(ParseError::TooLarge)
+        ));
+        let small = temp_file("small.txt", b"hello")?;
+        assert_eq!(read_path_limited(&small, 8)?, b"hello".to_vec());
+        for path in [large, small] {
+            if let Some(parent) = path.parent() {
+                std::fs::remove_dir_all(parent)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_compressed_entry_that_expands_past_the_limit_is_refused(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use std::io::Write;
+
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        {
+            let mut archive = zip::ZipWriter::new(&mut buffer);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            archive.start_file("word/document.xml", options)?;
+            // One mebibyte of one byte compresses to about a kibibyte.
+            let chunk = vec![b'a'; 1024 * 1024];
+            archive.write_all(&chunk)?;
+            archive.finish()?;
+        }
+        let bytes = buffer.into_inner();
+        assert!(bytes.len() < 64 * 1024, "the entry is highly compressed");
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+        let document = archive.by_name("word/document.xml")?;
+        assert!(matches!(
+            read_decompressed_limited(document, 1024),
+            Err(ParseError::TooLarge)
+        ));
+        Ok(())
+    }
+
+    fn docx_with_document_xml(xml: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        use std::io::Write;
+
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        {
+            let mut archive = zip::ZipWriter::new(&mut buffer);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            archive.start_file("word/document.xml", options)?;
+            archive.write_all(xml.as_bytes())?;
+            archive.finish()?;
+        }
+        Ok(buffer.into_inner())
+    }
+
+    #[test]
+    fn run_text_keeps_the_spaces_between_split_runs() -> Result<(), Box<dyn std::error::Error>> {
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:body><w:p>\
+<w:r><w:t xml:space=\"preserve\">Hello </w:t></w:r>\
+<w:r><w:t>world</w:t></w:r>\
+</w:p></w:body></w:document>";
+        let document = parse_bytes(DocumentFormat::Docx, &docx_with_document_xml(xml)?)?;
+        assert_eq!(document.text, "Hello world\n");
+        Ok(())
     }
 }

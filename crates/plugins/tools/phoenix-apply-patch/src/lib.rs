@@ -16,8 +16,17 @@ pub use parser::BEGIN_PATCH_MARKER;
 pub use parser::END_PATCH_MARKER;
 
 pub trait PatchFs {
+    /// # Errors
+    ///
+    /// Returns the file system's error message when the path cannot be read.
     fn read(&self, path: &str) -> Result<Option<String>, String>;
+    /// # Errors
+    ///
+    /// Returns the file system's error message when the write fails.
     fn write(&self, path: &str, contents: &str) -> Result<(), String>;
+    /// # Errors
+    ///
+    /// Returns the file system's error message when the removal fails.
     fn remove(&self, path: &str) -> Result<(), String>;
 }
 
@@ -42,6 +51,7 @@ pub enum AppliedChange {
 }
 
 impl AppliedChange {
+    #[must_use]
     pub fn path(&self) -> &str {
         match self {
             AppliedChange::Add { path, .. }
@@ -50,6 +60,7 @@ impl AppliedChange {
         }
     }
 
+    #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
             AppliedChange::Add { .. } => "add",
@@ -76,26 +87,32 @@ impl AppliedPatch {
         }
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }
 
+    #[must_use]
     pub fn summary(&self) -> String {
         let mut out = String::from("Success. Updated the following files:\n");
         out.push_str(&self.summary_lines());
         out
     }
 
+    #[must_use]
     pub fn summary_lines(&self) -> String {
         let mut out = String::new();
         for path in &self.added {
-            out.push_str(&format!("A {path}\n"));
+            let line = format!("A {path}\n");
+            out.push_str(&line);
         }
         for path in &self.modified {
-            out.push_str(&format!("M {path}\n"));
+            let line = format!("M {path}\n");
+            out.push_str(&line);
         }
         for path in &self.deleted {
-            out.push_str(&format!("D {path}\n"));
+            let line = format!("D {path}\n");
+            out.push_str(&line);
         }
         out
     }
@@ -220,12 +237,19 @@ impl fmt::Display for ApplyPatchFailure {
 
 impl std::error::Error for ApplyPatchFailure {}
 
+/// # Errors
+///
+/// Returns the failure with any changes that were applied before it.
+#[expect(clippy::result_large_err, reason = "public API; boxing the failure ripples across the workspace and is tracked as a follow-up")]
 pub fn apply_patch(patch: &str, fs: &dyn PatchFs) -> Result<AppliedPatch, ApplyPatchFailure> {
     let parsed = parse_patch(patch)
         .map_err(|error| ApplyPatchFailure::without_delta(ApplyPatchError::Parse(error)))?;
     apply_parsed(&parsed, fs)
 }
 
+/// # Errors
+///
+/// Returns the parse error when the patch text is malformed.
 pub fn patch_paths(patch: &str) -> Result<Vec<String>, ParseError> {
     let parsed = parse_patch(patch)?;
     let mut paths: Vec<String> = Vec::new();
@@ -273,20 +297,71 @@ struct PreparedChange {
     inexact: bool,
 }
 
+#[derive(Debug)]
+struct CommitFailure {
+    error: ApplyPatchError,
+    /// True when the partially applied change could not be undone and so
+    /// remains on disk.
+    residual: bool,
+}
+
+impl CommitFailure {
+    fn new(error: ApplyPatchError) -> Self {
+        Self {
+            error,
+            residual: false,
+        }
+    }
+}
+
+/// # Errors
+///
+/// Returns the failure with any changes that were applied before it.
+#[expect(clippy::result_large_err, reason = "public API; boxing the failure ripples across the workspace and is tracked as a follow-up")]
 pub fn apply_parsed(
     parsed: &ParsedPatch,
     fs: &dyn PatchFs,
 ) -> Result<AppliedPatch, ApplyPatchFailure> {
     let mut applied = AppliedPatch::new();
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<(&str, bool)> = Vec::new();
+    let mut move_destinations: Vec<&str> = Vec::new();
     for hunk in &parsed.hunks {
-        if seen.contains(&hunk.path()) {
+        let path = hunk.path();
+        let destination = match hunk {
+            Hunk::UpdateFile {
+                move_path: Some(destination),
+                ..
+            } if destination.as_str() != path => Some(destination.as_str()),
+            _ => None,
+        };
+        let mut conflict = if seen.iter().any(|(seen_path, _)| *seen_path == path)
+            || move_destinations.contains(&path)
+        {
+            Some(path)
+        } else {
+            None
+        };
+        if let Some(destination) = destination {
+            // A move may land on a path that was explicitly deleted earlier,
+            // but not on one another hunk already reads, writes or moves to.
+            let reusable = !move_destinations.contains(&destination)
+                && seen
+                    .iter()
+                    .filter(|(seen_path, _)| *seen_path == destination)
+                    .all(|(_, was_delete)| *was_delete);
+            if reusable {
+                move_destinations.push(destination);
+            } else {
+                conflict = conflict.or(Some(destination));
+            }
+        }
+        if let Some(target) = conflict {
             return Err(ApplyPatchFailure::new(
-                ApplyPatchError::DuplicateTarget(hunk.path().to_string()),
+                ApplyPatchError::DuplicateTarget(target.to_string()),
                 applied,
             ));
         }
-        seen.push(hunk.path());
+        seen.push((path, matches!(hunk, Hunk::DeleteFile { .. })));
     }
     if parsed.hunks.is_empty() {
         return Err(ApplyPatchFailure::new(
@@ -311,18 +386,24 @@ pub fn apply_parsed(
     }
 
     for (index, entry) in prepared.iter().enumerate() {
-        if let Err(error) = commit_prepared(&entry.change, fs) {
-            let undone = rollback(fs, &prepared[..index]);
+        if let Err(commit_failure) = commit_prepared(&entry.change, fs) {
+            let applied_before = prepared.get(..index).unwrap_or_default();
+            let undone = rollback(fs, applied_before);
             let mut failure = AppliedPatch::new();
-            if undone.is_err() {
+            let rollback_failed = undone.is_err();
+            let residual = commit_failure.residual;
+            if rollback_failed || residual {
                 failure.exact = false;
-                for entry in &prepared[..index] {
+                for entry in applied_before {
                     if let Some(recorded) = record_prepared(&entry.change) {
                         failure.changes.push(recorded);
                     }
                 }
             }
-            return Err(ApplyPatchFailure::new(error, failure));
+            if residual {
+                failure.changes.extend(record_prepared(&entry.change));
+            }
+            return Err(ApplyPatchFailure::new(commit_failure.error, failure));
         }
     }
 
@@ -426,6 +507,13 @@ fn prepare_hunk(hunk: &Hunk, fs: &dyn PatchFs) -> Result<PreparedChange, ApplyPa
             source.apply_replacements(&replacements);
             let new_content = source.into_contents();
 
+            // Moving a file onto itself would write the new content and then
+            // remove the very file that was just written; treat it as an
+            // in-place update instead.
+            let move_path = move_path
+                .as_deref()
+                .filter(|destination| *destination != path.as_str());
+
             let (overwritten_move, inexact) = match move_path {
                 Some(destination) => match fs.read(destination) {
                     Ok(Some(text)) => (Some(text), false),
@@ -437,7 +525,7 @@ fn prepare_hunk(hunk: &Hunk, fs: &dyn PatchFs) -> Result<PreparedChange, ApplyPa
             Ok(PreparedChange {
                 change: Prepared::Update {
                     path: path.clone(),
-                    move_to: move_path.clone(),
+                    move_to: move_path.map(ToString::to_string),
                     old_content: original,
                     new_content,
                     overwritten_move,
@@ -448,21 +536,20 @@ fn prepare_hunk(hunk: &Hunk, fs: &dyn PatchFs) -> Result<PreparedChange, ApplyPa
     }
 }
 
-fn commit_prepared(change: &Prepared, fs: &dyn PatchFs) -> Result<(), ApplyPatchError> {
+fn commit_prepared(change: &Prepared, fs: &dyn PatchFs) -> Result<(), CommitFailure> {
     match change {
-        Prepared::Add { path, content, .. } => {
-            fs.write(path, content)
-                .map_err(|message| ApplyPatchError::Write {
-                    path: path.clone(),
-                    message,
-                })
-        }
-        Prepared::Delete { path, .. } => {
-            fs.remove(path).map_err(|message| ApplyPatchError::Delete {
+        Prepared::Add { path, content, .. } => fs.write(path, content).map_err(|message| {
+            CommitFailure::new(ApplyPatchError::Write {
                 path: path.clone(),
                 message,
             })
-        }
+        }),
+        Prepared::Delete { path, .. } => fs.remove(path).map_err(|message| {
+            CommitFailure::new(ApplyPatchError::Delete {
+                path: path.clone(),
+                message,
+            })
+        }),
         Prepared::Update {
             path,
             move_to,
@@ -471,26 +558,31 @@ fn commit_prepared(change: &Prepared, fs: &dyn PatchFs) -> Result<(), ApplyPatch
             ..
         } => match move_to {
             Some(destination) => {
-                fs.write(destination, new_content)
-                    .map_err(|message| ApplyPatchError::Write {
+                fs.write(destination, new_content).map_err(|message| {
+                    CommitFailure::new(ApplyPatchError::Write {
                         path: destination.clone(),
                         message,
-                    })?;
+                    })
+                })?;
                 if let Err(message) = fs.remove(path) {
-                    let _ = undo_destination(fs, destination, overwritten_move);
-                    return Err(ApplyPatchError::RemoveOriginal {
-                        path: path.clone(),
-                        message,
+                    let residual =
+                        undo_destination(fs, destination, overwritten_move.as_ref()).is_err();
+                    return Err(CommitFailure {
+                        error: ApplyPatchError::RemoveOriginal {
+                            path: path.clone(),
+                            message,
+                        },
+                        residual,
                     });
                 }
                 Ok(())
             }
-            None => fs
-                .write(path, new_content)
-                .map_err(|message| ApplyPatchError::Write {
+            None => fs.write(path, new_content).map_err(|message| {
+                CommitFailure::new(ApplyPatchError::Write {
                     path: path.clone(),
                     message,
-                }),
+                })
+            }),
         },
     }
 }
@@ -498,14 +590,11 @@ fn commit_prepared(change: &Prepared, fs: &dyn PatchFs) -> Result<(), ApplyPatch
 fn undo_destination(
     fs: &dyn PatchFs,
     destination: &str,
-    overwritten_move: &Option<String>,
+    overwritten_move: Option<&String>,
 ) -> Result<(), String> {
     match overwritten_move {
         Some(previous) => fs.write(destination, previous),
-        None => {
-            let _ = fs.remove(destination);
-            Ok(())
-        }
+        None => fs.remove(destination),
     }
 }
 
@@ -530,10 +619,7 @@ fn undo(fs: &dyn PatchFs, change: &Prepared) -> Result<(), String> {
             path, overwritten, ..
         } => match overwritten {
             Some(previous) => fs.write(path, previous),
-            None => {
-                let _ = fs.remove(path);
-                Ok(())
-            }
+            None => fs.remove(path),
         },
         Prepared::Delete { path, content, .. } => match content {
             Some(previous) => fs.write(path, previous),
@@ -548,7 +634,7 @@ fn undo(fs: &dyn PatchFs, change: &Prepared) -> Result<(), String> {
         } => {
             fs.write(path, old_content)?;
             if let Some(destination) = move_to {
-                undo_destination(fs, destination, overwritten_move)?;
+                undo_destination(fs, destination, overwritten_move.as_ref())?;
             }
             Ok(())
         }
@@ -615,7 +701,15 @@ fn compute_replacements(
         }
 
         if chunk.old_lines.is_empty() {
-            replacements.push((original_lines.len(), 0, chunk.new_lines.clone()));
+            // A pure insertion without an anchor appends to the file; when a
+            // `@@ context` anchor located a line, the insertion belongs right
+            // after it instead of at the end of the file.
+            let insertion_index = if chunk.change_context.is_some() {
+                line_index
+            } else {
+                original_lines.len()
+            };
+            replacements.push((insertion_index, 0, chunk.new_lines.clone()));
             continue;
         }
 
@@ -623,9 +717,9 @@ fn compute_replacements(
         let mut new_slice: &[String] = &chunk.new_lines;
         let mut found = seek_sequence(original_lines, pattern, line_index, chunk.is_end_of_file);
         if found.is_none() && pattern.last().is_some_and(String::is_empty) {
-            pattern = &pattern[..pattern.len() - 1];
+            pattern = pattern.get(..pattern.len() - 1).unwrap_or_default();
             if new_slice.last().is_some_and(String::is_empty) {
-                new_slice = &new_slice[..new_slice.len() - 1];
+                new_slice = new_slice.get(..new_slice.len() - 1).unwrap_or_default();
             }
             found = seek_sequence(original_lines, pattern, line_index, chunk.is_end_of_file);
         }
@@ -647,7 +741,7 @@ fn compute_replacements(
                 replacements.push((
                     start_index + old_start,
                     old_context - old_start,
-                    new_slice[new_start..new_context].to_vec(),
+                    new_slice.get(new_start..new_context).unwrap_or_default().to_vec(),
                 ));
             }
             old_start = old_context + 1;
@@ -657,7 +751,7 @@ fn compute_replacements(
             replacements.push((
                 start_index + old_start,
                 pattern.len() - old_start,
-                new_slice[new_start..].to_vec(),
+                new_slice.get(new_start..).unwrap_or_default().to_vec(),
             ));
         }
         line_index = start_index + pattern.len();
@@ -844,6 +938,40 @@ mod tests {
     }
 
     #[test]
+    fn a_pure_insertion_lands_after_its_context_line() {
+        let fs = MemoryFs::with_files(&[("a.txt", "alpha\nbeta\ngamma\n")]);
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Update File: a.txt\n",
+            "@@ beta\n",
+            "+inserted\n",
+            "*** End Patch"
+        );
+        apply_patch(patch, &fs).unwrap();
+        assert_eq!(
+            fs.contents("a.txt").as_deref(),
+            Some("alpha\nbeta\ninserted\ngamma\n")
+        );
+    }
+
+    #[test]
+    fn a_pure_insertion_without_context_appends_at_the_end() {
+        let fs = MemoryFs::with_files(&[("a.txt", "alpha\nbeta\n")]);
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Update File: a.txt\n",
+            "@@\n",
+            "+inserted\n",
+            "*** End Patch"
+        );
+        apply_patch(patch, &fs).unwrap();
+        assert_eq!(
+            fs.contents("a.txt").as_deref(),
+            Some("alpha\nbeta\ninserted\n")
+        );
+    }
+
+    #[test]
     fn end_of_file_marker_anchors_to_the_end() {
         let fs = MemoryFs::with_files(&[("dup.txt", "same\nmiddle\nsame\n")]);
         let patch = concat!(
@@ -878,6 +1006,94 @@ mod tests {
         );
         assert!(failure.applied.is_empty());
         assert_eq!(fs.contents("a.txt").as_deref(), Some("a\n"));
+    }
+
+    #[test]
+    fn a_move_destination_cannot_be_targeted_again() {
+        let fs = MemoryFs::with_files(&[("a.txt", "old\n"), ("b.txt", "existing\n")]);
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Update File: a.txt\n",
+            "*** Move to: b.txt\n",
+            "@@\n",
+            "-old\n",
+            "+moved\n",
+            "*** Update File: b.txt\n",
+            "@@\n",
+            "-existing\n",
+            "+second\n",
+            "*** End Patch"
+        );
+        let failure = apply_patch(patch, &fs).unwrap_err();
+        assert_eq!(
+            failure.error,
+            ApplyPatchError::DuplicateTarget("b.txt".into())
+        );
+        assert!(failure.applied.is_empty());
+        assert_eq!(fs.contents("a.txt").as_deref(), Some("old\n"));
+        assert_eq!(fs.contents("b.txt").as_deref(), Some("existing\n"));
+
+        let reversed = concat!(
+            "*** Begin Patch\n",
+            "*** Update File: b.txt\n",
+            "@@\n",
+            "-existing\n",
+            "+second\n",
+            "*** Update File: a.txt\n",
+            "*** Move to: b.txt\n",
+            "@@\n",
+            "-old\n",
+            "+moved\n",
+            "*** End Patch"
+        );
+        let failure = apply_patch(reversed, &fs).unwrap_err();
+        assert_eq!(
+            failure.error,
+            ApplyPatchError::DuplicateTarget("b.txt".into())
+        );
+        assert_eq!(fs.contents("a.txt").as_deref(), Some("old\n"));
+        assert_eq!(fs.contents("b.txt").as_deref(), Some("existing\n"));
+    }
+
+    #[test]
+    fn a_move_may_reuse_a_deleted_path() {
+        let fs = MemoryFs::with_files(&[("a.txt", "from\n"), ("b.txt", "existing\n")]);
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Delete File: b.txt\n",
+            "*** Update File: a.txt\n",
+            "*** Move to: b.txt\n",
+            "@@\n",
+            "-from\n",
+            "+new\n",
+            "*** End Patch"
+        );
+        let applied = apply_patch(patch, &fs).unwrap();
+        assert_eq!(fs.contents("a.txt"), None);
+        assert_eq!(fs.contents("b.txt").as_deref(), Some("new\n"));
+        assert_eq!(applied.deleted, vec!["b.txt"]);
+        assert_eq!(applied.modified, vec!["a.txt"]);
+    }
+
+    #[test]
+    fn a_move_to_the_same_path_is_a_plain_update() {
+        let fs = MemoryFs::with_files(&[("a.txt", "old\n")]);
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Update File: a.txt\n",
+            "*** Move to: a.txt\n",
+            "@@\n",
+            "-old\n",
+            "+new\n",
+            "*** End Patch"
+        );
+        let applied = apply_patch(patch, &fs).unwrap();
+        assert_eq!(fs.contents("a.txt").as_deref(), Some("new\n"));
+        assert_eq!(applied.modified, vec!["a.txt"]);
+        let AppliedChange::Update { move_to, .. } = &applied.changes[0] else {
+            panic!("expected update change");
+        };
+        assert!(move_to.is_none());
     }
 
     #[test]
@@ -1001,7 +1217,62 @@ mod tests {
         ));
         assert_eq!(fs.contents("source.txt").as_deref(), Some("content\n"));
         assert!(fs.contents("dest.txt").is_none());
-        assert!(failure.applied.changes.is_empty());
+        assert_eq!(failure.applied.changes.len(), 0);
+    }
+
+    #[test]
+    fn a_failed_rollback_is_reported_as_inexact() {
+        let mut fs = MemoryFs::with_files(&[("second.txt", "content\n")]);
+        fs.failing_removes.insert("added.txt".to_string());
+        fs.fail_writes_for("second.txt");
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Add File: added.txt\n",
+            "+ok\n",
+            "*** Update File: second.txt\n",
+            "@@\n",
+            "-content\n",
+            "+replaced\n",
+            "*** End Patch"
+        );
+        let failure = apply_patch(patch, &fs).unwrap_err();
+        assert!(matches!(failure.error, ApplyPatchError::Write { .. }));
+        assert!(!failure.applied.exact);
+        assert_eq!(
+            failure.applied.changes,
+            vec![AppliedChange::Add {
+                path: "added.txt".into(),
+                content: "ok\n".into(),
+                overwritten: None,
+            }]
+        );
+        assert_eq!(fs.contents("added.txt").as_deref(), Some("ok\n"));
+        assert_eq!(fs.contents("second.txt").as_deref(), Some("content\n"));
+    }
+
+    #[test]
+    fn a_failed_move_undo_is_reported_as_inexact() {
+        let mut fs = MemoryFs::with_files(&[("source.txt", "content\n")]);
+        fs.failing_removes.insert("source.txt".to_string());
+        fs.failing_removes.insert("dest.txt".to_string());
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Update File: source.txt\n",
+            "*** Move to: dest.txt\n",
+            "@@\n",
+            "-content\n",
+            "+content\n",
+            "*** End Patch"
+        );
+        let failure = apply_patch(patch, &fs).unwrap_err();
+        assert!(matches!(
+            failure.error,
+            ApplyPatchError::RemoveOriginal { .. }
+        ));
+        assert!(!failure.applied.exact);
+        assert_eq!(failure.applied.changes.len(), 1);
+        assert_eq!(fs.contents("source.txt").as_deref(), Some("content\n"));
+        assert_eq!(fs.contents("dest.txt").as_deref(), Some("content\n"));
     }
 
     #[test]

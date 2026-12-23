@@ -4,11 +4,13 @@ use sha2::{Digest, Sha256};
 
 pub const HASH_LENGTH: usize = 8;
 
+#[must_use]
 pub fn hash_line(line: &str) -> String {
     let digest = Sha256::digest(line.as_bytes());
     let mut hash = String::with_capacity(HASH_LENGTH);
-    for byte in digest.iter().take(HASH_LENGTH / 2) {
-        hash.push_str(&format!("{byte:02x}"));
+    for byte in digest.iter().take(HASH_LENGTH.div_euclid(2)) {
+        let text = format!("{byte:02x}");
+        hash.push_str(&text);
     }
     hash
 }
@@ -20,6 +22,7 @@ pub struct HashedLine {
     pub text: String,
 }
 
+#[must_use]
 pub fn hash_lines(content: &str) -> Vec<HashedLine> {
     split_lines(content)
         .0
@@ -46,10 +49,28 @@ fn split_lines(content: &str) -> (Vec<&str>, bool) {
     (body.split('\n').collect(), ends_with_newline)
 }
 
-fn join_lines(lines: &[String], ends_with_newline: bool) -> String {
-    let mut content = lines.join("\n");
-    if ends_with_newline {
-        content.push('\n');
+fn join_lines(lines: &[String], ends_with_newline: bool, dominant_ending: &str) -> String {
+    if lines.is_empty() {
+        return if ends_with_newline {
+            "\n".to_string()
+        } else {
+            String::new()
+        };
+    }
+    let mut content = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        content.push_str(line);
+        let is_last = index + 1 == lines.len();
+        if is_last && !ends_with_newline {
+            break;
+        }
+        // Untouched CRLF lines keep their '\r'; replacement text has none, so
+        // the dominant ending decides how a replacement line is terminated.
+        if line.ends_with('\r') {
+            content.push('\n');
+        } else {
+            content.push_str(dominant_ending);
+        }
     }
     content
 }
@@ -181,10 +202,19 @@ fn read_anchor(anchor: &str) -> Result<Target, HashlineError> {
     Ok(Target::Hash(anchor.to_lowercase()))
 }
 
+/// # Errors
+///
+/// Returns an error when an anchor names no line, is ambiguous, duplicates
+/// another edit's anchor, or is malformed.
 pub fn apply_line_edits(content: &str, edits: &[LineEdit]) -> Result<HashedEdit, HashlineError> {
     let (lines, ends_with_newline) = split_lines(content);
+    let dominant_ending = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let mut replacements: Vec<Option<String>> = vec![None; lines.len()];
-    let mut changed: Vec<usize> = Vec::new();
+    let mut changed_indices: Vec<usize> = Vec::new();
 
     for edit in edits {
         let target = read_anchor(&edit.anchor)?;
@@ -210,7 +240,7 @@ pub fn apply_line_edits(content: &str, edits: &[LineEdit]) -> Result<HashedEdit,
                             anchor: edit.anchor.clone(),
                         })
                     }
-                    1 => matches[0],
+                    1 => matches.first().copied().unwrap_or_default(),
                     count => {
                         return Err(HashlineError::AmbiguousAnchor {
                             anchor: edit.anchor.clone(),
@@ -220,31 +250,39 @@ pub fn apply_line_edits(content: &str, edits: &[LineEdit]) -> Result<HashedEdit,
                 }
             }
         };
-        if replacements[index].is_some() {
+        let Some(slot) = replacements.get_mut(index) else {
+            return Err(HashlineError::LineNotFound {
+                anchor: edit.anchor.clone(),
+            });
+        };
+        if slot.is_some() {
             return Err(HashlineError::DuplicateAnchor {
                 anchor: edit.anchor.clone(),
             });
         }
-        replacements[index] = Some(edit.replacement.clone());
-        changed.push(index);
+        *slot = Some(edit.replacement.clone());
+        changed_indices.push(index);
     }
 
-    changed.sort_unstable();
-    let mut out: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
-    let mut changes = Vec::with_capacity(changed.len());
-    for index in &changed {
-        let replacement = replacements[*index].clone().unwrap_or_default();
+    changed_indices.sort_unstable();
+    let mut out: Vec<String> = lines.iter().map(ToString::to_string).collect();
+    let mut changes = Vec::with_capacity(changed_indices.len());
+    for index in &changed_indices {
+        let replacement = replacements.get(*index).cloned().flatten().unwrap_or_default();
+        let before = lines.get(*index).copied().unwrap_or_default();
         changes.push(LineChange {
             number: index + 1,
-            before_hash: hash_line(&lines[*index]),
+            before_hash: hash_line(before),
             after_hash: hash_line(&replacement),
             text: replacement.clone(),
         });
-        out[*index] = replacement;
+        if let Some(slot) = out.get_mut(*index) {
+            *slot = replacement;
+        }
     }
 
     Ok(HashedEdit {
-        content: join_lines(&out, ends_with_newline),
+        content: join_lines(&out, ends_with_newline, dominant_ending),
         changes,
     })
 }
@@ -318,6 +356,24 @@ mod tests {
     fn a_file_without_a_trailing_newline_keeps_it_that_way() {
         let result = apply_line_edits("a\nb", &[LineEdit::new("line:1", "c")]).unwrap();
         assert_eq!(result.content, "c\nb");
+    }
+
+    #[test]
+    fn crlf_endings_survive_an_edit() {
+        let result = apply_line_edits("a\r\nb\r\n", &[LineEdit::new("line:1", "A")]).unwrap();
+        assert_eq!(result.content, "A\r\nb\r\n");
+    }
+
+    #[test]
+    fn a_single_crlf_line_keeps_its_ending() {
+        let result = apply_line_edits("a\r\n", &[LineEdit::new("line:1", "A")]).unwrap();
+        assert_eq!(result.content, "A\r\n");
+    }
+
+    #[test]
+    fn editing_the_last_line_keeps_the_crlf_ending() {
+        let result = apply_line_edits("a\r\nb\r\n", &[LineEdit::new("line:2", "B")]).unwrap();
+        assert_eq!(result.content, "a\r\nB\r\n");
     }
 
     #[test]

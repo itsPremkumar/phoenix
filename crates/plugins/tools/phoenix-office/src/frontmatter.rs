@@ -7,6 +7,7 @@ pub struct Document {
 }
 
 impl Document {
+    #[must_use]
     pub fn parse(contents: &str) -> Self {
         let trimmed = contents.trim_start_matches('\u{feff}');
         if !trimmed.starts_with("---") {
@@ -45,10 +46,16 @@ impl Document {
         }
     }
 
+    #[must_use]
     pub fn render(&self, body: &str) -> String {
         let mut output = String::from("---\n");
         for (key, value) in &self.fields {
-            output.push_str(&format!("{key}: {value}\n"));
+            // The parser reads one field per line, so a line break inside a
+            // value would inject extra lines and could end the frontmatter
+            // early. Keep each field on a single line.
+            let value = value.replace('\r', " ").replace('\n', " ");
+            let line = format!("{key}: {value}\n");
+            output.push_str(&line);
         }
         output.push_str("---\n");
         output.push_str(body);
@@ -66,6 +73,7 @@ impl Document {
         self.fields.insert(key.to_string(), value.into());
     }
 
+    #[must_use]
     pub fn list(&self, key: &str) -> Vec<String> {
         self.get(key)
             .map(|value| {
@@ -123,6 +131,17 @@ mod tests {
     fn an_unterminated_frontmatter_block_is_treated_as_body() {
         let parsed = Document::parse("---\ntitle: x\nno end");
         assert!(parsed.fields.is_empty());
+    }
+
+    #[test]
+    fn a_value_with_line_breaks_cannot_corrupt_the_frontmatter() {
+        let mut document = Document::default();
+        document.set("title", "first\n---\nstatus: injected");
+        let rendered = document.render("body");
+        let reparsed = Document::parse(&rendered);
+        assert_eq!(reparsed.get("title"), Some("first --- status: injected"));
+        assert_eq!(reparsed.get("status"), None);
+        assert_eq!(reparsed.body.trim(), "body");
     }
 
     #[test]

@@ -39,6 +39,7 @@ pub struct Skill {
 }
 
 impl Skill {
+    #[must_use]
     pub fn exposed_body(&self) -> &str {
         if self.trust.exposes_body() {
             &self.body
@@ -47,6 +48,7 @@ impl Skill {
         }
     }
 
+    #[must_use]
     pub fn allows_tool(&self, tool: &str) -> bool {
         if self.required_tools.is_empty() {
             return true;
@@ -64,6 +66,8 @@ pub enum SkillSource {
 }
 
 impl SkillSource {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn trust(&self) -> SkillTrust {
         match self {
             SkillSource::User | SkillSource::Project | SkillSource::Bundled => SkillTrust::Trusted,
@@ -71,6 +75,8 @@ impl SkillSource {
         }
     }
 
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             SkillSource::User => "user",
@@ -106,6 +112,7 @@ fn unquote(value: &str) -> String {
         .to_string()
 }
 
+#[must_use]
 pub fn discover_skills(dirs: &[PathBuf]) -> Vec<Skill> {
     let roots: Vec<SkillRoot> = dirs
         .iter()
@@ -121,11 +128,12 @@ pub fn discover_skills(dirs: &[PathBuf]) -> Vec<Skill> {
         .collect();
     discover_roots(
         &roots,
-        &SkillTrustPolicy::standard(),
+        SkillTrustPolicy::standard(),
         Some(workspace::BOT_SKILLS_DIR),
     )
 }
 
+#[must_use]
 pub fn discover_all(dirs: &[PathBuf]) -> Vec<Skill> {
     let mut skills = bundled_skills();
     for skill in discover_skills(dirs) {
@@ -140,13 +148,15 @@ pub fn discover_all(dirs: &[PathBuf]) -> Vec<Skill> {
     skills
 }
 
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+#[must_use]
 pub fn discover_skills_in(roots: &[SkillRoot], policy: &SkillTrustPolicy) -> Vec<Skill> {
-    discover_roots(roots, policy, None)
+    discover_roots(roots, *policy, None)
 }
 
 fn discover_roots(
     roots: &[SkillRoot],
-    policy: &SkillTrustPolicy,
+    policy: SkillTrustPolicy,
     reserved_top_level: Option<&str>,
 ) -> Vec<Skill> {
     let mut skills: Vec<Skill> = Vec::new();
@@ -179,7 +189,7 @@ fn discover_roots(
 fn walk_dir(
     dir: &Path,
     source: SkillSource,
-    policy: &SkillTrustPolicy,
+    policy: SkillTrustPolicy,
     depth: usize,
     remaining_entries: &mut usize,
     out: &mut Vec<Skill>,
@@ -188,18 +198,14 @@ fn walk_dir(
     if depth > MAX_DISCOVERY_DEPTH || *remaining_entries == 0 {
         return;
     }
-    if !fs::symlink_metadata(dir)
-        .map(|metadata| metadata.file_type().is_dir())
-        .unwrap_or(false)
-    {
+    if !fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.file_type().is_dir()) {
         return;
     }
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
     };
     let mut entries: Vec<_> = entries.flatten().take(*remaining_entries).collect();
-    entries.sort_by_key(|entry| entry.file_name());
+    entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
         if *remaining_entries == 0 {
             break;
@@ -207,8 +213,7 @@ fn walk_dir(
         *remaining_entries -= 1;
         if entry
             .file_type()
-            .map(|kind| kind.is_symlink())
-            .unwrap_or(true)
+            .map_or(true, |kind| kind.is_symlink())
         {
             continue;
         }
@@ -248,30 +253,32 @@ fn walk_dir(
             if let Ok(skill) = parse_skill(&path, source, policy) {
                 out.push(skill);
             }
+        } else {
+            // Neither a directory nor a SKILL.md file: nothing to discover.
         }
     }
 }
 
 fn regular_file(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .map(|metadata| metadata.file_type().is_file())
-        .unwrap_or(false)
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
 }
 
 fn parse_skill(
     path: &Path,
     source: SkillSource,
-    policy: &SkillTrustPolicy,
+    policy: SkillTrustPolicy,
 ) -> Result<Skill, SkillError> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.file_type().is_file() {
         return Err(SkillError::Invalid(format!(
-            "{path:?}: the skill must be a regular file"
+            "{}: the skill must be a regular file",
+            path.display()
         )));
     }
     if metadata.len() > MAX_SKILL_FILE_BYTES {
         return Err(SkillError::Invalid(format!(
-            "{path:?}: the skill exceeds {MAX_SKILL_FILE_BYTES} bytes"
+            "{}: the skill exceeds {MAX_SKILL_FILE_BYTES} bytes",
+            path.display()
         )));
     }
     let contents = fs::read_to_string(path)?;
@@ -284,7 +291,7 @@ pub(crate) fn parse_skill_contents(
     contents: &str,
     name_hint: Option<&str>,
     source: SkillSource,
-    policy: &SkillTrustPolicy,
+    policy: SkillTrustPolicy,
 ) -> Result<Skill, SkillError> {
     let (front, body) = split_front_matter(contents);
     let mut name = None;
@@ -338,6 +345,8 @@ pub(crate) fn parse_skill_contents(
             auto_activate = Some(unquote(value.trim()) != "false");
         } else if line.starts_with("activation:") {
             activation_indent = Some(indent);
+        } else {
+            // The line belongs to no tracked section.
         }
     }
     let name = name
@@ -365,8 +374,17 @@ pub(crate) fn parse_skill_contents(
     let ActivationBlock {
         criteria: activation,
         auto_activate: nested_auto_activate,
-        ..
+        notes,
     } = activation::parse_activation_block(front);
+    // A note means part of the declared activation block was dropped
+    // (unknown key, non-numeric budget, inline mapping, ...). Loading the
+    // skill anyway would silently change how it activates.
+    if !notes.is_empty() {
+        return Err(SkillError::Invalid(format!(
+            "{name}: the activation block is malformed: {}",
+            notes.join("; ")
+        )));
+    }
     if let Err(error) = activation.enforce_limits() {
         return Err(SkillError::Invalid(format!("{name}: {error}")));
     }
@@ -403,6 +421,7 @@ fn split_front_matter(contents: &str) -> (&str, &str) {
     }
 }
 
+#[must_use]
 pub fn render_index(skills: &[Skill], max_bytes: usize) -> String {
     if skills.is_empty() {
         return String::new();
@@ -419,6 +438,7 @@ pub fn render_index(skills: &[Skill], max_bytes: usize) -> String {
     output
 }
 
+#[must_use]
 pub fn render_activated_index(
     skills: &[Skill],
     query: &str,
@@ -459,6 +479,9 @@ pub fn render_activated_index(
     output
 }
 
+/// # Errors
+///
+/// Returns an error when no skill has that name.
 pub fn load_skill(skills: &[Skill], name: &str) -> Result<Skill, SkillError> {
     if let Some(skill) = skills.iter().find(|skill| skill.name == name) {
         return Ok(skill.clone());
@@ -470,6 +493,7 @@ pub fn load_skill(skills: &[Skill], name: &str) -> Result<Skill, SkillError> {
         .ok_or_else(|| SkillError::NotFound(name.to_string()))
 }
 
+#[must_use]
 pub fn default_skill_dirs(workspace_root: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Ok(home) = std::env::var("PHOENIX_HOME") {
@@ -485,6 +509,8 @@ pub fn default_skill_dirs(workspace_root: Option<&Path>) -> Vec<PathBuf> {
                 .join("phoenix")
                 .join("skills"),
         );
+    } else {
+        // No environment variable names a skills directory.
     }
     if let Some(root) = workspace_root {
         dirs.push(root.join(".phoenix").join("skills"));
@@ -549,9 +575,19 @@ mod tests {
             contents,
             None,
             SkillSource::Project,
-            &SkillTrustPolicy::standard(),
+            SkillTrustPolicy::standard(),
         )
         .unwrap()
+    }
+
+    fn parse_manifest_error(contents: &str) -> SkillError {
+        parse_skill_contents(
+            contents,
+            None,
+            SkillSource::Project,
+            SkillTrustPolicy::standard(),
+        )
+        .expect_err("the manifest must be rejected")
     }
 
     #[test]
@@ -587,11 +623,46 @@ mod tests {
     }
 
     #[test]
-    fn an_invalid_nested_auto_activate_keeps_the_default() {
-        let skill = parse_manifest(
+    fn an_invalid_nested_auto_activate_is_rejected() {
+        // The note is surfaced instead of silently falling back to `true`.
+        let error = parse_manifest_error(
             "---\nname: invalid\ndescription: d\nactivation:\n  auto_activate: sometimes\n---\nbody\n",
         );
-        assert!(skill.auto_activate);
+        assert!(error.to_string().contains("auto_activate"), "{error}");
+    }
+
+    #[test]
+    fn a_non_numeric_context_budget_is_rejected() {
+        let error = parse_manifest_error(
+            "---\nname: budget\ndescription: d\nactivation:\n  max_context_tokens: banana\n---\nbody\n",
+        );
+        assert!(error.to_string().contains("max_context_tokens"), "{error}");
+    }
+
+    #[test]
+    fn an_out_of_range_context_budget_is_rejected() {
+        for value in ["5", "999999"] {
+            let error = parse_manifest_error(&format!(
+                "---\nname: budget\ndescription: d\nactivation:\n  max_context_tokens: {value}\n---\nbody\n"
+            ));
+            assert!(error.to_string().contains("max_context_tokens"), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_in_range_context_budget_is_accepted() {
+        let skill = parse_manifest(
+            "---\nname: budget\ndescription: d\nactivation:\n  max_context_tokens: 2000\n---\nbody\n",
+        );
+        assert_eq!(skill.activation.max_context_tokens, 2000);
+    }
+
+    #[test]
+    fn an_unknown_activation_key_is_rejected() {
+        let error = parse_manifest_error(
+            "---\nname: typo\ndescription: d\nactivation:\n  keywrods: [alpha]\n---\nbody\n",
+        );
+        assert!(error.to_string().contains("keywrods"), "{error}");
     }
 
     #[test]
@@ -647,7 +718,7 @@ mod tests {
             ),
         );
         let skills = discover_skills(&[root]);
-        assert!(skills.is_empty());
+        assert_eq!(skills.len(), 0);
     }
 
     #[test]
@@ -736,14 +807,14 @@ mod tests {
         )
         .unwrap();
 
-        assert!(discover_skills(&[skills]).is_empty());
+        assert_eq!(discover_skills(&[skills]).len(), 0);
     }
 
     #[test]
     fn discovery_stops_at_the_entry_limit() {
         let temp = TempDir::new().unwrap();
         let skills = temp.path().join("skills");
-        for index in 0..(MAX_DISCOVERY_ENTRIES + 1) {
+        for index in 0..=MAX_DISCOVERY_ENTRIES {
             let name = format!("skill-{index:03}");
             let skill_dir = skills.join(&name);
             std::fs::create_dir_all(&skill_dir).unwrap();

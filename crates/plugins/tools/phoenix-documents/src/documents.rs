@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
+#[must_use]
 pub fn parse_document_spec() -> ToolSpec {
     ToolSpec::new(
         "parse_document",
@@ -31,6 +32,7 @@ pub fn parse_document_spec() -> ToolSpec {
     .with_idempotent(true)
 }
 
+#[must_use]
 pub fn generate_document_spec() -> ToolSpec {
     ToolSpec::new(
         "generate_document",
@@ -82,6 +84,7 @@ pub fn generate_document_spec() -> ToolSpec {
     .with_categories(&["documents"])
 }
 
+#[must_use]
 pub fn execute_parse(path: &Path) -> ToolOutput {
     match crate::parse_path(path) {
         Ok(document) => {
@@ -142,7 +145,7 @@ pub fn execute_generate(path: &Path, arguments: &Value) -> ToolOutput {
     };
     match crate::generate(path, &spec) {
         Ok(()) => {
-            let bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+            let bytes = std::fs::metadata(path).map_or(0, |meta| meta.len());
             let structured = json!({
                 "path": path.display().to_string(),
                 "format": crate::OutputFormat::of(path).map(|f| f.as_str()),
@@ -151,7 +154,10 @@ pub fn execute_generate(path: &Path, arguments: &Value) -> ToolOutput {
             });
             ToolOutput::ok(format!(
                 "Wrote the {} document to {} ({} bytes).",
-                structured["format"].as_str().unwrap_or("?"),
+                structured
+                    .get("format")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?"),
                 path.display(),
                 bytes
             ))
@@ -161,6 +167,11 @@ pub fn execute_generate(path: &Path, arguments: &Value) -> ToolOutput {
     }
 }
 
+/// # Errors
+///
+/// Returns an error when `path` is missing, empty, too long, absolute, escapes
+/// the workspace root (including through a symbolic link or junction), or
+/// cannot be resolved against the filesystem.
 pub fn resolve(root: &Path, arguments: &Value) -> Result<PathBuf, String> {
     let path = arguments
         .get("path")
@@ -185,23 +196,107 @@ pub fn resolve(root: &Path, arguments: &Value) -> Result<PathBuf, String> {
     {
         return Err("`path` must not leave the workspace".to_string());
     }
-    Ok(root.join(candidate))
+    let root = std::fs::canonicalize(root)
+        .map_err(|error| format!("the workspace root cannot be resolved: {error}"))?;
+    let joined = root.join(candidate);
+    let resolved = match std::fs::canonicalize(&joined) {
+        Ok(resolved) => resolved,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // The file does not exist yet (a write): resolve its parent so a
+            // link in the middle of the path cannot smuggle the write out.
+            let parent = joined
+                .parent()
+                .ok_or_else(|| "`path` has no parent directory".to_string())?;
+            let parent = std::fs::canonicalize(parent)
+                .map_err(|error| format!("the parent of `path` cannot be resolved: {error}"))?;
+            let file_name = joined
+                .file_name()
+                .ok_or_else(|| "`path` has no file name".to_string())?;
+            let target = parent.join(file_name);
+            // The file itself does not exist, but a dangling link at the last
+            // component would still be followed by a write: refuse anything
+            // that exists there.
+            match std::fs::symlink_metadata(&target) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(_) => return Err("`path` must not be a symbolic link".to_string()),
+                Err(error) => return Err(format!("`path` cannot be resolved: {error}")),
+            }
+            target
+        }
+        Err(error) => return Err(format!("`path` cannot be resolved: {error}")),
+    };
+    if !resolved.starts_with(&root) {
+        return Err("`path` must stay inside the workspace".to_string());
+    }
+    Ok(resolved)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_path_outside_the_workspace_is_refused() {
-        let root = Path::new("/workspace");
-        assert!(resolve(root, &json!({"path": "../secret"})).is_err());
-        assert!(resolve(root, &json!({"path": "/etc/passwd"})).is_err());
-        assert!(resolve(root, &json!({"path": "docs/a.md"})).is_ok());
+    fn temp_root(label: &str) -> std::io::Result<PathBuf> {
+        let dir = std::env::temp_dir().join(format!(
+            "phoenix-documents-resolve-{label}-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
     }
 
     #[test]
-    fn a_missing_path_is_refused() {
-        assert!(resolve(Path::new("/workspace"), &json!({})).is_err());
+    fn a_path_outside_the_workspace_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp_root("jail")?;
+        assert!(resolve(&root, &json!({"path": "../secret"})).is_err());
+        assert!(resolve(&root, &json!({"path": "/etc/passwd"})).is_err());
+        std::fs::create_dir_all(root.join("docs"))?;
+        resolve(&root, &json!({"path": "docs/a.md"}))?;
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_path_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp_root("missing")?;
+        assert!(resolve(&root, &json!({})).is_err());
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_link_that_escapes_the_workspace_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let base = temp_root("escape")?;
+        let root = base.join("workspace");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&root)?;
+        std::fs::create_dir_all(&outside)?;
+        std::fs::write(outside.join("secret.txt"), b"secret")?;
+
+        let link = root.join("link");
+        #[cfg(unix)]
+        let created = std::os::unix::fs::symlink(&outside, &link);
+        #[cfg(windows)]
+        let created = std::os::windows::fs::symlink_dir(&outside, &link);
+        if created.is_err() {
+            // Creating links needs a privilege this environment may deny.
+            std::fs::remove_dir_all(&base)?;
+            return Ok(());
+        }
+        assert!(resolve(&root, &json!({"path": "link/secret.txt"})).is_err());
+        assert!(resolve(&root, &json!({"path": "link/new.txt"})).is_err());
+
+        let dangling = root.join("dangling.txt");
+        #[cfg(unix)]
+        let dangling_created = std::os::unix::fs::symlink(outside.join("missing.txt"), &dangling);
+        #[cfg(windows)]
+        let dangling_created =
+            std::os::windows::fs::symlink_file(outside.join("missing.txt"), &dangling);
+        if dangling_created.is_ok() {
+            assert!(resolve(&root, &json!({"path": "dangling.txt"})).is_err());
+        }
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
     }
 }

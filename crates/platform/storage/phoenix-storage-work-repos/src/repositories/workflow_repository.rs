@@ -81,12 +81,10 @@ impl SurrealWorkflowRepository {
         crate::SurrealError::Query(error.to_string())
     }
 
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
+    fn storage(error: SurrealError) -> PhoenixError {
         let message = error.to_string();
-        if message.to_ascii_lowercase().contains("unique")
-            || message.to_ascii_lowercase().contains("already exists")
-        {
-            PhoenixError::Invalid("a workflow with that name already exists".into())
+        if error.is_conflict() {
+            PhoenixError::Conflict(message)
         } else {
             PhoenixError::Storage(message)
         }
@@ -329,9 +327,12 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         self.one("phoenix_workflow", id).await
     }
     async fn list_workflows(&self, limit: usize) -> Result<Vec<WorkflowRow>> {
+        // `record_id` breaks `created_at` ties: callers that grow their read
+        // window rely on every larger read being a superset of the smaller one,
+        // which an unspecified order among equal timestamps would break.
         self.list(
             "phoenix_workflow",
-            "true ORDER BY created_at ASC LIMIT $limit",
+            "true ORDER BY created_at ASC, record_id ASC LIMIT $limit",
             vec![("limit", value(limit.min(10_000) as i64))],
         )
         .await
@@ -469,7 +470,7 @@ impl WorkflowRepository for SurrealWorkflowRepository {
     ) -> Result<Vec<WorkflowRunRow>> {
         self.list(
             "phoenix_workflow_run",
-            "($workflow = NONE OR workflow_id = $workflow) ORDER BY created_at DESC LIMIT $limit",
+            "($workflow = NONE OR workflow_id = $workflow) ORDER BY created_at DESC, record_id DESC LIMIT $limit",
             vec![
                 ("workflow", crate::engine::optional(id.map(str::to_owned))),
                 ("limit", value(limit.min(10_000) as i64)),
@@ -754,7 +755,7 @@ impl WorkflowRepository for SurrealWorkflowRepository {
     async fn list_workflow_triggers(&self, id: Option<&str>) -> Result<Vec<WorkflowTriggerRow>> {
         self.list(
             "phoenix_workflow_trigger",
-            "($workflow = NONE OR workflow_id = $workflow) ORDER BY created_at ASC",
+            "($workflow = NONE OR workflow_id = $workflow) ORDER BY created_at ASC, record_id ASC",
             vec![("workflow", crate::engine::optional(id.map(str::to_owned)))],
         )
         .await
@@ -857,12 +858,13 @@ impl WorkflowRepository for SurrealWorkflowRepository {
                         let Some(mut trigger) = triggers.into_iter().next() else {
                             return Ok(false);
                         };
-                        if trigger.enabled != Some(true) || trigger.state.as_deref() != Some("armed")
+                        if trigger.enabled != Some(true)
+                            || trigger.state.as_deref() != Some("armed")
                         {
                             return Ok(false);
                         }
-                        let mut row: WorkflowTriggerRow =
-                            serde_json::from_str(&trigger.payload).map_err(|error| {
+                        let mut row: WorkflowTriggerRow = serde_json::from_str(&trigger.payload)
+                            .map_err(|error| {
                                 crate::SurrealError::Record(format!(
                                     "cannot decode the workflow trigger: {error}"
                                 ))
@@ -956,9 +958,19 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         self.one("phoenix_workflow_quarantine", id).await
     }
     async fn resolve_workflow_quarantine(&self, id: &str, state: &str) -> Result<bool> {
-        let Some(mut r) = self.get_workflow_quarantine(id).await? else {
+        if !matches!(state, "discarded" | "replayed") {
+            return Err(PhoenixError::Invalid(format!(
+                "unsupported workflow quarantine resolution `{state}`"
+            )));
+        }
+        let Some(stored) = self.raw("phoenix_workflow_quarantine", id).await? else {
             return Ok(false);
         };
+        let mut r: WorkflowQuarantineRow = serde_json::from_str(&stored.payload)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        if r.state != "open" {
+            return Ok(false);
+        }
         r.state = state.into();
         r.resolved_at = Some(chrono::Utc::now().to_rfc3339());
         let env = Self::envelope(
@@ -972,7 +984,20 @@ impl WorkflowRepository for SurrealWorkflowRepository {
                 ..EnvelopeMetadata::default()
             },
         )?;
-        let rows:Vec<Envelope>=self.engine.query_with("UPDATE phoenix_workflow_quarantine SET payload=$payload,state=$state WHERE record_id=$id RETURN AFTER;",vec![("payload",value(env.payload)),("state",value(state.to_owned())),("id",value(id.to_owned()))]).await.map_err(Self::storage)?;
+        let rows: Vec<Envelope> = self
+            .engine
+            .query_with(
+                "UPDATE phoenix_workflow_quarantine SET payload = $payload, state = $state \
+                 WHERE record_id = $id AND state = 'open' AND payload = $expected RETURN AFTER;",
+                vec![
+                    ("payload", value(env.payload)),
+                    ("state", value(state.to_owned())),
+                    ("id", value(id.to_owned())),
+                    ("expected", value(stored.payload)),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
         Ok(!rows.is_empty())
     }
     async fn insert_workflow_worktree(&self, r: &WorkflowWorktreeRow) -> Result<()> {
@@ -1254,6 +1279,26 @@ async fn apply_approval_commit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workflow_storage_errors_preserve_unique_conflicts_without_misnaming_them() {
+        let error = SurrealWorkflowRepository::storage(SurrealError::Query(
+            "Database index `phoenix_workflow_plan_version` already contains 2, with record `plan:1`"
+                .into(),
+        ));
+
+        assert!(matches!(&error, PhoenixError::Conflict(_)));
+        assert!(!error.to_string().contains("workflow with that name"));
+    }
+
+    #[test]
+    fn workflow_storage_errors_keep_non_conflicts_as_storage_errors() {
+        let error = SurrealWorkflowRepository::storage(SurrealError::Query(
+            "syntax error: unexpected token".into(),
+        ));
+
+        assert!(matches!(&error, PhoenixError::Storage(_)));
+    }
 
     /// An exhausted conflict budget surfaces as a typed conflict, not as a
     /// generic storage error (the F3 bot patch returns the same variant).

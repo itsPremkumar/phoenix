@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use phoenix_agent::{AgentRunner, AgentStreamEvent};
@@ -8,6 +9,8 @@ use phoenix_config::Config;
 use phoenix_core::ThreadId;
 use phoenix_models::ModelRouter;
 use phoenix_storage_surrealdb::Store;
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 
 use crate::error::{HarnessError, Result};
 use crate::spec::{Install, RunOutcome, RunRequest, Substrate};
@@ -212,6 +215,11 @@ impl Substrate for PhoenixSubstrate {
         let workspace = run_dir.join("workspace");
         std::fs::create_dir_all(&workspace)?;
 
+        // The durable record of this rollout's outcome. It is written even
+        // when the caller stops waiting, so a disconnected client cannot leave
+        // a run that looks indefinitely in progress.
+        let mut status = RunStatusGuard::begin(&run_dir, &request.run_id)?;
+
         let skill_root = workspace.join(".phoenix").join("skills");
         for (name, body) in &install.skills {
             let dir = skill_root.join(name);
@@ -243,42 +251,33 @@ impl Substrate for PhoenixSubstrate {
         let mut trajectory: Vec<String> = Vec::new();
         let mut deliverable = String::new();
         let mut agent_run_id: Option<String> = None;
-        let mut events = runner.execute_turn_stream(thread_id, request.task_ref.clone());
-        while let Some(event) = events.recv().await {
-            match event {
-                AgentStreamEvent::Started { run_id, .. } => {
-                    agent_run_id = Some(run_id);
-                }
-                AgentStreamEvent::TextDelta { text, .. } => {
-                    deliverable.push_str(&text);
-                }
-                AgentStreamEvent::ToolCallStarted {
-                    tool, arguments, ..
-                } => {
-                    let arguments =
-                        serde_json::to_string(&arguments).unwrap_or_else(|_| "{}".to_string());
-                    trajectory.push(format!("[ACTION] {tool}({arguments})"));
-                }
-                AgentStreamEvent::ToolCallCompleted {
-                    tool,
-                    is_error,
-                    output,
-                    ..
-                } => {
-                    let tag = if is_error {
-                        "OBSERVATION ERROR"
-                    } else {
-                        "OBSERVATION"
-                    };
-                    trajectory.push(format!("[{tag}] {tool}: {output}"));
-                }
-                AgentStreamEvent::Error { message, .. } => {
-                    trajectory.push(format!("[ERROR] {message}"));
-                }
-                AgentStreamEvent::Completed { .. } => {}
-                _ => {}
+        let cancellation = CancellationToken::new();
+        let mut cancellation_guard = TurnCancellationGuard::new(cancellation.clone());
+        let mut events = runner.execute_turn_stream_cancellable(
+            thread_id,
+            request.task_ref.clone(),
+            cancellation.clone(),
+        );
+        let turn_result = match tokio::time::timeout(
+            Duration::from_secs(request.timeout),
+            collect_turn_events(
+                &mut events,
+                &mut trajectory,
+                &mut deliverable,
+                &mut agent_run_id,
+            ),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                cancellation.cancel();
+                Err(HarnessError::Substrate(format!(
+                    "the Phoenix agent turn exceeded its {} second timeout",
+                    request.timeout
+                )))
             }
-        }
+        };
         if !deliverable.trim().is_empty() {
             trajectory.push(format!("[ASSISTANT] {deliverable}"));
         }
@@ -292,25 +291,40 @@ impl Substrate for PhoenixSubstrate {
         std::fs::write(run_dir.join("deliverable.md"), &deliverable)?;
 
         let mut files: Vec<PathBuf> = Vec::new();
-        for entry in walkdir::WalkDir::new(&workspace)
-            .sort_by_file_name()
-            .into_iter()
-            .filter_map(|entry| entry.ok())
-        {
+        for entry in walkdir::WalkDir::new(&workspace).sort_by_file_name() {
+            let entry = entry.map_err(|error| {
+                HarnessError::Substrate(format!(
+                    "could not enumerate generated workspace files: {error}"
+                ))
+            })?;
             if entry.file_type().is_file() {
                 files.push(entry.path().to_path_buf());
             }
         }
+        let file_paths = files
+            .iter()
+            .map(|path| path.to_string_lossy().to_string())
+            .collect::<Vec<_>>();
         std::fs::write(
             run_dir.join("files.json"),
-            serde_json::to_string_pretty(
-                &files
-                    .iter()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap_or_default(),
+            serde_json::to_string_pretty(&file_paths)?,
         )?;
+
+        match &turn_result {
+            Ok(()) => status.finish(RunState::Completed, None)?,
+            Err(error) => {
+                if let Err(status_error) = status.finish(RunState::Failed, Some(error.to_string()))
+                {
+                    tracing::error!(
+                        run_id = %request.run_id,
+                        %status_error,
+                        "could not persist the failed run status"
+                    );
+                }
+            }
+        }
+        turn_result?;
+        cancellation_guard.disarm();
 
         let cost = self.rollout_cost(agent_run_id.as_deref()).await;
         Ok(RunOutcome {
@@ -344,6 +358,136 @@ impl Substrate for PhoenixSubstrate {
     }
 }
 
+/// File holding the durable outcome of one rollout.
+const RUN_STATUS_FILE: &str = "status.json";
+
+const RUN_STATUS_VERSION: u32 = 1;
+
+/// How a rollout ended, as persisted in [`RUN_STATUS_FILE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RunState {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct RunStatus {
+    version: u32,
+    run_id: String,
+    state: RunState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+    at_unix: f64,
+}
+
+impl RunStatus {
+    fn new(run_id: &str, state: RunState, detail: Option<String>) -> Self {
+        Self {
+            version: RUN_STATUS_VERSION,
+            run_id: run_id.to_string(),
+            state,
+            detail,
+            at_unix: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |since| since.as_secs_f64()),
+        }
+    }
+}
+
+fn run_status_path(run_dir: &Path) -> PathBuf {
+    run_dir.join(RUN_STATUS_FILE)
+}
+
+/// The stored status of a run, or `None` when it has no record yet.
+///
+/// A malformed record is a typed error, not an absent record: callers must
+/// never overwrite evidence they could not read.
+fn read_run_status(run_dir: &Path) -> Result<Option<RunStatus>> {
+    let path = run_status_path(run_dir);
+    let body = match std::fs::read_to_string(&path) {
+        Ok(body) => body,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let status = serde_json::from_str::<RunStatus>(&body).map_err(|error| {
+        HarnessError::Substrate(format!(
+            "the run status at {} is malformed: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(Some(status))
+}
+
+fn write_run_status(run_dir: &Path, status: &RunStatus) -> Result<()> {
+    let path = run_status_path(run_dir);
+    // Write-then-rename so a crash mid-write cannot leave a truncated record
+    // that a later reader would have to treat as malformed.
+    let temporary = run_dir.join(format!("{RUN_STATUS_FILE}.tmp"));
+    std::fs::write(&temporary, serde_json::to_vec_pretty(status)?)?;
+    std::fs::rename(&temporary, &path)?;
+    Ok(())
+}
+
+/// Keeps the durable run status terminal even when the future is dropped.
+///
+/// [`RunStatusGuard::begin`] refuses to run over an unreadable record.
+/// [`RunStatusGuard::finish`] writes the terminal state and disarms the drop
+/// path; an armed guard dropped mid-run records `cancelled`, which is what a
+/// disconnected client (or an outer timeout) leaves behind.
+#[derive(Debug)]
+struct RunStatusGuard {
+    run_dir: PathBuf,
+    run_id: String,
+    armed: bool,
+}
+
+impl RunStatusGuard {
+    fn begin(run_dir: &Path, run_id: &str) -> Result<Self> {
+        // A record we cannot read is evidence we must not overwrite. A
+        // readable record from an earlier invocation is superseded: the
+        // completion marker is not durable, so the same run id can
+        // legitimately execute again.
+        if let Some(previous) = read_run_status(run_dir)? {
+            tracing::debug!(
+                run_id = %previous.run_id,
+                state = ?previous.state,
+                "superseding an earlier run status"
+            );
+        }
+        write_run_status(run_dir, &RunStatus::new(run_id, RunState::Running, None))?;
+        Ok(Self {
+            run_dir: run_dir.to_path_buf(),
+            run_id: run_id.to_string(),
+            armed: true,
+        })
+    }
+
+    fn finish(&mut self, state: RunState, detail: Option<String>) -> Result<()> {
+        self.armed = false;
+        write_run_status(&self.run_dir, &RunStatus::new(&self.run_id, state, detail))
+    }
+}
+
+impl Drop for RunStatusGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let detail = Some("the run was dropped before it recorded a terminal state".to_string());
+        let status = RunStatus::new(&self.run_id, RunState::Cancelled, detail);
+        if let Err(error) = write_run_status(&self.run_dir, &status) {
+            tracing::warn!(
+                run_id = %self.run_id,
+                %error,
+                "could not persist the cancelled run status"
+            );
+        }
+    }
+}
+
 fn uuid_like() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -368,6 +512,85 @@ fn sanitize(label: &str) -> String {
         out.push_str("run");
     }
     out
+}
+
+struct TurnCancellationGuard {
+    cancellation: CancellationToken,
+    armed: bool,
+}
+
+impl TurnCancellationGuard {
+    fn new(cancellation: CancellationToken) -> Self {
+        Self {
+            cancellation,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TurnCancellationGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.cancellation.cancel();
+        }
+    }
+}
+
+async fn collect_turn_events(
+    events: &mut tokio::sync::mpsc::Receiver<AgentStreamEvent>,
+    trajectory: &mut Vec<String>,
+    deliverable: &mut String,
+    agent_run_id: &mut Option<String>,
+) -> Result<()> {
+    loop {
+        match events.recv().await {
+            Some(AgentStreamEvent::Started { run_id }) => {
+                *agent_run_id = Some(run_id);
+            }
+            Some(AgentStreamEvent::TextDelta { text, .. }) => {
+                deliverable.push_str(&text);
+            }
+            Some(AgentStreamEvent::ToolCallStarted {
+                tool, arguments, ..
+            }) => {
+                let arguments = serde_json::to_string(&arguments)?;
+                trajectory.push(format!("[ACTION] {tool}({arguments})"));
+            }
+            Some(AgentStreamEvent::ToolCallCompleted {
+                tool,
+                is_error,
+                output,
+                ..
+            }) => {
+                let tag = if is_error {
+                    "OBSERVATION ERROR"
+                } else {
+                    "OBSERVATION"
+                };
+                trajectory.push(format!("[{tag}] {tool}: {output}"));
+            }
+            Some(AgentStreamEvent::Error {
+                message, cancelled, ..
+            }) => {
+                let disposition = if cancelled { "was cancelled" } else { "failed" };
+                trajectory.push(format!("[ERROR] {message}"));
+                return Err(HarnessError::Substrate(format!(
+                    "the Phoenix agent turn {disposition}: {message}"
+                )));
+            }
+            Some(AgentStreamEvent::Completed { .. }) => return Ok(()),
+            Some(_) => {}
+            None => {
+                return Err(HarnessError::Substrate(
+                    "the Phoenix agent event stream ended without a terminal event".into(),
+                ));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -423,5 +646,176 @@ mod tests {
         let substrate = substrate();
         let tree = HarnessTree::from([("phoenix-hooks.json".to_string(), "not json".to_string())]);
         assert!(substrate.hooks_of(&tree).is_empty());
+    }
+
+    #[tokio::test]
+    async fn completed_agent_streams_are_accepted() {
+        let (sender, mut events) = tokio::sync::mpsc::channel(2);
+        let sent = sender
+            .send(AgentStreamEvent::Completed {
+                message_id: "message-1".into(),
+                run_id: "run-1".into(),
+            })
+            .await;
+        assert!(sent.is_ok());
+        let mut trajectory = Vec::new();
+        let mut deliverable = String::new();
+        let mut run_id = None;
+
+        let outcome =
+            collect_turn_events(&mut events, &mut trajectory, &mut deliverable, &mut run_id).await;
+
+        assert!(outcome.is_ok());
+    }
+
+    #[tokio::test]
+    async fn agent_stream_errors_fail_the_rollout() {
+        let (sender, mut events) = tokio::sync::mpsc::channel(1);
+        let sent = sender
+            .send(AgentStreamEvent::Error {
+                message: "provider unavailable".into(),
+                cancelled: false,
+            })
+            .await;
+        assert!(sent.is_ok());
+        let mut trajectory = Vec::new();
+        let mut deliverable = String::new();
+        let mut run_id = None;
+
+        let outcome =
+            collect_turn_events(&mut events, &mut trajectory, &mut deliverable, &mut run_id).await;
+
+        assert!(matches!(
+            outcome,
+            Err(HarnessError::Substrate(message)) if message.contains("provider unavailable")
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_stream_closed_without_a_terminal_event_fails_the_rollout() {
+        let (sender, mut events) = tokio::sync::mpsc::channel(1);
+        drop(sender);
+        let mut trajectory = Vec::new();
+        let mut deliverable = String::new();
+        let mut run_id = None;
+
+        let outcome =
+            collect_turn_events(&mut events, &mut trajectory, &mut deliverable, &mut run_id).await;
+
+        assert!(matches!(outcome, Err(HarnessError::Substrate(_))));
+    }
+
+    #[test]
+    fn dropping_an_active_turn_guard_cancels_the_agent() {
+        let cancellation = CancellationToken::new();
+        let guard = TurnCancellationGuard::new(cancellation.clone());
+        drop(guard);
+
+        assert!(cancellation.is_cancelled());
+    }
+
+    #[test]
+    fn a_run_without_a_status_file_has_no_record() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(read_run_status(dir.path()).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_finished_run_status_survives_the_guard_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut guard = RunStatusGuard::begin(dir.path(), "run-1").unwrap();
+        assert_eq!(
+            read_run_status(dir.path()).unwrap().unwrap().state,
+            RunState::Running
+        );
+        guard.finish(RunState::Completed, None).unwrap();
+        drop(guard);
+
+        let status = read_run_status(dir.path()).unwrap().unwrap();
+        assert_eq!(status.state, RunState::Completed);
+        assert_eq!(status.run_id, "run-1");
+        assert_eq!(status.version, RUN_STATUS_VERSION);
+    }
+
+    #[test]
+    fn a_dropped_run_is_recorded_as_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let _guard = RunStatusGuard::begin(dir.path(), "run-2").unwrap();
+        }
+        let status = read_run_status(dir.path()).unwrap().unwrap();
+        assert_eq!(status.state, RunState::Cancelled);
+        assert!(
+            status
+                .detail
+                .as_deref()
+                .unwrap_or_default()
+                .contains("dropped"),
+            "{status:?}"
+        );
+    }
+
+    #[test]
+    fn a_failed_run_keeps_its_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut guard = RunStatusGuard::begin(dir.path(), "run-3").unwrap();
+        guard
+            .finish(RunState::Failed, Some("provider unavailable".into()))
+            .unwrap();
+        drop(guard);
+
+        let status = read_run_status(dir.path()).unwrap().unwrap();
+        assert_eq!(status.state, RunState::Failed);
+        assert_eq!(status.detail.as_deref(), Some("provider unavailable"));
+    }
+
+    #[test]
+    fn a_previous_readable_status_is_superseded() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut guard = RunStatusGuard::begin(dir.path(), "run-4").unwrap();
+        guard.finish(RunState::Completed, None).unwrap();
+        drop(guard);
+
+        // The completion marker is not durable across processes, so the same
+        // run id may execute again; its status is replaced, not duplicated.
+        let mut second = RunStatusGuard::begin(dir.path(), "run-4").unwrap();
+        assert_eq!(
+            read_run_status(dir.path()).unwrap().unwrap().state,
+            RunState::Running
+        );
+        second
+            .finish(RunState::Failed, Some("the second attempt failed".into()))
+            .unwrap();
+        drop(second);
+        let status = read_run_status(dir.path()).unwrap().unwrap();
+        assert_eq!(status.state, RunState::Failed);
+        assert_eq!(status.detail.as_deref(), Some("the second attempt failed"));
+    }
+
+    #[test]
+    fn a_malformed_stored_status_is_refused_and_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(RUN_STATUS_FILE), "{not json").unwrap();
+
+        let outcome = RunStatusGuard::begin(dir.path(), "run-5");
+        assert!(
+            matches!(&outcome, Err(HarnessError::Substrate(message)) if message.contains("malformed")),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(RUN_STATUS_FILE)).unwrap(),
+            "{not json"
+        );
+    }
+
+    #[test]
+    fn a_retry_after_a_failed_run_is_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut guard = RunStatusGuard::begin(dir.path(), "run-6").unwrap();
+        guard.finish(RunState::Failed, Some("boom".into())).unwrap();
+        drop(guard);
+
+        let retry = RunStatusGuard::begin(dir.path(), "run-6");
+        assert!(matches!(&retry, Ok(_)), "{retry:?}");
     }
 }

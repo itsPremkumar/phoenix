@@ -141,7 +141,7 @@ static VOICEBOX_BASE_URL: OnceLock<String> = OnceLock::new();
 fn voicebox_base_url() -> &'static str {
     VOICEBOX_BASE_URL.get_or_init(|| {
         // 1. Explicit full-URL override.
-        if let Ok(raw) = std::env::var("PHOENIX_VOICEBOX_URL") {
+        if let Ok(raw) = env::var("PHOENIX_VOICEBOX_URL") {
             let raw = raw.trim();
             if !raw.is_empty() {
                 return raw.trim_end_matches('/').to_string();
@@ -151,13 +151,13 @@ fn voicebox_base_url() -> &'static str {
         // 2. Shared endpoint config: `host` + `surreal` port (Voicebox uses the
         //    same port as SurrealDB), preserving the `http://host:8000` shape.
         let mut paths = Vec::new();
-        if let Ok(file) = std::env::var("PHOENIX_ENDPOINTS_FILE") {
+        if let Ok(file) = env::var("PHOENIX_ENDPOINTS_FILE") {
             if !file.trim().is_empty() {
                 paths.push(PathBuf::from(file));
             }
         }
         paths.push(PathBuf::from("config/endpoints.json"));
-        if let Ok(exe) = std::env::current_exe() {
+        if let Ok(exe) = env::current_exe() {
             if let Some(dir) = exe.parent() {
                 paths.push(dir.join("config/endpoints.json"));
             }
@@ -176,13 +176,13 @@ fn voicebox_base_url() -> &'static str {
             else {
                 continue;
             };
-            let Some(port) = value.get("surreal").and_then(|entry| entry.as_u64()) else {
+            let Some(port) = value.get("surreal").and_then(serde_json::Value::as_u64) else {
                 continue;
             };
             if !(1..=65535).contains(&port) {
                 continue;
             }
-            return format!("http://{}:{}", host, port);
+            return format!("http://{host}:{port}");
         }
 
         // 3. No configuration: report "not configured" rather than guessing.
@@ -204,9 +204,10 @@ pub const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
 
 pub const MAX_SPEECH_CHARS: usize = 4096;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SttEngine {
+    #[default]
     OpenAiCompatible,
     Groq,
     Voicebox,
@@ -214,13 +215,9 @@ pub enum SttEngine {
     Sherpa,
 }
 
-impl Default for SttEngine {
-    fn default() -> Self {
-        SttEngine::OpenAiCompatible
-    }
-}
-
 impl SttEngine {
+    #[must_use]
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
     pub fn as_str(&self) -> &'static str {
         match self {
             SttEngine::OpenAiCompatible => "openai_compatible",
@@ -231,6 +228,7 @@ impl SttEngine {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_ascii_lowercase().as_str() {
             "openai_compatible" | "openai" => SttEngine::OpenAiCompatible,
@@ -242,6 +240,8 @@ impl SttEngine {
         })
     }
 
+    #[must_use]
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
     pub fn default_base_url(&self) -> &'static str {
         match self {
             SttEngine::OpenAiCompatible => "https://api.openai.com/v1",
@@ -252,22 +252,19 @@ impl SttEngine {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TtsEngine {
+    #[default]
     OpenAiCompatible,
     Voicebox,
     LocalPiper,
     Sherpa,
 }
 
-impl Default for TtsEngine {
-    fn default() -> Self {
-        TtsEngine::OpenAiCompatible
-    }
-}
-
 impl TtsEngine {
+    #[must_use]
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
     pub fn as_str(&self) -> &'static str {
         match self {
             TtsEngine::OpenAiCompatible => "openai_compatible",
@@ -277,6 +274,7 @@ impl TtsEngine {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_ascii_lowercase().as_str() {
             "openai_compatible" | "openai" => TtsEngine::OpenAiCompatible,
@@ -287,6 +285,8 @@ impl TtsEngine {
         })
     }
 
+    #[must_use]
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
     pub fn default_base_url(&self) -> &'static str {
         match self {
             TtsEngine::OpenAiCompatible => "https://api.openai.com/v1",
@@ -395,7 +395,7 @@ impl TtsConfig {
 #[async_trait]
 pub trait Transcriber: Send + Sync {
     fn name(&self) -> &'static str;
-    async fn transcribe(&self, audio: &PathBuf, config: &SttConfig) -> Result<String, VoiceError>;
+    async fn transcribe(&self, audio: &Path, config: &SttConfig) -> Result<String, VoiceError>;
 }
 
 #[async_trait]
@@ -404,16 +404,24 @@ pub trait Synthesizer: Send + Sync {
     async fn synthesize(
         &self,
         text: &str,
-        output: &PathBuf,
+        output: &Path,
         config: &TtsConfig,
     ) -> Result<(), VoiceError>;
 }
 
+#[derive(Debug)]
 pub struct OpenAiTranscriber {
     client: reqwest::Client,
 }
 
+impl Default for OpenAiTranscriber {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl OpenAiTranscriber {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             client: reqwest::Client::new(),
@@ -427,10 +435,10 @@ impl Transcriber for OpenAiTranscriber {
         "openai_compatible"
     }
 
-    async fn transcribe(&self, audio: &PathBuf, config: &SttConfig) -> Result<String, VoiceError> {
+    async fn transcribe(&self, audio: &Path, config: &SttConfig) -> Result<String, VoiceError> {
         let metadata =
             std::fs::metadata(audio).map_err(|error| VoiceError::Io(error.to_string()))?;
-        if metadata.len() as usize > MAX_AUDIO_BYTES {
+        if usize::try_from(metadata.len()).map_or(true, |len| len > MAX_AUDIO_BYTES) {
             return Err(VoiceError::TooLarge);
         }
         let bytes = std::fs::read(audio).map_err(|error| VoiceError::Io(error.to_string()))?;
@@ -494,7 +502,7 @@ impl Transcriber for OpenAiTranscriber {
         payload
             .get("text")
             .and_then(serde_json::Value::as_str)
-            .map(|value| value.to_string())
+            .map(ToString::to_string)
             .ok_or_else(|| VoiceError::Engine {
                 engine: config.engine.as_str().into(),
                 reason: "the response carries no `text`".into(),
@@ -502,11 +510,19 @@ impl Transcriber for OpenAiTranscriber {
     }
 }
 
+#[derive(Debug)]
 pub struct VoiceboxTranscriber {
     client: reqwest::Client,
 }
 
+impl Default for VoiceboxTranscriber {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl VoiceboxTranscriber {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             client: reqwest::Client::new(),
@@ -520,10 +536,15 @@ impl Transcriber for VoiceboxTranscriber {
         "voicebox"
     }
 
-    async fn transcribe(&self, audio: &PathBuf, config: &SttConfig) -> Result<String, VoiceError> {
+    async fn transcribe(&self, audio: &Path, config: &SttConfig) -> Result<String, VoiceError> {
         let base = config.base_url.trim_end_matches('/');
         if base.is_empty() {
             return Err(VoiceError::NotConfigured);
+        }
+        let metadata =
+            std::fs::metadata(audio).map_err(|error| VoiceError::Io(error.to_string()))?;
+        if usize::try_from(metadata.len()).map_or(true, |len| len > MAX_AUDIO_BYTES) {
+            return Err(VoiceError::TooLarge);
         }
         let bytes = std::fs::read(audio).map_err(|error| VoiceError::Io(error.to_string()))?;
         let response = self
@@ -588,7 +609,7 @@ impl Transcriber for VoiceboxTranscriber {
                 return payload
                     .get("text")
                     .and_then(serde_json::Value::as_str)
-                    .map(|value| value.to_string())
+                    .map(ToString::to_string)
                     .ok_or_else(|| VoiceError::Engine {
                         engine: config.engine.as_str().into(),
                         reason: "the completed job carries no `text`".into(),
@@ -613,11 +634,19 @@ impl Transcriber for VoiceboxTranscriber {
     }
 }
 
+#[derive(Debug)]
 pub struct OpenAiSynthesizer {
     client: reqwest::Client,
 }
 
+impl Default for OpenAiSynthesizer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl OpenAiSynthesizer {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             client: reqwest::Client::new(),
@@ -634,7 +663,7 @@ impl Synthesizer for OpenAiSynthesizer {
     async fn synthesize(
         &self,
         text: &str,
-        output: &PathBuf,
+        output: &Path,
         config: &TtsConfig,
     ) -> Result<(), VoiceError> {
         if text.chars().count() > MAX_SPEECH_CHARS {
@@ -657,7 +686,12 @@ impl Synthesizer for OpenAiSynthesizer {
             "voice": config.voice,
         });
         if let Some(response_format) = output.extension().and_then(|value| value.to_str()) {
-            body["response_format"] = serde_json::Value::String(response_format.to_string());
+            if let Some(object) = body.as_object_mut() {
+                object.insert(
+                    "response_format".into(),
+                    serde_json::Value::String(response_format.to_string()),
+                );
+            }
         }
         let mut request = self
             .client
@@ -695,11 +729,19 @@ impl Synthesizer for OpenAiSynthesizer {
     }
 }
 
+#[derive(Debug)]
 pub struct LocalWhisperTranscriber {
     program: String,
 }
 
+impl Default for LocalWhisperTranscriber {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl LocalWhisperTranscriber {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             program: "whisper".to_string(),
@@ -713,7 +755,7 @@ impl Transcriber for LocalWhisperTranscriber {
         "local_whisper"
     }
 
-    async fn transcribe(&self, audio: &PathBuf, config: &SttConfig) -> Result<String, VoiceError> {
+    async fn transcribe(&self, audio: &Path, config: &SttConfig) -> Result<String, VoiceError> {
         // Fail closed: an empty model must never be passed as a bare default
         // to the local binary either.
         if config.model.trim().is_empty() {
@@ -721,6 +763,18 @@ impl Transcriber for LocalWhisperTranscriber {
                 engine: config.engine.as_str().into(),
             });
         }
+        let stem = audio.file_stem().ok_or_else(|| {
+            VoiceError::Io(format!(
+                "the audio path {} has no file name",
+                audio.display()
+            ))
+        })?;
+        // Whisper writes `<stem>.txt` into `--output_dir`. A unique directory
+        // per call keeps concurrent transcriptions of equally named audio
+        // apart and never writes into the process working directory.
+        let output_dir =
+            env::temp_dir().join(format!("phoenix-whisper-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&output_dir).map_err(|error| VoiceError::Io(error.to_string()))?;
         let mut command = tokio::process::Command::new(&self.program);
         command.arg(audio);
         if !config.model.is_empty() {
@@ -730,21 +784,26 @@ impl Transcriber for LocalWhisperTranscriber {
             command.arg("-l").arg(language);
         }
         command.arg("--output_format").arg("txt");
-        command.arg("--output_dir").arg(".");
-        let output = command.output().await.map_err(|error| VoiceError::Engine {
-            engine: config.engine.as_str().into(),
-            reason: error.to_string(),
-        })?;
-        if !output.status.success() {
-            return Err(VoiceError::Engine {
+        command.arg("--output_dir").arg(&output_dir);
+        let outcome = command.output().await;
+        let transcript = output_dir.join(stem).with_extension("txt");
+        let result = match outcome {
+            Err(error) => Err(VoiceError::Engine {
+                engine: config.engine.as_str().into(),
+                reason: error.to_string(),
+            }),
+            Ok(output) if !output.status.success() => Err(VoiceError::Engine {
                 engine: config.engine.as_str().into(),
                 reason: String::from_utf8_lossy(&output.stderr).to_string(),
-            });
+            }),
+            Ok(_) => std::fs::read_to_string(&transcript)
+                .map(|text| text.trim().to_string())
+                .map_err(|error| VoiceError::Io(error.to_string())),
+        };
+        if let Err(error) = std::fs::remove_dir_all(&output_dir) {
+            tracing::debug!(%error, "could not remove the whisper output directory");
         }
-        let transcript = audio.with_extension("txt");
-        std::fs::read_to_string(&transcript)
-            .map(|text| text.trim().to_string())
-            .map_err(|error| VoiceError::Io(error.to_string()))
+        result
     }
 }
 
@@ -753,7 +812,15 @@ pub struct SttChain {
     engines: Vec<(Box<dyn Transcriber>, SttConfig)>,
 }
 
+impl std::fmt::Debug for SttChain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<&'static str> = self.engines.iter().map(|(engine, _)| engine.name()).collect();
+        f.debug_struct("SttChain").field("engines", &names).finish()
+    }
+}
+
 impl SttChain {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -762,15 +829,23 @@ impl SttChain {
         self.engines.push((transcriber, config));
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.engines.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.engines.is_empty()
     }
 
-    pub async fn transcribe(&self, audio: &PathBuf) -> Result<String, VoiceError> {
+    /// Transcribe the audio with the first engine in the chain that answers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VoiceError::NotConfigured`] when the chain is empty, or
+    /// [`VoiceError::ChainFailed`] summarising every engine failure.
+    pub async fn transcribe(&self, audio: &Path) -> Result<String, VoiceError> {
         if self.engines.is_empty() {
             return Err(VoiceError::NotConfigured);
         }
@@ -796,7 +871,15 @@ pub struct TtsChain {
     engines: Vec<(Box<dyn Synthesizer>, TtsConfig)>,
 }
 
+impl std::fmt::Debug for TtsChain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<&'static str> = self.engines.iter().map(|(engine, _)| engine.name()).collect();
+        f.debug_struct("TtsChain").field("engines", &names).finish()
+    }
+}
+
 impl TtsChain {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -805,15 +888,23 @@ impl TtsChain {
         self.engines.push((synthesizer, config));
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.engines.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.engines.is_empty()
     }
 
-    pub async fn synthesize(&self, text: &str, output: &PathBuf) -> Result<(), VoiceError> {
+    /// Synthesise the text to `output` with the first engine that answers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VoiceError::NotConfigured`] when the chain is empty, or
+    /// [`VoiceError::ChainFailed`] summarising every engine failure.
+    pub async fn synthesize(&self, text: &str, output: &Path) -> Result<(), VoiceError> {
         if self.engines.is_empty() {
             return Err(VoiceError::NotConfigured);
         }
@@ -834,7 +925,12 @@ impl TtsChain {
     }
 }
 
-pub fn encode_file(path: &PathBuf) -> Result<String, VoiceError> {
+/// Read the file at `path` and return its base64 encoding.
+///
+/// # Errors
+///
+/// Returns [`VoiceError::Io`] when the file cannot be read.
+pub fn encode_file(path: &Path) -> Result<String, VoiceError> {
     use base64::Engine;
     let bytes = std::fs::read(path).map_err(|error| VoiceError::Io(error.to_string()))?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
@@ -862,6 +958,12 @@ impl LocalSpeech {
     ///
     /// `stt_model` and `tts_voice` are operator overrides; `None` reads the
     /// engine default from the voice catalog, the single source for defaults.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VoiceError::ModelMissing`] when a required model file is
+    /// absent, or [`VoiceError::EngineInit`] when the voice catalog or the
+    /// native engine cannot be initialised.
     pub fn sherpa(
         models: &sherpa_models::SpeechModelFiles,
         threads: i32,
@@ -907,26 +1009,16 @@ impl LocalSpeech {
 mod tests {
     use super::*;
 
-    /// The workspace ships one rustls provider (ring) and reqwest is built with
-    /// `rustls-no-provider`; the runtime installs the provider once at startup
-    /// (`phoenix_utils::rustls_provider`). Tests that build a real reqwest
-    /// client install the same provider once per test process.
-    fn ensure_rustls_crypto_provider() {
-        static INSTALL: std::sync::Once = std::sync::Once::new();
-        INSTALL.call_once(|| {
-            assert!(
-                rustls::crypto::ring::default_provider()
-                    .install_default()
-                    .is_ok(),
-                "no other rustls crypto provider may be installed first"
-            );
-        });
-    }
+    // The workspace ships one rustls provider (ring) and reqwest is built with
+    // `rustls-no-provider`; the runtime installs the provider once at startup
+    // (`phoenix_utils::rustls_provider`). Tests that build a real reqwest
+    // client install the same provider once per test process.
+    use phoenix_utils::rustls_provider::ensure_rustls_crypto_provider;
 
     #[test]
     fn a_missing_model_file_is_named_in_the_error() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let error = crate::sherpa_models::resolve_speech_models(dir.path(), true, false)
+        let error = sherpa_models::resolve_speech_models(dir.path(), true, false)
             .expect_err("must fail closed");
         let message = error.to_string();
         assert!(message.contains("encoder.onnx"), "{message}");
@@ -941,7 +1033,7 @@ mod tests {
         for name in ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"] {
             std::fs::write(stt.join(name), b"x").expect("write model file");
         }
-        let files = crate::sherpa_models::resolve_speech_models(dir.path(), true, false)
+        let files = sherpa_models::resolve_speech_models(dir.path(), true, false)
             .expect("resolve");
         assert_eq!(
             files.stt.expect("stt files").encoder,
@@ -953,7 +1045,7 @@ mod tests {
     #[test]
     fn pcm16_samples_convert_to_normalised_f32() {
         assert_eq!(
-            crate::sherpa_stt::pcm16_to_f32(&[i16::MIN, 0, i16::MAX]),
+            sherpa_stt::pcm16_to_f32(&[i16::MIN, 0, i16::MAX]),
             vec![-1.0, 0.0, 32767.0 / 32768.0]
         );
     }
@@ -966,7 +1058,7 @@ mod tests {
             ..SttConfig::default()
         };
         assert!(matches!(
-            crate::sherpa_stt::ensure_stt_request(&config),
+            sherpa_stt::ensure_stt_request(&config),
             Err(VoiceError::MissingModel { .. })
         ));
     }
@@ -979,7 +1071,7 @@ mod tests {
             ..TtsConfig::default()
         };
         assert!(matches!(
-            crate::sherpa_tts::ensure_tts_request("   ", &config),
+            sherpa_tts::ensure_tts_request("   ", &config),
             Err(VoiceError::EmptyText)
         ));
     }
@@ -992,7 +1084,7 @@ mod tests {
             ..TtsConfig::default()
         };
         assert!(matches!(
-            crate::sherpa_tts::ensure_tts_request("hello", &config),
+            sherpa_tts::ensure_tts_request("hello", &config),
             Err(VoiceError::Engine { .. })
         ));
     }
@@ -1000,7 +1092,7 @@ mod tests {
     #[test]
     fn a_missing_vad_model_is_a_typed_error() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let result = crate::sherpa_vad::SherpaVad::new(
+        let result = sherpa_vad::SherpaVad::new(
             &dir.path().join("missing.onnx"),
             16_000,
             0.5,
@@ -1177,7 +1269,7 @@ mod tests {
     async fn an_empty_tts_model_or_voice_is_refused_before_any_upstream_call() {
         ensure_rustls_crypto_provider();
         let synthesizer = OpenAiSynthesizer::new();
-        let output = std::env::temp_dir().join("phoenix-voice-t7-guard-test.mp3");
+        let output = env::temp_dir().join("phoenix-voice-t7-guard-test.mp3");
 
         let config = TtsConfig {
             engine: TtsEngine::OpenAiCompatible,
@@ -1227,7 +1319,7 @@ mod tests {
             }
             async fn transcribe(
                 &self,
-                _audio: &PathBuf,
+                _audio: &Path,
                 _config: &SttConfig,
             ) -> Result<String, VoiceError> {
                 Err(VoiceError::Engine {
@@ -1258,7 +1350,7 @@ mod tests {
             }
             async fn transcribe(
                 &self,
-                _audio: &PathBuf,
+                _audio: &Path,
                 _config: &SttConfig,
             ) -> Result<String, VoiceError> {
                 Err(VoiceError::Engine {
@@ -1275,7 +1367,7 @@ mod tests {
             }
             async fn transcribe(
                 &self,
-                _audio: &PathBuf,
+                _audio: &Path,
                 _config: &SttConfig,
             ) -> Result<String, VoiceError> {
                 Ok("the transcript".into())
@@ -1292,5 +1384,153 @@ mod tests {
             .await
             .expect("transcribed");
         assert_eq!(text, "the transcript");
+    }
+
+    /// Stub `whisper` program: parses `--output_dir` and writes the audio
+    /// file's bytes as `<out_dir>/<stem>.txt`, exactly like the real CLI.
+    #[cfg(windows)]
+    fn stub_whisper(dir: &Path) -> PathBuf {
+        let path = dir.join("stub-whisper.cmd");
+        let script = r#"@echo off
+setlocal
+set "OUT=."
+set "AUDIO="
+:parse
+if "%~1"=="" goto done
+if "%~1"=="--output_dir" (
+  set "OUT=%~2"
+  shift
+  shift
+  goto parse
+)
+if "%~1"=="--output_format" (
+  shift
+  shift
+  goto parse
+)
+if "%~1"=="-m" (
+  shift
+  shift
+  goto parse
+)
+if "%~1"=="-l" (
+  shift
+  shift
+  goto parse
+)
+if not defined AUDIO set "AUDIO=%~1"
+shift
+goto parse
+:done
+for %%F in ("%AUDIO%") do set "STEM=%%~nF"
+type "%AUDIO%" > "%OUT%\%STEM%.txt"
+"#;
+        // cmd.exe requires CRLF line endings for labels and blocks.
+        std::fs::write(&path, script.replace('\n', "\r\n")).expect("write the stub whisper");
+        path
+    }
+
+    #[cfg(unix)]
+    fn stub_whisper(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("stub-whisper.sh");
+        let script = r#"#!/bin/sh
+out=.
+audio=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output_dir) out=$2; shift 2 ;;
+    --output_format|-m|-l) shift 2 ;;
+    *) audio=$1; shift ;;
+  esac
+done
+stem=$(basename "$audio")
+stem=${stem%.*}
+cat "$audio" > "$out/$stem.txt"
+"#;
+        std::fs::write(&path, script).expect("write the stub whisper");
+        let mut permissions = std::fs::metadata(&path)
+            .expect("stub metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&path, permissions).expect("stub permissions");
+        path
+    }
+
+    /// Regression: whisper writes `<stem>.txt` into `--output_dir`; the
+    /// transcript must be read from a private per-call directory instead of
+    /// the process working directory.
+    #[tokio::test]
+    async fn the_local_whisper_transcript_is_read_from_a_private_output_dir() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let audio = dir.path().join("meeting.wav");
+        std::fs::write(&audio, b"the transcript text").expect("write audio");
+        let transcriber = LocalWhisperTranscriber {
+            program: stub_whisper(dir.path()).to_string_lossy().into_owned(),
+        };
+        let config = SttConfig {
+            engine: SttEngine::LocalWhisper,
+            model: "base".into(),
+            ..SttConfig::default()
+        };
+        let text = transcriber
+            .transcribe(&audio, &config)
+            .await
+            .expect("transcribe from the stub");
+        assert_eq!(text, "the transcript text");
+        assert!(!audio.with_extension("txt").exists());
+    }
+
+    /// Regression: concurrent calls whose audio share a stem must not share
+    /// one transcript file.
+    #[tokio::test]
+    async fn concurrent_whisper_calls_with_equal_stems_keep_their_own_transcripts() {
+        let first = tempfile::tempdir().expect("first temp dir");
+        let second = tempfile::tempdir().expect("second temp dir");
+        let first_audio = first.path().join("call.wav");
+        let second_audio = second.path().join("call.wav");
+        std::fs::write(&first_audio, b"first caller").expect("write first audio");
+        std::fs::write(&second_audio, b"second caller").expect("write second audio");
+        let program = stub_whisper(first.path()).to_string_lossy().into_owned();
+        let config = SttConfig {
+            engine: SttEngine::LocalWhisper,
+            model: "base".into(),
+            ..SttConfig::default()
+        };
+        let first_transcriber = LocalWhisperTranscriber {
+            program: program.clone(),
+        };
+        let second_transcriber = LocalWhisperTranscriber { program };
+        let first_call = first_transcriber.transcribe(&first_audio, &config);
+        let second_call = second_transcriber.transcribe(&second_audio, &config);
+        let (first_text, second_text) = tokio::join!(first_call, second_call);
+        assert_eq!(first_text.expect("first transcript"), "first caller");
+        assert_eq!(second_text.expect("second transcript"), "second caller");
+    }
+
+    /// Regression: the voicebox path must refuse oversized audio before it
+    /// reads the file, like the OpenAI path.
+    #[tokio::test]
+    async fn oversized_voicebox_audio_is_refused_before_it_is_read() {
+        ensure_rustls_crypto_provider();
+        let dir = tempfile::tempdir().expect("temp dir");
+        let audio = dir.path().join("huge.wav");
+        let file = std::fs::File::create(&audio).expect("create audio");
+        file.set_len(u64::try_from(MAX_AUDIO_BYTES).expect("fits") + 1)
+            .expect("size the audio");
+        drop(file);
+        let transcriber = VoiceboxTranscriber::new();
+        let config = SttConfig {
+            engine: SttEngine::Voicebox,
+            // Loopback-only URL: even if the guard were missing, nothing
+            // leaves the machine.
+            base_url: "http://127.0.0.1:1".into(),
+            ..SttConfig::default()
+        };
+        let error = transcriber
+            .transcribe(&audio, &config)
+            .await
+            .expect_err("oversized audio must be refused");
+        assert!(matches!(error, VoiceError::TooLarge), "{error:?}");
     }
 }

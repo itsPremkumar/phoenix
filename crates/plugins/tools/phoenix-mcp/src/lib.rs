@@ -319,7 +319,7 @@ async fn run_transport_reader<R>(
                 Ok(Some(line)) if !line.trim().is_empty() => {
                     handle_transport_line(&line, &pending, &list_changed, &progress).await;
                 }
-                Ok(Some(_)) => continue,
+                Ok(Some(_)) => {}
                 Ok(None) => {
                     tracing::warn!(
                         server = %server_id,
@@ -399,7 +399,19 @@ pub struct McpClient {
     shutdown_tx: std::sync::Mutex<Option<oneshot::Sender<()>>>,
 }
 
+impl std::fmt::Debug for McpClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpClient")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
 impl McpClient {
+    /// # Errors
+    ///
+    /// Returns an error when the server is disabled, cannot be started, or
+    /// its stdio cannot be taken.
     pub async fn spawn(config: McpServerConfig) -> Result<Self, McpError> {
         if !config.enabled {
             return Err(McpError::NotConfigured(config.id.clone()));
@@ -460,6 +472,9 @@ impl McpClient {
         Ok(client)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the server is not configured.
     pub async fn set_progress_sink(&self, sink: ProgressSink) {
         *self.progress.lock().await = Some(sink);
     }
@@ -527,6 +542,9 @@ impl McpClient {
         Ok(())
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the request fails or the response is invalid.
     pub async fn list_tools(&self) -> Result<Vec<McpTool>, McpError> {
         let id = self.next_id().await;
         let request = JsonRpcRequest {
@@ -540,6 +558,9 @@ impl McpClient {
         Ok(list.tools)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the request fails or the response is invalid.
     pub async fn list_resources(&self) -> Result<Vec<McpResource>, McpError> {
         let id = self.next_id().await;
         let request = JsonRpcRequest {
@@ -553,6 +574,13 @@ impl McpClient {
         Ok(list.resources)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the request fails or the response is invalid.
+    /// # Errors
+    ///
+    /// Returns an error when the server is not configured or the resource
+    /// cannot be read.
     pub async fn read_resource(&self, uri: &str) -> Result<McpResourceContents, McpError> {
         let id = self.next_id().await;
         let request = JsonRpcRequest {
@@ -566,6 +594,10 @@ impl McpClient {
         Ok(contents)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the arguments cannot be serialized, the request
+    /// fails or the response is invalid.
     pub async fn call_tool(
         &self,
         name: &str,
@@ -592,15 +624,20 @@ impl McpClient {
     }
 
     pub async fn shutdown(&self) {
-        let _ = self
-            .shutdown_tx
-            .lock()
-            .unwrap()
-            .take()
-            .map(|tx| tx.send(()));
+        if let Ok(mut guard) = self.shutdown_tx.lock() {
+            if let Some(tx) = guard.take() {
+                if tx.send(()).is_err() {
+                    tracing::debug!("the MCP shutdown receiver already exited");
+                }
+            }
+        } else {
+            tracing::debug!("the MCP shutdown lock was poisoned");
+        }
         self.reader_handle.abort();
         self.stdin.lock().await.take();
-        let _ = self.child.lock().await.kill().await;
+        if let Err(error) = self.child.lock().await.kill().await {
+            tracing::debug!(%error, "the MCP child process could not be killed during shutdown");
+        }
     }
 }
 
@@ -638,7 +675,14 @@ pub struct McpRegistry {
     stale: Arc<Mutex<HashMap<String, bool>>>,
 }
 
+impl std::fmt::Debug for McpRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpRegistry").finish_non_exhaustive()
+    }
+}
+
 impl McpRegistry {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             clients: Arc::new(Mutex::new(HashMap::new())),
@@ -664,6 +708,10 @@ impl McpRegistry {
         }
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the server is not configured or cannot be
+    /// started.
     pub async fn start(&self, id: &str) -> Result<Arc<McpClient>, McpError> {
         let mut clients = self.clients.lock().await;
         if let Some(client) = clients.get(id) {
@@ -679,6 +727,10 @@ impl McpRegistry {
         Ok(client)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the server is not configured or its tools cannot
+    /// be listed.
     pub async fn tools(&self, id: &str) -> Result<Vec<McpTool>, McpError> {
         let cached = self.catalog.lock().await.get(id).cloned();
         let is_stale = self.stale.lock().await.get(id).copied().unwrap_or(false);
@@ -743,11 +795,19 @@ impl McpRegistry {
         self.catalog.lock().await.clone()
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the server is not configured or its resources
+    /// cannot be listed.
     pub async fn resources(&self, id: &str) -> Result<Vec<McpResource>, McpError> {
         let client = self.start(id).await?;
         client.list_resources().await
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the server is not configured or the resource
+    /// cannot be read.
     pub async fn read_resource(
         &self,
         id: &str,
@@ -757,6 +817,14 @@ impl McpRegistry {
         client.read_resource(uri).await
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the server is not configured or the tool call
+    /// fails.
+    /// # Errors
+    ///
+    /// Returns an error when the server is not configured or the tool call
+    /// fails.
     pub async fn call(
         &self,
         server_id: &str,
@@ -767,6 +835,9 @@ impl McpRegistry {
         client.call_tool(tool_name, arguments).await
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the server is not configured.
     pub async fn set_progress_sink(
         &self,
         server_id: &str,
@@ -822,12 +893,14 @@ impl Drop for McpRegistry {
     fn drop(&mut self) {
         if let Ok(clients) = self.clients.try_lock() {
             for client in clients.values() {
-                let _ = client
+                let sender = client
                     .shutdown_tx
                     .lock()
-                    .unwrap()
-                    .take()
-                    .map(|tx| tx.send(()));
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
+                if let Some(tx) = sender {
+                    let _ = tx.send(());
+                }
             }
         }
     }
@@ -836,21 +909,21 @@ impl Drop for McpRegistry {
 // Bridge the extracted task driver to this crate's MCP registry without
 // introducing a dependency cycle (the new crate must not depend on phoenix-mcp).
 #[async_trait::async_trait]
-impl phoenix_mcp_tasks::tasks::McpTaskRegistry for McpRegistry {
+impl tasks::McpTaskRegistry for McpRegistry {
     async fn call(
         &self,
         server_id: &str,
         tool_name: &str,
-        arguments: serde_json::Value,
-    ) -> Result<phoenix_mcp_tasks::tasks::McpTaskCallResult, String> {
+        arguments: Value,
+    ) -> Result<tasks::McpTaskCallResult, String> {
         let response = McpRegistry::call(self, server_id, tool_name, arguments)
             .await
             .map_err(|error| error.to_string())?;
-        Ok(phoenix_mcp_tasks::tasks::McpTaskCallResult {
+        Ok(tasks::McpTaskCallResult {
             content: response
                 .content
                 .into_iter()
-                .map(|item| phoenix_mcp_tasks::tasks::McpTaskToolContent {
+                .map(|item| tasks::McpTaskToolContent {
                     content_type: item.content_type,
                     text: item.text,
                 })
@@ -1009,7 +1082,7 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct CaptureLogs(std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>);
+    struct CaptureLogs(Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>);
 
     impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CaptureLogs {
         fn on_event(
@@ -1034,7 +1107,8 @@ mod tests {
             }
             self.0.push_str(field.name());
             self.0.push('=');
-            self.0.push_str(&format!("{value:?}"));
+            let rendered = format!("{value:?}");
+            self.0.push_str(&rendered);
         }
     }
 

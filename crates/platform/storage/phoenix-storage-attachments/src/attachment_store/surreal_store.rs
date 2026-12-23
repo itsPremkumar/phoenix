@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt;
 
 use base64::Engine as _;
@@ -104,7 +105,18 @@ impl AttachmentStore for SurrealAttachmentStore {
 
             let file_id = format!("file_{}", uuid::Uuid::new_v4());
             let now = Datetime::now();
-            let size_bytes = i64::try_from(request.data.len()).unwrap_or(i64::MAX);
+            let size_bytes = i64::try_from(request.data.len()).map_err(|_| {
+                AttachmentStoreError::new(
+                    AttachmentStoreErrorKind::InvalidAttachment,
+                    "the attachment exceeds the supported storage size",
+                )
+            })?;
+            let tags_json = serde_json::to_string(&request.tags).map_err(|error| {
+                AttachmentStoreError::new(
+                    AttachmentStoreErrorKind::InvalidAttachment,
+                    format!("attachment tags could not be serialized: {error}"),
+                )
+            })?;
 
             // Bytes are written to the durable bucket. The base64 column is
             // kept empty for new rows and only serves rows written before the
@@ -127,12 +139,7 @@ impl AttachmentStore for SurrealAttachmentStore {
                 thread_id: request.thread_id,
                 ephemeral: request.ephemeral,
                 file_name: request.file_name,
-                tags_json: serde_json::to_string(&request.tags).map_err(|error| {
-                    AttachmentStoreError::new(
-                        AttachmentStoreErrorKind::InvalidAttachment,
-                        format!("attachment tags could not be serialized: {error}"),
-                    )
-                })?,
+                tags_json,
                 data: String::new(),
                 file_ref: Some(file_ref),
                 size_bytes,
@@ -179,6 +186,43 @@ impl AttachmentStore for SurrealAttachmentStore {
                 ));
             };
 
+            if record.thread_id != request.thread_id {
+                return Err(AttachmentStoreError::new(
+                    AttachmentStoreErrorKind::NotFound,
+                    format!("attachment `{}` was not found", request.file_id),
+                ));
+            }
+
+            let stored_tags: HashMap<String, String> = serde_json::from_str(&record.tags_json)
+                .map_err(|error| {
+                    AttachmentStoreError::new(
+                        AttachmentStoreErrorKind::Backend,
+                        format!(
+                            "cannot read tags for attachment `{}`: {error}",
+                            request.file_id
+                        ),
+                    )
+                })?;
+            if request
+                .tags
+                .iter()
+                .any(|(key, value)| stored_tags.get(key) != Some(value))
+            {
+                return Err(AttachmentStoreError::new(
+                    AttachmentStoreErrorKind::NotFound,
+                    format!("attachment `{}` was not found", request.file_id),
+                ));
+            }
+            let size_bytes = u64::try_from(record.size_bytes).map_err(|error| {
+                AttachmentStoreError::new(
+                    AttachmentStoreErrorKind::Backend,
+                    format!(
+                        "attachment `{}` has an invalid stored size: {error}",
+                        request.file_id
+                    ),
+                )
+            })?;
+
             let file_url = match request.download_url_ttl {
                 Some(_) => {
                     // A row with a bucket reference must be read from the
@@ -218,7 +262,7 @@ impl AttachmentStore for SurrealAttachmentStore {
             Ok(AttachmentMetadata {
                 file_name: record.file_name,
                 digest: None,
-                size_bytes: u64::try_from(record.size_bytes).ok(),
+                size_bytes: Some(size_bytes),
                 mime_type: None,
                 format_specific: None,
                 file_url,
@@ -242,20 +286,17 @@ mod tests {
     /// bucket with the non-durable `memory` backend: `from_engine`'s
     /// `DEFINE BUCKET IF NOT EXISTS` leaves that definition untouched, and the
     /// attachment put/get path under test is the same.
-    async fn isolated_engine_with_bucket() -> SurrealEngine {
-        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+    async fn isolated_engine_with_bucket() -> Result<SurrealEngine, Box<dyn std::error::Error>> {
+        let engine = SurrealEngine::open_isolated().await?;
         SurrealBucketStore::new(engine.clone())
             .ensure_bucket("memory")
-            .await
-            .expect("the test bucket is defined");
-        engine
+            .await?;
+        Ok(engine)
     }
 
-    async fn store_for_test() -> SurrealAttachmentStore {
-        let engine = isolated_engine_with_bucket().await;
-        SurrealAttachmentStore::from_engine(engine)
-            .await
-            .expect("attachment table prepares")
+    async fn store_for_test() -> Result<SurrealAttachmentStore, Box<dyn std::error::Error>> {
+        let engine = isolated_engine_with_bucket().await?;
+        Ok(SurrealAttachmentStore::from_engine(engine).await?)
     }
 
     fn upload_request(data: &[u8]) -> UploadRequest {
@@ -271,6 +312,7 @@ mod tests {
     fn resolve_request(file_id: &str) -> ResolveRequest<'_> {
         ResolveRequest {
             file_id,
+            thread_id: "thread-1",
             tags: HashMap::new(),
             download_url_ttl: Some(Duration::from_secs(60)),
         }
@@ -295,94 +337,184 @@ mod tests {
         }
     }
 
-    async fn insert_attachment(store: &SurrealAttachmentStore, record: AttachmentRecord) {
+    async fn insert_attachment(
+        store: &SurrealAttachmentStore,
+        record: AttachmentRecord,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let id = RecordId::new(ATTACHMENT_TABLE, record.file_id.clone());
-        let _: Option<AttachmentRecord> = store
-            .engine()
-            .db()
-            .upsert(id)
-            .content(record)
-            .await
-            .expect("the attachment row is inserted");
+        let _: Option<AttachmentRecord> = store.engine().db().upsert(id).content(record).await?;
+        Ok(())
     }
 
     #[tokio::test]
-    async fn uploaded_attachments_round_trip_through_the_table() {
-        let store = store_for_test().await;
+    async fn uploaded_attachments_round_trip_through_the_table(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let store = store_for_test().await?;
 
         let payload = b"\x89PNG\r\n\x1a\n binary payload";
-        let result = store
-            .upload(upload_request(payload))
-            .await
-            .expect("upload stores the attachment");
-        let UploadResult::File { file_id } = result else {
-            panic!("durable store returned a file reference");
+        let result = store.upload(upload_request(payload)).await?;
+        let file_id = match result {
+            UploadResult::File { file_id } => file_id,
+            UploadResult::Inline { .. } => {
+                return Err(std::io::Error::other("durable upload returned inline data").into());
+            }
         };
 
         let metadata = store
             .resolve(ResolveRequest {
                 file_id: &file_id,
-                tags: HashMap::new(),
+                thread_id: "thread-1",
+                tags: HashMap::from([("kind".to_string(), "image".to_string())]),
                 download_url_ttl: None,
             })
-            .await
-            .expect("resolve finds the attachment");
+            .await?;
+        let expected_size = u64::try_from(payload.len())?;
         assert_eq!(metadata.file_name.as_deref(), Some("image.png"));
-        assert_eq!(metadata.size_bytes, Some(payload.len() as u64));
+        assert_eq!(metadata.size_bytes, Some(expected_size));
         assert_eq!(metadata.file_url, None);
 
-        let metadata = store
-            .resolve(resolve_request(&file_id))
-            .await
-            .expect("resolve finds the attachment");
-        let url = metadata.file_url.expect("ttl requests a file url");
+        let metadata = store.resolve(resolve_request(&file_id)).await?;
+        let url = metadata
+            .file_url
+            .ok_or_else(|| std::io::Error::other("ttl did not produce a file url"))?;
         let encoded = url
             .strip_prefix("data:application/octet-stream;base64,")
-            .expect("data url prefix");
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .expect("data url payload decodes");
+            .ok_or_else(|| std::io::Error::other("file url was not a data url"))?;
+        let decoded = base64::engine::general_purpose::STANDARD.decode(encoded)?;
         assert_eq!(decoded, payload);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn ephemeral_uploads_stay_inline_and_unstored() {
-        let store = store_for_test().await;
+    async fn resolve_rejects_a_file_from_another_thread() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let store = store_for_test().await?;
+        let result = store.upload(upload_request(b"private bytes")).await?;
+        let UploadResult::File { file_id } = result else {
+            return Err(std::io::Error::other("durable upload returned inline data").into());
+        };
+
+        let result = store
+            .resolve(ResolveRequest {
+                file_id: &file_id,
+                thread_id: "thread-2",
+                tags: HashMap::new(),
+                download_url_ttl: Some(Duration::from_secs(60)),
+            })
+            .await;
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => {
+                return Err(std::io::Error::other("foreign thread resolved the attachment").into());
+            }
+        };
+
+        assert_eq!(error.kind(), AttachmentStoreErrorKind::NotFound);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resolve_rejects_tags_that_do_not_match() -> Result<(), Box<dyn std::error::Error>> {
+        let store = store_for_test().await?;
+        let result = store.upload(upload_request(b"tagged bytes")).await?;
+        let UploadResult::File { file_id } = result else {
+            return Err(std::io::Error::other("durable upload returned inline data").into());
+        };
+
+        let result = store
+            .resolve(ResolveRequest {
+                file_id: &file_id,
+                thread_id: "thread-1",
+                tags: HashMap::from([("kind".to_string(), "document".to_string())]),
+                download_url_ttl: None,
+            })
+            .await;
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => {
+                return Err(std::io::Error::other("mismatched tags resolved the attachment").into())
+            }
+        };
+
+        assert_eq!(error.kind(), AttachmentStoreErrorKind::NotFound);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resolve_reports_a_negative_stored_size_as_corrupt_metadata(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let store = store_for_test().await?;
+        let file_id = "file_negative_size";
+        let mut record = attachment_record(file_id, None, String::new());
+        record.size_bytes = -1;
+        insert_attachment(&store, record).await?;
+
+        let result = store
+            .resolve(ResolveRequest {
+                file_id,
+                thread_id: "thread-1",
+                tags: HashMap::new(),
+                download_url_ttl: None,
+            })
+            .await;
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => {
+                return Err(std::io::Error::other("negative stored size was accepted").into());
+            }
+        };
+
+        assert_eq!(error.kind(), AttachmentStoreErrorKind::Backend);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ephemeral_uploads_stay_inline_and_unstored() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let store = store_for_test().await?;
 
         let request = UploadRequest {
             ephemeral: true,
             ..upload_request(b"scratch bytes")
         };
-        let result = store.upload(request).await.expect("ephemeral upload");
-        let UploadResult::Inline { bytes } = result else {
-            panic!("ephemeral upload stays inline");
+        let result = store.upload(request).await?;
+        let bytes = match result {
+            UploadResult::Inline { bytes } => bytes,
+            UploadResult::File { .. } => {
+                return Err(
+                    std::io::Error::other("ephemeral upload returned a file reference").into(),
+                );
+            }
         };
         assert_eq!(bytes, b"scratch bytes");
 
-        let error = store
+        let result = store
             .resolve(ResolveRequest {
                 file_id: "file_does_not_exist",
+                thread_id: "thread-1",
                 tags: HashMap::new(),
                 download_url_ttl: None,
             })
-            .await
-            .expect_err("nothing was stored");
+            .await;
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => return Err(std::io::Error::other("ephemeral upload was stored").into()),
+        };
         assert_eq!(error.kind(), AttachmentStoreErrorKind::NotFound);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn resolve_reports_missing_bucket_object_without_stale_data() {
-        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
-        let mut store = SurrealAttachmentStore::from_engine(engine.clone())
-            .await
-            .expect("attachment table prepares");
+    async fn resolve_reports_missing_bucket_object_without_stale_data(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let engine = SurrealEngine::open_isolated().await?;
+        let mut store = SurrealAttachmentStore::from_engine(engine.clone()).await?;
         let bucket_name = format!("test_bucket_{}", uuid::Uuid::new_v4().simple());
         engine
             .execute(&format!(
                 "DEFINE BUCKET IF NOT EXISTS {bucket_name} BACKEND \"memory\";"
             ))
-            .await
-            .expect("memory bucket is defined");
+            .await?;
         store.bucket = SurrealBucketStore::with_bucket(engine.clone(), bucket_name);
 
         // The row references a bucket object that was never written.
@@ -400,61 +532,79 @@ mod tests {
             updated_at: Datetime::now(),
         };
         let id = RecordId::new(ATTACHMENT_TABLE, file_id);
-        let _: Option<AttachmentRecord> = engine
-            .db()
-            .upsert(id)
-            .content(record)
-            .await
-            .expect("attachment row stored");
+        let _: Option<AttachmentRecord> = engine.db().upsert(id).content(record).await?;
 
-        let error = store
+        let result = store
             .resolve(ResolveRequest {
                 file_id,
+                thread_id: "thread-1",
                 tags: HashMap::new(),
                 download_url_ttl: Some(std::time::Duration::from_secs(60)),
             })
-            .await
-            .expect_err("a missing bucket object must not resolve to empty bytes");
+            .await;
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "a missing bucket object resolved to empty bytes",
+                )
+                .into());
+            }
+        };
         assert_eq!(error.kind(), AttachmentStoreErrorKind::NotFound);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn upload_propagates_failures_when_bucket_was_never_defined() {
-        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
-        let mut store = SurrealAttachmentStore::from_engine(engine.clone())
-            .await
-            .expect("attachment table prepares");
+    async fn upload_propagates_failures_when_bucket_was_never_defined(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let engine = SurrealEngine::open_isolated().await?;
+        let mut store = SurrealAttachmentStore::from_engine(engine.clone()).await?;
         // The bucket was never defined, so every write into it fails.
         store.bucket = SurrealBucketStore::with_bucket(
             engine.clone(),
             format!("test_bucket_{}", uuid::Uuid::new_v4().simple()),
         );
 
-        let error = store
-            .upload(upload_request(b"bucket payload"))
-            .await
-            .expect_err("a bucket write failure must surface instead of falling back");
+        let result = store.upload(upload_request(b"bucket payload")).await;
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "a bucket write failure was reported as a successful upload",
+                )
+                .into());
+            }
+        };
         assert_eq!(error.kind(), AttachmentStoreErrorKind::Backend);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn resolving_an_unknown_file_id_reports_not_found() {
-        let store = store_for_test().await;
+    async fn resolving_an_unknown_file_id_reports_not_found(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let store = store_for_test().await?;
 
-        let error = store
+        let result = store
             .resolve(ResolveRequest {
                 file_id: "file_missing",
+                thread_id: "thread-1",
                 tags: HashMap::new(),
                 download_url_ttl: None,
             })
-            .await
-            .expect_err("unknown attachment");
+            .await;
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => return Err(std::io::Error::other("unknown attachment resolved").into()),
+        };
         assert_eq!(error.kind(), AttachmentStoreErrorKind::NotFound);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn resolve_does_not_fall_back_to_stale_base64_for_missing_bucket_object() {
-        let store = store_for_test().await;
+    async fn resolve_does_not_fall_back_to_stale_base64_for_missing_bucket_object(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let store = store_for_test().await?;
         let file_id = "file_missing_bucket_object";
         // The row references a bucket object that was never written. Its
         // `data` column still holds bytes: a row with a bucket reference must
@@ -467,35 +617,51 @@ mod tests {
                 base64::engine::general_purpose::STANDARD.encode(b"stale fallback bytes"),
             ),
         )
-        .await;
+        .await?;
 
-        let error = store.resolve(resolve_request(file_id)).await.expect_err(
-            "a referenced bucket object that cannot be read must not resolve to the \
-                 stale base64 column",
-        );
+        let result = store.resolve(resolve_request(file_id)).await;
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "a missing bucket object resolved to stale base64 data",
+                )
+                .into());
+            }
+        };
         assert_eq!(error.kind(), AttachmentStoreErrorKind::NotFound);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn upload_propagates_failures_for_bucket_missing_from_store() {
+    async fn upload_propagates_failures_for_bucket_missing_from_store(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         // The bucket is defined when the store prepares it, then the store is
         // handed a bucket that does not exist, so the next write fails.
-        let engine = isolated_engine_with_bucket().await;
+        let engine = isolated_engine_with_bucket().await?;
         let store = SurrealAttachmentStore {
             engine: engine.clone(),
             bucket: SurrealBucketStore::with_bucket(engine, "missing_bucket"),
         };
 
-        let error = store
-            .upload(upload_request(b"payload"))
-            .await
-            .expect_err("a failed bucket write must not be reported as a successful upload");
+        let result = store.upload(upload_request(b"payload")).await;
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "a failed bucket write was reported as a successful upload",
+                )
+                .into());
+            }
+        };
         assert_eq!(error.kind(), AttachmentStoreErrorKind::Backend);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn rows_without_a_bucket_reference_resolve_from_the_base64_column() {
-        let store = store_for_test().await;
+    async fn rows_without_a_bucket_reference_resolve_from_the_base64_column(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let store = store_for_test().await?;
         let file_id = "file_legacy_base64";
         let payload = b"legacy bytes";
         insert_attachment(
@@ -506,19 +672,17 @@ mod tests {
                 base64::engine::general_purpose::STANDARD.encode(payload),
             ),
         )
-        .await;
+        .await?;
 
-        let metadata = store
-            .resolve(resolve_request(file_id))
-            .await
-            .expect("legacy rows resolve from the base64 column");
-        let url = metadata.file_url.expect("ttl requests a file url");
+        let metadata = store.resolve(resolve_request(file_id)).await?;
+        let url = metadata
+            .file_url
+            .ok_or_else(|| std::io::Error::other("ttl did not produce a file url"))?;
         let encoded = url
             .strip_prefix("data:application/octet-stream;base64,")
-            .expect("data url prefix");
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .expect("data url payload decodes");
+            .ok_or_else(|| std::io::Error::other("file url was not a data url"))?;
+        let decoded = base64::engine::general_purpose::STANDARD.decode(encoded)?;
         assert_eq!(decoded, payload);
+        Ok(())
     }
 }

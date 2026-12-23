@@ -117,14 +117,20 @@ impl SkillLibrary {
         }
     }
 
+    #[expect(clippy::unnecessary_wraps, reason = "public API; dropping Option ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn user_root(&self) -> Option<&Path> {
         Some(self.user_root.as_path())
     }
 
+    #[must_use]
     pub fn project_root(&self) -> Option<&Path> {
         self.project_root.as_deref()
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when a skill directory or its state file cannot be read.
     pub fn list(&self) -> Result<Vec<ManagedSkill>, LibraryError> {
         let mut result = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -167,6 +173,10 @@ impl SkillLibrary {
         Ok(result)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the name or content is invalid, the skill already
+    /// exists, or it cannot be written.
     pub fn create(
         &self,
         name: &str,
@@ -192,7 +202,7 @@ impl SkillLibrary {
         fs::create_dir(&dir)?;
         let file = dir.join("SKILL.md");
         if let Err(error) = fs::write(&file, content) {
-            let _ = fs::remove_dir_all(&dir);
+            drop(fs::remove_dir_all(&dir));
             return Err(error.into());
         }
         let mut state = read_state(&root)?;
@@ -211,6 +221,10 @@ impl SkillLibrary {
             .ok_or_else(|| LibraryError::NotFound(name.into()))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the name or content is invalid, the skill already
+    /// exists, or the proposal cannot be written.
     pub fn stage_create(
         &self,
         name: &str,
@@ -233,6 +247,10 @@ impl SkillLibrary {
         )
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the name or content is invalid, the skill is
+    /// missing, or its hash changed since it was read.
     pub fn stage_update(
         &self,
         name: &str,
@@ -297,6 +315,10 @@ impl SkillLibrary {
         Ok(metadata)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when a pending directory or a proposal inside it
+    /// cannot be read or parsed.
     pub fn pending(&self) -> Result<Vec<PendingSkillChange>, LibraryError> {
         let mut result = Vec::new();
         for root in self.roots() {
@@ -307,22 +329,35 @@ impl SkillLibrary {
                 Err(e) => return Err(e.into()),
             };
             for entry in entries.flatten() {
-                if entry.path().extension().and_then(|v| v.to_str()) != Some("json") {
+                let path = entry.path();
+                if path.extension().and_then(|v| v.to_str()) != Some("json") {
                     continue;
                 }
-                let bytes = fs::read(entry.path())?;
+                let bytes = fs::read(&path)?;
                 if bytes.len() > MAX_SKILL_BYTES + 4096 {
-                    continue;
+                    return Err(LibraryError::State(format!(
+                        "pending proposal {} exceeds the size limit",
+                        path.display()
+                    )));
                 }
-                if let Ok(envelope) = serde_json::from_slice::<PendingEnvelope>(&bytes) {
-                    result.push(envelope.metadata);
-                }
+                let envelope: PendingEnvelope =
+                    serde_json::from_slice(&bytes).map_err(|error| {
+                        LibraryError::State(format!(
+                            "pending proposal {} is invalid: {error}",
+                            path.display()
+                        ))
+                    })?;
+                result.push(envelope.metadata);
             }
         }
         result.sort_by_key(|item| item.created_at);
         Ok(result)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the proposal is unknown or its change cannot be
+    /// applied.
     pub fn approve_pending(&self, id: &str) -> Result<ManagedSkill, LibraryError> {
         validate_name(id)?;
         for root in self.roots() {
@@ -361,6 +396,9 @@ impl SkillLibrary {
         Err(LibraryError::NotFound(format!("pending proposal {id}")))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the proposal is unknown or cannot be removed.
     pub fn reject_pending(&self, id: &str) -> Result<(), LibraryError> {
         validate_name(id)?;
         for root in self.roots() {
@@ -379,6 +417,10 @@ impl SkillLibrary {
         Err(LibraryError::NotFound(format!("pending proposal {id}")))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the name or content is invalid, the skill is
+    /// missing, or its hash changed since it was read.
     pub fn update(
         &self,
         name: &str,
@@ -402,6 +444,9 @@ impl SkillLibrary {
             .ok_or_else(|| LibraryError::NotFound(name.into()))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the skill is missing or its state cannot be written.
     pub fn record_use(&self, name: &str) -> Result<(), LibraryError> {
         validate_name(name)?;
         let (root, _) = self.find_file(name)?;
@@ -412,6 +457,10 @@ impl SkillLibrary {
         write_state(&root, &state)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the skill is missing, not agent-managed, or its
+    /// state cannot be written.
     pub fn set_pinned(&self, name: &str, pinned: bool) -> Result<(), LibraryError> {
         let (root, _) = self.find_file(name)?;
         let mut state = read_state(&root)?;
@@ -423,6 +472,9 @@ impl SkillLibrary {
         write_state(&root, &state)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the skill is missing or its state cannot be written.
     pub fn adopt(&self, name: &str) -> Result<(), LibraryError> {
         let (root, _) = self.find_file(name)?;
         let mut state = read_state(&root)?;
@@ -433,6 +485,10 @@ impl SkillLibrary {
     /// Names this library's ledger knows, including skills whose `SKILL.md`
     /// no longer exists on disk. A recorded name absent from [`Self::list`] is
     /// a missing skill, not an absent one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a state file cannot be read.
     pub fn recorded_names(&self) -> Result<BTreeSet<String>, LibraryError> {
         let mut names = BTreeSet::new();
         for root in self.roots() {
@@ -441,6 +497,10 @@ impl SkillLibrary {
         Ok(names)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the skill is missing, not agent-managed, pinned, or
+    /// cannot be moved into the archive.
     pub fn archive(&self, name: &str) -> Result<String, LibraryError> {
         self.archive_with(name, true)
     }
@@ -450,6 +510,11 @@ impl SkillLibrary {
     /// A per-bot workspace owns every skill under its root, so the
     /// agent-managed gate that protects the shared library does not apply
     /// there; pinned skills are still refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the skill is missing, pinned, or cannot be moved
+    /// into the archive.
     pub fn archive_owned(&self, name: &str) -> Result<String, LibraryError> {
         self.archive_with(name, false)
     }
@@ -482,7 +547,7 @@ impl SkillLibrary {
         let dest = target.join("SKILL.md");
         fs::rename(&file, &dest)?;
         if let Some(parent) = file.parent() {
-            let _ = fs::remove_dir(parent);
+            drop(fs::remove_dir(parent));
         }
         state.skills.remove(name);
         state.archives.insert(
@@ -498,14 +563,17 @@ impl SkillLibrary {
         );
         if let Err(error) = write_state(&root, &state) {
             if let Some(parent) = file.parent() {
-                let _ = fs::create_dir_all(parent);
+                drop(fs::create_dir_all(parent));
             }
-            let _ = fs::rename(&dest, &file);
+            drop(fs::rename(&dest, &file));
             return Err(error);
         }
         Ok(id)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the archive entry is unknown or cannot be restored.
     pub fn restore(&self, id: &str) -> Result<String, LibraryError> {
         validate_archive_id(id)?;
         for root in self.roots() {
@@ -527,7 +595,7 @@ impl SkillLibrary {
             fs::create_dir_all(&target)?;
             fs::rename(&source, target.join("SKILL.md"))?;
             if let Some(parent) = source.parent() {
-                let _ = fs::remove_dir(parent);
+                drop(fs::remove_dir(parent));
             }
             state.archives.remove(id);
             state.skills.insert(
@@ -539,8 +607,8 @@ impl SkillLibrary {
                 },
             );
             if let Err(error) = write_state(root, &state) {
-                let _ = fs::create_dir_all(&source.parent().unwrap_or(root));
-                let _ = fs::rename(target.join("SKILL.md"), &source);
+                drop(fs::create_dir_all(source.parent().unwrap_or(root)));
+                drop(fs::rename(target.join("SKILL.md"), &source));
                 return Err(error);
             }
             return Ok(archive.name);
@@ -548,6 +616,9 @@ impl SkillLibrary {
         Err(LibraryError::ArchiveNotFound(id.into()))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the listing or an archive operation fails.
     pub fn archive_stale(
         &self,
         stale_after: Duration,
@@ -606,6 +677,12 @@ impl SkillLibrary {
 }
 
 fn validate_name(name: &str) -> Result<(), LibraryError> {
+    // The catalogue walk reserves the bot-workspace directory at the top of
+    // every skills root, so a skill with that name could never be listed or
+    // loaded: a write would be followed by `NotFound` from the listing.
+    if name == crate::workspace::BOT_SKILLS_DIR {
+        return Err(LibraryError::InvalidName);
+    }
     if name.is_empty()
         || name.len() > 80
         || name.starts_with('.')
@@ -773,5 +850,38 @@ mod tests {
         library.reject_pending(&rejected.id).unwrap();
         assert!(library.pending().unwrap().is_empty());
         assert!(!temp.path().join("discarded/SKILL.md").exists());
+    }
+
+    #[test]
+    fn a_corrupt_pending_proposal_is_reported_not_hidden() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = SkillLibrary::new(temp.path(), None);
+        let pending = temp.path().join(".pending");
+        fs::create_dir_all(&pending).unwrap();
+        let id = "0193b0e6-0000-7000-8000-000000000000";
+        fs::write(pending.join(format!("{id}.json")), b"{ not an envelope").unwrap();
+
+        // Listing and approving must agree about the same file: it is
+        // invalid, not absent.
+        assert!(matches!(library.pending(), Err(LibraryError::State(_))));
+        assert!(matches!(
+            library.approve_pending(id),
+            Err(LibraryError::State(_))
+        ));
+    }
+
+    #[test]
+    fn an_oversized_pending_proposal_is_reported_not_hidden() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = SkillLibrary::new(temp.path(), None);
+        let pending = temp.path().join(".pending");
+        fs::create_dir_all(&pending).unwrap();
+        fs::write(
+            pending.join("0193b0e6-0000-7000-8000-000000000001.json"),
+            vec![b'x'; MAX_SKILL_BYTES + 4097],
+        )
+        .unwrap();
+
+        assert!(matches!(library.pending(), Err(LibraryError::State(_))));
     }
 }

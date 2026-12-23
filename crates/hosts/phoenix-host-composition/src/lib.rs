@@ -141,6 +141,9 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         stt_endpoint: config.tools.stt_endpoint.clone(),
         stt_model: config.tools.stt_model.clone(),
         stt_api_key: config.tools.stt_api_key.clone(),
+        // The engines are runtime objects; build_tooling_with_inner fills this
+        // from the host's LocalSpeechHandle. Configuration alone never loads models.
+        local_speech: phoenix_tools::LocalSpeechHandle::default(),
         deep_research_enabled: config.tools.deep_research,
         phoenix_link_enabled: config.phoenix_link.enabled,
         research_model: config
@@ -558,6 +561,7 @@ pub async fn build_tooling_with(
         ignore_rules,
         extra_plugins,
         model_config_plugin::ModelConfigPlugin::new(),
+        phoenix_tools::LocalSpeechHandle::default(),
     )
     .await
 }
@@ -572,6 +576,7 @@ pub async fn build_tooling_with_model_config(
     ignore_rules: bool,
     extra_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>>,
     model_config_handle: Arc<phoenix_config::model_config::ModelConfigHandle>,
+    local_speech: phoenix_tools::LocalSpeechHandle,
 ) -> Result<
     (
         phoenix_tools::ToolRegistry,
@@ -586,6 +591,7 @@ pub async fn build_tooling_with_model_config(
         ignore_rules,
         extra_plugins,
         model_config_plugin::ModelConfigPlugin::with_handle(model_config_handle),
+        local_speech,
     )
     .await
 }
@@ -596,6 +602,7 @@ async fn build_tooling_with_inner(
     ignore_rules: bool,
     extra_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>>,
     config_plugin: model_config_plugin::ModelConfigPlugin,
+    local_speech: phoenix_tools::LocalSpeechHandle,
 ) -> Result<
     (
         phoenix_tools::ToolRegistry,
@@ -606,6 +613,7 @@ async fn build_tooling_with_inner(
 > {
     let (rules, _rule_warnings) = load_exec_policy(ignore_rules)?;
     let mut tool_policy = tool_policy_config(config)?;
+    tool_policy.local_speech = local_speech;
     tool_policy.rules = rules;
     let (sandbox_policy, sandbox_env) = sandbox_policy_with_proxy(config, ignore_rules).await?;
     tool_policy.sandbox_policy = sandbox_policy;
@@ -2190,11 +2198,14 @@ mod tests {
         assert!(error.contains("registered by more than one runtime"));
     }
 
-    #[test]
-    fn built_in_tool_bundles_default_on_but_respect_explicit_disable() {
-        let directory = tempfile::tempdir().unwrap();
-        let store =
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("plugins.db")).unwrap();
+    #[tokio::test]
+    async fn built_in_tool_bundles_default_on_but_respect_explicit_disable() {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .expect("open the isolated external test store");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let plugin = phoenix_tools::ToolBundlePlugin::new(
             phoenix_tools::WorkforceMessagingTool::ID,
             "workforce",
@@ -2271,8 +2282,14 @@ mod tests {
 
     #[test]
     fn every_tool_family_bundle_shares_one_policy_registry() {
+        // A policy with no workspace roots registers no tools by design, so
+        // give it one root to have a real family to bundle.
+        let config = phoenix_tools::ToolPolicyConfig {
+            roots: vec![std::env::temp_dir()],
+            ..phoenix_tools::ToolPolicyConfig::default()
+        };
         let registry = Arc::new(
-            phoenix_tools::ToolRegistry::with_policy(&phoenix_tools::ToolPolicyConfig::default())
+            phoenix_tools::ToolRegistry::with_policy(&config)
                 .expect("the default policy builds a registry"),
         );
         // Pick a name the policy actually offers so the test does not depend
@@ -2479,9 +2496,12 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn an_unclassified_plugin_is_mounted_instead_of_silently_skipped() {
-        let directory = tempfile::tempdir().unwrap();
-        let store =
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("declarative.db")).unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .expect("open the isolated external test store");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let activated = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let plugin: Arc<dyn phoenix_plugins::PhoenixPlugin> = Arc::new(AdditionalMountTestPlugin {
             manifest: phoenix_plugins::PluginManifest::new("qa.plugin.unclassified", "1.0.0"),
@@ -2512,9 +2532,12 @@ mod tests {
         // must shadow-skip the duplicate (the builtin instance wins)
         // instead of failing startup when `PluginSet::register` rejects
         // the duplicate ID.
-        let directory = tempfile::tempdir().unwrap();
-        let store =
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("duplicate.db")).unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .expect("open the isolated external test store");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let duplicate = |id: &str| {
             let activated = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let plugin: Arc<dyn phoenix_plugins::PhoenixPlugin> =
@@ -2560,10 +2583,12 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn the_verifier_seam_is_defined_and_provided_by_the_composition() {
-        let directory = tempfile::tempdir().unwrap();
-        let store =
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("verifier-seam.db"))
-                .unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .expect("open the isolated external test store");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let config = phoenix_config::Config::default();
         let (_tools, host, statuses) = build_tooling(&config, store, false).await.unwrap();
 
@@ -2595,9 +2620,12 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn the_default_composition_mounts_the_mandatory_runtime_services() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = phoenix_storage_surrealdb::Store::new(&directory.path().join("composition.db"))
-            .unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .expect("open the isolated external test store");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let config = phoenix_config::Config::default();
         let (tools, host, statuses) = build_tooling(&config, store, false).await.unwrap();
 

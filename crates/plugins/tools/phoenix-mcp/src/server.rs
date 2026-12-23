@@ -30,6 +30,15 @@ pub struct McpServer {
     executor: Arc<dyn Fn(String, Value) -> BoxFuture<Result<String>> + Send + Sync>,
 }
 
+impl std::fmt::Debug for McpServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpServer")
+            .field("id", &self.id)
+            .field("tools", &self.tools)
+            .finish_non_exhaustive()
+    }
+}
+
 pub type BoxFuture<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>;
 
 impl McpServer {
@@ -44,10 +53,12 @@ impl McpServer {
         }
     }
 
+    #[must_use]
     pub fn id(&self) -> &str {
         &self.id
     }
 
+    #[must_use]
     pub fn tools(&self) -> &[ServerTool] {
         &self.tools
     }
@@ -76,9 +87,7 @@ impl McpServer {
                     .and_then(|params| params.get("arguments"))
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                if !self.tools.iter().any(|tool| tool.name == name) {
-                    Err(format!("unknown tool `{name}`"))
-                } else {
+                if self.tools.iter().any(|tool| tool.name == name) {
                     let executor = self.executor.clone();
                     match executor(name, arguments).await {
                         Ok(text) => Ok(json!({
@@ -90,6 +99,8 @@ impl McpServer {
                             "isError": true,
                         })),
                     }
+                } else {
+                    Err(format!("unknown tool `{name}`"))
                 }
             }
             other => Err(format!("unknown method `{other}`")),
@@ -115,6 +126,10 @@ impl McpServer {
     }
 }
 
+/// # Errors
+///
+/// Returns an error when stdin/stdout cannot be read or written, or a request
+/// cannot be serialized.
 pub async fn serve_stdio(server: McpServer) -> Result<()> {
     let stdin = tokio::io::stdin();
     let mut reader = BufReader::new(stdin).lines();
@@ -144,6 +159,10 @@ pub async fn serve_stdio(server: McpServer) -> Result<()> {
     Ok(())
 }
 
+/// # Errors
+///
+/// Returns an error when the child cannot be started or its stdio cannot be
+/// used, or when the child exits unsuccessfully.
 pub async fn serve_as_child(command: &str, args: &[String]) -> Result<()> {
     use std::process::Stdio;
     use tokio::process::Command;
@@ -182,7 +201,9 @@ pub async fn serve_as_child(command: &str, args: &[String]) -> Result<()> {
         let _ = response_tx.send(());
     });
     while let Some(line) = rx.recv().await {
-        println!("{line}");
+        let mut stdout = std::io::stdout();
+        std::io::Write::write_all(&mut stdout, line.as_bytes())?;
+        std::io::Write::write_all(&mut stdout, b"\n")?;
     }
     let _ = response_rx.await;
     let status = child.wait().await?;
@@ -192,6 +213,7 @@ pub async fn serve_as_child(command: &str, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+#[must_use]
 pub fn server_tools(specs: &[phoenix_core::ToolSpec]) -> Vec<ServerTool> {
     specs
         .iter()
@@ -203,6 +225,7 @@ pub fn server_tools(specs: &[phoenix_core::ToolSpec]) -> Vec<ServerTool> {
         .collect()
 }
 
+#[must_use]
 pub fn tool_output_text(output: &ToolOutput) -> String {
     if output.is_error {
         format!("error: {}", output.content)

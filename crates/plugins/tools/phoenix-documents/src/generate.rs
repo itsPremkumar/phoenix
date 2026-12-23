@@ -11,6 +11,7 @@ pub enum OutputFormat {
 }
 
 impl OutputFormat {
+    #[must_use]
     pub fn of(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match extension.as_str() {
@@ -21,6 +22,11 @@ impl OutputFormat {
         })
     }
 
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             OutputFormat::Xlsx => "xlsx",
@@ -64,6 +70,7 @@ pub struct DocumentSpec {
 }
 
 impl DocumentSpec {
+    #[must_use]
     pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -73,11 +80,13 @@ impl DocumentSpec {
         }
     }
 
+    #[must_use]
     pub fn with(mut self, section: Section) -> Self {
         self.sections.push(section);
         self
     }
 
+    #[must_use]
     pub fn table_rows(&self) -> usize {
         self.sections
             .iter()
@@ -99,6 +108,10 @@ pub enum GenerateError {
     Malformed(String),
 }
 
+/// # Errors
+///
+/// Returns an error when the output format is unsupported or the document
+/// cannot be written.
 pub fn generate(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     let format = OutputFormat::of(path).ok_or(GenerateError::UnsupportedFormat)?;
     match format {
@@ -166,14 +179,24 @@ fn write_xlsx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
                 let header_row = row;
                 for (column, header) in headers.iter().enumerate() {
                     worksheet
-                        .write_with_format(row, column as u16, header, &header_format)
+                        .write_with_format(
+                            row,
+                            u16::try_from(column).unwrap_or(u16::MAX),
+                            header,
+                            &header_format,
+                        )
                         .map_err(|error| GenerateError::Io(error.to_string()))?;
                 }
                 row += 1;
                 for table_row in table_rows {
                     for (column, cell) in table_row.iter().enumerate() {
                         worksheet
-                            .write_with_format(row, column as u16, cell, &body_format)
+                            .write_with_format(
+                                row,
+                                u16::try_from(column).unwrap_or(u16::MAX),
+                                cell,
+                                &body_format,
+                            )
                             .map_err(|error| GenerateError::Io(error.to_string()))?;
                     }
                     row += 1;
@@ -187,7 +210,9 @@ fn write_xlsx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
                             header_row,
                             0,
                             row.saturating_sub(1),
-                            (headers.len() as u16).saturating_sub(1),
+                            u16::try_from(headers.len())
+                                .unwrap_or(u16::MAX)
+                                .saturating_sub(1),
                         )
                         .map_err(|error| GenerateError::Io(error.to_string()))?;
                 }
@@ -211,7 +236,66 @@ fn write_xlsx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     Ok(())
 }
 
+/// Write a document through a temporary file and rename it into place, so a
+/// failure part-way through cannot destroy the document already at `path`.
+fn write_atomically(
+    path: &Path,
+    write: impl FnOnce(&Path) -> Result<(), GenerateError>,
+) -> Result<(), GenerateError> {
+    let temporary = temporary_path(path)?;
+    if let Err(error) = write(&temporary) {
+        remove_temporary(&temporary);
+        return Err(error);
+    }
+    match std::fs::rename(&temporary, path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            remove_temporary(&temporary);
+            Err(GenerateError::Io(format!(
+                "cannot replace {}: {error}",
+                path.display()
+            )))
+        }
+    }
+}
+
+fn temporary_path(path: &Path) -> Result<std::path::PathBuf, GenerateError> {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let name = path.file_name().ok_or_else(|| {
+        GenerateError::Io(format!(
+            "the output path {} has no file name",
+            path.display()
+        ))
+    })?;
+    let stamp = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_nanos(),
+        Err(_) => 0,
+    };
+    Ok(parent.join(format!(
+        ".{}.{}.{stamp}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    )))
+}
+
+fn remove_temporary(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path) {
+        tracing::warn!(
+            path = %path.display(),
+            %error,
+            "could not remove a temporary document"
+        );
+    }
+}
+
 fn write_docx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
+    write_atomically(path, |target| write_docx_to(target, spec))
+}
+
+fn write_docx_to(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     use std::io::Write;
 
     let file = std::fs::File::create(path).map_err(|error| GenerateError::Io(error.to_string()))?;
@@ -310,20 +394,22 @@ fn table(headers: &[String], rows: &[Vec<String>]) -> String {
     if !headers.is_empty() {
         out.push_str("<w:tr>");
         for header in headers {
-            out.push_str(&format!(
+            let cell = format!(
                 "<w:tc><w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:tc>",
                 escape_xml(header)
-            ));
+            );
+            out.push_str(&cell);
         }
         out.push_str("</w:tr>");
     }
     for row in rows {
         out.push_str("<w:tr>");
         for cell in row {
-            out.push_str(&format!(
+            let cell = format!(
                 "<w:tc><w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:tc>",
                 escape_xml(cell)
-            ));
+            );
+            out.push_str(&cell);
         }
         out.push_str("</w:tr>");
     }
@@ -344,7 +430,6 @@ fn write_pdf(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
 
     let font_object = 3;
     let first_page_object = 4;
-    let first_content_object = first_page_object + pages.len() * 2;
 
     objects.push(String::new());
     objects.push(String::new());
@@ -354,53 +439,65 @@ fn write_pdf(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     );
 
     for (index, page) in pages.iter().enumerate() {
-        let content_object = first_content_object + index;
+        // Objects alternate page, content stream: page i is object 4 + 2i and
+        // its stream is object 5 + 2i.
+        let content_object = first_page_object + index * 2 + 1;
         objects.push(format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 {font_object} 0 R >> >> /Contents {content_object} 0 R >>"
         ));
         let mut stream = String::from("BT\n");
         for (y, size, text) in &page.lines {
             stream.push_str("/F1 ");
-            stream.push_str(&format!("{size} Tf\n"));
-            stream.push_str(&format!("1 0 0 1 50 {} Tm\n", y));
-            stream.push_str(&format!("({}) Tj\n", escape_pdf_text(text)));
+            let size_line = format!("{size} Tf\n");
+            stream.push_str(&size_line);
+            let position_line = format!("1 0 0 1 50 {y} Tm\n");
+            stream.push_str(&position_line);
+            let text_line = format!("({}) Tj\n", escape_pdf_text(text));
+            stream.push_str(&text_line);
         }
         stream.push_str("ET\n");
-        objects.push(format!(
-            "<< /Length {} >>\nstream\n{stream}endstream",
-            stream.len()
-        ));
+        let object = format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len());
+        objects.push(object);
     }
 
-    objects[0] = "<< /Type /Catalog /Pages 2 0 R >>".to_string();
+    if let Some(catalog) = objects.get_mut(0) {
+        *catalog = "<< /Type /Catalog /Pages 2 0 R >>".to_string();
+    }
     let kids: Vec<String> = (0..pages.len())
         .map(|index| format!("{} 0 R", first_page_object + index * 2))
         .collect();
-    objects[1] = format!(
-        "<< /Type /Pages /Count {} /Kids [{}] >>",
-        pages.len(),
-        kids.join(" ")
-    );
+    if let Some(page_tree) = objects.get_mut(1) {
+        *page_tree = format!(
+            "<< /Type /Pages /Count {} /Kids [{}] >>",
+            pages.len(),
+            kids.join(" ")
+        );
+    }
 
     let mut body = String::from("%PDF-1.4\n");
     let mut offsets: Vec<usize> = Vec::with_capacity(objects.len());
     for (index, object) in objects.iter().enumerate() {
         offsets.push(body.len());
-        body.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+        let entry = format!("{} 0 obj\n{object}\nendobj\n", index + 1);
+        body.push_str(&entry);
     }
     let xref_offset = body.len();
-    body.push_str(&format!("xref\n0 {}\n", objects.len() + 1));
+    let xref_header = format!("xref\n0 {}\n", objects.len() + 1);
+    body.push_str(&xref_header);
     body.push_str("0000000000 65535 f \n");
     for offset in &offsets {
-        body.push_str(&format!("{offset:010} 00000 n \n"));
+        let entry = format!("{offset:010} 00000 n \n");
+        body.push_str(&entry);
     }
-    body.push_str(&format!(
+    let trailer = format!(
         "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
         objects.len() + 1
-    ));
+    );
+    body.push_str(&trailer);
 
-    std::fs::write(path, body).map_err(|error| GenerateError::Io(error.to_string()))?;
-    Ok(())
+    write_atomically(path, |target| {
+        std::fs::write(target, &body).map_err(|error| GenerateError::Io(error.to_string()))
+    })
 }
 
 #[derive(Default)]
@@ -492,7 +589,7 @@ impl PdfLayout {
         self.current
             .lines
             .push((self.cursor, size, text.to_string()));
-        self.cursor -= size * 3 / 2;
+        self.cursor -= size.saturating_mul(3).div_euclid(2);
     }
 
     fn page_break(&mut self) {
@@ -508,11 +605,25 @@ impl PdfLayout {
     }
 }
 
+/// Escape text for a PDF literal string.
+///
+/// The PDF font is a standard font with `WinAnsiEncoding`, a single-byte
+/// encoding, so UTF-8 text would render as mojibake. Characters outside ASCII
+/// are replaced with `?` rather than written as multi-byte sequences.
 fn escape_pdf_text(text: &str) -> String {
-    text.replace('\\', "\\\\")
-        .replace('(', "\\(")
-        .replace(')', "\\)")
-        .replace('\r', "")
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            '(' => escaped.push_str("\\("),
+            ')' => escaped.push_str("\\)"),
+            '\r' => {}
+            '\n' => escaped.push('\n'),
+            ' '..='~' => escaped.push(character),
+            _ => escaped.push('?'),
+        }
+    }
+    escaped
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
@@ -576,7 +687,7 @@ mod tests {
         generate(&path, &spec()).expect("written");
         let bytes = std::fs::read(&path).expect("read back");
         assert!(bytes.starts_with(b"PK"), "an xlsx is a zip");
-        let _ = std::fs::remove_file(&path);
+        drop(std::fs::remove_file(&path));
     }
 
     #[test]
@@ -585,7 +696,7 @@ mod tests {
         generate(&path, &spec()).expect("written");
         let bytes = std::fs::read(&path).expect("read back");
         assert!(bytes.starts_with(b"PK"), "a docx is a zip");
-        let _ = std::fs::remove_file(&path);
+        drop(std::fs::remove_file(&path));
     }
 
     #[test]
@@ -594,7 +705,87 @@ mod tests {
         generate(&path, &spec()).expect("written");
         let bytes = std::fs::read(&path).expect("read back");
         assert!(bytes.starts_with(b"%PDF"), "a pdf starts with its magic");
-        let _ = std::fs::remove_file(&path);
+        drop(std::fs::remove_file(&path));
+    }
+
+    #[test]
+    fn every_pdf_contents_reference_points_at_a_stream() -> Result<(), Box<dyn std::error::Error>> {
+        let path = temp_path("refs.pdf");
+        let multi_page = DocumentSpec::new("Two pages")
+            .with(Section::Paragraph {
+                text: "the first page".into(),
+            })
+            .with(Section::PageBreak)
+            .with(Section::Paragraph {
+                text: "the second page".into(),
+            });
+        generate(&path, &multi_page)?;
+        let body = std::fs::read_to_string(&path)?;
+
+        let mut checked = 0;
+        for (start, _) in body.match_indices("/Contents ") {
+            let after = &body[start + "/Contents ".len()..];
+            let Some(number) = after.split_whitespace().next() else {
+                return Err("a contents reference must name an object".into());
+            };
+            assert!(
+                after[number.len()..].trim_start().starts_with("0 R"),
+                "the contents reference is an indirect reference"
+            );
+            let marker = format!("\n{number} 0 obj\n");
+            let Some(object) = body
+                .find(marker.as_str())
+                .map(|found| &body[found + marker.len()..])
+            else {
+                return Err(format!("dangling /Contents {number} 0 R").into());
+            };
+            let Some(end) = object.find("endobj") else {
+                return Err(format!("object {number} is not terminated").into());
+            };
+            assert!(
+                object[..end].contains("stream"),
+                "/Contents must reference a content stream"
+            );
+            checked += 1;
+        }
+        assert!(checked >= 2, "a two-page document has two content streams");
+        std::fs::remove_file(&path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_previous_document_untouched(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let path = temp_path("atomic.pdf");
+        std::fs::write(&path, b"previous")?;
+        let result = write_atomically(&path, |target| {
+            std::fs::write(target, b"partial")
+                .map_err(|error| GenerateError::Io(error.to_string()))?;
+            Err(GenerateError::Malformed("simulated failure".into()))
+        });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path)?, b"previous".to_vec());
+        let parent = path.parent().ok_or("the path has no parent")?;
+        let mut leftovers = 0;
+        for entry in std::fs::read_dir(parent)? {
+            entry?;
+            leftovers += 1;
+        }
+        assert_eq!(leftovers, 1, "no temporary file is left behind");
+        std::fs::remove_file(&path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_successful_write_replaces_the_document() -> Result<(), Box<dyn std::error::Error>> {
+        let path = temp_path("atomic.txt");
+        std::fs::write(&path, b"old")?;
+        write_atomically(&path, |target| {
+            std::fs::write(target, b"new").map_err(|error| GenerateError::Io(error.to_string()))
+        })?;
+        assert_eq!(std::fs::read(&path)?, b"new".to_vec());
+        std::fs::remove_file(&path)?;
+        Ok(())
     }
 
     #[test]
@@ -609,6 +800,17 @@ mod tests {
     #[test]
     fn the_xml_is_escaped() {
         assert_eq!(escape_xml("a & b < c"), "a &amp; b &lt; c");
+    }
+
+    #[test]
+    fn pdf_text_is_escaped_and_stays_single_byte() {
+        assert_eq!(escape_pdf_text("a(b)\\c"), "a\\(b\\)\\\\c");
+        let escaped = escape_pdf_text("café — naïve");
+        assert_eq!(escaped, "caf? ? na?ve");
+        assert!(
+            escaped.is_ascii(),
+            "WinAnsi text must not carry multi-byte UTF-8"
+        );
     }
 
     #[test]

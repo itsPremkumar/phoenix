@@ -41,7 +41,7 @@ use phoenix_config::model_config::{
     MODEL_CONFIG_SERVICE_NAME,
 };
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-use phoenix_security::identity::{Action, Permission, Principal, Resource, Role};
+use phoenix_security::identity::{Action, Permission, Principal, RbacPolicy, Resource};
 
 /// Stable plugin identity. Keep in sync with the plugin-format ledger.
 pub const ID: &str = "phoenix.config.models";
@@ -64,23 +64,17 @@ pub const RELOAD_ROUTE: &str = "/api/config/models/reload";
 
 /// Permission that authorizes reading the model configuration.
 ///
-/// The default identity policy grants it to every role
-/// (`MODELS_READER_ROLES`); a deployment may narrow the grant in its RBAC
-/// table.
+/// The default identity policy grants it to every role; a deployment may
+/// narrow the grant in its RBAC table.
 pub const READ_PERMISSION: Permission = Permission::new(Resource::Models, Action::Read);
 
 /// Permission that authorizes reloading the model configuration.
 ///
-/// This is the explicit config-admin grant: the default identity policy grants
-/// it to `CONFIG_ADMIN_ROLES` only (Operator gets `models:write` but not
-/// `models:admin`, Viewer gets read only).
+/// This is the explicit config-admin grant: in the default identity policy
+/// only the Owner role holds `models:admin` (Admin has every action except
+/// `admin`, Operator gets `models:write` but not `models:admin`, Viewer gets
+/// read only).
 pub const RELOAD_PERMISSION: Permission = Permission::new(Resource::Models, Action::Admin);
-
-/// Roles the default identity policy grants [`READ_PERMISSION`] to.
-const MODELS_READER_ROLES: &[Role] = &[Role::Owner, Role::Admin, Role::Operator, Role::Viewer];
-
-/// Roles the default identity policy grants [`RELOAD_PERMISSION`] to.
-const CONFIG_ADMIN_ROLES: &[Role] = &[Role::Owner, Role::Admin];
 
 /// SDK-bound namespace. `phoenix_plugins::ApiRouteContribution` rejects any
 /// namespace outside `/api/plugins/<plugin-id>/`, so this is the only namespace
@@ -177,6 +171,18 @@ impl Default for ModelConfigPlugin {
 #[derive(Clone)]
 struct ModelConfigState {
     handle: Arc<ModelConfigHandle>,
+    /// Canonical authorization policy for this surface, built once per
+    /// router. The host's configured policy is not reachable from `activate()`,
+    /// so the identity crate's default policy (what `AuthService` uses when no
+    /// `[auth.roles]` override is configured) is the authority here.
+    policy: Arc<RbacPolicy>,
+}
+
+fn config_state(handle: Arc<ModelConfigHandle>) -> ModelConfigState {
+    ModelConfigState {
+        handle,
+        policy: Arc::new(RbacPolicy::default_policy()),
+    }
 }
 
 /// Router contributed at [`ROUTE_NAMESPACE`]. The three routes are relative to
@@ -186,7 +192,7 @@ pub fn router(handle: Arc<ModelConfigHandle>) -> Router {
         .route("/health", get(health))
         .route("/models", get(models))
         .route("/reload", post(reload))
-        .with_state(ModelConfigState { handle })
+        .with_state(config_state(handle))
 }
 
 /// Canonical operator-facing aliases, mounted under [`CANONICAL_NAMESPACE`] by
@@ -201,7 +207,7 @@ pub fn canonical_router(handle: Arc<ModelConfigHandle>) -> Router {
     Router::new()
         .route(MODELS_SUBPATH, get(models))
         .route(RELOAD_SUBPATH, post(reload))
-        .with_state(ModelConfigState { handle })
+        .with_state(config_state(handle))
 }
 
 /// The caller resolved by the API auth middleware, or anonymous when no auth
@@ -255,49 +261,60 @@ impl IntoResponse for AccessError {
     }
 }
 
-/// Authorize one permission against the roles the auth middleware resolved.
+/// Authorize one permission against the canonical RBAC policy.
 ///
-/// The plugin router is built during `activate()`, where no `RbacPolicy` is in
-/// scope, so this checks the role set the default identity policy maps to the
-/// permission. It reuses the identity crate's `Role`/`Permission` contract
-/// instead of introducing a parallel policy type.
+/// [`RbacPolicy::allows`] is the same check the API host applies elsewhere: it
+/// denies anonymous callers and honors both role grants and per-token scope
+/// narrowing (a token scoped to `models:read` cannot inherit its owner's
+/// `models:admin` grant). The deployment's configured policy is not in scope
+/// where this plugin's router is built, so the default policy is used.
 fn authorize(
+    policy: &RbacPolicy,
     principal: &Principal,
     permission: Permission,
-    roles: &[Role],
 ) -> Result<(), AccessError> {
     if !principal.is_authenticated() {
         return Err(AccessError::AuthenticationRequired);
     }
-    if principal.roles.iter().any(|role| roles.contains(role)) {
+    if policy.allows(principal, permission) {
         Ok(())
     } else {
         Err(AccessError::PermissionDenied(permission))
     }
 }
 
-fn authorize_read(principal: &Principal) -> Result<(), AccessError> {
-    authorize(principal, READ_PERMISSION, MODELS_READER_ROLES)
+fn authorize_read(policy: &RbacPolicy, principal: &Principal) -> Result<(), AccessError> {
+    authorize(policy, principal, READ_PERMISSION)
 }
 
-fn authorize_reload(principal: &Principal) -> Result<(), AccessError> {
-    authorize(principal, RELOAD_PERMISSION, CONFIG_ADMIN_ROLES)
+fn authorize_reload(policy: &RbacPolicy, principal: &Principal) -> Result<(), AccessError> {
+    authorize(policy, principal, RELOAD_PERMISSION)
 }
 
-async fn health(State(state): State<ModelConfigState>) -> (StatusCode, Json<Value>) {
-    let status = state.handle.status();
-    let health = state.handle.health();
-    let payload = json!({
+fn health_payload(status: &LoadStatus, health: HealthStatus, generation: u64) -> Value {
+    json!({
         "plugin": ID,
         "status": status.as_str(),
         "health": health.as_str(),
-        "generation": status.generation(),
-    });
-    (StatusCode::OK, Json(payload))
+        "generation": generation,
+    })
+}
+
+async fn health(State(state): State<ModelConfigState>) -> (StatusCode, Json<Value>) {
+    // The live snapshot generation, not the status's copy: NoConfig keeps the
+    // last-good snapshot serving but carries no generation of its own.
+    (
+        StatusCode::OK,
+        Json(health_payload(
+            &state.handle.status(),
+            state.handle.health(),
+            state.handle.generation(),
+        )),
+    )
 }
 
 async fn models(State(state): State<ModelConfigState>, Caller(caller): Caller) -> Response {
-    if let Err(error) = authorize_read(&caller) {
+    if let Err(error) = authorize_read(&state.policy, &caller) {
         return error.into_response();
     }
     let snapshot = state.handle.snapshot();
@@ -391,11 +408,57 @@ fn reload_payload(report: &ReloadReport, previous_generation: u64) -> Value {
     })
 }
 
-async fn reload(State(state): State<ModelConfigState>, Caller(caller): Caller) -> Response {
-    if let Err(error) = authorize_reload(&caller) {
+/// `dry_run` from an optional JSON body. An absent or shapeless body means a
+/// real reload, so the existing bodyless POST keeps its meaning.
+fn dry_run_requested(body: Option<&Json<Value>>) -> bool {
+    body.and_then(|Json(value)| value.get("dry_run"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Validation-only reload response.
+///
+/// The candidate was exercised on a detached probe, so the live handle was
+/// never written: the live generation is echoed unchanged and "applied" is
+/// never claimed, whatever the probe's own status says.
+fn dry_run_payload(report: &ReloadReport, generation: u64) -> Value {
+    let (state, issues) = match &report.status {
+        LoadStatus::Applied { .. } => ("validated", Vec::new()),
+        LoadStatus::Rejected { issues, .. } => ("rejected", issues.clone()),
+        LoadStatus::NoConfig { reason } => ("rejected", vec![reason.clone()]),
+    };
+    json!({
+        "status": state,
+        "state": state,
+        "dry_run": true,
+        "applied": false,
+        "restart_required": false,
+        "generation": generation,
+        "previous_generation": generation,
+        "changed_paths": report.changed_paths,
+        "elapsed_ms": report.elapsed.as_millis() as u64,
+        "issues": issues,
+    })
+}
+
+async fn reload(
+    State(state): State<ModelConfigState>,
+    Caller(caller): Caller,
+    body: Option<Json<Value>>,
+) -> Response {
+    if let Err(error) = authorize_reload(&state.policy, &caller) {
         return error.into_response();
     }
     let previous_generation = state.handle.generation();
+    if dry_run_requested(body.as_ref()) {
+        // Validate on a probe seeded with the live snapshot: the candidate
+        // goes through the same discovery/parse/validate path, but the live
+        // handle is never written, so a validation request cannot mutate the
+        // served configuration.
+        let probe = ModelConfigHandle::new(state.handle.snapshot());
+        let report = probe.reload();
+        return Json(dry_run_payload(&report, previous_generation)).into_response();
+    }
     let report = state.handle.reload();
     Json(reload_payload(&report, previous_generation)).into_response()
 }
@@ -453,11 +516,15 @@ pub fn service_name() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{body::Body, http::Request};
+    use axum::{
+        body::Body,
+        http::{Method, Request},
+    };
     use phoenix_config::model_config::ModelConfig;
     use phoenix_plugins::{
         ApiRouteContribution, ContextBackend, ErasedService, PluginActivation, PluginError,
     };
+    use phoenix_security::identity::Role;
     use std::any::TypeId;
     use std::collections::BTreeSet;
     use std::sync::Mutex;
@@ -739,75 +806,141 @@ mod tests {
         )
     }
 
+    fn policy() -> RbacPolicy {
+        RbacPolicy::default_policy()
+    }
+
+    /// Mount both published reload aliases: the canonical operator path and the
+    /// SDK namespace contributed by the plugin.
+    fn both_surfaces(handle: Arc<ModelConfigHandle>) -> Router {
+        Router::new()
+            .nest(CANONICAL_NAMESPACE, canonical_router(handle.clone()))
+            .nest(ROUTE_NAMESPACE, router(handle))
+    }
+
+    async fn call(
+        app: &Router,
+        method: Method,
+        path: &str,
+        principal: Option<Principal>,
+    ) -> StatusCode {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .expect("build request");
+        if let Some(principal) = principal {
+            request.extensions_mut().insert(principal);
+        }
+        app.clone()
+            .oneshot(request)
+            .await
+            .expect("router response")
+            .status()
+    }
+
     #[test]
     fn reload_requires_the_explicit_config_admin_grant() {
+        let policy = policy();
         assert_eq!(
-            authorize_reload(&Principal::anonymous()),
+            authorize_reload(&policy, &Principal::anonymous()),
             Err(AccessError::AuthenticationRequired)
         );
-        for role in [Role::Viewer, Role::Operator] {
+        for role in [Role::Viewer, Role::Operator, Role::Admin] {
             assert_eq!(
-                authorize_reload(&principal_with(&[role])),
+                authorize_reload(&policy, &principal_with(&[role])),
                 Err(AccessError::PermissionDenied(RELOAD_PERMISSION)),
-                "{role} must not reload model configuration"
+                "{role} must not reload model configuration: only models:admin may"
             );
         }
-        for role in [Role::Admin, Role::Owner] {
-            assert_eq!(
-                authorize_reload(&principal_with(&[role])),
-                Ok(()),
-                "{role} holds the config-admin grant"
-            );
-        }
+        assert_eq!(
+            authorize_reload(&policy, &principal_with(&[Role::Owner])),
+            Ok(()),
+            "the owner holds the config-admin grant"
+        );
     }
 
     #[test]
     fn reading_requires_authentication_but_no_admin_grant() {
+        let policy = policy();
         assert_eq!(
-            authorize_read(&Principal::anonymous()),
+            authorize_read(&policy, &Principal::anonymous()),
             Err(AccessError::AuthenticationRequired)
         );
         for role in [Role::Owner, Role::Admin, Role::Operator, Role::Viewer] {
             assert_eq!(
-                authorize_read(&principal_with(&[role])),
+                authorize_read(&policy, &principal_with(&[role])),
                 Ok(()),
                 "{role} may read the model configuration in the default policy"
             );
         }
     }
 
-    #[tokio::test]
-    async fn unauthorized_callers_cannot_reload_and_the_generation_does_not_move() {
-        let handle = Arc::new(ModelConfigHandle::new(ModelConfig::empty()));
-        let app = Router::new().nest(CANONICAL_NAMESPACE, canonical_router(handle.clone()));
-
-        let anonymous = app
-            .clone()
-            .oneshot(
-                Request::post(RELOAD_ROUTE)
-                    .body(Body::empty())
-                    .expect("build anonymous reload request"),
-            )
-            .await
-            .expect("anonymous reload response");
-        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
-
-        let viewer = app
-            .oneshot(
-                Request::post(RELOAD_ROUTE)
-                    .extension(principal_with(&[Role::Viewer]))
-                    .body(Body::empty())
-                    .expect("build viewer reload request"),
-            )
-            .await
-            .expect("viewer reload response");
-        assert_eq!(viewer.status(), StatusCode::FORBIDDEN);
+    #[test]
+    fn a_scope_narrowed_token_cannot_reload() {
+        let policy = policy();
+        let mut principal = principal_with(&[Role::Owner]);
+        principal.scopes.insert("models:read".to_string());
+        assert_eq!(authorize_read(&policy, &principal), Ok(()));
         assert_eq!(
-            handle.generation(),
-            0,
-            "a rejected caller must not change the model configuration"
+            authorize_reload(&policy, &principal),
+            Err(AccessError::PermissionDenied(RELOAD_PERMISSION)),
+            "a token scoped to read must not inherit the owner's reload grant"
         );
-        assert_eq!(handle.status(), LoadStatus::Applied { generation: 0 });
+    }
+
+    #[tokio::test]
+    async fn every_reload_alias_denies_anonymous_and_readers_without_changing_the_models() {
+        for path in [
+            RELOAD_ROUTE.to_string(),
+            format!("{ROUTE_NAMESPACE}/reload"),
+        ] {
+            let handle = Arc::new(ModelConfigHandle::new(ModelConfig::empty()));
+            let app = both_surfaces(handle.clone());
+            let before = handle.generation();
+
+            assert_eq!(
+                call(&app, Method::POST, &path, None).await,
+                StatusCode::UNAUTHORIZED,
+                "{path}: anonymous"
+            );
+            for role in [Role::Viewer, Role::Operator, Role::Admin] {
+                assert_eq!(
+                    call(&app, Method::POST, &path, Some(principal_with(&[role]))).await,
+                    StatusCode::FORBIDDEN,
+                    "{path}: {role} is not a config-admin"
+                );
+            }
+            assert_eq!(
+                handle.generation(),
+                before,
+                "{path}: a denied caller must not change the model configuration"
+            );
+            assert_eq!(handle.status(), LoadStatus::Applied { generation: before });
+        }
+    }
+
+    #[tokio::test]
+    async fn every_models_read_alias_requires_authentication_but_not_admin() {
+        let handle = Arc::new(ModelConfigHandle::new(ModelConfig::empty()));
+        let app = both_surfaces(handle);
+        for path in [
+            MODELS_ROUTE.to_string(),
+            format!("{ROUTE_NAMESPACE}/models"),
+        ] {
+            assert_eq!(
+                call(&app, Method::GET, &path, None).await,
+                StatusCode::UNAUTHORIZED,
+                "{path}: anonymous"
+            );
+            for role in [Role::Owner, Role::Admin, Role::Operator, Role::Viewer] {
+                assert_eq!(
+                    call(&app, Method::GET, &path, Some(principal_with(&[role]))).await,
+                    StatusCode::OK,
+                    "{path}: {role} may read"
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -819,12 +952,12 @@ mod tests {
         let reload = app
             .oneshot(
                 Request::post("/reload")
-                    .extension(principal_with(&[Role::Admin]))
+                    .extension(principal_with(&[Role::Owner]))
                     .body(Body::empty())
-                    .expect("build admin reload request"),
+                    .expect("build owner reload request"),
             )
             .await
-            .expect("admin reload response");
+            .expect("owner reload response");
         assert_eq!(reload.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(
             &axum::body::to_bytes(reload.into_body(), 64 * 1024)
@@ -838,6 +971,100 @@ mod tests {
         assert_eq!(body["previous_generation"], before);
         assert_eq!(body["generation"], before + 1);
         assert_eq!(handle.generation(), before + 1);
+        assert_eq!(
+            handle.snapshot().generation,
+            before + 1,
+            "the served snapshot, not only the report, must carry the new generation"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_validates_without_changing_the_live_generation() {
+        let handle = Arc::new(ModelConfigHandle::new(ModelConfig::empty()));
+        let before = handle.generation();
+        let app = router(handle.clone());
+
+        let response = app
+            .oneshot(
+                Request::post("/reload")
+                    .extension(principal_with(&[Role::Owner]))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"dry_run":true}"#))
+                    .expect("build dry-run request"),
+            )
+            .await
+            .expect("dry-run response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .expect("dry-run body"),
+        )
+        .expect("dry-run json");
+
+        assert_eq!(body["dry_run"], true);
+        assert_eq!(body["applied"], false);
+        assert_eq!(
+            body["generation"], before,
+            "the live generation is echoed unchanged"
+        );
+        assert!(
+            matches!(body["state"].as_str(), Some("validated" | "rejected")),
+            "a dry run reports validation only: {}",
+            body["state"]
+        );
+        assert_eq!(
+            handle.generation(),
+            before,
+            "a dry run must never change the served configuration"
+        );
+        assert_eq!(handle.status(), LoadStatus::Applied { generation: before });
+    }
+
+    #[test]
+    fn a_dry_run_payload_never_claims_applied() {
+        let paths = vec![std::path::PathBuf::from("models.toml")];
+        let now = std::time::SystemTime::now();
+
+        let validated =
+            ReloadReport::new(LoadStatus::Applied { generation: 5 }, paths.clone(), now);
+        let payload = dry_run_payload(&validated, 4);
+        assert_eq!(payload["state"], "validated");
+        assert_eq!(payload["status"], "validated");
+        assert_eq!(payload["applied"], false);
+        assert_eq!(payload["dry_run"], true);
+        assert_eq!(
+            payload["generation"], 4,
+            "the live generation is echoed unchanged"
+        );
+
+        let rejected = ReloadReport::new(
+            LoadStatus::Rejected {
+                issues: vec!["alias collision".into()],
+                kept_generation: 4,
+            },
+            paths,
+            now,
+        );
+        let payload = dry_run_payload(&rejected, 4);
+        assert_eq!(payload["state"], "rejected");
+        assert_eq!(payload["applied"], false);
+        assert_eq!(payload["issues"][0], "alias collision");
+    }
+
+    #[test]
+    fn health_reports_the_live_generation_not_the_status_copy() {
+        // NoConfig carries no generation of its own, but the last-good
+        // snapshot is still serving: health must report the live generation.
+        let payload = health_payload(
+            &LoadStatus::NoConfig {
+                reason: "gone".into(),
+            },
+            HealthStatus::NoConfig,
+            7,
+        );
+        assert_eq!(payload["status"], "no_config");
+        assert_eq!(payload["generation"], 7);
     }
 
     #[test]

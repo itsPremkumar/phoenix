@@ -35,33 +35,55 @@ impl Default for VoiceTickets {
     }
 }
 
+impl std::fmt::Debug for VoiceTickets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never lock the ticket table from `Debug`: the contents are runtime
+        // state, not configuration.
+        f.debug_struct("VoiceTickets")
+            .field("lifetime", &self.lifetime)
+            .field("capacity", &self.capacity)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A voice session ticket query was rejected: a malformed or ambiguous
+/// `ticket` parameter, a missing or repeated `Origin` header, or a ticket that
+/// is invalid, expired or bound to a different Origin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the voice session ticket is invalid or not bound to this request")]
+pub struct TicketRejected;
+
 impl VoiceTickets {
     fn digest(token: &str) -> String {
         hex::encode(Sha256::digest(token.as_bytes()))
     }
 
+    #[must_use]
     pub fn with_lifetime(mut self, lifetime: Duration) -> Self {
         self.lifetime = lifetime;
         self
     }
 
+    #[must_use]
     pub fn with_capacity(mut self, capacity: usize) -> Self {
         self.capacity = capacity;
         self
     }
 
     /// Lifetime of an issued ticket; session responses advertise it.
+    #[must_use]
     pub fn lifetime(&self) -> Duration {
         self.lifetime
     }
 
+    #[must_use]
     pub fn contains_plaintext(&self, token: &str) -> bool {
         self.entries
             .lock()
-            .map(|entries| entries.contains_key(token))
-            .unwrap_or(false)
+            .is_ok_and(|entries| entries.contains_key(token))
     }
 
+    #[must_use]
     pub fn issue(&self, principal: Principal, origin: String) -> Option<String> {
         let now = Instant::now();
         let mut entries = self.entries.lock().ok()?;
@@ -85,6 +107,7 @@ impl VoiceTickets {
         Some(token)
     }
 
+    #[must_use]
     pub fn consume(&self, token: &str, origin: &str) -> Option<Principal> {
         if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return None;
@@ -96,14 +119,21 @@ impl VoiceTickets {
         Some(ticket.principal)
     }
 
+    /// Resolve the `ticket` query parameter of an upgrade request to its
+    /// principal. `Ok(None)` means no ticket was presented at all.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TicketRejected`] when the ticket query is ambiguous or the
+    /// ticket is invalid, expired or not bound to the request Origin.
     pub fn resolve(
         &self,
         uri: &axum::http::Uri,
         headers: &HeaderMap,
-    ) -> Result<Option<Principal>, ()> {
+    ) -> Result<Option<Principal>, TicketRejected> {
         let query = uri.query().unwrap_or_default();
         if query.len() > 4096 {
-            return Err(());
+            return Err(TicketRejected);
         }
         let mut values =
             url::form_urlencoded::parse(query.as_bytes()).filter(|(key, _)| key == "ticket");
@@ -111,22 +141,24 @@ impl VoiceTickets {
             return Ok(None);
         };
         if values.next().is_some() || headers.get_all(header::ORIGIN).iter().count() != 1 {
-            return Err(());
+            return Err(TicketRejected);
         }
         let origin = headers
             .get(header::ORIGIN)
             .and_then(|value| value.to_str().ok())
-            .ok_or(())?;
-        self.consume(&token, origin).map(Some).ok_or(())
+            .ok_or(TicketRejected)?;
+        self.consume(&token, origin)
+            .map(Some)
+            .ok_or(TicketRejected)
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct VoiceRouteState {
     pub tickets: VoiceTickets,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionRequest {
     pub origin: String,
@@ -144,7 +176,7 @@ pub async fn create_session(
     headers: HeaderMap,
     Json(input): Json<SessionRequest>,
 ) -> Response {
-    let principal = principal.map(|p| p.0).unwrap_or_else(Principal::anonymous);
+    let principal = principal.map_or_else(Principal::anonymous, |extension| extension.0);
     if headers.get_all(header::ORIGIN).iter().count() > 1
         || headers
             .get(header::ORIGIN)
@@ -174,8 +206,36 @@ pub async fn create_session(
         StatusCode::OK,
         Json(json!({
             "token": token,
-            "expires_in_secs": 30
+            "expires_in_secs": state.tickets.lifetime().as_secs()
         })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+
+    #[tokio::test]
+    async fn the_session_response_advertises_the_configured_ticket_lifetime() {
+        let state = VoiceRouteState {
+            tickets: VoiceTickets::default().with_lifetime(Duration::from_secs(90)),
+        };
+        let response = create_session(
+            State(state),
+            None,
+            HeaderMap::new(),
+            Json(SessionRequest {
+                origin: "http://localhost:3000".into(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024)
+            .await
+            .expect("read the session body");
+        let value: serde_json::Value = serde_json::from_slice(&body).expect("session JSON");
+        assert_eq!(value["expires_in_secs"].as_u64(), Some(90));
+    }
 }
