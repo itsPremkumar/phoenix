@@ -805,6 +805,39 @@ test("a route the runtime has is forwarded and its body published", async () => 
   }
 });
 
+test("a failed transformed route returns before draining the runtime error stream", async () => {
+  let pulls = 0;
+  const chunkCount = 32;
+  const chunkBytes = 16 * 1024;
+  const stub = stubFetch(
+    async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (pulls >= chunkCount) {
+              controller.close();
+              return;
+            }
+            pulls += 1;
+            controller.enqueue(new Uint8Array(chunkBytes).fill(120));
+          },
+        }),
+        { status: 503, headers: { "Content-Type": "text/plain" } },
+      ),
+  );
+  try {
+    const response = await relay(relayRequest("/threads"), "/threads");
+    assert.equal(response.status, 503);
+    const pullsBeforeRead = pulls;
+    assert.ok(pullsBeforeRead < chunkCount, "the relay leaves the error body lazy");
+    const body = await response.arrayBuffer();
+    assert.equal(body.byteLength, chunkCount * chunkBytes);
+    assert.equal(pulls, chunkCount);
+  } finally {
+    stub.restore();
+  }
+});
+
 test("the `/api` prefix is added once, never twice", async () => {
   const stub = stubFetch(
     async () => new Response(JSON.stringify({ data: [] }), { status: 200 }),

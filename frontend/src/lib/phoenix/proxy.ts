@@ -181,15 +181,15 @@ export async function relay(request: Request, path: string): Promise<Response> {
     });
   }
 
-  const text = await response.text();
   if (!response.ok) {
-    // A failure keeps the runtime's own body, so the reason reaches the
-    // surface that asked for it.
-    return new Response(text, {
+    // Keep the runtime's failure stream intact. The relay does not transform
+    // it, so reading the complete body here would only add an unbounded buffer.
+    return new Response(response.body, {
       status: response.status,
       headers: pickResponseHeaders(response.headers),
     });
   }
+  const text = await response.text();
   let parsed: unknown;
   try {
     parsed = text ? JSON.parse(text) : null;
