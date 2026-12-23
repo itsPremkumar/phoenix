@@ -2,6 +2,11 @@
 // production server). Explicit baseUrl/fetch options remain available to tests.
 export const GATEWAY_BASE = "/api";
 
+// Error payloads are diagnostic only. Bound both one response and the short
+// lived structured-error cache so a broken proxy cannot grow browser memory.
+const MAX_ERROR_BODY_BYTES = 64 * 1024;
+const MAX_CAPTURED_ERROR_BODIES = 32;
+
 export type ApiFailureKind = "http" | "network" | "stopped" | "timeout" | "response" | "route";
 
 export class ApiClientError extends Error {
@@ -17,13 +22,19 @@ export class ApiClientError extends Error {
 
   constructor(kind: ApiFailureKind, status = 0, detail: string | null = null) {
     const validStatus = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 0;
-    super(kind === "http"
-      ? `Request failed${validStatus ? ` (HTTP ${validStatus})` : ""}.${detail ? ` ${detail}` : ""}`
-      : kind === "stopped" ? "Request stopped locally."
-      : kind === "timeout" ? "The request timed out. Try again."
-      : kind === "response" ? "The server returned an unreadable response."
-      : kind === "route" ? "Invalid API route."
-      : "The request could not be completed. Check your connection.");
+    super(
+      kind === "http"
+        ? `Request failed${validStatus ? ` (HTTP ${validStatus})` : ""}.${detail ? ` ${detail}` : ""}`
+        : kind === "stopped"
+          ? "Request stopped locally."
+          : kind === "timeout"
+            ? "The request timed out. Try again."
+            : kind === "response"
+              ? "The server returned an unreadable response."
+              : kind === "route"
+                ? "Invalid API route."
+                : "The request could not be completed. Check your connection.",
+    );
     this.name = "ApiClientError";
     this.kind = kind;
     this.status = validStatus;
@@ -42,7 +53,10 @@ export function apiUrl(path: string, base = GATEWAY_BASE): string {
   } catch {
     throw new ApiClientError("route");
   }
-  if (decoded.split("/").some((part) => part === "." || part === "..") || /[\\\r\n]/.test(decoded)) {
+  if (
+    decoded.split("/").some((part) => part === "." || part === "..") ||
+    /[\\\r\n]/.test(decoded)
+  ) {
     throw new ApiClientError("route");
   }
   const root = base.replace(/\/+$/, "");
@@ -67,7 +81,11 @@ export function apiUrl(path: string, base = GATEWAY_BASE): string {
  * active CSRF protection.
  */
 export function csrfToken(cookie: string): string | undefined {
-  const value = cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith("csrf_token="))?.slice(11);
+  const value = cookie
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("csrf_token="))
+    ?.slice(11);
   if (!value) return undefined;
   try {
     const token = decodeURIComponent(value);
@@ -90,18 +108,21 @@ export interface ClientOptions {
   /** Abort a request after this many ms. Omitted => no timer is created. */
   timeoutMs?: number;
   /** Exact sentences keyed by failure kind. Omitted => ApiClientError defaults. */
-  errorText?: Partial<Record<'timeout' | 'http' | 'network' | 'response' | 'route' | 'stopped', string>>;
+  errorText?: Partial<
+    Record<"timeout" | "http" | "network" | "response" | "route" | "stopped", string>
+  >;
   /** Extra attempts after the first, and the pause between them. */
   retry?: { count: number; delayMs: number; timeoutMessage?: string };
   /** Called once when a response carries 401. Omitted => no callback. */
   onSessionExpired?: () => void;
   /** How an error body is read for `ApiClientError.detail`. */
-  parseBody?: 'json' | 'text' | 'auto';
+  parseBody?: "json" | "text" | "auto";
 }
 
 /** A reason whose `name` is `TimeoutError` is what marks a timeout (not "stopped"). */
 function timeoutReason(): unknown {
-  if (typeof DOMException === "function") return new DOMException("The request timed out.", "TimeoutError");
+  if (typeof DOMException === "function")
+    return new DOMException("The request timed out.", "TimeoutError");
   return Object.assign(new Error("The request timed out."), { name: "TimeoutError" });
 }
 
@@ -131,22 +152,25 @@ function withErrorText(error: ApiClientError, text?: ClientOptions["errorText"])
 function isRetryable(error: unknown): boolean {
   if (!(error instanceof ApiClientError)) return false;
   if (error.kind === "stopped" || error.kind === "route") return false;
-  if (error.kind === "http") return error.status === 408 || error.status === 429 || error.status >= 500;
+  if (error.kind === "http")
+    return error.status === 408 || error.status === 429 || error.status >= 500;
   return true; // network / timeout / unreadable response
 }
 
-async function errorDetail(response: Response, mode?: ClientOptions["parseBody"]): Promise<string | null> {
-  if (mode === "text") {
-    try {
-      const text = (await response.clone().text()).trim();
-      return text || null;
-    } catch {
-      return null;
-    }
-  }
-  // "auto", "json" and omitted keep the original JSON-first extraction.
+async function errorDetail(
+  response: Response,
+  mode?: ClientOptions["parseBody"],
+): Promise<string | null> {
   try {
-    const data: unknown = await response.clone().json();
+    const body = await readResponseTextWithLimit(response);
+    if (mode === "text") {
+      const text = body.text.trim();
+      if (!text) return null;
+      return body.truncated ? `${text}\n[response detail truncated]` : text;
+    }
+    // "auto", "json" and omitted keep the original JSON-first extraction.
+    if (body.truncated) return null;
+    const data: unknown = JSON.parse(body.text);
     if (data && typeof data === "object") {
       const record = data as Record<string, unknown>;
       const candidate = record["detail"] ?? record["error"];
@@ -159,14 +183,51 @@ async function errorDetail(response: Response, mode?: ClientOptions["parseBody"]
   return null;
 }
 
+async function readResponseTextWithLimit(
+  response: Response,
+): Promise<{ text: string; truncated: boolean }> {
+  const reader = response.body?.getReader();
+  if (!reader) return { text: "", truncated: false };
+
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytesRead = 0;
+  let truncated = false;
+  try {
+    while (bytesRead < MAX_ERROR_BODY_BYTES) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const remaining = MAX_ERROR_BODY_BYTES - bytesRead;
+      const used = chunk.value.subarray(0, remaining);
+      text += decoder.decode(used, { stream: true });
+      bytesRead += used.byteLength;
+      if (used.byteLength < chunk.value.byteLength || bytesRead === MAX_ERROR_BODY_BYTES) {
+        truncated = true;
+        // A cloned Response uses a tee; awaiting cancellation can wait for the
+        // other branch, which the caller consumes only after this helper returns.
+        void reader.cancel().catch(() => undefined);
+        break;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  text += decoder.decode();
+  return { text, truncated };
+}
+
 export function createApiClient(options: ClientOptions = {}) {
   const configuredTimeout = options.timeoutMs;
   const timeout =
-    typeof configuredTimeout === "number" && Number.isFinite(configuredTimeout) && configuredTimeout > 0
+    typeof configuredTimeout === "number" &&
+    Number.isFinite(configuredTimeout) &&
+    configuredTimeout > 0
       ? configuredTimeout
       : null;
-  const retryCount = options.retry && Number.isFinite(options.retry.count)
-    ? Math.max(0, Math.floor(options.retry.count)) : 0;
+  const retryCount =
+    options.retry && Number.isFinite(options.retry.count)
+      ? Math.max(0, Math.floor(options.retry.count))
+      : 0;
   const retryDelay = options.retry?.delayMs ?? 0;
   const retryTimeoutMessage = options.retry?.timeoutMessage;
   const attempts = retryCount + 1;
@@ -174,14 +235,20 @@ export function createApiClient(options: ClientOptions = {}) {
   const attempt = async (path: string, init: RequestInit): Promise<Response> => {
     // Resolve the test/QA transport per request: callers install
     // `globalThis.__phoenixFetch__` after this module is imported.
-    const phoenixFetch = (globalThis as { __phoenixFetch__?: (path: string, init?: RequestInit) => Promise<Response> }).__phoenixFetch__;
+    const phoenixFetch = (
+      globalThis as { __phoenixFetch__?: (path: string, init?: RequestInit) => Promise<Response> }
+    ).__phoenixFetch__;
     const transport = options.request || phoenixFetch;
     const headers = new Headers(init.headers);
     const method = (init.method || "GET").toUpperCase();
     if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !headers.has("X-CSRF-Token")) {
       // The Rust gateway does not validate this header; its cross-site defence
       // is Origin verification. Kept for wire compatibility (see `csrfToken`).
-      const cookie = options.getCookie ? options.getCookie() : typeof document === "undefined" ? "" : document.cookie;
+      const cookie = options.getCookie
+        ? options.getCookie()
+        : typeof document === "undefined"
+          ? ""
+          : document.cookie;
       const token = csrfToken(cookie);
       if (token) headers.set("X-CSRF-Token", token);
     }
@@ -219,7 +286,10 @@ export function createApiClient(options: ClientOptions = {}) {
     } catch {
       const reason = signal?.reason;
       const timedOut = reason && typeof reason === "object" && reason.name === "TimeoutError";
-      throw withErrorText(new ApiClientError(signal?.aborted ? timedOut ? "timeout" : "stopped" : "network"), options.errorText);
+      throw withErrorText(
+        new ApiClientError(signal?.aborted ? (timedOut ? "timeout" : "stopped") : "network"),
+        options.errorText,
+      );
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       if (init.signal && onCallerAbort) init.signal.removeEventListener("abort", onCallerAbort);
@@ -240,7 +310,8 @@ export function createApiClient(options: ClientOptions = {}) {
     apiUrl(path, options.baseUrl);
     for (let attemptIndex = 0; attemptIndex < attempts; attemptIndex++) {
       if (attemptIndex > 0) {
-        if (init.signal?.aborted) throw withErrorText(new ApiClientError("stopped"), options.errorText);
+        if (init.signal?.aborted)
+          throw withErrorText(new ApiClientError("stopped"), options.errorText);
         if (retryDelay > 0) await pause(retryDelay, init.signal);
       }
       try {
@@ -248,7 +319,12 @@ export function createApiClient(options: ClientOptions = {}) {
       } catch (error) {
         const lastAttempt = attemptIndex === attempts - 1;
         if (lastAttempt || init.signal?.aborted || !isRetryable(error)) {
-          if (lastAttempt && retryTimeoutMessage && error instanceof ApiClientError && error.kind === "timeout") {
+          if (
+            lastAttempt &&
+            retryTimeoutMessage &&
+            error instanceof ApiClientError &&
+            error.kind === "timeout"
+          ) {
             error.message = retryTimeoutMessage;
           }
           throw error;
@@ -278,8 +354,18 @@ export function createErrorBodyCapture(fetchImpl?: typeof fetch): {
     fetchImpl ? fetchImpl(input, init) : globalThis.fetch(input, init);
   const errorBodies = new Map<string, unknown>();
   const keyOf = (method: string, url: string) => `${(method || "GET").toUpperCase()} ${url}`;
+  const rememberErrorBody = (key: string, body: unknown) => {
+    if (!errorBodies.has(key) && errorBodies.size >= MAX_CAPTURED_ERROR_BODIES) {
+      const oldestKey = errorBodies.keys().next().value;
+      if (oldestKey !== undefined) errorBodies.delete(oldestKey);
+    }
+    errorBodies.set(key, body);
+  };
 
-  const capturingFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const capturingFetch = async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
     const response = await netFetch(input, init);
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const key = keyOf(init?.method || "GET", url);
@@ -288,9 +374,10 @@ export function createErrorBodyCapture(fetchImpl?: typeof fetch): {
       return response;
     }
     try {
-      errorBodies.set(key, await response.clone().json());
+      const captured = await readResponseTextWithLimit(response.clone());
+      rememberErrorBody(key, captured.truncated ? null : JSON.parse(captured.text));
     } catch {
-      errorBodies.set(key, null);
+      rememberErrorBody(key, null);
     }
     return response;
   };
@@ -325,23 +412,39 @@ export interface ConfiguredFetchTimeoutOptions {
 export function configuredFetchWithTimeout(options: ConfiguredFetchTimeoutOptions = {}) {
   const primaryMs = options.timeoutMs ?? 30_000;
   const retryMs = options.retryTimeoutMs ?? 2_000;
-  const makeClient = (ms: number, sentence: string) => createApiClient({
-    ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
-    ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
-    ...(options.request !== undefined ? { request: options.request } : {}),
-    timeoutMs: ms,
-    errorText: { timeout: sentence, ...options.errorText },
-  });
-  const primary = makeClient(primaryMs, `Request timed out after ${Math.round(primaryMs / 1000)} seconds.`);
-  const retry = retryMs > 0
-    ? makeClient(retryMs, `Request timed out after ${Math.round((primaryMs + retryMs) / 1000)} seconds.`)
-    : null;
+  const makeClient = (ms: number, sentence: string) =>
+    createApiClient({
+      ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
+      ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+      ...(options.request !== undefined ? { request: options.request } : {}),
+      timeoutMs: ms,
+      errorText: { timeout: sentence, ...options.errorText },
+    });
+  const primary = makeClient(
+    primaryMs,
+    `Request timed out after ${Math.round(primaryMs / 1000)} seconds.`,
+  );
+  const retry =
+    retryMs > 0
+      ? makeClient(
+          retryMs,
+          `Request timed out after ${Math.round((primaryMs + retryMs) / 1000)} seconds.`,
+        )
+      : null;
 
-  return async (path: string, init: RequestInit = {}, timeoutOverrideMs?: number): Promise<Response> => {
-    const firstMs = typeof timeoutOverrideMs === "number" && timeoutOverrideMs > 0 ? timeoutOverrideMs : primaryMs;
-    const first = firstMs === primaryMs
-      ? primary
-      : makeClient(firstMs, `Request timed out after ${Math.round(firstMs / 1000)} seconds.`);
+  return async (
+    path: string,
+    init: RequestInit = {},
+    timeoutOverrideMs?: number,
+  ): Promise<Response> => {
+    const firstMs =
+      typeof timeoutOverrideMs === "number" && timeoutOverrideMs > 0
+        ? timeoutOverrideMs
+        : primaryMs;
+    const first =
+      firstMs === primaryMs
+        ? primary
+        : makeClient(firstMs, `Request timed out after ${Math.round(firstMs / 1000)} seconds.`);
     try {
       return await first(path, init);
     } catch (error) {
