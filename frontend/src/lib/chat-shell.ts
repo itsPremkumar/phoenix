@@ -30,6 +30,9 @@ import { absoluteStamp, isRecent, PRESENCE_WINDOW_SECONDS, relTime } from "./tim
 
 /* ── counts ─────────────────────────────────────────────────────────────── */
 
+/** Keep a 500-project rail refresh from opening hundreds of requests at once. */
+const PROJECT_RAIL_MAX_CONCURRENT_READS = 8;
+
 /**
  * The marker for a value the Gateway did not report.
  *
@@ -236,24 +239,31 @@ export async function readProjectRailRows(
   botName: string | null,
   deadlineMs = 8000,
 ): Promise<ProjectRailRow[]> {
-  return Promise.all(
-    projects.map(async (project): Promise<ProjectRailRow> => {
+  const rows = new Array<ProjectRailRow>(projects.length);
+  let nextProjectIndex = 0;
+  const readNextProject = async (): Promise<void> => {
+    while (true) {
+      const projectIndex = nextProjectIndex;
+      nextProjectIndex += 1;
+      const project = projects[projectIndex];
+      if (!project) return;
+
       const controller = new AbortController();
       const crew = await withDeadline(
         listProjectAgents(project.id, controller.signal),
         deadlineMs,
         () => controller.abort(),
       ).then(
-          (members) => ({
-            members: members.map((member) => member.bot_name) as string[] | null,
-            error: null as string | null,
-          }),
-          (error: unknown) => ({
-            members: null as string[] | null,
-            error: error instanceof Error ? error.message : String(error),
-          }),
-        );
-      return {
+        (members) => ({
+          members: members.map((member) => member.bot_name) as string[] | null,
+          error: null as string | null,
+        }),
+        (error: unknown) => ({
+          members: null as string[] | null,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      rows[projectIndex] = {
         projectId: project.id,
         conversationCount: null,
         conversationError: null,
@@ -262,8 +272,12 @@ export async function readProjectRailRows(
         leadsSelectedBot:
           botName === null ? null : crew.members === null ? null : crew.members.includes(botName),
       };
-    }),
-  );
+    }
+  };
+
+  const workerCount = Math.min(PROJECT_RAIL_MAX_CONCURRENT_READS, projects.length);
+  await Promise.all(Array.from({ length: workerCount }, () => readNextProject()));
+  return rows;
 }
 
 /** Count only conversations in the thread list currently loaded by ChatView. */

@@ -272,6 +272,27 @@ test("a timed-out project crew read aborts its request", async () => {
   }
 });
 
+test("project rail crew reads stay under a fixed concurrency bound", async () => {
+  const { readProjectRailRows } = await loadChatShell();
+  let activeReads = 0;
+  let maximumActiveReads = 0;
+  cachedProjects.setProjectAgentReader(async () => {
+    activeReads += 1;
+    maximumActiveReads = Math.max(maximumActiveReads, activeReads);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    activeReads -= 1;
+    return [];
+  });
+  try {
+    const projects = Array.from({ length: 25 }, (_, index) => ({ id: `p${index}` }));
+    const rows = await readProjectRailRows(projects, null, 100);
+    assert.equal(rows.length, projects.length);
+    assert.equal(maximumActiveReads, 8, "bounded parallelism should still use the configured worker pool");
+  } finally {
+    cachedProjects.setProjectAgentReader(async () => []);
+  }
+});
+
 test("the agent selector is reachable from the keyboard, not click-only", () => {
   // The custom trigger the rail passes in was a bare `<div onClick>`: not
   // focusable, no Enter/Space handling, and announced as an unnamed group, so
