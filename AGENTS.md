@@ -231,13 +231,11 @@ Never introduce, and remove when touching:
 
 ### Ratchet policy
 
-- Baseline (2026-12-06, historical ratchet origin;
-  `scripts/integrity/integrity-baseline.json`): **137 `unsafe` sites, 1,177
-  `allow`/`expect` attributes**. Current recount (2026-12-13, register commands
-  over `crates/**/*.rs`): **75 literal `unsafe` occurrences (72
-  three-alternative + 3 `unsafe extern`), 87 `allow`/`expect` attributes**
-  (+9 `cfg_attr`-wrapped). Neither current count
-  may increase; every touched crate should reduce its own count or justify each
+- Baseline (2026-12-06, historical ratchet origin): **137 `unsafe` sites, 1,177
+  `allow`/`expect` attributes**. Current measured ratchet source of truth:
+  `scripts/integrity/integrity-baseline.json` (measured 2026-12-24, `crates/**/*.rs`):
+  **102 `unsafe` sites, 157 `allow`/`expect` attributes**. Neither count may
+  increase; every touched crate should reduce its own count or justify each
   remaining item in review.
 - `cargo geiger` reports unsafe usage per crate; thresholds only lower.
 - Crates with no FFI need get `#![forbid(unsafe_code)]`.
