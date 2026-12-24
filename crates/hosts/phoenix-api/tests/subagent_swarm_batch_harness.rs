@@ -8,13 +8,11 @@
 
 use axum::http::StatusCode;
 use axum::Router;
-use phoenix_storage_surrealdb::{
-    BatchRepository, BotRepository, SurrealRepositories, SwarmRepository, LOCAL_OWNER_SCOPE,
-};
+use phoenix_storage_surrealdb::{SurrealRepositories, LOCAL_OWNER_SCOPE};
 use serde_json::json;
 
 mod support {
-    include!("support/request_simple.rs");
+    include!("support/request_simple_with_principal.rs");
     include!("support/json.rs");
 }
 

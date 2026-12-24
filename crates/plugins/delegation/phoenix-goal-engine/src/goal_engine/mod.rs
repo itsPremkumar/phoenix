@@ -1117,7 +1117,7 @@ mod tests {
         let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner_id)
             .await
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        let conversations = repositories.conversations();
+        let conversations = repositories.conversations.clone();
         let thread_id = ThreadId::new();
 
         create_thread_for_owner(

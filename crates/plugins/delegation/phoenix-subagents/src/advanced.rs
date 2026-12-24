@@ -2964,7 +2964,7 @@ mod tests {
         async fn spawn_child(
             &self,
             _parent: &ChildContext,
-            request: SpawnRequest,
+            _request: SpawnRequest,
         ) -> SubagentResult<crate::spawn::ChildResult> {
             let answer = r#"```json
 {

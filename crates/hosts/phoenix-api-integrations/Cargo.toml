@@ -21,7 +21,6 @@ phoenix-tools.workspace = true
 phoenix-channels.workspace = true
 phoenix-link.workspace = true
 phoenix-apply-patch.workspace = true
-phoenix-a2a.workspace = true
 phoenix-browser.workspace = true
 phoenix-voice.workspace = true
 phoenix-mcp.workspace = true
@@ -44,7 +43,6 @@ uuid.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
-tower-http.workspace = true
 url.workspace = true
 
 [lints]

@@ -16,7 +16,7 @@ This gate never uses embedded SurrealDB.
   powershell -NoProfile -ExecutionPolicy Bypass -File powershell/qa/gates/check-db-migrations.ps1
 
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File powershell/qa/gates/check-db-migrations.ps1 -Mode smoke -Endpoint ws://127.0.0.1:8000
+  powershell -NoProfile -ExecutionPolicy Bypass -File powershell/qa/gates/check-db-migrations.ps1 -Mode smoke -Endpoint ws://<host>:<port>
 #>
 [CmdletBinding()]
 param(
@@ -52,7 +52,10 @@ if (-not (Test-Path -LiteralPath $script)) {
     throw "Missing gate script: $script"
 }
 
-if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = 'ws://127.0.0.1:8000' }
+if ([string]::IsNullOrWhiteSpace($Endpoint)) {
+    $endpoints = Get-Content -LiteralPath (Join-Path $root 'config/endpoints.json') -Raw | ConvertFrom-Json
+    $Endpoint = "ws://$($endpoints.host):$($endpoints.surreal)"
+}
 if ([string]::IsNullOrWhiteSpace($Username)) { $Username = 'root' }
 if ([string]::IsNullOrWhiteSpace($SurrealSecret)) { $SurrealSecret = 'root' }
 if ([string]::IsNullOrWhiteSpace($Namespace)) { $Namespace = 'phoenix_test' }

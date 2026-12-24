@@ -1640,7 +1640,7 @@ mod tests {
             server_pid: Some(child_pid),
         };
         record.save(&paths.pid_file)?;
-        let mut config = supervisor_config(home, None);
+        let mut config = supervisor_config(home, LazyStore::ready(None));
         config.service.shutdown_grace_seconds = 1;
         let supervisor = Supervisor::new(config)?;
 
@@ -1660,7 +1660,7 @@ mod tests {
         let paths = ServicePaths::with_log_dir(home.to_path_buf(), home.join("logs"));
         paths.ensure_directories()?;
         std::fs::write(&paths.pid_file, "damaged")?;
-        let supervisor = Supervisor::new(supervisor_config(home, None))?;
+        let supervisor = Supervisor::new(supervisor_config(home, LazyStore::ready(None)))?;
 
         assert!(matches!(
             supervisor.recover_orphan_server().await,
@@ -2136,7 +2136,7 @@ mod tests {
     fn supervisor_propagates_invalid_health_endpoint_configuration(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
-        let mut config = supervisor_config(dir.path(), None);
+        let mut config = supervisor_config(dir.path(), LazyStore::ready(None));
         config.health_base_url = "not an endpoint".to_string();
 
         assert!(matches!(
@@ -2154,7 +2154,7 @@ mod tests {
         let paths = ServicePaths::with_log_dir(home.to_path_buf(), home.join("logs"));
         paths.ensure_directories()?;
 
-        let mut supervisor = Supervisor::new(supervisor_config(home, None))?;
+        let mut supervisor = Supervisor::new(supervisor_config(home, LazyStore::ready(None)))?;
         assert!(supervisor.probe.is_none());
 
         let now = Utc::now();

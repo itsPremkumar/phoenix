@@ -13,8 +13,10 @@ dunce = "1"
 schemars = "1"
 serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 ts-rs = { version = "12", features = ["serde-json-impl", "no-serde-warnings"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

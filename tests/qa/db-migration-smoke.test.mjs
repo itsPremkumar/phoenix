@@ -15,17 +15,23 @@ import {
   toHttpEndpoint,
 } from "../../scripts/qa/db-migration-smoke.mjs";
 
+const ENDPOINTS = JSON.parse(
+  fs.readFileSync(new URL("../../config/endpoints.json", import.meta.url), "utf8"),
+);
+const DEFAULT_WS_ENDPOINT = `ws://${ENDPOINTS.host}:${ENDPOINTS.surreal}`;
+const DEFAULT_HTTP_ENDPOINT = `http://${ENDPOINTS.host}:${ENDPOINTS.surreal}`;
+
 test("parseArgs parses smoke options with defaults", () => {
   const args = parseArgs([
     "--smoke",
-    "--endpoint", "ws://127.0.0.1:8000",
+    "--endpoint", DEFAULT_WS_ENDPOINT,
     "--username", "root",
     "--password", "secret",
     "--migrations-dir", "crates/platform/storage/phoenix-storage-schema/migrations",
     "--command", "echo ok",
   ]);
   assert.equal(args.mode, "smoke");
-  assert.equal(args.endpoint, "ws://127.0.0.1:8000");
+  assert.equal(args.endpoint, DEFAULT_WS_ENDPOINT);
   assert.equal(args.username, "root");
   assert.equal(args.password, "secret");
   assert.equal(args.command, "echo ok");
@@ -35,7 +41,7 @@ test("parseArgs parses smoke options with defaults", () => {
 test("parseArgs defaults to lint mode", () => {
   const args = parseArgs([]);
   assert.equal(args.mode, "lint");
-  assert.equal(args.endpoint, "ws://127.0.0.1:8000");
+  assert.equal(args.endpoint, DEFAULT_WS_ENDPOINT);
   assert.equal(args.namespace, "phoenix_test");
   assert.match(args.database, /^mig_smoke_/);
 });
@@ -45,9 +51,9 @@ test("parseArgs rejects unknown argument", () => {
 });
 
 test("toHttpEndpoint converts ws/wss endpoints to http/https", () => {
-  assert.equal(toHttpEndpoint("ws://127.0.0.1:8000"), "http://127.0.0.1:8000");
+  assert.equal(toHttpEndpoint(DEFAULT_WS_ENDPOINT), DEFAULT_HTTP_ENDPOINT);
   assert.equal(toHttpEndpoint("wss://db.example.com:443/rpc"), "https://db.example.com:443/rpc");
-  assert.equal(toHttpEndpoint("http://localhost:8000"), "http://localhost:8000");
+  assert.equal(toHttpEndpoint(`http://localhost:${ENDPOINTS.surreal}`), `http://localhost:${ENDPOINTS.surreal}`);
 });
 
 test("randomIdent uses prefix and safe characters", () => {

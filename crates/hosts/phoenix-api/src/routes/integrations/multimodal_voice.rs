@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use base64::Engine as _;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use phoenix_security::identity::{Action, Principal, Resource};
 use phoenix_tools::wake_word::{FrameEvent, WakeWordConfig, WakeWordSession};
 use serde_json::{json, Value};
@@ -90,7 +90,6 @@ impl Drop for VoiceSessionPermit {
 #[derive(Default)]
 struct Conversation {
     sample_rate: u32,
-    frame_ms: u32,
     pcm: Vec<u8>,
     speech_ms: usize,
     silence_ms: usize,
@@ -175,7 +174,6 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                 }
                 conversation = Some(Conversation {
                     sample_rate: policy.sample_rate,
-                    frame_ms: policy.frame_ms,
                     ..Conversation::default()
                 });
                 state_name = "listening";
@@ -237,7 +235,6 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                         Ok(score) => match session.push_scored(&decoded, score) {
                             Ok(FrameEvent::Score { .. }) => {}
                             Ok(event @ FrameEvent::Wake { .. }) => {
-                                state_name = "processing";
                                 if send_json(&mut socket, json!({"type":"status","state":"processing","event":"wake"})).await.is_err() { break; }
                                 let (result, attempts) =
                                     transcribe_with_fallback(&state, policy.sample_rate, &event.window_pcm()).await;
@@ -346,7 +343,6 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                     active.silence_ms = 0;
                     active.idle_ms = 0;
                     active.speech_started = false;
-                    state_name = "processing";
                     if send_json(&mut socket, json!({"type":"status","state":"processing","event":"processing","utterance_id":utterance_id})).await.is_err() { break; }
                     let (result, attempts) = transcribe_with_fallback(&state, sample_rate, &pcm).await;
                     match result {
@@ -391,8 +387,6 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                     if send_json(&mut socket, json!({"type":"error","message":"transcribe sample_rate must match the advertised rate"})).await.is_err() { break; }
                     continue;
                 }
-                let previous_state = state_name;
-                state_name = "processing";
                 if send_json(&mut socket, json!({"type":"status","state":"processing","event":"processing"})).await.is_err() { break; }
                 let (result, attempts) = transcribe_with_fallback(&state, sample_rate, &pcm).await;
                 match result {
@@ -408,7 +402,6 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                         if send_json(&mut socket, json!({"type":"engine","capability":"stt","status":"failed","detail":error,"final":true,"attempts":attempts})).await.is_err() { break; }
                     }
                 }
-                state_name = previous_state;
             }
             _ => {
                 if send_json(&mut socket, json!({"type":"error","message":format!("unknown message type {kind:?}; expected arm|disarm|audio|transcribe|conversation_start|conversation_stop|ping")})).await.is_err() { break; }

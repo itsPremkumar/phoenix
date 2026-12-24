@@ -13,7 +13,7 @@ use phoenix_storage_surrealdb::{BotRepository, SurrealRepositories};
 use serde_json::{json, Value};
 
 mod support {
-    include!("support/request_simple.rs");
+    include!("support/request_simple_with_principal.rs");
     include!("support/json.rs");
 }
 

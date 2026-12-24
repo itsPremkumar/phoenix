@@ -573,13 +573,14 @@ mod tests {
             .join("src/servers/computercontroller/tests/data/test_replace.docx");
 
         let initial_content = "Original content\nThis should be replaced.\nKeep this text.";
-        let _ = docx_tool(
+        assert!(docx_tool(
             test_output_path.to_str().unwrap(),
             "update_doc",
             Some(initial_content),
             None,
         )
-        .await;
+        .await
+        .is_ok());
 
         let replacement = "New content here";
         let params = json!({

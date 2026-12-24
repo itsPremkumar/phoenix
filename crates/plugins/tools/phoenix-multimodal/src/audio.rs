@@ -791,7 +791,7 @@ mod tests {
         }
         async fn transcribe(
             &self,
-            _audio: &PathBuf,
+            _audio: &std::path::Path,
             _config: &SttConfig,
         ) -> Result<String, phoenix_voice::VoiceError> {
             Ok(self.0.to_string())
@@ -807,7 +807,7 @@ mod tests {
         }
         async fn transcribe(
             &self,
-            _audio: &PathBuf,
+            _audio: &std::path::Path,
             _config: &SttConfig,
         ) -> Result<String, phoenix_voice::VoiceError> {
             Err(phoenix_voice::VoiceError::NotConfigured)
@@ -824,7 +824,7 @@ mod tests {
         async fn synthesize(
             &self,
             _text: &str,
-            output: &PathBuf,
+            output: &std::path::Path,
             _config: &TtsConfig,
         ) -> Result<(), phoenix_voice::VoiceError> {
             std::fs::write(output, b"RIFFlocal")

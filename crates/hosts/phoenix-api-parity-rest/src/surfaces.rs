@@ -26,7 +26,6 @@ use crate::AppState;
 const HANDOFF: &str = "bot_handoff";
 const ROUTING: &str = "bot_task_routing";
 const BACKGROUND_JOB: &str = "background_job";
-pub(crate) const BACKGROUND_JOB_QUEUE_MULTIPLIER: usize = 32;
 const MISSION: &str = "mission";
 const MCP_SERVER: &str = "mcp_server";
 const MOD_COMMAND: &str = "mod_command";

@@ -42,15 +42,9 @@ pub use self::integrations::{
 // Shared route helpers moved to `phoenix-api-kernel`; re-exported here so
 // historical `crate::routes::*` paths keep working.
 pub use phoenix_api_kernel::iso_now;
-pub(crate) use phoenix_api_kernel::{kv_read, kv_write};
 
 // Shared preamble for the many handlers that need the capability ledger.
 // The macro moved to `phoenix-api-kernel`; kept here under the historical path.
 pub(crate) use phoenix_api_kernel::require_ledger;
-
-/// Error response shape used by route handlers: `{"error": message}`.
-/// Deliberately distinct from `crate::api_error`, which emits `{"detail": ...}`
-/// for the main API — merging the two would change observable JSON.
-pub(crate) use phoenix_api_kernel::api_error_json;
 
 pub use phoenix_api_shared_helpers::require_workflows_read;

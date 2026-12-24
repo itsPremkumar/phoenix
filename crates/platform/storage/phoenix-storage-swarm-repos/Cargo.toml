@@ -15,10 +15,8 @@ phoenix-storage-records = { workspace = true }
 phoenix-storage-schema = { workspace = true }
 aes-gcm.workspace = true
 base64.workspace = true
-parking_lot.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
-chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

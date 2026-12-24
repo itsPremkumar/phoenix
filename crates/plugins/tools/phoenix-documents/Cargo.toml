@@ -38,10 +38,6 @@ optional = true
 version = "0.42"
 default-features = false
 
-[dependencies.csv]
-version = "1"
-default-features = false
-
 [dependencies.pdf-extract]
 version = "0.12"
 default-features = false

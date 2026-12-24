@@ -98,7 +98,7 @@ mod tests {
     use axum::extract::{ws, State, WebSocketUpgrade};
     use axum::response::Response;
     use axum::routing::get;
-    use futures_util::{SinkExt, StreamExt};
+    use futures_util::StreamExt;
     use tokio::sync::Semaphore;
     use tokio_util::sync::CancellationToken;
 

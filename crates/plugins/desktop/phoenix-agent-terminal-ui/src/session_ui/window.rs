@@ -4,7 +4,7 @@ use anyhow::Result;
 use phoenix_agent_types::daemon::{DaemonCommand, TranscriptPage};
 use serde_json::{Map, Value};
 
-use super::{SessionUi, SessionUiChannels};
+use super::SessionUi;
 use crate::chat::{ChatEntry, StatusKind};
 use crate::snapshot::BackfillSeam;
 use crate::view::AgentView;

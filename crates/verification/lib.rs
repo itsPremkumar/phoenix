@@ -63,7 +63,9 @@ pub use dashboard::{generate_dashboard, generate_status_report, VerificationDash
 pub use phoenix_verification_counterexamples::{
     Counterexample, CounterexampleRepository, CounterexampleStatistics, RegressionTest,
 };
-pub use phoenix_verification_engine::{EngineConfig, VerificationEngine, VerificationStatus};
+pub use phoenix_verification_engine::{
+    CriticalityReason, EngineConfig, SpecificationCategory, VerificationEngine, VerificationStatus,
+};
 pub use phoenix_verification_evidence::{
     EvidenceReport, EvidenceRepository, EvidenceStatistics, FailedProofInfo, HealthSummary,
     IntegrityCrateEvidence, IntegrityEvidence, RecentVerification, VerificationEvidence,
@@ -73,9 +75,7 @@ pub use phoenix_verification_harness::{
     IntegrityRatchetResult, QualityGate, QualityGateResult, RiskLevel, ToolConfig,
     ToolExecutionResult,
 };
-pub use phoenix_verification_specifications::{
-    generate_for_critical_function, CriticalityReason, SpecificationCategory,
-};
+pub use phoenix_verification_specifications::generate_for_critical_function;
 
 /// Convenience function to create a default verification engine.
 pub fn default_engine() -> VerificationEngine {

@@ -389,13 +389,6 @@ mod tests {
     }
 
     impl FakeSession {
-        fn with_events(events: Vec<TuiStreamEvent>) -> Self {
-            Self {
-                stream_events: Mutex::new(events.into()),
-                ..Self::default()
-            }
-        }
-
         fn set_run_state(&self, state: TuiRunState) {
             *self.run_state.lock().unwrap() = Some(state);
         }

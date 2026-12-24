@@ -37,13 +37,24 @@ function loadAllowlist(filePath) {
 }
 
 export function evaluateAudit(report, allowlist = []) {
-  const advisories = Array.isArray(report?.advisories)
-    ? report.advisories
-    : Array.isArray(report?.vulnerabilities)
-      ? report.vulnerabilities
-      : Object.values(report?.advisories ?? {}).length
-        ? Object.values(report.advisories)
-        : [];
+  let advisories = [];
+  if (Array.isArray(report?.advisories)) {
+    advisories = report.advisories;
+  } else if (Array.isArray(report?.vulnerabilities)) {
+    advisories = report.vulnerabilities;
+  } else if (report?.advisories && typeof report.advisories === "object" && Object.values(report.advisories).length) {
+    advisories = Object.values(report.advisories);
+  } else if (report && typeof report === "object") {
+    // Bun 1.x `bun audit --json` returns `{ "<package>": [ { id, url, title, severity, ... } ] }`.
+    for (const [pkg, entries] of Object.entries(report)) {
+      if (!Array.isArray(entries)) continue;
+      for (const item of entries) {
+        if (item && typeof item === "object") {
+          advisories.push({ module_name: pkg, ...item });
+        }
+      }
+    }
+  }
 
   const normalized = advisories.map((item) => ({
     id: String(item.id ?? item.url ?? item.name ?? "unknown"),

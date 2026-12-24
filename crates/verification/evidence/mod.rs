@@ -3,7 +3,7 @@
 //! Manages the collection, storage, and retrieval of verification proof evidence.
 //! All evidence is validated and never represents unverified code as proven.
 
-use phoenix_verification_engine::{ToolResult, VerificationStatus};
+use phoenix_verification_engine::VerificationStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -154,7 +154,7 @@ impl EvidenceRepository {
 
         for id in &to_remove {
             // Remove the file
-            if let Some(evidence) = self.evidence_cache.remove(id) {
+            if self.evidence_cache.remove(id).is_some() {
                 let file_name = format!("{}.json", id);
                 let file_path = Path::new(&self.storage_dir).join(&file_name);
                 let _ = std::fs::remove_file(file_path);
@@ -286,7 +286,7 @@ impl EvidenceRepository {
                     acc
                 });
 
-        let recent: Vec<RecentVerification> = self
+        let mut recent: Vec<RecentVerification> = self
             .evidence_cache
             .values()
             .map(|evidence| RecentVerification {
@@ -304,7 +304,7 @@ impl EvidenceRepository {
                 summary: evidence.summary.clone(),
             })
             .collect();
-        recent.sort_by(|a, b| b.timestamp.cmp(a.timestamp));
+        recent.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
         let recent: Vec<RecentVerification> = recent.into_iter().take(20).collect();
 
         let last_success = self
@@ -407,30 +407,20 @@ mod tests {
     }
 
     #[test]
-    fn test_evidence_report_creation() {
-        let repo = EvidenceRepository::default_repo();
-        let report = repo.export_report();
-        match report {
-            Ok(r) => {
-                assert!(
-                    r.status_counts.contains_key("Verified")
-                        || r.status_counts
-                            .contains_key("verification_status::Verified")
-                );
-            }
-            Err(e) => {
-                // Expected if no evidence is stored yet
-                println!("Report error (expected initially): {}", e);
-            }
-        }
+    fn test_evidence_report_creation() -> anyhow::Result<()> {
+        let repo = EvidenceRepository::default_repo()?;
+        let report = repo.export_report()?;
+        assert!(report.recent_verifications.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn test_evidence_statistics() {
-        let repo = EvidenceRepository::default_repo();
+    fn test_evidence_statistics() -> anyhow::Result<()> {
+        let repo = EvidenceRepository::default_repo()?;
         let stats = repo.get_statistics();
         assert_eq!(stats.total_evidence, 0);
         assert_eq!(stats.verified, 0);
         assert_eq!(stats.tested, 0);
+        Ok(())
     }
 }

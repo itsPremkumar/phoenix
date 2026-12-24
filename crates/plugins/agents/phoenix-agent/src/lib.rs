@@ -10923,7 +10923,11 @@ mod tests {
             .unwrap();
 
         let runner = AgentRunner::new(runtime_store.clone(), config, models, tools);
-        runner.audit.run_started("plugin-audit-run", None).await;
+        assert!(runner
+            .audit
+            .run_started("plugin-audit-run", None)
+            .await
+            .is_ok());
 
         assert_eq!(
             audit_store

@@ -361,12 +361,6 @@ fn parse_items(path: &Path) -> Vec<StreamEvent> {
     events
 }
 
-fn emit(lines: &mut Vec<String>, line: String) {
-    if lines.last().map(String::as_str) != Some(line.as_str()) {
-        lines.push(line);
-    }
-}
-
 fn render_item(item: &Value, lines: &mut Vec<String>, obs_trunc: usize, args_trunc: usize) {
     let kind = item.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {

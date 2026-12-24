@@ -302,10 +302,11 @@ mod tests {
     }
 
     #[test]
-    fn test_counterexample_statistics() {
-        let repo = CounterexampleRepository::default_repo();
+    fn test_counterexample_statistics() -> anyhow::Result<()> {
+        let repo = CounterexampleRepository::default_repo()?;
         let stats = repo.get_statistics();
         assert_eq!(stats.total_counterexamples, 0);
         assert_eq!(stats.converted_to_regression, 0);
+        Ok(())
     }
 }

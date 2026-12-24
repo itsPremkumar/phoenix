@@ -200,28 +200,8 @@ pub fn assess(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::BoardCard;
     use crate::policy::ProactiveConfig;
     use chrono::Utc;
-
-    fn card(id: &str, status: &str, deadline: Option<&str>, deps: &[&str]) -> BoardCard {
-        BoardCard {
-            id: id.to_string(),
-            board_id: "default".to_string(),
-            title: format!("Card {id}"),
-            status: status.to_string(),
-            assignee: None,
-            priority: "medium".to_string(),
-            project_id: None,
-            company_id: None,
-            dependencies: deps.iter().map(|s| s.to_string()).collect(),
-            blocked_reason: None,
-            evidence: None,
-            progress: None,
-            created_at: "2026-12-20T00:00:00+00:00".to_string(),
-            updated_at: "2026-12-20T00:00:00+00:00".to_string(),
-        }
-    }
 
     #[test]
     fn every_risk_kind_has_a_triggering_fixture() {
@@ -262,8 +242,7 @@ mod tests {
                 evidence: None,
                 progress: None,
                 created_at: "2026-12-20T00:00:00+00:00".to_string(),
-                updated_at: Utc::now() - chrono::Duration::hours(48),
-                ..Default::default()
+                updated_at: (now - chrono::Duration::hours(48)).to_rfc3339(),
             },
             // DependencyBlocked: card depends on a card that is not done
             crate::board::BoardCard {
@@ -341,14 +320,14 @@ mod tests {
             created_at: "2026-12-20T00:00:00+00:00".to_string(),
             updated_at: "2026-12-20T00:00:00+00:00".to_string(),
         };
-        let risks = assess(&[card], &config, now);
+        let risks = assess(&[card.clone()], &config, now);
         assert!(
             risks.iter().any(|r| r.kind == RiskKind::DeadlineMiss),
             "DeadlineMiss should fire for boundary deadline"
         );
         // done card with same deadline should NOT fire
         card.status = "done".to_string();
-        let risks = assess(&[card], &config, now);
+        let risks = assess(&[card.clone()], &config, now);
         assert!(
             !risks.iter().any(|r| r.kind == RiskKind::DeadlineMiss),
             "DeadlineMiss should NOT fire for done card"

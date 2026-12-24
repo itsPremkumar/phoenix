@@ -12,6 +12,8 @@ phoenix-utils.workspace = true
 semver = { version = "1", features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
 tempfile.workspace = true
 
 [lints]

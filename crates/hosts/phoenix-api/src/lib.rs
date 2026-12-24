@@ -27,7 +27,7 @@ pub use phoenix_api_kernel::http_security;
 pub use phoenix_api_kernel::workflow_executor;
 
 use axum::{
-    extract::{Extension, FromRequestParts, Path, Query, Request, State},
+    extract::{Extension, Path, Query, Request, State},
     http::{header, HeaderMap, Method, StatusCode},
     middleware::{self, Next},
     response::{
@@ -45,12 +45,11 @@ use phoenix_core::{ApprovalId, Correlation, GoalId, PhoenixError, RunId, TaskId,
 use phoenix_memory::{MemoryKind, MemoryService};
 use phoenix_models::ModelRouter;
 use phoenix_plugins::PluginStatus;
-use phoenix_storage_surrealdb::{ApprovalRow, GoalRow, MessageRow, RunRepository, Store, TaskRow};
+use phoenix_storage_surrealdb::{GoalRow, RunRepository, Store, TaskRow};
 use phoenix_tools::ToolRegistry;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::ops::Deref;
 use std::str::FromStr;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::Instrument as _;

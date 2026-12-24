@@ -10,7 +10,6 @@ license = "MIT"
 path = "mod.rs"
 
 [dependencies]
-phoenix-verification-engine = { path = "../engine" }
 serde = "1"
 serde_json = "1"
 anyhow = "1"

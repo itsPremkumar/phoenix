@@ -18,8 +18,9 @@ phoenix-verification-evidence = { path = "evidence" }
 phoenix-verification-counterexamples = { path = "counterexamples" }
 
 # Runtime dependencies
+anyhow.workspace = true
 serde = { version = "1", features = ["derive"] }
-thiserror = "2"
+serde_json.workspace = true
 
 # dev-dependencies
 [dev-dependencies]

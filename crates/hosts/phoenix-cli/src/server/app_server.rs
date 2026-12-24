@@ -176,7 +176,7 @@ where
                 continue;
             }
             result = turn_tasks.join_next(), if !turn_tasks.is_empty() => {
-                result.context("app-server turn task failed")??;
+                result.context("app-server turn task failed")???;
                 continue;
             }
         };

@@ -36,7 +36,6 @@ async-trait.workspace = true
 futures-util.workspace = true
 async-stream.workspace = true
 parking_lot.workspace = true
-tower-http = { workspace = true, optional = true }
 # The SurrealDB-backed stores open the external SurrealDB service through the
 # shared engine (SurrealEngine::open_isolated() in tests, never an embedded
 # engine); the engine is lib code, not a test-only dependency.
@@ -47,7 +46,7 @@ default = ["surrealdb", "server"]
 ## SurrealDB-backed durable store (also backs the swarms store).
 surrealdb = ["dep:surrealdb"]
 ## Operator HTTP API (axum; includes the swarms API at /api/plugins/phoenix.swarms/v1).
-server = ["dep:axum", "dep:tower-http"]
+server = ["dep:axum"]
 ## Adapter that executes swarms agents through the Phoenix ModelRouter (real LLM providers).
 router = ["dep:phoenix-models", "dep:phoenix-config"]
 ## Remote HTTP comms channel for swarms agents.

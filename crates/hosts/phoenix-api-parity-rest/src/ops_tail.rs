@@ -15,8 +15,6 @@ use super::{
 };
 use crate::AppState;
 
-const HEARTBEAT: &str = "supervision_heartbeat";
-const ADOPTION: &str = "supervision_adoption";
 const DELIBERATION: &str = "deliberation";
 const PREDICTION: &str = "rsi_prediction";
 const EXECUTIVE: &str = "enterprise_executive";
@@ -42,87 +40,6 @@ pub fn router() -> Router<AppState> {
             "/api/assistants/{assistant_id}/schemas",
             get(assistant_schemas),
         )
-}
-
-async fn heartbeat(
-    State(state): State<AppState>,
-    principal: Principal,
-    Json(body): Json<Value>,
-) -> Response {
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    let id = new_id("hb");
-    let record = json!({
-        "agents": body.get("agents").cloned().unwrap_or_else(|| json!([])),
-        "fleet": body.get("fleet").cloned().unwrap_or(Value::Null),
-        "at": crate::routes::iso_now(),
-    });
-    match ledger
-        .put(HEARTBEAT, &id, "received", record, Some(0))
-        .await
-    {
-        Ok(record) => created(record_json(&record)),
-        Err(error) => map_error(error),
-    }
-}
-
-async fn observation(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    let beats = match ledger.list(HEARTBEAT, None, 200).await {
-        Ok(beats) => beats,
-        Err(error) => return map_error(error),
-    };
-    let escalations = match ledger.list("sentinel_escalation", None, 200).await {
-        Ok(rows) => rows,
-        Err(error) => return map_error(error),
-    };
-    let adoptions = match ledger.list(ADOPTION, None, 200).await {
-        Ok(rows) => rows,
-        Err(error) => return map_error(error),
-    };
-    let last_beat = beats.first().map(|record| record.updated_at.clone());
-    let open_escalations = escalations
-        .iter()
-        .filter(|row| row.state != "resolved")
-        .count();
-    ok(json!({
-        "heartbeats": beats.len(),
-        "last_heartbeat": last_beat,
-        "open_escalations": open_escalations,
-        "adoptions": adoptions.len(),
-        "observed_at": crate::routes::iso_now(),
-    }))
-}
-
-async fn adopt(
-    State(state): State<AppState>,
-    principal: Principal,
-    Json(body): Json<Value>,
-) -> Response {
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    let subagent = match required_str(&body, "subagent_id") {
-        Ok(subagent) => subagent,
-        Err(response) => return response,
-    };
-    let id = new_id("adopt");
-    let record = json!({
-        "subagent_id": subagent,
-        "reason": body.get("reason").cloned().unwrap_or(Value::Null),
-        "adopted_at": crate::routes::iso_now(),
-    });
-    match ledger.put(ADOPTION, &id, "adopted", record, Some(0)).await {
-        Ok(record) => {
-            let _ = journal(
-                &ledger,
-                ADOPTION,
-                &id,
-                "subagent_adopted",
-                json!({"subagent_id": subagent}),
-            )
-            .await;
-            created(record_json(&record))
-        }
-        Err(error) => map_error(error),
-    }
 }
 
 async fn run_deliberation(

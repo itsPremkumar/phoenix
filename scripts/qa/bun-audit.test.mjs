@@ -23,3 +23,18 @@ test("handles empty report", () => {
   const result = evaluateAudit({}, []);
   assert.deepEqual(result.failures, []);
 });
+
+test("parses Bun per-package advisory map format", () => {
+  const result = evaluateAudit(
+    {
+      minimatch: [
+        { id: 1244623, severity: "moderate", title: "DoS", url: "https://github.com/advisories/GHSA-1" },
+      ],
+    },
+    [],
+  );
+  assert.equal(result.advisories.length, 1);
+  assert.equal(result.failures.length, 1);
+  assert.equal(result.failures[0].package, "minimatch");
+  assert.equal(result.failures[0].id, "1244623");
+});

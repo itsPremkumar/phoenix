@@ -18,7 +18,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const DEFAULT_ENDPOINT = process.env.PHOENIX_SURREAL_ENDPOINT || "ws://127.0.0.1:8000";
+function readDefaultSurrealEndpoint() {
+  const endpointsPath = new URL("../../config/endpoints.json", import.meta.url);
+  const endpoints = JSON.parse(fs.readFileSync(endpointsPath, "utf8"));
+  return `ws://${endpoints.host}:${endpoints.surreal}`;
+}
+
+const DEFAULT_ENDPOINT = process.env.PHOENIX_SURREAL_ENDPOINT || readDefaultSurrealEndpoint();
 const DEFAULT_NS = process.env.PHOENIX_SURREAL_NAMESPACE || "phoenix_test";
 const DEFAULT_MIGRATIONS_DIR = "crates/platform/storage/phoenix-storage-schema/migrations";
 
@@ -396,7 +402,7 @@ Modes:
   --smoke                Apply/check migrations against a real external SurrealDB endpoint
 
 Options:
-  --endpoint <url>       SurrealDB endpoint (default: env PHOENIX_SURREAL_ENDPOINT or ws://127.0.0.1:8000)
+  --endpoint <url>       SurrealDB endpoint (default: env PHOENIX_SURREAL_ENDPOINT or config/endpoints.json)
   --username <name>      DB username (default: env PHOENIX_SURREAL_USER/USERNAME or root)
   --password <pass>      DB password (default: env PHOENIX_SURREAL_PASS/PASSWORD or root)
   --namespace <ns>       Namespace (default: env PHOENIX_SURREAL_NAMESPACE or phoenix_test)

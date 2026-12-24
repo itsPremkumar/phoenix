@@ -1,11 +1,10 @@
 use super::{
     attach_capabilities, attach_data_from_response, create_session, last_assistant_text_of, mpsc,
-    reconstruct, resume_hint_from_stats, ActivityUpdates, AgentView, AttachData, BTreeMap,
-    ChatEntry, CompactionAbortNote, Context, DaemonClient, DaemonCommand, DockFold, Duration,
-    GoalView, HashSet, InteractiveOptions, LoaderTokenTracker, Map, ModelCatalogUpdate,
-    PromptOrder, PromptSubmitNote, ReattachOutcome, RebuildKind, RecoveryKind, ReloadNote, Result,
-    ResyncBash, SessionSelection, SessionUi, SessionUiChannels, ShareNote, TranscriptPageNote,
-    UpdateNote, Value, EXIT_DETACH_TIMEOUT_MS, EXIT_STATS_TIMEOUT_MS, UI_REQUEST_TIMEOUT_MS,
+    reconstruct, resume_hint_from_stats, AgentView, AttachData, BTreeMap, ChatEntry, Context,
+    DaemonClient, DaemonCommand, DockFold, Duration, GoalView, HashSet, InteractiveOptions,
+    LoaderTokenTracker, Map, PromptOrder, ReattachOutcome, RebuildKind, RecoveryKind, Result,
+    ResyncBash, SessionSelection, SessionUi, SessionUiChannels, Value, EXIT_DETACH_TIMEOUT_MS,
+    EXIT_STATS_TIMEOUT_MS, UI_REQUEST_TIMEOUT_MS,
 };
 
 impl SessionUi {

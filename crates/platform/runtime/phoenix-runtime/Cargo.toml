@@ -20,10 +20,7 @@ hex.workspace = true
 phoenix-utils.workspace = true
 phoenix-runtime-install-context.workspace = true
 phoenix-apply-patch.workspace = true
-phoenix-config.workspace = true
 phoenix-core.workspace = true
-phoenix-observability.workspace = true
-phoenix-security.workspace = true
 # install_context / build_info modules (former phoenix-install-context / phoenix-build-info)
 
 

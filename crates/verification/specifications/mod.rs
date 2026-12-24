@@ -6,7 +6,6 @@
 //! autonomously.
 
 use phoenix_verification_engine::{CriticalityReason, SpecificationCategory};
-use std::collections::BTreeMap;
 
 /// Auto-generated specification for a critical function.
 ///
@@ -118,7 +117,7 @@ pub fn generate_for_critical_function(
 /// Generate arithmetic specification candidates.
 fn arithmetic_specification(
     source: &str,
-    category: SpecificationCategory,
+    _category: SpecificationCategory,
 ) -> (
     Option<String>,
     Option<String>,
@@ -171,7 +170,7 @@ fn arithmetic_specification(
 /// Generate unsafe code specification candidates.
 fn unsafe_specification(
     source: &str,
-    category: SpecificationCategory,
+    _category: SpecificationCategory,
 ) -> (
     Option<String>,
     Option<String>,
@@ -229,7 +228,7 @@ fn unsafe_specification(
 /// Generate FFI specification candidates.
 fn ffi_specification(
     source: &str,
-    category: SpecificationCategory,
+    _category: SpecificationCategory,
 ) -> (
     Option<String>,
     Option<String>,
@@ -278,7 +277,7 @@ fn ffi_specification(
 /// Generate concurrency specification candidates.
 fn concurrency_specification(
     source: &str,
-    category: SpecificationCategory,
+    _category: SpecificationCategory,
 ) -> (
     Option<String>,
     Option<String>,
@@ -338,7 +337,7 @@ fn concurrency_specification(
 /// Generate invariant specification candidates.
 fn invariant_specification(
     source: &str,
-    category: SpecificationCategory,
+    _category: SpecificationCategory,
 ) -> (
     Option<String>,
     Option<String>,
@@ -347,7 +346,7 @@ fn invariant_specification(
     f64,
 ) {
     let mut invariants = Vec::new();
-    let mut flags = SpecificationFlags::PatternBased;
+    let flags = SpecificationFlags::PatternBased;
     let mut confidence = 0.5;
 
     // Look for common invariant patterns in the source
@@ -380,7 +379,7 @@ fn invariant_specification(
 /// Generate model-related specification candidates.
 fn model_specification(
     source: &str,
-    category: SpecificationCategory,
+    _category: SpecificationCategory,
 ) -> (
     Option<String>,
     Option<String>,
@@ -389,8 +388,8 @@ fn model_specification(
     f64,
 ) {
     let mut invariants = Vec::new();
-    let mut flags = SpecificationFlags::PatternBased;
-    let mut confidence = 0.4;
+    let flags = SpecificationFlags::PatternBased;
+    let confidence = 0.4;
 
     // Model-related patterns
     if source.contains("model") || source.contains("Model") {
@@ -419,7 +418,7 @@ fn model_specification(
 /// Generate performance-related specification candidates.
 fn performance_specification(
     source: &str,
-    category: SpecificationCategory,
+    _category: SpecificationCategory,
 ) -> (
     Option<String>,
     Option<String>,
@@ -428,8 +427,8 @@ fn performance_specification(
     f64,
 ) {
     let mut invariants = Vec::new();
-    let mut flags = SpecificationFlags::PatternBased;
-    let mut confidence = 0.4;
+    let flags = SpecificationFlags::PatternBased;
+    let confidence = 0.4;
 
     // Look for performance-critical patterns
     if source.contains("loop") || source.contains("Loop") {
@@ -454,7 +453,7 @@ fn performance_specification(
 /// Generate security-related specification candidates.
 fn security_specification(
     source: &str,
-    category: SpecificationCategory,
+    _category: SpecificationCategory,
 ) -> (
     Option<String>,
     Option<String>,
@@ -463,8 +462,8 @@ fn security_specification(
     f64,
 ) {
     let mut invariants = Vec::new();
-    let mut flags = SpecificationFlags::PatternBased;
-    let mut confidence = 0.5;
+    let flags = SpecificationFlags::PatternBased;
+    let confidence = 0.5;
 
     // Security-focused patterns
     if source.contains("sanitize") || source.contains("Sanitize") {
@@ -614,5 +613,14 @@ mod tests {
         let spec = spec.unwrap();
         // Should have high confidence for wrapping arithmetic
         assert!(spec.confidence > 0.5);
+    }
+
+    #[test]
+    fn test_arithmetic_spec_gen() {
+        let source = r#"fn add(a: i32, b: i32) -> i32 {
+    a + b
+}"#;
+        let spec = generate_for_critical_function("fn add", source, &CriticalityReason::Arithmetic);
+        assert!(spec.is_some());
     }
 }

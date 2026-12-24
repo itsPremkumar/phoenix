@@ -168,7 +168,7 @@ mod tests {
             ..Default::default()
         };
         let long: Vec<Turn> = (0..30)
-            .map(|index| Turn::new("human", "x".repeat(500)))
+            .map(|_index| Turn::new("human", "x".repeat(500)))
             .collect();
         let compressed = compress(&long, &config, plain_summary);
         assert!(compressed.summary.unwrap().chars().count() <= 100);

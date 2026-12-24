@@ -34,6 +34,5 @@ serde_json.workspace = true
 phoenix-memory-types = { workspace = true }
 phoenix-memory-service = { workspace = true }
 phoenix-memory-cognition-engine = { workspace = true }
-phoenix-memory-cognition = { workspace = true }
 
 [lints]

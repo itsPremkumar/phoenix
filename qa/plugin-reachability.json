@@ -1,15 +1,15 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-plugin-reachability.ps1",
-    "generated_utc":  "2026-12-07T02:21:26.4491903Z",
+    "generated_utc":  "2026-12-24T18:14:06.2365125Z",
     "method":  "PluginSet registration -\u003e PhoenixPlugin::activate() -\u003e register_service/register_tool/register_required_route -\u003e explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded; classification separates reachable, family_template and library_only (crate imported elsewhere but never mounted) from registered_unconsumed/unwired_unconsumed, which are the only unreachable buckets that fail the gate; governance adds explicit classification counts and waiver expiry lookup for unresolved sites as report-only triage",
     "summary":  {
-                    "rust_files_scanned":  2257,
-                    "plugin_definitions":  86,
-                    "registered_plugins":  19,
-                    "reachable_plugins":  36,
+                    "rust_files_scanned":  2420,
+                    "plugin_definitions":  90,
+                    "registered_plugins":  23,
+                    "reachable_plugins":  41,
                     "unreachable_plugins":  0,
-                    "library_only_plugins":  47,
+                    "library_only_plugins":  46,
                     "family_template_plugins":  3,
                     "unresolved_registrations":  12
                 },
@@ -56,7 +56,6 @@
                          "phoenix.models.catalog (ModelCatalogPlugin)",
                          "phoenix.multimodal (MultimodalPlugin)",
                          "phoenix.persistence.core (PersistencePlugin)",
-                         "phoenix.bot.core (PhoenixBotPlugin)",
                          "phoenix.projects.core (ProjectsPlugin)",
                          "phoenix.agent.runs (RunsSurfacePlugin)",
                          "phoenix.security.core (SecurityPlugin)",
@@ -76,23 +75,23 @@
                              "phoenix.subagents.{}.{} (SubagentExtensionPlugin)"
                          ],
     "unresolved_registration_sites":  [
-                                          "crates/hosts/phoenix-cli/src/cognitive/memory.rs:37",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:830",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1068",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1120",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1126",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1131",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1157",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1194",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1213",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1306",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1718",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1735"
+                                          "crates/hosts/phoenix-cli/src/cognitive/memory.rs:55",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:859",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1109",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1161",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1167",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1172",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1198",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1235",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1254",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1355",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1794",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1811"
                                       ],
     "governance":  {
                        "classifications":  {
                                                "reachable":  {
-                                                                 "count":  36,
+                                                                 "count":  41,
                                                                  "blocking":  false,
                                                                  "disposition":  "explicit non-self consumer found; passes"
                                                              },
@@ -102,7 +101,7 @@
                                                                        "disposition":  "placeholder id mounted dynamically; triage with evidence, non-blocking"
                                                                    },
                                                "library_only":  {
-                                                                    "count":  47,
+                                                                    "count":  46,
                                                                     "blocking":  false,
                                                                     "disposition":  "library crate imported elsewhere, never mounted; non-blocking with evidence"
                                                                 },
@@ -114,7 +113,7 @@
                                            },
                        "unresolved_sites":  [
                                                 {
-                                                    "site":  "crates/hosts/phoenix-cli/src/cognitive/memory.rs:37",
+                                                    "site":  "crates/hosts/phoenix-cli/src/cognitive/memory.rs:55",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -125,7 +124,7 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:830",
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:859",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -136,7 +135,7 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1068",
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1109",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -147,7 +146,7 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1120",
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1161",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -158,7 +157,7 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1126",
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1167",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -169,7 +168,7 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1131",
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1172",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -180,7 +179,7 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1157",
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1198",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -191,7 +190,7 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1194",
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1235",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -202,7 +201,7 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1213",
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1254",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -213,7 +212,7 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1306",
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1355",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -224,7 +223,7 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1718",
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1794",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -235,7 +234,7 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1735",
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1811",
                                                     "waiver_status":  "active",
                                                     "waiver_valid":  true,
                                                     "waiver_expired":  false,
@@ -259,7 +258,7 @@
                                                                    ],
                                                "waivers":  [
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-cli/src/cognitive/memory.rs:37",
+                                                                   "site":  "crates/hosts/phoenix-cli/src/cognitive/memory.rs:55",
                                                                    "reason":  "The registered value is a SharedServicePlugin built with a runtime id and no literal PluginManifest::new call, so the checker cannot add the type to knownTypes and cannot attribute register(Arc::new(plugin)) to a concrete plugin. This CLI-only site is outside the host-composition change scope; the factory is a generic service adapter, not a mountable feature plugin.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-cli/src/cognitive/memory.rs:27-37 builds phoenix_plugins::SharedServicePlugin::new(\"phoenix.memory.surreal_store\", ...) and registers it as Arc\u003cdyn PhoenixPlugin\u003e; the id is an argument, not a PluginManifest constant.",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/qa-crud-smoke.ps1 ; then `cargo run -p phoenix-cli -- memory surreal status` against a configured SurrealDB store; expected exit 0 and \u0027ready\u0027 from the Surreal memory path.",
@@ -273,7 +272,7 @@
                                                                    "status":  "active"
                                                                },
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:830",
+                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:859",
                                                                    "reason":  "The loop registers Arc\u003cdyn PhoenixPlugin\u003e values returned by a builtin family factory; the loop variable has no concrete type name in the call arguments, so the checker cannot resolve which family member is mounted.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:818-830: phoenix_agent::middleware_plugins::AgentMiddlewarePlugin::builtin_plugins(middleware_registry.clone())? yields a Vec of boxed plugins, each registered through linked_plugins.register(plugin).",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0, server becomes healthy and /api/plugins lists the mounted middleware family.",
@@ -287,7 +286,7 @@
                                                                    "status":  "active"
                                                                },
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1068",
+                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1109",
                                                                    "reason":  "The registered value is a DeclarativePlugin whose manifest is loaded from the on-disk registry package; both the manifest and its id are runtime data, not a statically named plugin type.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1062-1070: for (id, manifest, activation) in load_registry_packages() registers Arc::new(phoenix_plugins::DeclarativePlugin::new(manifest)).",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/qa-crud-smoke.ps1 ; expected exit 0 with registry packages present in PHOENIX_HOME and visible in the /api/plugins response.",
@@ -301,7 +300,7 @@
                                                                    "status":  "active"
                                                                },
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1120",
+                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1161",
                                                                    "reason":  "The plugin is injected by the caller as a boxed trait object through build_tooling_with(extra_plugins); its concrete type is only known at the call site, so the registration loop cannot be resolved statically.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:519/546/570 declare extra_plugins: Vec\u003cArc\u003cdyn phoenix_plugins::PhoenixPlugin\u003e\u003e parameters; the service-registry branch chain at lib.rs:1104-1193 iterates and registers the caller-supplied values by id.",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and the service-type branch plugins present in /api/plugins.",
@@ -315,7 +314,7 @@
                                                                    "status":  "active"
                                                                },
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1126",
+                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1167",
                                                                    "reason":  "Memory-family plugins are injected dynamically as boxed trait objects; the id prefix check at runtime cannot be re-expressed as a concrete type in the checker\u0027s argument window.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1113-1118: the else-if id.starts_with(\"phoenix.memory.\") branch registers the caller-supplied Arc\u003cdyn PhoenixPlugin\u003e.",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 with phoenix.memory.* plugin statuses active in /api/plugins.",
@@ -329,7 +328,7 @@
                                                                    "status":  "active"
                                                                },
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1131",
+                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1172",
                                                                    "reason":  "Focus-mode plugins are created in a loop from configured mode ids, so the registered boxed plugin has no concrete type name at this call site.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1117-1121: the id.starts_with(\"phoenix.bots.modes.\") branch registers the caller-supplied Arc\u003cdyn PhoenixPlugin\u003e from the dynamic bot-mode family.",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/verify-botmode-kanban.ps1 ; expected exit 0 and a kanban card created through the bound bot\u0027s focus mode.",
@@ -343,7 +342,7 @@
                                                                    "status":  "active"
                                                                },
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1157",
+                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1198",
                                                                    "reason":  "Subagent extension plugins (preset/role/strategy/planner/executor/verifier/recovery/collector) are injected as boxed trait objects; the concrete extension type is chosen by the caller\u0027s id, not by the registration call.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1136-1143: the id-kind match branch adds SubagentExtensionRegistry::SERVICE to accessible_services and registers the caller-supplied Arc\u003cdyn PhoenixPlugin\u003e.",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and the subagent extension registries resolvable at startup.",
@@ -357,7 +356,7 @@
                                                                    "status":  "active"
                                                                },
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1194",
+                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1235",
                                                                    "reason":  "A plugin whose manifest requests routes.register is registered from a boxed trait object supplied by the caller; the route namespace is runtime data, so the checker cannot name the plugin type.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1172-1178: the requested_permissions.contains(\"routes.register\") branch registers the caller-supplied Arc\u003cdyn PhoenixPlugin\u003e.",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/qa-crud-smoke.ps1 ; expected exit 0 with the plugin route present in /api/plugins and responding without 404.",
@@ -371,7 +370,7 @@
                                                                    "status":  "active"
                                                                },
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1213",
+                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1254",
                                                                    "reason":  "The declarative fallback registers a caller-supplied boxed plugin whose manifest is the only source of truth; there is no concrete type to attribute in the static scan.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1179-1193: the fallback branch extends grants from plugin.manifest().requested_permissions and registers the Arc\u003cdyn PhoenixPlugin\u003e from extra_plugins.",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/qa-crud-smoke.ps1 ; expected exit 0; an ungranted fallback surface fails composition with a visible mount error rather than being silently skipped.",
@@ -385,7 +384,7 @@
                                                                    "status":  "active"
                                                                },
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1306",
+                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1355",
                                                                    "reason":  "Shared tool-family bundles are built from the configured tool families and the live ToolRegistry; the bundle type is a local host type with a runtime id, so add_shared_family_plugin cannot be attributed to one statically named plugin.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1200-1290 drives the (id, category, subcategory, family) tuples through shared_bundle_plugin(id, ..., \u0026shared_tool_registry) and registers each returned bundle (call site at lib.rs:1285).",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 with the configured tool families listed in /api/toolsets.",
@@ -399,7 +398,7 @@
                                                                    "status":  "active"
                                                                },
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1718",
+                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1794",
                                                                    "reason":  "add_shared_family_plugin is a generic registration helper; the value is a host-local SharedToolBundlePlugin whose id and capabilities come from the runtime ToolRegistry, so there is no concrete definition id for the checker to resolve.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1689-1698: fn add_shared_family_plugin(..., plugin: SharedToolBundlePlugin) obtains manifest.id at runtime and calls plugins.register(Arc::new(plugin)).",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and non-empty tool family bundles in /api/toolsets.",
@@ -413,7 +412,7 @@
                                                                    "status":  "active"
                                                                },
                                                                {
-                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1735",
+                                                                   "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1811",
                                                                    "reason":  "add_builtin_plugin is a generic helper over P: PhoenixPlugin; every caller passes a different concrete type, so the single register(Arc::new(plugin)) site has no statically attributable plugin id.",
                                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1700-1716: fn add_builtin_plugin\u003cP\u003e builds activation from P\u0027s runtime manifest and calls plugins.register(Arc::new(plugin)); callers across build_tooling_with pass many distinct plugin types.",
                                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and all builtin plugins listed as active in /api/plugins.",
@@ -466,12 +465,12 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  19
+                        "library_evidence":  20
                     },
                     {
                         "id":  "phoenix.agent_eye",
                         "type":  "AgentEyePlugin",
-                        "definition":  "crates/plugins/agents/phoenix-agent-eye/src/lib.rs:37",
+                        "definition":  "crates/plugins/agents/phoenix-agent-eye/src/lib.rs:38",
                         "registered_at":  [
 
                                           ],
@@ -502,7 +501,7 @@
                     {
                         "id":  "phoenix.agent.runner",
                         "type":  "AgentRunnerPlugin",
-                        "definition":  "crates/plugins/agents/phoenix-agent/src/loop_contract.rs:101",
+                        "definition":  "crates/plugins/agents/phoenix-agent/src/loop_contract.rs:118",
                         "registered_at":  [
 
                                           ],
@@ -528,12 +527,12 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  27
+                        "library_evidence":  29
                     },
                     {
                         "id":  "phoenix.api.core",
                         "type":  "ApiPlugin",
-                        "definition":  "crates/hosts/phoenix-api/src/plugin.rs:55",
+                        "definition":  "crates/hosts/phoenix-api/src/plugin.rs:194",
                         "registered_at":  [
 
                                           ],
@@ -559,7 +558,7 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  4
+                        "library_evidence":  5
                     },
                     {
                         "id":  "phoenix.artifact",
@@ -595,9 +594,9 @@
                     {
                         "id":  "phoenix.observability.audit",
                         "type":  "AuditRecorderPlugin",
-                        "definition":  "crates/platform/storage/phoenix-storage-facade/src/support/audit_recorder.rs:248",
+                        "definition":  "crates/platform/storage/phoenix-storage-facade/src/support/audit_recorder.rs:257",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:708"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:744"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -632,7 +631,7 @@
                         "consumer_count":  2,
                         "reachable":  true,
                         "classification":  "reachable",
-                        "library_evidence":  1
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.automation.core",
@@ -695,14 +694,14 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  10
+                        "library_evidence":  14
                     },
                     {
                         "id":  "phoenix.bots.modes.{}",
                         "type":  "BotFocusModePlugin",
-                        "definition":  "crates/plugins/work/phoenix-bot/src/modes/mod.rs:168",
+                        "definition":  "crates/plugins/work/phoenix-bot/src/modes/mod.rs:166",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:897"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:926"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -726,14 +725,14 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "family_template",
-                        "library_evidence":  10
+                        "library_evidence":  14
                     },
                     {
                         "id":  "phoenix.bots.mode_registry",
                         "type":  "BotFocusModeRegistryPlugin",
-                        "definition":  "crates/plugins/work/phoenix-bot/src/modes/mod.rs:122",
+                        "definition":  "crates/plugins/work/phoenix-bot/src/modes/mod.rs:120",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:864"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:893"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -762,7 +761,7 @@
                         "consumer_count":  1,
                         "reachable":  true,
                         "classification":  "reachable",
-                        "library_evidence":  10
+                        "library_evidence":  14
                     },
                     {
                         "id":  "phoenix.brain",
@@ -824,12 +823,12 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  3
+                        "library_evidence":  4
                     },
                     {
                         "id":  "phoenix.channels.core",
                         "type":  "ChannelsPlugin",
-                        "definition":  "crates/plugins/protocols/phoenix-channels/src/lib.rs:104",
+                        "definition":  "crates/plugins/protocols/phoenix-channels/src/lib.rs:114",
                         "registered_at":  [
 
                                           ],
@@ -860,7 +859,7 @@
                     {
                         "id":  "phoenix.codeintel.core",
                         "type":  "CodeIntelPlugin",
-                        "definition":  "crates/plugins/memory/phoenix-graph-engine/src/codeintel/mod.rs:33",
+                        "definition":  "crates/plugins/memory/phoenix-graph-engine/src/codeintel/mod.rs:31",
                         "registered_at":  [
 
                                           ],
@@ -953,7 +952,7 @@
                     {
                         "id":  "phoenix.api.collaboration",
                         "type":  "CollaborationApiPlugin",
-                        "definition":  "crates/hosts/phoenix-api-collaboration/src/collaboration/mod.rs:33",
+                        "definition":  "crates/hosts/phoenix-api-collaboration/src/collaboration/mod.rs:34",
                         "registered_at":  [
 
                                           ],
@@ -1015,7 +1014,7 @@
                     {
                         "id":  "phoenix.company.core",
                         "type":  "CompanyPlugin",
-                        "definition":  "crates/plugins/work/phoenix-company/src/lib.rs:202",
+                        "definition":  "crates/plugins/work/phoenix-company/src/lib.rs:201",
                         "registered_at":  [
 
                                           ],
@@ -1046,9 +1045,45 @@
                         "library_evidence":  6
                     },
                     {
+                        "id":  "phoenix.computer_use.core",
+                        "type":  "ComputerUsePlugin",
+                        "definition":  "crates/plugins/tools/phoenix-computer-use/src/plugin.rs:68",
+                        "registered_at":  [
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1880"
+                                          ],
+                        "registered":  true,
+                        "contributions":  {
+                                              "services":  [
+
+                                                           ],
+                                              "tools":  [
+
+                                                        ],
+                                              "routes":  [
+
+                                                         ]
+                                          },
+                        "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
+                        "consumers":  [
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.computer_use.core",
+                                              "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
+                                              "line":  32
+                                          }
+                                      ],
+                        "consumer_count":  1,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  1
+                    },
+                    {
                         "id":  "phoenix.concurrency.core",
                         "type":  "ConcurrencyPlugin",
-                        "definition":  "crates/platform/runtime/phoenix-utils/src/concurrency/plugin.rs:35",
+                        "definition":  "crates/platform/runtime/phoenix-utils/src/concurrency/plugin.rs:34",
                         "registered_at":  [
 
                                           ],
@@ -1079,7 +1114,7 @@
                     {
                         "id":  "phoenix.continuity.core",
                         "type":  "ContinuityPlugin",
-                        "definition":  "crates/platform/storage/phoenix-storage-continuity/src/continuity/plugin.rs:31",
+                        "definition":  "crates/platform/storage/phoenix-storage-continuity/src/continuity/plugin.rs:29",
                         "registered_at":  [
 
                                           ],
@@ -1112,7 +1147,7 @@
                         "type":  "DecisionsPlugin",
                         "definition":  "crates/plugins/governance/phoenix-decisions/src/plugin.rs:126",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1102"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1143"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1178,14 +1213,14 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "family_template",
-                        "library_evidence":  27
+                        "library_evidence":  29
                     },
                     {
                         "id":  "phoenix.subagents.provider_registry",
                         "type":  "DelegationRegistryPlugin",
-                        "definition":  "crates/plugins/agents/phoenix-agent/src/delegation.rs:529",
+                        "definition":  "crates/plugins/agents/phoenix-agent/src/delegation.rs:534",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:847"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:876"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1208,18 +1243,127 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.provider_registry",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  25
+                                              "line":  42
                                           }
                                       ],
                         "consumer_count":  1,
                         "reachable":  true,
                         "classification":  "reachable",
-                        "library_evidence":  27
+                        "library_evidence":  29
+                    },
+                    {
+                        "id":  "phoenix.desktop.control",
+                        "type":  "DesktopControlPlugin",
+                        "definition":  "crates/plugins/desktop/phoenix-desktop-control/src/plugin.rs:197",
+                        "registered_at":  [
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1890"
+                                          ],
+                        "registered":  true,
+                        "contributions":  {
+                                              "services":  [
+
+                                                           ],
+                                              "tools":  [
+
+                                                        ],
+                                              "routes":  [
+
+                                                         ]
+                                          },
+                        "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
+                        "consumers":  [
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.desktop.control",
+                                              "path":  "crates/hosts/phoenix-api-execution/src/execution/operator.rs",
+                                              "line":  11
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.desktop.control",
+                                              "path":  "crates/hosts/phoenix-api-kernel/src/desktop_dispatch.rs",
+                                              "line":  6
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.desktop.control",
+                                              "path":  "crates/hosts/phoenix-host-composition/src/desktop_dispatch.rs",
+                                              "line":  5
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.desktop.control",
+                                              "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
+                                              "line":  28
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.desktop.control",
+                                              "path":  "crates/plugins/tools/phoenix-mcp/src/servers/desktop/mod.rs",
+                                              "line":  70
+                                          }
+                                      ],
+                        "consumer_count":  5,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  2
+                    },
+                    {
+                        "id":  "phoenix.desktop.native",
+                        "type":  "DesktopNativePlugin",
+                        "definition":  "crates/plugins/desktop/phoenix-desktop-native/src/plugin.rs:41",
+                        "registered_at":  [
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1840",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1850"
+                                          ],
+                        "registered":  true,
+                        "contributions":  {
+                                              "services":  [
+                                                               "phoenix.desktop.driver"
+                                                           ],
+                                              "tools":  [
+
+                                                        ],
+                                              "routes":  [
+
+                                                         ]
+                                          },
+                        "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
+                        "consumers":  [
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.desktop.native",
+                                              "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
+                                              "line":  26
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.desktop.driver",
+                                              "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
+                                              "line":  34
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.desktop.driver",
+                                              "path":  "crates/plugins/desktop/phoenix-desktop-control/src/plugin.rs",
+                                              "line":  13
+                                          }
+                                      ],
+                        "consumer_count":  3,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.durable",
                         "type":  "DurablePlugin",
-                        "definition":  "crates/platform/durable/phoenix-durable-plugin/src/plugin.rs:166",
+                        "definition":  "crates/platform/durable/phoenix-durable-plugin/src/plugin.rs:179",
                         "registered_at":  [
 
                                           ],
@@ -1244,19 +1388,19 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-api/src/lib.rs",
-                                              "line":  812
+                                              "line":  888
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-api-kernel/src/lib.rs",
-                                              "line":  801
+                                              "line":  878
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-cli/src/server/serve.rs",
-                                              "line":  871
+                                              "line":  1417
                                           },
                                           {
                                               "kind":  "explicit",
@@ -1311,7 +1455,7 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  4
+                        "library_evidence":  5
                     },
                     {
                         "id":  "phoenix.evals.diagnostics",
@@ -1347,7 +1491,7 @@
                     {
                         "id":  "phoenix.api.evolution",
                         "type":  "EvolutionApiPlugin",
-                        "definition":  "crates/hosts/phoenix-api-evolution/src/evolution/mod.rs:26",
+                        "definition":  "crates/hosts/phoenix-api-evolution/src/evolution/mod.rs:27",
                         "registered_at":  [
 
                                           ],
@@ -1411,8 +1555,8 @@
                         "type":  "ExpertPanelPlugin",
                         "definition":  "crates/plugins/agents/phoenix-agent/src/experts.rs:174",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:844",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1137"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:873",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1178"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1441,14 +1585,14 @@
                         "consumer_count":  1,
                         "reachable":  true,
                         "classification":  "reachable",
-                        "library_evidence":  27
+                        "library_evidence":  29
                     },
                     {
                         "id":  "phoenix.tools.filesystem",
                         "type":  "FilesystemPlugin",
-                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:6956",
+                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:7388",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:924"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:953"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1471,18 +1615,18 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.tools.filesystem",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  28
+                                              "line":  45
                                           }
                                       ],
                         "consumer_count":  1,
                         "reachable":  true,
                         "classification":  "reachable",
-                        "library_evidence":  27
+                        "library_evidence":  33
                     },
                     {
                         "id":  "phoenix.fleet.core",
                         "type":  "FleetPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-fleet/src/lib.rs:24",
+                        "definition":  "crates/plugins/delegation/phoenix-fleet/src/lib.rs:46",
                         "registered_at":  [
 
                                           ],
@@ -1515,8 +1659,8 @@
                         "type":  "GoalsPlugin",
                         "definition":  "crates/plugins/goals/phoenix-goals-core/src/plugin.rs:34",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:805",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:811"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:834",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:840"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1539,13 +1683,13 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.goals.core",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  30
+                                              "line":  47
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "/api/plugins/phoenix.goals.core/v1",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  31
+                                              "line":  48
                                           }
                                       ],
                         "consumer_count":  2,
@@ -1587,7 +1731,7 @@
                     {
                         "id":  "phoenix.governance.core",
                         "type":  "GovernancePlugin",
-                        "definition":  "crates/plugins/governance/phoenix-governance/src/lib.rs:82",
+                        "definition":  "crates/plugins/governance/phoenix-governance/src/lib.rs:91",
                         "registered_at":  [
 
                                           ],
@@ -1650,11 +1794,47 @@
                         "library_evidence":  7
                     },
                     {
+                        "id":  "phoenix.grounding",
+                        "type":  "GroundingPlugin",
+                        "definition":  "crates/plugins/models/phoenix-grounding/src/plugin.rs:178",
+                        "registered_at":  [
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1865"
+                                          ],
+                        "registered":  true,
+                        "contributions":  {
+                                              "services":  [
+                                                               "phoenix.desktop.grounding"
+                                                           ],
+                                              "tools":  [
+
+                                                        ],
+                                              "routes":  [
+
+                                                         ]
+                                          },
+                        "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
+                        "consumers":  [
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.grounding",
+                                              "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
+                                              "line":  30
+                                          }
+                                      ],
+                        "consumer_count":  1,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  1
+                    },
+                    {
                         "id":  "phoenix.groupchat",
                         "type":  "GroupChatPlugin",
-                        "definition":  "crates/plugins/work/phoenix-groupchat/src/lib.rs:49",
+                        "definition":  "crates/plugins/work/phoenix-groupchat/src/lib.rs:57",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1184"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1225"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1676,6 +1856,18 @@
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "group_chat",
+                                              "path":  "crates/hosts/phoenix-api-collaboration/src/collaboration/groups.rs",
+                                              "line":  1415
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "group_chat",
+                                              "path":  "crates/hosts/phoenix-api-collaboration/src/collaboration/live.rs",
+                                              "line":  13
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "group_chat",
                                               "path":  "crates/plugins/delegation/phoenix-subagents/src/advanced.rs",
                                               "line":  509
                                           },
@@ -1683,36 +1875,36 @@
                                               "kind":  "explicit",
                                               "artifact":  "group_chat",
                                               "path":  "crates/plugins/delegation/phoenix-swarm/src/swarms/types.rs",
-                                              "line":  260
+                                              "line":  268
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "group_chat",
                                               "path":  "crates/plugins/delegation/phoenix-swarm/src/swarms/structures/auto_swarm_builder.rs",
-                                              "line":  76
+                                              "line":  73
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "group_chat",
                                               "path":  "crates/plugins/tools/phoenix-tools/src/lib.rs",
-                                              "line":  30
+                                              "line":  31
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "group_chat",
                                               "path":  "crates/plugins/work/phoenix-messages/src/storage/surrealdb.rs",
-                                              "line":  123
+                                              "line":  153
                                           }
                                       ],
-                        "consumer_count":  5,
+                        "consumer_count":  7,
                         "reachable":  true,
                         "classification":  "reachable",
-                        "library_evidence":  3
+                        "library_evidence":  5
                     },
                     {
                         "id":  "phoenix.journal",
                         "type":  "JournalPlugin",
-                        "definition":  "crates/plugins/memory/phoenix-journal/src/lib.rs:46",
+                        "definition":  "crates/plugins/memory/phoenix-journal/src/lib.rs:47",
                         "registered_at":  [
 
                                           ],
@@ -1743,7 +1935,7 @@
                     {
                         "id":  "phoenix.kanban.core",
                         "type":  "KanbanPlugin",
-                        "definition":  "crates/plugins/work/phoenix-kanban/src/lib.rs:444",
+                        "definition":  "crates/plugins/work/phoenix-kanban/src/lib.rs:452",
                         "registered_at":  [
 
                                           ],
@@ -1770,13 +1962,13 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.kanban.core",
                                               "path":  "frontend/src/lib/kanban.ts",
-                                              "line":  127
+                                              "line":  163
                                           }
                                       ],
                         "consumer_count":  1,
                         "reachable":  true,
                         "classification":  "reachable",
-                        "library_evidence":  10
+                        "library_evidence":  13
                     },
                     {
                         "id":  "phoenix.learning.graph",
@@ -1807,14 +1999,14 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  6
+                        "library_evidence":  9
                     },
                     {
                         "id":  "phoenix.memory.stateful_agent",
                         "type":  "LettaPlugin",
                         "definition":  "crates/plugins/memory/phoenix-memory-letta/src/letta/plugin.rs:44",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1028"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1056"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1837,13 +2029,13 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.letta.service",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  34
+                                              "line":  51
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.memory.stateful_agent",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  33
+                                              "line":  50
                                           }
                                       ],
                         "consumer_count":  2,
@@ -1854,10 +2046,10 @@
                     {
                         "id":  "phoenix.memory.core",
                         "type":  "MemoryPlugin",
-                        "definition":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs:602",
+                        "definition":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs:598",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-cli/src/cognitive/memory.rs:392",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:784"
+                                              "crates/hosts/phoenix-cli/src/cognitive/memory.rs:416",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:813"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1884,19 +2076,19 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.memory.consolidation",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
-                                              "line":  1440
+                                              "line":  1488
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.memory.preferences",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
-                                              "line":  1445
+                                              "line":  1493
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.memory.context",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
-                                              "line":  1435
+                                              "line":  1483
                                           }
                                       ],
                         "consumer_count":  3,
@@ -1994,7 +2186,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.memory.retrieval.service",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
-                                              "line":  1431
+                                              "line":  1479
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2005,7 +2197,7 @@
                     {
                         "id":  "phoenix.messages.core",
                         "type":  "MessagesPlugin",
-                        "definition":  "crates/plugins/work/phoenix-messages/src/lib.rs:299",
+                        "definition":  "crates/plugins/work/phoenix-messages/src/lib.rs:301",
                         "registered_at":  [
 
                                           ],
@@ -2033,7 +2225,7 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  3
+                        "library_evidence":  5
                     },
                     {
                         "id":  "phoenix.models.catalog",
@@ -2070,7 +2262,7 @@
                     {
                         "id":  "phoenix.config.models",
                         "type":  "ModelConfigPlugin",
-                        "definition":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs:242",
+                        "definition":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs:478",
                         "registered_at":  [
 
                                           ],
@@ -2095,7 +2287,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.config.models",
                                               "path":  "crates/hosts/phoenix-cli/src/commands/config/models.rs",
-                                              "line":  41
+                                              "line":  44
                                           },
                                           {
                                               "kind":  "explicit",
@@ -2113,7 +2305,7 @@
                         "consumer_count":  3,
                         "reachable":  true,
                         "classification":  "reachable",
-                        "library_evidence":  3
+                        "library_evidence":  4
                     },
                     {
                         "id":  "phoenix.multimodal",
@@ -2149,7 +2341,7 @@
                     {
                         "id":  "phoenix.persistence.core",
                         "type":  "PersistencePlugin",
-                        "definition":  "crates/platform/storage/phoenix-storage-persistence/src/persistence/plugin.rs:68",
+                        "definition":  "crates/platform/storage/phoenix-storage-persistence/src/persistence/plugin.rs:70",
                         "registered_at":  [
 
                                           ],
@@ -2180,7 +2372,7 @@
                     {
                         "id":  "phoenix.bot.core",
                         "type":  "PhoenixBotPlugin",
-                        "definition":  "crates/plugins/work/phoenix-bot/src/lib.rs:340",
+                        "definition":  "crates/plugins/work/phoenix-bot/src/lib.rs:391",
                         "registered_at":  [
 
                                           ],
@@ -2203,19 +2395,42 @@
                                                    "route_mounting"
                                                ],
                         "consumers":  [
-
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.bot.core",
+                                              "path":  "crates/hosts/phoenix-api-company-workforce/src/bot_roster.rs",
+                                              "line":  9
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "/api/plugins/phoenix.bot.core/v1",
+                                              "path":  "crates/hosts/phoenix-api-company-workforce/src/bot_roster.rs",
+                                              "line":  9
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.bot.core",
+                                              "path":  "crates/hosts/phoenix-api-company-workforce/src/bot_settings.rs",
+                                              "line":  8
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "/api/plugins/phoenix.bot.core/v1",
+                                              "path":  "crates/hosts/phoenix-api-company-workforce/src/bot_settings.rs",
+                                              "line":  8
+                                          }
                                       ],
-                        "consumer_count":  0,
-                        "reachable":  false,
-                        "classification":  "library_only",
-                        "library_evidence":  10
+                        "consumer_count":  4,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  14
                     },
                     {
                         "id":  "phoenix.link",
                         "type":  "PhoenixLinkPlugin",
-                        "definition":  "crates/plugins/integrations/phoenix-link/src/lib.rs:463",
+                        "definition":  "crates/plugins/integrations/phoenix-link/src/lib.rs:464",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:770"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:799"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -2238,7 +2453,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.link",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  36
+                                              "line":  53
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2249,7 +2464,7 @@
                     {
                         "id":  "phoenix.proactive.core",
                         "type":  "ProactivePlugin",
-                        "definition":  "crates/plugins/proactive/phoenix-proactive/src/plugin.rs:141",
+                        "definition":  "crates/plugins/proactive/phoenix-proactive/src/plugin.rs:234",
                         "registered_at":  [
 
                                           ],
@@ -2276,24 +2491,24 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.proactive.core",
                                               "path":  "frontend/src/lib/proactive.ts",
-                                              "line":  334
+                                              "line":  372
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.proactive.core",
                                               "path":  "frontend/src/components/sections/ProactiveSection.tsx",
-                                              "line":  394
+                                              "line":  504
                                           }
                                       ],
                         "consumer_count":  2,
                         "reachable":  true,
                         "classification":  "reachable",
-                        "library_evidence":  4
+                        "library_evidence":  5
                     },
                     {
                         "id":  "phoenix.projects.core",
                         "type":  "ProjectsPlugin",
-                        "definition":  "crates/plugins/work/phoenix-projects/src/lib.rs:339",
+                        "definition":  "crates/plugins/work/phoenix-projects/src/lib.rs:334",
                         "registered_at":  [
 
                                           ],
@@ -2362,7 +2577,7 @@
                     {
                         "id":  "phoenix.agent.runs",
                         "type":  "RunsSurfacePlugin",
-                        "definition":  "crates/plugins/agents/phoenix-agent/src/runs_surface.rs:377",
+                        "definition":  "crates/plugins/agents/phoenix-agent/src/runs_surface.rs:418",
                         "registered_at":  [
 
                                           ],
@@ -2388,15 +2603,15 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  27
+                        "library_evidence":  29
                     },
                     {
                         "id":  "phoenix.orchestration.scheduler",
                         "type":  "SchedulerPlugin",
                         "definition":  "crates/plugins/scheduling/phoenix-scheduler/src/plugin.rs:36",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:787",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:792"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:816",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:821"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -2419,7 +2634,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.scheduler.service",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
-                                              "line":  1337
+                                              "line":  1386
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2430,7 +2645,7 @@
                     {
                         "id":  "phoenix.security.core",
                         "type":  "SecurityPlugin",
-                        "definition":  "crates/platform/security/phoenix-security/src/plugin.rs:34",
+                        "definition":  "crates/platform/security/phoenix-security/src/plugin.rs:44",
                         "registered_at":  [
 
                                           ],
@@ -2456,14 +2671,14 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  120
+                        "library_evidence":  137
                     },
                     {
                         "id":  "phoenix.session.format",
                         "type":  "SessionFormatPlugin",
-                        "definition":  "crates/plugins/memory/phoenix-session-format/src/lib.rs:297",
+                        "definition":  "crates/plugins/memory/phoenix-session-format/src/lib.rs:295",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1038"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1066"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -2486,13 +2701,13 @@
                                               "kind":  "explicit",
                                               "artifact":  "session.format",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  38
+                                              "line":  55
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.session.format",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  38
+                                              "line":  55
                                           }
                                       ],
                         "consumer_count":  2,
@@ -2503,7 +2718,7 @@
                     {
                         "id":  "phoenix.spill",
                         "type":  "SpillPlugin",
-                        "definition":  "crates/plugins/tools/phoenix-tools/src/spill_store.rs:320",
+                        "definition":  "crates/plugins/tools/phoenix-tools/src/spill_store.rs:329",
                         "registered_at":  [
 
                                           ],
@@ -2529,12 +2744,12 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  27
+                        "library_evidence":  33
                     },
                     {
                         "id":  "phoenix.spill",
                         "type":  "SpillPolicyPlugin",
-                        "definition":  "crates/plugins/tools/phoenix-tools/src/spill_store.rs:363",
+                        "definition":  "crates/plugins/tools/phoenix-tools/src/spill_store.rs:372",
                         "registered_at":  [
 
                                           ],
@@ -2560,12 +2775,12 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  27
+                        "library_evidence":  33
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentCollectorContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:823",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:819",
                         "registered_at":  [
 
                                           ],
@@ -2590,7 +2805,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.storage.surreal",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  46
+                                              "line":  62
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2637,7 +2852,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentExecutorContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:747",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:743",
                         "registered_at":  [
 
                                           ],
@@ -2662,7 +2877,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.storage.surreal",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  46
+                                              "line":  62
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2675,8 +2890,8 @@
                         "type":  "SubagentExtensionPlugin",
                         "definition":  "crates/plugins/delegation/phoenix-subagents/src/lib.rs:382",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:908",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:919"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:937",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:948"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -2707,7 +2922,7 @@
                         "type":  "SubagentExtensionRegistryPlugin",
                         "definition":  "crates/plugins/delegation/phoenix-subagents/src/lib.rs:322",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:857"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:886"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -2730,7 +2945,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.extension_registry",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  42
+                                              "line":  59
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2741,7 +2956,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentPlannerContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:589",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:585",
                         "registered_at":  [
 
                                           ],
@@ -2766,7 +2981,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.storage.surreal",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  46
+                                              "line":  62
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2777,7 +2992,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentPresetContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:331",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:327",
                         "registered_at":  [
 
                                           ],
@@ -2802,7 +3017,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.storage.surreal",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  46
+                                              "line":  62
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2813,7 +3028,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentRecoveryContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:660",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:656",
                         "registered_at":  [
 
                                           ],
@@ -2838,7 +3053,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.storage.surreal",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  46
+                                              "line":  62
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2849,7 +3064,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentRoleContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:393",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:389",
                         "registered_at":  [
 
                                           ],
@@ -2874,7 +3089,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.storage.surreal",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  46
+                                              "line":  62
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2910,7 +3125,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.storage.surreal",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  46
+                                              "line":  62
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2921,7 +3136,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentStrategyContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:457",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:453",
                         "registered_at":  [
 
                                           ],
@@ -2946,7 +3161,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.storage.surreal",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  46
+                                              "line":  62
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2957,7 +3172,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentVerifierContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:894",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:890",
                         "registered_at":  [
 
                                           ],
@@ -2982,7 +3197,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.storage.surreal",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  46
+                                              "line":  62
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2993,7 +3208,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentWorkflowContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:530",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:526",
                         "registered_at":  [
 
                                           ],
@@ -3018,7 +3233,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.storage.surreal",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  46
+                                              "line":  62
                                           }
                                       ],
                         "consumer_count":  1,
@@ -3029,7 +3244,7 @@
                     {
                         "id":  "phoenix.superagent",
                         "type":  "SuperagentPlugin",
-                        "definition":  "crates/plugins/proactive/phoenix-superagent/src/lib.rs:205",
+                        "definition":  "crates/plugins/proactive/phoenix-superagent/src/lib.rs:206",
                         "registered_at":  [
 
                                           ],
@@ -3066,7 +3281,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.superagent",
                                               "path":  "frontend/src/lib/proactive.ts",
-                                              "line":  434
+                                              "line":  573
                                           }
                                       ],
                         "consumer_count":  3,
@@ -3079,7 +3294,7 @@
                         "type":  "SurrealSubagentStorePlugin",
                         "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:182",
                         "registered_at":  [
-                                              "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:233"
+                                              "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:229"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -3103,19 +3318,19 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.event_sink",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  48
+                                              "line":  64
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.run_store",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  47
+                                              "line":  63
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.subagents.storage.surreal",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  46
+                                              "line":  62
                                           }
                                       ],
                         "consumer_count":  3,
@@ -3153,19 +3368,19 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.swarm.core",
                                               "path":  "crates/hosts/phoenix-api/src/lib.rs",
-                                              "line":  209
+                                              "line":  222
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "swarm.store",
                                               "path":  "crates/plugins/proactive/phoenix-superagent/src/delegation.rs",
-                                              "line":  196
+                                              "line":  182
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "swarm.config",
                                               "path":  "crates/plugins/proactive/phoenix-superagent/src/delegation.rs",
-                                              "line":  197
+                                              "line":  183
                                           }
                                       ],
                         "consumer_count":  3,
@@ -3208,15 +3423,15 @@
                     {
                         "id":  "phoenix.tools.filesystem",
                         "type":  "ToolBundlePlugin",
-                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:259",
+                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:303",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:935",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:947",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:962",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:974",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:986",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:999",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1617"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:964",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:976",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:991",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1003",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1015",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1028",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1696"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -3239,13 +3454,13 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.tools.filesystem",
                                               "path":  "crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
-                                              "line":  28
+                                              "line":  45
                                           }
                                       ],
                         "consumer_count":  1,
                         "reachable":  true,
                         "classification":  "reachable",
-                        "library_evidence":  27
+                        "library_evidence":  33
                     },
                     {
                         "id":  "phoenix.tools.core",
@@ -3277,7 +3492,7 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  27
+                        "library_evidence":  33
                     },
                     {
                         "id":  "phoenix.models.usage",
@@ -3313,7 +3528,7 @@
                     {
                         "id":  "phoenix.diagnostics.vitals",
                         "type":  "VitalsPlugin",
-                        "definition":  "crates/plugins/diagnostics/phoenix-vitals/src/plugin.rs:38",
+                        "definition":  "crates/plugins/diagnostics/phoenix-vitals/src/plugin.rs:48",
                         "registered_at":  [
 
                                           ],
@@ -3344,7 +3559,38 @@
                     {
                         "id":  "phoenix.voice.core",
                         "type":  "VoicePlugin",
-                        "definition":  "crates/plugins/tools/phoenix-voice/src/plugin.rs:33",
+                        "definition":  "crates/plugins/tools/phoenix-voice/src/plugin.rs:53",
+                        "registered_at":  [
+
+                                          ],
+                        "registered":  false,
+                        "contributions":  {
+                                              "services":  [
+
+                                                           ],
+                                              "tools":  [
+
+                                                        ],
+                                              "routes":  [
+
+                                                         ]
+                                          },
+                        "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
+                        "consumers":  [
+
+                                      ],
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
+                    },
+                    {
+                        "id":  "phoenix.web",
+                        "type":  "WebPlugin",
+                        "definition":  "crates/hosts/phoenix-web/src/lib.rs:122",
                         "registered_at":  [
 
                                           ],
@@ -3371,37 +3617,6 @@
                         "reachable":  false,
                         "classification":  "library_only",
                         "library_evidence":  4
-                    },
-                    {
-                        "id":  "phoenix.web",
-                        "type":  "WebPlugin",
-                        "definition":  "crates/hosts/phoenix-web/src/lib.rs:121",
-                        "registered_at":  [
-
-                                          ],
-                        "registered":  false,
-                        "contributions":  {
-                                              "services":  [
-
-                                                           ],
-                                              "tools":  [
-
-                                                        ],
-                                              "routes":  [
-
-                                                         ]
-                                          },
-                        "has_contribution":  false,
-                        "runtime_seam_hints":  [
-
-                                               ],
-                        "consumers":  [
-
-                                      ],
-                        "consumer_count":  0,
-                        "reachable":  false,
-                        "classification":  "library_only",
-                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.workforce.core",
@@ -3439,10 +3654,10 @@
                     {
                         "id":  "phoenix.company.workspace",
                         "type":  "WorkspacePlugin",
-                        "definition":  "crates/plugins/work/phoenix-company-workspace/src/lib.rs:2390",
+                        "definition":  "crates/plugins/work/phoenix-company-workspace/src/lib.rs:2425",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:720",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:732"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:756",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:765"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -3502,7 +3717,7 @@
                         "consumer_count":  6,
                         "reachable":  true,
                         "classification":  "reachable",
-                        "library_evidence":  1
+                        "library_evidence":  2
                     }
                 ]
 }

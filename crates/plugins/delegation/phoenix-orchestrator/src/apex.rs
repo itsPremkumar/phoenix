@@ -862,8 +862,4 @@ mod tests {
         assert!(!ApexAgentRole::Observer.requires_isolated_workspace());
         assert!(ApexAgentRole::Reviewer.is_reviewer());
     }
-
-    pub fn get_mode() -> &'static str {
-        "off"
-    }
 }

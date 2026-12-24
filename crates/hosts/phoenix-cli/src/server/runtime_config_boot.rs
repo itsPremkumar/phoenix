@@ -55,7 +55,7 @@ pub(crate) const OPERATOR_FILE: &str = "operator.toml";
 /// Optional plugin enablement overlay (`[plugins.<id>] enabled = ...`).
 pub(crate) const PLUGIN_ENABLEMENT_FILE: &str = "plugins.toml";
 
-/// Why [`RuntimeConfigBoot::start`] failed.
+/// Why [`RuntimeConfigBoot::start_with_model_config`] failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RuntimeConfigBootError {
     /// Fatal: the boot snapshot does not pass whole-candidate validation.
@@ -63,7 +63,7 @@ pub(crate) enum RuntimeConfigBootError {
     /// Fatal: startup could not resolve runtime configuration files on the
     /// blocking pool.
     TargetDiscoveryFailed { reason: String },
-    /// Non-fatal when raised through [`RuntimeConfigBoot::start`]: the
+    /// Non-fatal when raised through [`RuntimeConfigBoot::start_with_model_config`]: the
     /// watcher could not be started, so the boot snapshot keeps serving with
     /// no live reloads.
     WatcherUnavailable { reason: String },
@@ -140,6 +140,7 @@ impl RuntimeConfigBoot {
     /// cannot be started is not: the boot handle is returned without a
     /// watcher and a warning is emitted
     /// ([`RuntimeConfigBootError::WatcherUnavailable`]).
+    #[cfg(test)]
     pub(crate) async fn start(
         config: impl Into<Arc<Config>>,
         base: &Path,
@@ -147,7 +148,7 @@ impl RuntimeConfigBoot {
         Self::start_with_model_config(config, None, base).await
     }
 
-    /// [`Self::start`] that reuses the already-loaded model configuration.
+    /// Build the boot snapshot, coordinator, and watcher reusing the already-loaded model configuration.
     ///
     /// `serve.rs` loads the editable model configuration before this boot
     /// runs. When that snapshot was applied, its validated catalog is the boot
@@ -173,10 +174,11 @@ impl RuntimeConfigBoot {
         Self::start_with_shared_config(config, snapshot, targets).await
     }
 
-    /// [`Self::start`] with explicit targets.
+    /// Test helper: start with explicit targets.
     ///
     /// The file targets are injected so tests can watch a tempdir without
     /// touching the operator's real `operator.toml` (read-only to tooling).
+    #[cfg(test)]
     async fn start_with_targets(
         config: impl Into<Arc<Config>>,
         targets: WatchTargets,
@@ -184,7 +186,8 @@ impl RuntimeConfigBoot {
         Self::start_with_shared_config(config.into(), None, targets).await
     }
 
-    /// [`Self::start_with_targets`] with an applied model-config snapshot.
+    /// Test helper: start with explicit targets and an applied model-config snapshot.
+    #[cfg(test)]
     async fn start_with_model_config_and_targets(
         config: impl Into<Arc<Config>>,
         model_config: &ModelConfigHandle,
@@ -300,6 +303,7 @@ impl RuntimeConfigBoot {
 
     /// Whether the file watcher is running (`false` on the non-fatal
     /// watcher-unavailable path).
+    #[cfg(test)]
     pub(crate) fn watcher_running(&self) -> bool {
         self.watcher.is_some()
     }

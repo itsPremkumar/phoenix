@@ -18,7 +18,6 @@ phoenix-skills.workspace = true
 phoenix-hooks.workspace = true
 phoenix-memory.workspace = true
 phoenix-models.workspace = true
-phoenix-pipeline.workspace = true
 phoenix-recipes.workspace = true
 phoenix-runtime.workspace = true
 phoenix-security.workspace = true

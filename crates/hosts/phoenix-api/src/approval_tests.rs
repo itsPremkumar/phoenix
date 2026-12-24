@@ -351,11 +351,9 @@ async fn workflow_triggers_and_quarantine_require_authorized_owners(
     .await;
     assert_eq!(workflow_response.status(), StatusCode::CREATED);
     let workflow = json(workflow_response).await;
-    let workflow_id = workflow["id"].as_str();
-    assert!(workflow_id.is_some(), "created workflow must have an id");
-    let Some(workflow_id) = workflow_id else {
-        return;
-    };
+    let workflow_id = workflow["id"]
+        .as_str()
+        .ok_or("created workflow must have an id")?;
 
     let trigger_response = request(
         &app,
@@ -371,11 +369,9 @@ async fn workflow_triggers_and_quarantine_require_authorized_owners(
     .await;
     assert_eq!(trigger_response.status(), StatusCode::CREATED);
     let trigger = json(trigger_response).await;
-    let trigger_id = trigger["id"].as_str();
-    assert!(trigger_id.is_some(), "created trigger must have an id");
-    let Some(trigger_id) = trigger_id else {
-        return;
-    };
+    let trigger_id = trigger["id"]
+        .as_str()
+        .ok_or("created trigger must have an id")?;
 
     assert_eq!(
         request(

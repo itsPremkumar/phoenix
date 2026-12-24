@@ -46,6 +46,8 @@
     "check:backend": "pwsh -NoProfile -ExecutionPolicy Bypass -File ../powershell/entrypoints/dev-backend.ps1 -Mode check -Once"
   },
   "overrides": {
+    "glob@>=9.0.0 <=14.0.5": "^15.0.0",
+    "minimatch@>=7.0.0 <=11.0.7": "^11.0.8",
     "oxc-parser": "0.163.0",
     "postcss-selector-parser@<7.1.6": "^7.1.6",
     "postcss@<8.5.10": "^8.5.10",

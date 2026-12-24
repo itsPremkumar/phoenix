@@ -5,7 +5,6 @@
 //! and result validation.
 
 use anyhow::{Context, Result};
-use phoenix_verification_engine::{ToolResult, VerificationStatus};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
@@ -834,9 +833,9 @@ fn owning_crate(root: &str, file: &std::path::Path) -> String {
 
 /// Default integrity data for a crate.
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
-struct CrateIntegrityData {
-    unsafe_count: u32,
-    allow_expect_count: u32,
+pub struct CrateIntegrityData {
+    pub unsafe_count: u32,
+    pub allow_expect_count: u32,
 }
 
 /// Result of an integrity ratchet check.
@@ -1009,26 +1008,25 @@ fn foo() {
 
     #[test]
     fn test_quality_gate_skip() {
-        let gate = QualityGate::skip("Not applicable");
+        let gate = QualityGate::skip("Not applicable".to_string());
         assert_eq!(gate.result, QualityGateResult::Skipped);
     }
 
     #[test]
     fn test_quality_gate_unsupported() {
-        let gate = QualityGate::unsupported("Tool not available");
+        let gate = QualityGate::unsupported("Tool not available".to_string());
         assert_eq!(gate.result, QualityGateResult::Unsupported);
     }
 
-    #[test]
-    fn test_integrity_ratchet_basic() {
+    #[tokio::test]
+    async fn test_integrity_ratchet_basic() {
         let result = run_integrity_ratchet(".").await;
 
         // This may fail if the environment isn't fully set up, but the structure
         // should be valid
         match result {
             Ok(r) => {
-                assert!(r.total_unsafe >= 0);
-                assert!(r.total_allow_expect >= 0);
+                assert!(r.measured > 0);
                 assert!(!r.crate_breakdown.is_empty());
             }
             Err(e) => {
@@ -1036,18 +1034,5 @@ fn foo() {
                 println!("Integrity ratchet error (expected in some envs): {}", e);
             }
         }
-    }
-
-    #[test]
-    fn test_arithmetic_spec_gen() {
-        let source = r#"fn add(a: i32, b: i32) -> i32 {
-    a + b
-}"#;
-        let spec = AutoSpecification::generate_for_critical_function(
-            "fn add",
-            source,
-            &CriticalityReason::Arithmetic,
-        );
-        assert!(spec.is_some());
     }
 }

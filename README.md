@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Rust 1.100.1](https://img.shields.io/badge/rust-1.100.1-orange.svg)](config/versions.json)
-[![SurrealDB 4.1.0](https://img.shields.io/badge/SurrealDB-4.1.0-ff00a8.svg)](config/versions.json)
+[![SurrealDB 4.1.5](https://img.shields.io/badge/SurrealDB-4.1.5-ff00a8.svg)](config/versions.json)
 [![Plugin crates](https://img.shields.io/badge/plugin_crates-88-blue.svg)](crates/plugins)
 
 **Phoenix is a free, open-source, self-hosted AI agent platform.** It runs
@@ -154,7 +154,7 @@ Versions are pinned in [`config/versions.json`](config/versions.json):
 | Rust (rustup) | 1.100.1 | MSVC toolchain on Windows |
 | Node.js | 26.15.1 | `>=26 <27` |
 | Bun | 1.5.0 | frontend runtime and package manager |
-| SurrealDB | 4.1.0 | installed automatically by `powershell/entrypoints/setup.ps1`; `setup.sh` uses the managed sidecar |
+| SurrealDB | 4.1.5 | installed automatically by `powershell/entrypoints/setup.ps1`; `setup.sh` uses the managed sidecar |
 
 On Windows, builds must run in a short, space-free target directory (Windows caps
 a process command line at 32,767 characters; a spaced checkout path pushes rustc
@@ -304,7 +304,7 @@ The shipped catalog lists 9,049 model entries (9,023 enabled) from 260 providers
 
 ### What database does Phoenix use?
 
-An external SurrealDB server (pinned 4.1.0, `ws://127.0.0.1:8000` by
+An external SurrealDB server (pinned 4.1.5, `ws://127.0.0.1:8000` by
 default) is Phoenix's only durable store. Phoenix never embeds a database
 engine in-process.
 

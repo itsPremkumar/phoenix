@@ -1,6 +1,6 @@
 # Phoenix
 
-> Phoenix is a free, open-source, self-hosted AI agent platform written in Rust. It runs long-lived autonomous AI agents on your own machine — with durable memory in an external SurrealDB server (pinned 4.1.0, over ws://), a plugin-first architecture (88 plugin crates composed by a generic host + plugin SDK), a proactive engine (watch rules, briefs, approval-gated actions, scheduled jobs and automations), a fleet of persona bots, and a web UI, CLI/TUI and local HTTP API. You bring your own model-provider key; the shipped catalog currently holds 9,049 model entries (9,023 enabled) from 260 providers. MIT licensed. Under active development toward production readiness — see the generated status roll-up for current gates.
+> Phoenix is a free, open-source, self-hosted AI agent platform written in Rust. It runs long-lived autonomous AI agents on your own machine — with durable memory in an external SurrealDB server (pinned 4.1.5, over ws://), a plugin-first architecture (88 plugin crates composed by a generic host + plugin SDK), a proactive engine (watch rules, briefs, approval-gated actions, scheduled jobs and automations), a fleet of persona bots, and a web UI, CLI/TUI and local HTTP API. You bring your own model-provider key; the shipped catalog currently holds 9,049 model entries (9,023 enabled) from 260 providers. MIT licensed. Under active development toward production readiness — see the generated status roll-up for current gates.
 
 Phoenix is for developers, power users and small teams who want an always-on AI assistant/workspace on their own infrastructure instead of a hosted chatbot. Every listener binds to 127.0.0.1 by default. SurrealDB is the only durable store; nothing is embedded in-process.
 
@@ -30,7 +30,7 @@ Phoenix is for developers, power users and small teams who want an always-on AI 
 
 ## Key facts
 
-- Language/runtime: Rust 1.100.1 workspace (167 Phoenix crates under `crates/`; 88 plugin crates; 168 effective workspace members), Node 26.15.1 + Bun 1.5.0 frontend, external SurrealDB 4.1.0 server.
+- Language/runtime: Rust 1.100.1 workspace (167 Phoenix crates under `crates/`; 88 plugin crates; 168 effective workspace members), Node 26.15.1 + Bun 1.5.0 frontend, external SurrealDB 4.1.5 server.
 - Providers/models: OpenRouter default (`OPENROUTER_API_KEY`); 9,049 model entries (9,023 enabled; 9,047 unique after case folding) / 260 providers in `config/models.toml` + `config/providers.toml`; default model selected in `operator.toml`. Two ids collide only by case (I1 violation, being resolved).
 - Interfaces: web UI at http://127.0.0.1:8181, CLI (`phoenix exec`, `phoenix tui`, `phoenix service`), local HTTP API; dev UI on port 3000, SurrealDB on 8000, OTLP on 4318.
 - Database: external SurrealDB server only (`ws://127.0.0.1:8000` by default); no embedded storage engine.

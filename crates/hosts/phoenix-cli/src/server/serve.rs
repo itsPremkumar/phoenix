@@ -1061,7 +1061,6 @@ async fn run_startup(
                             "bot_reply",
                         )
                         .in_room(&room_for_answer);
-                        use phoenix_messages::MessagesPluginRepository;
                         repository.save_message(&reply).await?;
                         Ok(reply)
                     }
@@ -2537,28 +2536,6 @@ async fn run_startup(
         sidecar.shutdown().await;
     }
     Ok(())
-}
-
-pub fn build_automation_service_with_repositories(
-    config: &Config,
-    store: phoenix_storage_surrealdb::Store,
-    automation_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::AutomationRepository>,
-    repositories: AgentRepositories,
-    models: phoenix_models::ModelRouter,
-    tools: phoenix_tools::ToolRegistry,
-) -> phoenix_scheduler::automations::AutomationService {
-    let executor =
-        build_automation_executor_with_repositories(config, store, repositories, models, tools);
-    let endpoints = phoenix_scheduler::automations::local_endpoints(config);
-    if !endpoints.is_empty() {
-        tracing::info!(
-            count = endpoints.len(),
-            "the scheduler checks the local provider endpoints before a run"
-        );
-    }
-    phoenix_scheduler::automations::AutomationService::new(automation_repository)
-        .with_executor(executor)
-        .with_preflight(endpoints)
 }
 
 /// Durable repositories shared by background agents and automation executors.
