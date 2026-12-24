@@ -1,4 +1,4 @@
-name: Fuzz smoke
+﻿name: Fuzz smoke
 
 on:
   workflow_dispatch:
@@ -9,24 +9,27 @@ permissions:
   contents: read
 
 jobs:
-  config-parse-smoke:
-    name: Config parse smoke (scheduled)
+  config-parse-fuzz:
+    name: Config parse fuzz smoke (scheduled)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - name: Read tool versions from config/versions.json
-        id: versions
-        shell: pwsh
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Install nightly Rust
         run: |
-          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
-      - name: Install the tested Rust toolchain
-        shell: pwsh
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
-        run: |
-          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
-          rustup default $env:RUSTUP_TOOLCHAIN
-      - name: Run config parser tests (input-boundary smoke)
-        run: cargo test -p phoenix-config --locked -j 1
+          rustup toolchain install nightly --profile minimal
+          rustup default nightly
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Run config_parse fuzz smoke
+        working-directory: fuzz
+        run: cargo +nightly fuzz run config_parse -- -max_total_time=30
+      - name: Upload fuzz artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-artifacts-config-parse
+          path: |
+            fuzz/artifacts/config_parse/
+            fuzz/corpus/config_parse/
+          if-no-files-found: ignore
