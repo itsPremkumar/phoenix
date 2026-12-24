@@ -25,6 +25,32 @@ environment changes cannot leak into a developer shell. Check `$LASTEXITCODE`
 after each command. Stop on failure. Run only one Cargo operation at a time,
 including background builds and watchers.
 
+### Install and use the push gate
+
+Install the locked frontend tools once, then install the repository Git hooks:
+
+```powershell
+Push-Location frontend
+bun install --frozen-lockfile
+bunx lefthook install
+Pop-Location
+```
+
+`git push` runs the frontend typecheck, typed lint and unit suite serially. The
+Rust gate reads Git's pushed refs, checks the pushed commit in a temporary
+worktree, formats changed Rust files, checks all workspace targets with
+warnings denied, then tests the changed crate through the isolated SurrealDB
+runner. Cargo and the isolated test store use shared slots so this gate will
+wait briefly for another authorized run, then stop with a clear retry message.
+Workspace manifest or lockfile changes expand the test scope to the workspace.
+The architecture command prints its current findings but stays report-only
+until its existing backlog reaches the gate's zero-finding threshold.
+CI still runs the complete Rust, frontend, database and browser verification.
+
+For a manual full frontend pass, run `bun run verify` from `frontend/`. The
+backend check inside that command is one-shot and preserves its process exit
+code; it does not start the development watcher.
+
 ### Development compiler cache
 
 PowerShell 7.2+ on Windows uses sccache automatically for build-fast (including

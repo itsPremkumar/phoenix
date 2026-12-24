@@ -40,3 +40,8 @@ pre-push:
       # policy starts a new gate non-blocking and flips it to blocking at zero
       # findings. dependency-cruiser + knip findings are still printed in full.
       run: bunx depcruise src --config ../.dependency-cruiser.cjs --output-type err; bunx knip --no-exit-code
+    - name: changed-scope-rust
+      # The script consumes Git's pre-push ref list, checks the exact pushed
+      # commit in a temporary worktree, and serializes Cargo/isolated DB runs.
+      run: node scripts/qa/pre-push-gate.mjs
+      use_stdin: true

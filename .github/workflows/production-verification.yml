@@ -126,7 +126,7 @@ jobs:
         run: node scripts/inventory/production-inventory.mjs
 
       - name: Verification and packaging contracts
-        run: node --test --test-concurrency=1 scripts/inventory/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/storage-architecture.test.mjs scripts/inventory/surrealdb-audit.test.mjs scripts/packaging/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/packaging/package-production.test.mjs scripts/packaging/production-build.test.mjs scripts/voice-catalog.test.mjs
+        run: node --test --test-concurrency=1 scripts/inventory/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/qa/pre-push-gate.test.mjs scripts/storage-architecture.test.mjs scripts/inventory/surrealdb-audit.test.mjs scripts/packaging/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/packaging/package-production.test.mjs scripts/packaging/production-build.test.mjs scripts/voice-catalog.test.mjs
       - name: Complete declared workspace check with warnings denied
         env:
           CARGO_BUILD_WARNINGS: deny

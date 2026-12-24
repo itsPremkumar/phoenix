@@ -40,8 +40,9 @@
     "test:e2e:ui": "playwright test --ui",
     "coverage:phoenix": "bun scripts/phoenix-coverage.mjs",
     "shots:legibility": "node scripts/ui-legibility-shots.mjs",
-    "verify": "bun run typecheck && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra && bun run test:vitest && bun run check:dist && bun run check:bundle",
-    "verify:release": "bun run verify && bun run test:e2e"
+    "verify": "bun run typecheck && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra && bun run test:vitest && bun run check:dist && bun run check:bundle && bun run check:backend",
+    "verify:release": "bun run verify && bun run test:e2e",
+    "check:backend": "pwsh -NoProfile -ExecutionPolicy Bypass -File ../powershell/entrypoints/dev-backend.ps1 -Mode check -Once"
   },
   "overrides": {
     "oxc-parser": "0.163.0",
