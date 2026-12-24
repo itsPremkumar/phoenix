@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build:
@@ -32,6 +34,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify release tag/source
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/release/verify-release-tag.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Read tool versions from config/versions.json
         id: versions
@@ -73,6 +83,7 @@ jobs:
           cp target/${{ matrix.target }}/release/phoenix dist-pkg/phoenix
           cp -r frontend/dist dist-pkg/frontend/dist
           tar -C dist-pkg -czf phoenix-${{ matrix.target }}.tar.gz .
+          sha256sum phoenix-${{ matrix.target }}.tar.gz > phoenix-${{ matrix.target }}.tar.gz.sha256
 
       - name: Package release archive (Windows)
         if: matrix.archive == 'zip'
@@ -82,6 +93,8 @@ jobs:
           Copy-Item target/${{ matrix.target }}/release/phoenix.exe dist-pkg/phoenix.exe
           Copy-Item -Recurse frontend/dist dist-pkg/frontend/dist
           Compress-Archive -Path dist-pkg/* -DestinationPath phoenix-${{ matrix.target }}.zip
+          $hash = (Get-FileHash -Algorithm SHA256 "phoenix-${{ matrix.target }}.zip").Hash.ToLower()
+          "$hash  phoenix-${{ matrix.target }}.zip" | Set-Content -NoNewline "phoenix-${{ matrix.target }}.zip.sha256"
 
       - name: Upload release asset
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # pinned from mutable @v2 (v2.6.2) on 2026-04-12; update deliberately
@@ -93,6 +106,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify release tag/source
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: node scripts/release/verify-release-tag.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Read tool versions from config/versions.json
         id: versions
