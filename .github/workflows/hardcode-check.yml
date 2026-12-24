@@ -120,6 +120,9 @@ jobs:
       - name: Check generated model rules (blocking)
         run: node scripts/model-config/generate-model-rules.mjs --check
 
+      - name: Test model rule generation across checkout line endings (blocking)
+        run: node --test scripts/model-config/generate-model-rules.test.mjs
+
       - name: Test model config gate positive and negative controls (blocking)
         run: node --test tests/qa-gates/model-config.test.mjs
 

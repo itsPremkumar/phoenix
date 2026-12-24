@@ -13,10 +13,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SCRIPT_ROOT, SPEC, SPEC_PATH, sha256Hex } from "./generate-model-config.mjs";
+import { canonicalSourceBytes, SCRIPT_ROOT, SPEC, SPEC_PATH, sha256Hex } from "./generate-model-config.mjs";
 
 export const RULES_OUTPUT = "crates/contracts/phoenix-model-config/src/rules_generated.rs";
 export const RULES_JS_OUTPUT = "scripts/lib/model-rules.generated.mjs";
+
+/** Hash the canonical LF form so Windows checkout conversion cannot stale generated artifacts. */
+export function hashModelRulesSpec(bytes) {
+  return sha256Hex(canonicalSourceBytes(bytes));
+}
 
 /** Emit a valid Rust string literal, including for control characters. */
 function rustString(value) {
@@ -186,7 +191,7 @@ export function renderModelRules(spec = SPEC, specSha256 = sha256Hex(fs.readFile
 
 /** Generate or verify both rule modules. In --check mode nothing is written. */
 export function generateModelRules(root = SCRIPT_ROOT, { check = false, quiet = false } = {}) {
-  const specSha256 = sha256Hex(fs.readFileSync(SPEC_PATH));
+  const specSha256 = hashModelRulesSpec(fs.readFileSync(SPEC_PATH));
   const outputs = [
     [RULES_OUTPUT, renderModelRules(SPEC, specSha256)],
     [RULES_JS_OUTPUT, renderModelRulesJs(SPEC, specSha256)],
