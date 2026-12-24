@@ -34,7 +34,7 @@
 //!
 //! ## Risk-based quality gates
 //!
-//! ```
+//! ```no_run
 //! use phoenix_verification::{run_quality_gates, RiskLevel};
 //! use std::path::Path;
 //!
@@ -46,12 +46,16 @@
 //!
 //! ## Integrity ratchet
 //!
-//! ```
+//! ```no_run
 //! use phoenix_verification::run_integrity_ratchet;
 //! use std::path::Path;
 //!
+//! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! // Check integrity against baseline
-//! let result = run_integrity_ratchet("C:\\Phoenix").await?;
+//! let result = run_integrity_ratchet(Path::new(".")).await?;
+//! # Ok(())
+//! # }
+//! ```
 pub mod dashboard;
 
 pub use dashboard::{generate_dashboard, generate_status_report, VerificationDashboard};

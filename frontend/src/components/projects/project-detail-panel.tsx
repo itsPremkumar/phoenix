@@ -395,7 +395,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                                           value={editMeta.folder}
                                           onChange={(e) => setEditMeta({ ...editMeta, folder: e.target.value })}
                                           className={inputCls}
-                                          placeholder="C:\work\my-project"
+                                          placeholder="/path/to/my-project"
                                           aria-label="Project folder"
                                         />
                                         <Btn variant="ghost" onClick={() => setFolderPickerFor("edit")}>

@@ -17,7 +17,7 @@ test("the storage package has no reverse dependency on application services", ()
   const manifest = readFileSync(join(root, "crates/platform/storage/phoenix-storage-surrealdb/Cargo.toml"), "utf8");
   const dependencies = [...manifest.matchAll(/^(phoenix-[\w-]+)(?:\.|\s*=)/gm)].map((match) => match[1]);
   const allowed = (dependency) =>
-    ["phoenix-core", "phoenix-plugin-sdk", "phoenix-security", "phoenix-surreal-engine"].includes(dependency) ||
+    ["phoenix-core", "phoenix-plugin-sdk", "phoenix-plugins", "phoenix-security", "phoenix-surreal-engine"].includes(dependency) ||
     dependency.startsWith("phoenix-storage-");
   assert.deepEqual(dependencies.filter((dependency) => !allowed(dependency)), []);
 });

@@ -270,6 +270,24 @@
                            "reason":  "planted literals are the test",
                            "value":  "*",
                            "kind":  "version"
+                       },
+                       {
+                           "path":  "scripts/qa/pre-push-gate.mjs",
+                           "reason":  "short space-free Windows Cargo target directory fallback when PHOENIX_TARGET_DIR and CARGO_TARGET_DIR are unset",
+                           "value":  "C:\\\\phx-t",
+                           "kind":  "machine-path"
+                       },
+                       {
+                           "path":  "config/lfm3-omni.provider.json",
+                           "reason":  "default local llama.cpp LFM3-Omni sidecar loopback endpoint",
+                           "value":  "127.0.0.1:9931",
+                           "kind":  "host"
+                       },
+                       {
+                           "path":  "crates/plugins/models/phoenix-model-providers/src/providers/llama_cpp_omni.rs",
+                           "reason":  "default local llama.cpp LFM3-Omni sidecar loopback endpoint",
+                           "value":  "127.0.0.1:9931",
+                           "kind":  "host"
                        }
                    ]
 }
