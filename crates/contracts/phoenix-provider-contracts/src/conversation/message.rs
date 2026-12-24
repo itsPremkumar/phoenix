@@ -713,7 +713,11 @@ impl From<ContentBlock> for MessageContentBlock {
             ContentBlock::Resource(resource) => {
                 MessageContentBlock::text(extract_text_from_resource(&resource.resource))
             }
-            ContentBlock::Audio(_) => MessageContentBlock::text("[Audio content: not supported]"),
+            ContentBlock::Audio(audio) => MessageContentBlock::text(format!(
+                "[[PHOENIX_AUDIO:{}:{}]]",
+                audio.mime_type,
+                audio.data
+            )),
             _ => MessageContentBlock::text("[Unsupported content]"),
         }
     }
@@ -736,7 +740,11 @@ impl From<PromptMessage> for Message {
             ContentBlock::Resource(resource) => {
                 MessageContentBlock::text(extract_text_from_resource(&resource.resource))
             }
-            ContentBlock::Audio(_) => MessageContentBlock::text("[Audio content: not supported]"),
+            ContentBlock::Audio(audio) => MessageContentBlock::text(format!(
+                "[[PHOENIX_AUDIO:{}:{}]]",
+                audio.mime_type,
+                audio.data
+            )),
             _ => MessageContentBlock::text("[Unsupported content]"),
         };
 

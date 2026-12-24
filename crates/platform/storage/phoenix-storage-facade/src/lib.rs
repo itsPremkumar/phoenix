@@ -6,8 +6,6 @@ pub use phoenix_storage_attachments::*;
 pub use phoenix_storage_backup::*;
 pub use phoenix_storage_company_repos::*;
 pub use phoenix_storage_continuity::*;
-pub use phoenix_storage_contracts::*;
-pub use phoenix_storage_core_repos::*;
 pub use phoenix_storage_memory_records::*;
 pub use phoenix_storage_persistence::*;
 pub use phoenix_storage_records::records;
@@ -15,7 +13,6 @@ pub use phoenix_storage_schema::schema;
 
 pub mod repositories {
     pub use phoenix_storage_company_repos::repositories::*;
-    pub use phoenix_storage_contracts::repositories::*;
     pub use phoenix_storage_core_repos::repositories::*;
     pub use phoenix_storage_desktop_repos::repositories::*;
     pub use phoenix_storage_evolution_repos::repositories::*;

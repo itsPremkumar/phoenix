@@ -1,0 +1,26 @@
+﻿{
+  "name": "llama_cpp_omni",
+  "engine": "llama_cpp_omni",
+  "display_name": "LFM3 Omni (Local llama.cpp)",
+  "description": "Optional local LFM3-Omni-2B via llama.cpp sidecar (text/image/audio/video input, text/speech output).",
+  "api_key_env": "",
+  "base_url": "http://127.0.0.1:9931/v1",
+  "models": [
+    {
+      "name": "LFM3-Omni-2B-GGUF",
+      "context_limit": 32768,
+      "supports_cache_control": false,
+      "reasoning": false
+    }
+  ],
+  "supports_streaming": true,
+  "requires_auth": false,
+  "dynamic_models": false,
+  "model_doc_link": "https://docs.liquid.ai/lfm/models/lfm3-omni-2b",
+  "setup_steps": [
+    "Install llama.cpp >= v0.8.0 (b11960)",
+    "Run: pwsh scripts/setup-lfm3-omni.ps1",
+    "Ensure ffmpeg is in PATH for video input",
+    "Select model/provider: llama_cpp_omni / LFM3-Omni-2B-GGUF"
+  ]
+}
