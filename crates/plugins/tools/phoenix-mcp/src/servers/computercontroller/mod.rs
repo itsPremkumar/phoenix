@@ -143,7 +143,7 @@ pub struct XlsxToolParams {
     pub value: Option<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ComputerControllerServer {
     tool_router: ToolRouter<Self>,
     cache_dir: PathBuf,
@@ -720,7 +720,7 @@ impl ComputerControllerServer {
             .as_ref()
             .map(|p| serde_json::to_value(p).unwrap_or(serde_json::Value::Null));
 
-        let result = crate::servers::computercontroller::docx_tool::docx_tool(
+        let result = docx_tool::docx_tool(
             path,
             operation_str,
             params.content.as_deref(),
@@ -756,13 +756,9 @@ impl ComputerControllerServer {
             PdfOperation::ExtractImages => "extract_images",
         };
 
-        let result = crate::servers::computercontroller::pdf_tool::pdf_tool(
-            path,
-            operation_str,
-            &self.cache_dir,
-        )
-        .await
-        .map_err(|e| ErrorData::new(e.code, e.message, e.data))?;
+        let result = pdf_tool::pdf_tool(path, operation_str, &self.cache_dir)
+            .await
+            .map_err(|e| ErrorData::new(e.code, e.message, e.data))?;
 
         Ok(CallToolResult::success(result))
     }

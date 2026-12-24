@@ -8,7 +8,7 @@ const MAX_EXCEL_COLUMNS: u32 = 16_384;
 const MAX_RANGE_CELLS: u64 = 100_000;
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct WorksheetInfo {
+pub(super) struct WorksheetInfo {
     name: String,
     index: usize,
     column_count: usize,
@@ -16,13 +16,13 @@ pub struct WorksheetInfo {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct CellValue {
+pub(super) struct CellValue {
     value: String,
     formula: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct RangeData {
+pub(super) struct RangeData {
     start_row: u32,
     end_row: u32,
     start_col: u32,
@@ -30,18 +30,18 @@ pub struct RangeData {
     values: Vec<Vec<CellValue>>,
 }
 
-pub struct XlsxTool {
+pub(super) struct XlsxTool {
     workbook: Workbook,
 }
 
 impl XlsxTool {
-    pub fn new<P: AsRef<Path>>(path: P) -> Result<Self> {
+    pub(super) fn new<P: AsRef<Path>>(path: P) -> Result<Self> {
         let workbook =
             umya_spreadsheet::reader::xlsx::read(path).context("Failed to read Excel file")?;
         Ok(Self { workbook })
     }
 
-    pub fn list_worksheets(&self) -> Result<Vec<WorksheetInfo>> {
+    pub(super) fn list_worksheets(&self) -> Result<Vec<WorksheetInfo>> {
         let mut worksheets = Vec::new();
         for (index, worksheet) in self.workbook.sheet_collection().iter().enumerate() {
             let (column_count, row_count) = self.get_worksheet_dimensions(worksheet)?;
@@ -55,13 +55,13 @@ impl XlsxTool {
         Ok(worksheets)
     }
 
-    pub fn get_worksheet_by_name(&self, name: &str) -> Result<&Worksheet> {
+    pub(super) fn get_worksheet_by_name(&self, name: &str) -> Result<&Worksheet> {
         self.workbook
             .sheet_by_name(name)
             .context("Worksheet not found")
     }
 
-    pub fn get_worksheet_by_index(&self, index: usize) -> Result<&Worksheet> {
+    pub(super) fn get_worksheet_by_index(&self, index: usize) -> Result<&Worksheet> {
         self.workbook
             .sheet_collection()
             .get(index)
@@ -85,7 +85,7 @@ impl XlsxTool {
         Ok((max_col, max_row))
     }
 
-    pub fn get_column_names(&self, worksheet: &Worksheet) -> Result<Vec<String>> {
+    pub(super) fn get_column_names(&self, worksheet: &Worksheet) -> Result<Vec<String>> {
         let mut names = Vec::new();
         for col_num in 1..=worksheet.highest_column() {
             if let Some(cell) = worksheet.cell((col_num, 1)) {
@@ -97,7 +97,7 @@ impl XlsxTool {
         Ok(names)
     }
 
-    pub fn get_range(&self, worksheet: &Worksheet, range: &str) -> Result<RangeData> {
+    pub(super) fn get_range(&self, worksheet: &Worksheet, range: &str) -> Result<RangeData> {
         let (start_row, start_col, end_row, end_col) = parse_range(range)?;
         let (row_count, column_count) =
             validate_range_bounds(start_row, start_col, end_row, end_col)?;
@@ -135,7 +135,7 @@ impl XlsxTool {
         })
     }
 
-    pub fn update_cell(
+    pub(super) fn update_cell(
         &mut self,
         worksheet_name: &str,
         row: u32,
@@ -151,13 +151,13 @@ impl XlsxTool {
         Ok(())
     }
 
-    pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+    pub(super) fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
         umya_spreadsheet::writer::xlsx::write(&self.workbook, path)
             .context("Failed to save Excel file")?;
         Ok(())
     }
 
-    pub fn find_in_worksheet(
+    pub(super) fn find_in_worksheet(
         &self,
         worksheet: &Worksheet,
         search_text: &str,
@@ -190,7 +190,12 @@ impl XlsxTool {
         Ok(matches)
     }
 
-    pub fn get_cell_value(&self, worksheet: &Worksheet, row: u32, col: u32) -> Result<CellValue> {
+    pub(super) fn get_cell_value(
+        &self,
+        worksheet: &Worksheet,
+        row: u32,
+        col: u32,
+    ) -> Result<CellValue> {
         let cell = worksheet.cell((col, row)).context("Cell not found")?;
 
         Ok(CellValue {

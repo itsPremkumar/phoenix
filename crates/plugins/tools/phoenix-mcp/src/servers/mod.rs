@@ -90,25 +90,27 @@ macro_rules! builtin {
         fn spawn(r: tokio::io::DuplexStream, w: tokio::io::DuplexStream) {
             spawn_and_serve(stringify!($name), <$server_ty>::new(), (r, w));
         }
-        (stringify!($name), spawn as SpawnServerFn)
+        let spawn: SpawnServerFn = spawn;
+        (stringify!($name), spawn)
     }};
 }
 
-pub static BUILTIN_EXTENSIONS: LazyLock<HashMap<&'static str, SpawnServerFn>> = LazyLock::new(|| {
-    [
-        #[cfg(feature = "autovisualiser")]
-        builtin!(autovisualiser, AutoVisualiserRouter),
-        #[cfg(feature = "computer-controller")]
-        builtin!(computercontroller, ComputerControllerServer),
-        #[cfg(feature = "computer-controller")]
-        builtin!(desktop, DesktopServer),
-        #[cfg(feature = "memory-server")]
-        builtin!(memory, MemoryServer),
-        #[cfg(feature = "memory-server")]
-        builtin!(memory_substrate, SubstrateMemoryServer),
-        #[cfg(feature = "tutorial-server")]
-        builtin!(tutorial, TutorialServer),
-    ]
-    .into_iter()
-    .collect::<HashMap<&'static str, SpawnServerFn>>()
-});
+pub static BUILTIN_EXTENSIONS: LazyLock<HashMap<&'static str, SpawnServerFn>> =
+    LazyLock::new(|| {
+        [
+            #[cfg(feature = "autovisualiser")]
+            builtin!(autovisualiser, AutoVisualiserRouter),
+            #[cfg(feature = "computer-controller")]
+            builtin!(computercontroller, ComputerControllerServer),
+            #[cfg(feature = "computer-controller")]
+            builtin!(desktop, DesktopServer),
+            #[cfg(feature = "memory-server")]
+            builtin!(memory, MemoryServer),
+            #[cfg(feature = "memory-server")]
+            builtin!(memory_substrate, SubstrateMemoryServer),
+            #[cfg(feature = "tutorial-server")]
+            builtin!(tutorial, TutorialServer),
+        ]
+        .into_iter()
+        .collect::<HashMap<&'static str, SpawnServerFn>>()
+    });
