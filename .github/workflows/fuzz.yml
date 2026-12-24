@@ -1,0 +1,32 @@
+name: Fuzz smoke
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  config-parse-smoke:
+    name: Config parse smoke (scheduled)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read tool versions from config/versions.json
+        id: versions
+        shell: pwsh
+        run: |
+          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
+      - name: Install the tested Rust toolchain
+        shell: pwsh
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
+        run: |
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+          rustup default $env:RUSTUP_TOOLCHAIN
+      - name: Run config parser tests (input-boundary smoke)
+        run: cargo test -p phoenix-config --locked -j 1
