@@ -71,6 +71,7 @@ members = [
 "crates/plugins/proactive/phoenix-superagent-integrations",
 "crates/plugins/proactive/phoenix-superagent-core",
 "crates/plugins/memory/phoenix-memory-brain",
+"crates/verification",
 "crates/plugins/memory/phoenix-memory-types",
 "crates/plugins/memory/phoenix-memory-cognition-engine",
 "crates/plugins/memory/phoenix-memory-letta",
@@ -97,6 +98,7 @@ members = [
     "crates/plugins/tools/phoenix-code-mode",
     "crates/plugins/tools/phoenix-tools",
     "crates/plugins/tools/phoenix-skills",
+    "crates/verification",
     "crates/plugins/tools/phoenix-office",
     "crates/plugins/learning/phoenix-learning",
     # Restored gate harness: compiles tests/{crates,integration}/phoenix-arch-tests/gates.rs

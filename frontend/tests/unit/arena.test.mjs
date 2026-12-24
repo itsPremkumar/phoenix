@@ -29,7 +29,7 @@ test("Arena start passes the explicit confirmation and uses the encoded route", 
 });
 
 test("the Arena UI is driven by backend-declared modes and configured competitor limits", () => {
-  const panel = readFileSync(new URL("../../src/components/sections/ArenaPanel.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(new URL("../../src/components/teamops/arena-panel.tsx", import.meta.url), "utf8");
   assert.match(panel, /implemented_modes\.includes\(item\.mode\)/);
   assert.match(panel, /config\?\.max_agents/);
   assert.match(panel, /Confirm spend & start/);

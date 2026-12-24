@@ -88,6 +88,33 @@ fix the root cause if possible, and document an explicit, narrow, time-bounded
 exception outside the code suppression path. The default is to fix, not
 silence.
 
+### B8.5 Phoenix gate map
+
+For Phoenix, the repository's root `AGENTS.md` is the authoritative command and
+feature matrix. The local `lefthook` pre-push sequence is serialized and runs
+the complete frontend verification profile, blocking dependency-cruiser
+architecture checks, PowerShell contract tests, endpoint and secret drift
+checks, documentation consistency checks, and the changed-scope Rust gate. The
+Rust gate compiles the workspace, checks changed Rust files with rustfmt, and
+runs tests through `powershell/tests/Run-IsolatedDbTests.ps1` against the
+isolated external SurrealDB service.
+
+The pull-request workflow remains the full release-quality authority. It runs
+the pinned Windows and Linux Rust/frontend/integration matrix, security audit,
+format gate, hardcode and SurrealQL checks, plus documentation consistency on
+every pull request. Keep the docs workflow unfiltered by file paths when its
+status is required by branch protection. Never claim the local hook replaces
+the full matrix.
+
+SurrealDB tooling follows Phoenix's single-schema-authority policy. Use the
+pinned offline `surreal validate` gate for static parser checks and the
+isolated external-store runner for runtime tests. Treat current LSP diagnostics
+as advisory until version and migration-format compatibility are established.
+Do not add SurrealKit `sync`, `rollout`, or `test` to the pipeline because they
+introduce a second schema application path. Record tool limitations in the
+project's SurrealDB skill and architecture reference rather than suppressing
+diagnostics.
+
 ## B9. Testing strategy
 
 Use a test pyramid, but do not rely on unit tests alone for

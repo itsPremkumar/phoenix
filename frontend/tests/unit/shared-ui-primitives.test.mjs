@@ -90,7 +90,7 @@ test("divergent same-name locals stay local until their contracts are reconciled
   // `section` readers return those different nominal types. Structurally they
   // match today; merging them is a type-contract decision, not a body copy.
   assert.match(source("components/sections/ProjectInspectorSection.tsx"), /function Failed\(/);
-  assert.match(source("components/sections/ProjectOverviewPanel.tsx"), /function Failed\(/);
+  assert.match(source("components/projects/project-overview-panel.tsx"), /function Failed\(/);
   assert.match(source("lib/project-detail.ts"), /async function section</);
   assert.match(source("lib/project-inspector.ts"), /async function section</);
   // VitalsSection's `loadTone` dropped the finite guard the canonical

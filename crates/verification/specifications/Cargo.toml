@@ -1,0 +1,12 @@
+[package]
+name = "phoenix-verification-specifications"
+description = "Specification Generator for Phoenix Rust code"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+path = "mod.rs"
+
+[dependencies]
+phoenix-verification-engine = { path = "../engine" }

@@ -17,12 +17,12 @@
   "schema_version": 1,
   "sources": {
     "config/models.toml": {
-      "bytes": 4623886,
-      "sha256": "02b5c689c0649d0767d0140974531848ad6d55e39f092da87503126be1738e5a"
+      "bytes": 4419734,
+      "sha256": "ee0e93b90bf572e0e62d2b798e7b6cfb47842f4315ab29f3517e8b7212dc7b37"
     },
     "config/providers.toml": {
-      "bytes": 71988,
-      "sha256": "44b82f09095f8474c175c575bdb148708a79ed65db79b24aa4e68fd9392b9516"
+      "bytes": 69075,
+      "sha256": "03ea8b43a9f8ffaf0bcada7d2e31318107fb621537dfbe044397648913f60c06"
     }
   }
 }

@@ -1,14 +1,14 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-plugin-format.ps1",
-    "generated_utc":  "2026-12-19T19:15:52.9442019Z",
+    "generated_utc":  "2026-12-24T07:02:06.0383477Z",
     "method":  "Source snapshot of PhoenixPlugin IDs, register_required_route/register_tool/register_service, health endpoints and ToolSpec names; cfg(test) code excluded; removals compared to the previous ledger and required to have a docs/PLUGIN_MIGRATIONS.md entry",
     "baseline":  "qa/plugin-format-ledger.json",
     "summary":  {
-                    "rust_files_scanned":  2289,
-                    "plugin_definitions":  86,
-                    "snapshot_items":  162,
-                    "baseline_items":  162,
+                    "rust_files_scanned":  2419,
+                    "plugin_definitions":  90,
+                    "snapshot_items":  168,
+                    "baseline_items":  168,
                     "removed_items":  0,
                     "failures":  0
                 },
@@ -183,6 +183,12 @@
                   },
                   {
                       "kind":  "plugin_id",
+                      "value":  "phoenix.computer_use.core",
+                      "plugin":  "phoenix.computer_use.core",
+                      "source":  "crates/plugins/tools/phoenix-computer-use/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
                       "value":  "phoenix.concurrency.core",
                       "plugin":  "phoenix.concurrency.core",
                       "source":  "crates/platform/runtime/phoenix-utils/src/concurrency/plugin.rs"
@@ -210,6 +216,30 @@
                       "value":  "phoenix.decisions.cache.service",
                       "plugin":  "phoenix.decisions",
                       "source":  "crates/plugins/governance/phoenix-decisions/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.desktop.control",
+                      "plugin":  "phoenix.desktop.control",
+                      "source":  "crates/plugins/desktop/phoenix-desktop-control/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.desktop.driver",
+                      "plugin":  "phoenix.desktop.native",
+                      "source":  "crates/plugins/desktop/phoenix-desktop-native/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.desktop.grounding",
+                      "plugin":  "phoenix.grounding",
+                      "source":  "crates/plugins/models/phoenix-grounding/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.desktop.native",
+                      "plugin":  "phoenix.desktop.native",
+                      "source":  "crates/plugins/desktop/phoenix-desktop-native/src/plugin.rs"
                   },
                   {
                       "kind":  "plugin_id",
@@ -282,6 +312,12 @@
                       "value":  "phoenix.graph.engine.service",
                       "plugin":  "phoenix.graph.engine",
                       "source":  "crates/plugins/memory/phoenix-graph-engine/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.grounding",
+                      "plugin":  "phoenix.grounding",
+                      "source":  "crates/plugins/models/phoenix-grounding/src/plugin.rs"
                   },
                   {
                       "kind":  "plugin_id",

@@ -5,22 +5,8 @@ name: docs-check
 
 on:
   pull_request:
-    paths:
-      - 'docs/**'
-      - '*.md'
-      - 'llms.txt'
-      - 'llms-full.txt'
-      - 'scripts/docs/**'
-      - '.github/workflows/docs-check.yml'
   push:
     branches: [main]
-    paths:
-      - 'docs/**'
-      - '*.md'
-      - 'llms.txt'
-      - 'llms-full.txt'
-      - 'scripts/docs/**'
-      - '.github/workflows/docs-check.yml'
   workflow_dispatch:
 
 permissions:
