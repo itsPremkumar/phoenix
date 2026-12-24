@@ -206,8 +206,8 @@ pub struct CounterexampleStatistics {
 impl CounterexampleRepository {
     /// Create a new counterexample repository with a default path.
     pub fn default_repo() -> anyhow::Result<Self> {
-        let project_root = std::env::var("PHOENIX_PROJECT_ROOT")
-            .unwrap_or_else(|_| "C:\\Users\\PREM KUMAR\\Videos\\phoenix".to_string());
+        let project_root =
+            std::env::var("PHOENIX_PROJECT_ROOT").unwrap_or_else(|_| ".".to_string());
         let storage_dir = format!("{}/.verification/counterexamples", project_root);
         Ok(Self::new(&storage_dir))
     }

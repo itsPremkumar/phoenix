@@ -269,8 +269,8 @@ impl EvidenceRepository {
     /// Create a new evidence repository with a default storage path.
     pub fn default_repo() -> anyhow::Result<Self> {
         // Use a .verification/evidence directory relative to the project root
-        let project_root = std::env::var("PHOENIX_PROJECT_ROOT")
-            .unwrap_or_else(|_| "C:\\Users\\PREM KUMAR\\Videos\\phoenix".to_string());
+        let project_root =
+            std::env::var("PHOENIX_PROJECT_ROOT").unwrap_or_else(|_| ".".to_string());
         let storage_dir = format!("{}/.verification/evidence", project_root);
         Ok(Self::new(&storage_dir))
     }

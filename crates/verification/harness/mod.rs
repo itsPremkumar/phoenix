@@ -980,10 +980,7 @@ fn foo() {
 
     #[test]
     fn test_owning_crate() {
-        let result = owning_crate(
-            "C:\\Users\\PREM KUMAR\\Videos\\phoenix",
-            Path::new("crates/kernel/phoenix-core/src/lib.rs"),
-        );
+        let result = owning_crate(".", Path::new("crates/kernel/phoenix-core/src/lib.rs"));
         assert!(!result.is_empty());
     }
 
@@ -1024,7 +1021,7 @@ fn foo() {
 
     #[test]
     fn test_integrity_ratchet_basic() {
-        let result = run_integrity_ratchet("C:\\Users\\PREM KUMAR\\Videos\\phoenix").await;
+        let result = run_integrity_ratchet(".").await;
 
         // This may fail if the environment isn't fully set up, but the structure
         // should be valid

@@ -848,7 +848,9 @@ impl SurrealGraphRepository {
                             .collect();
                         tx.query(
                             "FOR $pair IN $pairs { \
-                                 RELATE type::record('graph_community', $pair[0])->graph_member->type::record('graph_entity', $pair[1]) \
+                                 LET $community = type::record('graph_community', $pair[0]); \
+                                 LET $entity = type::record('graph_entity', $pair[1]); \
+                                 RELATE $community->graph_member->$entity \
                                  SET owner_id = $owner, workspace = $ws, level = $level; \
                              };",
                         )

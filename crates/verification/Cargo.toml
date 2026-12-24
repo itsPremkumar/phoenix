@@ -4,7 +4,6 @@ description = "Formal Verification & Quality Engineering Engine for Phoenix"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/itsPremkumar/phoenix"
 
 [lib]
 path = "lib.rs"
