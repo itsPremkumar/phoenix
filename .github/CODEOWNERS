@@ -1,0 +1,17 @@
+# Replace @phoenix-maintainers with the real GitHub team/users before relying on CODEOWNERS enforcement.
+# Paths are evaluated top-to-bottom; last match wins.
+
+* @phoenix-maintainers
+
+/.github/workflows/ @phoenix-maintainers
+/.github/CODEOWNERS @phoenix-maintainers
+/lefthook.yml @phoenix-maintainers
+/scripts/qa/ @phoenix-maintainers
+/scripts/release/ @phoenix-maintainers
+/powershell/qa/ @phoenix-maintainers
+/config/versions.json @phoenix-maintainers
+/config/endpoints.json @phoenix-maintainers
+/deny.toml @phoenix-maintainers
+/rust-toolchain.toml @phoenix-maintainers
+/Cargo.lock @phoenix-maintainers
+/docs/security/ @phoenix-maintainers
