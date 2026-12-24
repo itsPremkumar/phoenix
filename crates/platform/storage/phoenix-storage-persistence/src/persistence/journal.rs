@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+﻿use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
@@ -100,7 +100,7 @@ impl ExecutionJournal {
         &self,
         cursor: Option<&str>,
         limit: usize,
-    ) -> std::result::Result<(Vec<JournalRow>, Option<String>), String> {
+    ) -> Result<(Vec<JournalRow>, Option<String>), String> {
         let Some(engine) = self.durable.engine() else {
             return Ok((Vec::new(), None));
         };
@@ -132,7 +132,7 @@ impl ExecutionJournal {
     }
 
     /// Rebuild the projection from durable rows, ordered by sequence.
-    pub async fn load(&self) -> std::result::Result<usize, String> {
+    pub async fn load(&self) -> Result<usize, String> {
         if self.durable.engine().is_none() {
             return Ok(0);
         }
@@ -429,3 +429,4 @@ mod tests {
         );
     }
 }
+

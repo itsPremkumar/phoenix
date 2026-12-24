@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+﻿use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -145,7 +145,7 @@ impl IdempotencyLedger {
         &self,
         cursor: Option<&str>,
         limit: usize,
-    ) -> std::result::Result<(Vec<IdempotencyRow>, Option<String>), String> {
+    ) -> Result<(Vec<IdempotencyRow>, Option<String>), String> {
         let Some(engine) = self.durable.engine() else {
             return Ok((Vec::new(), None));
         };
@@ -176,7 +176,7 @@ impl IdempotencyLedger {
         Ok((rows, next))
     }
 
-    pub async fn load(&self) -> std::result::Result<usize, String> {
+    pub async fn load(&self) -> Result<usize, String> {
         if self.durable.engine().is_none() {
             return Ok(0);
         }
@@ -469,3 +469,4 @@ mod tests {
         drop(engine);
     }
 }
+

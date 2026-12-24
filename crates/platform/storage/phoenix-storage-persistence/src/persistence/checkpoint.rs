@@ -1,4 +1,4 @@
-//! Wire-only checkpoint adapters and the workflow store's durable projection.
+﻿//! Wire-only checkpoint adapters and the workflow store's durable projection.
 //!
 //! Persistence owns only the workflow checkpoint DTO, the tagged `CheckpointRow`
 //! adapter and the runtime keys/queries. The git-artifact checkpoint store is
@@ -293,7 +293,7 @@ impl CheckpointStore {
         &self,
         cursor: Option<&str>,
         limit: usize,
-    ) -> std::result::Result<(Vec<WorkflowCheckpointRow>, Option<String>), String> {
+    ) -> Result<(Vec<WorkflowCheckpointRow>, Option<String>), String> {
         let Some(engine) = self.durable.engine() else {
             return Ok((Vec::new(), None));
         };
@@ -325,7 +325,7 @@ impl CheckpointStore {
     }
 
     /// Load every checkpoint owned by this store into the projection.
-    pub async fn load(&self) -> std::result::Result<usize, String> {
+    pub async fn load(&self) -> Result<usize, String> {
         if self.durable.engine().is_none() {
             return Ok(0);
         }
@@ -656,3 +656,4 @@ mod tests {
         );
     }
 }
+
