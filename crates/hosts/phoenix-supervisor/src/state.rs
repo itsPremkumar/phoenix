@@ -178,6 +178,32 @@ fn reclaim_stale_lock(path: &Path, expected: &[u8]) -> std::io::Result<bool> {
 }
 
 impl InstanceLock {
+    fn initialize_created_file(
+        path: &Path,
+        mut file: std::fs::File,
+        pid: u32,
+        publish_owner: impl FnOnce(&mut std::fs::File, u32) -> std::io::Result<()>,
+    ) -> std::io::Result<Self> {
+        if let Err(error) = publish_owner(&mut file, pid) {
+            drop(file);
+            return match std::fs::remove_file(path) {
+                Ok(()) => Err(error),
+                Err(cleanup_error) => Err(std::io::Error::new(
+                    error.kind(),
+                    format!(
+                        "the instance lock owner could not be published at {}: {error}; the incomplete lock could not be removed: {cleanup_error}",
+                        path.display()
+                    ),
+                )),
+            };
+        }
+        Ok(Self {
+            path: path.to_path_buf(),
+            pid,
+            _file: file,
+        })
+    }
+
     pub fn acquire(path: &Path) -> std::io::Result<Self> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -188,16 +214,9 @@ impl InstanceLock {
             let mut options = std::fs::OpenOptions::new();
             options.write(true).create_new(true);
             match options.open(path) {
-                Ok(mut file) => {
-                    use std::io::Write;
+                Ok(file) => {
                     let pid = std::process::id();
-                    let _ = writeln!(file, "{pid}");
-                    let _ = file.sync_all();
-                    return Ok(Self {
-                        path: path.to_path_buf(),
-                        pid,
-                        _file: file,
-                    });
+                    return Self::initialize_created_file(path, file, pid, publish_lock_owner);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     let contents = match std::fs::read(path) {
@@ -239,6 +258,12 @@ impl InstanceLock {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+fn publish_lock_owner(file: &mut std::fs::File, pid: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    writeln!(file, "{pid}")?;
+    file.sync_all()
 }
 
 impl Drop for InstanceLock {
@@ -374,7 +399,10 @@ pub fn clear_stop_request(paths: &ServicePaths) {
 
 /// Persist the scope chosen at install time so `start`, `stop`, `status` and
 /// the watchdog manage the same registration (SL-10).
-pub fn save_scope(paths: &ServicePaths, scope: phoenix_config::ServiceScope) -> std::io::Result<()> {
+pub fn save_scope(
+    paths: &ServicePaths,
+    scope: phoenix_config::ServiceScope,
+) -> std::io::Result<()> {
     if let Some(parent) = paths.scope_file.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
@@ -448,7 +476,10 @@ pub fn process_is_phoenix(pid: u32) -> bool {
 /// `Other` is a reused PID and must be treated as stale; `Unknown` is kept
 /// alive because the OS refused to name the process (SL-06).
 pub fn process_is_alive(pid: u32) -> bool {
-    matches!(process_identity(pid), ProcessIdentity::Phoenix | ProcessIdentity::Unknown)
+    matches!(
+        process_identity(pid),
+        ProcessIdentity::Phoenix | ProcessIdentity::Unknown
+    )
 }
 
 pub fn process_is_stale(pid: u32) -> bool {
@@ -610,6 +641,32 @@ mod tests {
     }
 
     #[test]
+    fn a_lock_owner_publication_failure_is_reported_and_cleans_up_the_incomplete_lock() {
+        let (_dir, paths) = paths();
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&paths.lock_file)
+            .expect("create the lock file");
+
+        let error = InstanceLock::initialize_created_file(
+            &paths.lock_file,
+            file,
+            std::process::id(),
+            |_, _| Err(std::io::Error::other("simulated owner publication failure")),
+        )
+        .expect_err("failed owner publication must fail acquisition");
+
+        assert!(error
+            .to_string()
+            .contains("simulated owner publication failure"));
+        assert!(
+            !paths.lock_file.exists(),
+            "the incomplete lock must not block a later service start"
+        );
+    }
+
+    #[test]
     fn dropping_an_owned_lock_removes_it() {
         let (_dir, paths) = paths();
         let lock = InstanceLock::acquire(&paths.lock_file).expect("lock");
@@ -693,10 +750,7 @@ mod tests {
             1,
             "two supervisors held the lock at once"
         );
-        assert!(
-            !paths.lock_file.exists(),
-            "every acquired lock is released"
-        );
+        assert!(!paths.lock_file.exists(), "every acquired lock is released");
     }
 
     #[test]
@@ -734,8 +788,14 @@ mod tests {
             "the write error must be returned to the caller"
         );
         let after = std::fs::read(&paths.stop_request_file).expect("destination still readable");
-        assert_eq!(after, before, "a failed write must never truncate the destination");
-        assert_eq!(stop_request(&paths).and_then(|request| request.pid), Some(1));
+        assert_eq!(
+            after, before,
+            "a failed write must never truncate the destination"
+        );
+        assert_eq!(
+            stop_request(&paths).and_then(|request| request.pid),
+            Some(1)
+        );
     }
 
     #[test]
@@ -771,7 +831,10 @@ mod tests {
         )
         .expect("write");
         assert!(!stop_requested(&paths, Duration::from_secs(60)));
-        assert!(!paths.stop_request_file.exists(), "the stale marker is removed");
+        assert!(
+            !paths.stop_request_file.exists(),
+            "the stale marker is removed"
+        );
     }
 
     #[test]
