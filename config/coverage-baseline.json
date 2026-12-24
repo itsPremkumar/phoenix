@@ -1,4 +1,7 @@
 {
-  "measured": null,
-  "note": "Baseline not measured yet. Run `cd frontend && bun run test:coverage` and then `node scripts/qa/coverage-ratchet.mjs --write-baseline --summary frontend/coverage/coverage-summary.json --baseline config/coverage-baseline.json` after reviewing the report. CI coverage job is report-only until this file contains real numbers."
+  "measured": "2026-12-24",
+  "lines": 73.19,
+  "statements": 69.32,
+  "functions": 69.69,
+  "branches": 63.74
 }
