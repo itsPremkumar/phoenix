@@ -10,9 +10,6 @@ use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use super::checkpoint::DurableProjection;
 
-/// Rows per keyset page when the idempotency projection is rebuilt.
-const IDEMPOTENCY_LOAD_PAGE_SIZE: usize = 500;
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IdempotencyRecord {
     pub idempotency_key: String,
@@ -137,71 +134,29 @@ impl IdempotencyLedger {
             .await
     }
 
-    /// One bounded keyset page of durable idempotency rows ordered by `record_id`.
+    /// Rebuild the ledger projection from durable rows.
     ///
-    /// `load` drains it so the ledger is rebuilt from bounded statements while
-    /// the public `load` result stays unchanged.
-    async fn load_page(
-        &self,
-        cursor: Option<&str>,
-        limit: usize,
-    ) -> Result<(Vec<IdempotencyRow>, Option<String>), String> {
+    /// # Errors
+    ///
+    /// Returns an error when the durable query fails or a persisted row cannot
+    /// be decoded into an [`IdempotencyRecord`].
+    pub async fn load(&self) -> Result<usize, String> {
         let Some(engine) = self.durable.engine() else {
-            return Ok((Vec::new(), None));
+            return Ok(0);
         };
-        let limit = limit.clamp(1, 500);
-        // One row past the page tells us whether a next page exists.
-        let fetch = limit.saturating_add(1);
-        let mut statement =
-            String::from("SELECT * FROM persistence_idempotency WHERE owner_id = $owner");
-        let mut bindings = vec![
-            ("owner", value(self.durable.owner_id())),
-            ("limit", value(fetch as i64)),
-        ];
-        if let Some(cursor) = cursor {
-            statement.push_str(" AND record_id > $cursor");
-            bindings.push(("cursor", value(cursor.to_owned())));
-        }
-        statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
-        let mut rows: Vec<IdempotencyRow> = engine
-            .query_with(&statement, bindings)
+        let rows: Vec<IdempotencyRow> = engine
+            .query_with(
+                "SELECT * FROM persistence_idempotency WHERE owner_id = $owner;",
+                vec![("owner", value(self.durable.owner_id()))],
+            )
             .await
             .map_err(|error| format!("cannot load idempotency ledger: {error}"))?;
-        let next = if rows.len() > limit {
-            rows.truncate(limit);
-            rows.last().map(|row| row.record_id.clone())
-        } else {
-            None
-        };
-        Ok((rows, next))
-    }
-
-    pub async fn load(&self) -> Result<usize, String> {
-        if self.durable.engine().is_none() {
-            return Ok(0);
-        }
-        let mut rows = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let (mut page, next) = self
-                .load_page(cursor.as_deref(), IDEMPOTENCY_LOAD_PAGE_SIZE)
-                .await?;
-            rows.append(&mut page);
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
         let mut loaded = 0;
         let mut map = self.records.write().await;
         for row in rows {
-            let record: IdempotencyRecord =
-                serde_json::from_str(&row.payload).map_err(|error| {
-                    format!(
-                        "cannot decode idempotency record {}: {error}",
-                        row.record_id
-                    )
-                })?;
+            let record: IdempotencyRecord = serde_json::from_str(&row.payload).map_err(|error| {
+                format!("cannot decode idempotency record {}: {error}", row.record_id)
+            })?;
             map.insert(record.idempotency_key.clone(), record);
             loaded += 1;
         }
@@ -246,9 +201,10 @@ impl IdempotencyLedger {
             .await
             .map_err(|error| format!("cannot read idempotency record: {error}"))?;
         match rows.pop() {
-            Some(row) => Ok(Some(serde_json::from_str(&row.payload).map_err(
-                |error| format!("cannot decode idempotency record: {error}"),
-            )?)),
+            Some(row) => Ok(Some(
+                serde_json::from_str(&row.payload)
+                    .map_err(|error| format!("cannot decode idempotency record: {error}"))?,
+            )),
             None => Ok(None),
         }
     }
@@ -347,50 +303,7 @@ mod tests {
         assert_eq!(read.load().await.expect("load succeeds"), 1);
         let record = read.check("key-1").await.expect("record reloaded");
         assert!(record.is_committed);
-        assert_eq!(
-            record.response_payload,
-            Some(serde_json::json!({"ok": true}))
-        );
-    }
-
-    /// Task 10: `load` used to read every durable ledger row in one SELECT. 120
-    /// rows at page size 50 must take exactly three bounded pages, every row
-    /// once, and the full `load` must still return all of them.
-    #[tokio::test]
-    async fn idempotency_load_is_paged_and_walks_every_row_once() {
-        let engine = SurrealEngine::open_isolated()
-            .await
-            .expect("engine opens with the durability migration");
-        let write = IdempotencyLedger::with_engine(engine.clone(), "owner-a");
-        for n in 0..120 {
-            write
-                .record_start(&format!("key-{n:03}"), "email", "target")
-                .await
-                .expect("idempotency record persists");
-        }
-
-        let read = IdempotencyLedger::with_engine(engine, "owner-a");
-        let mut seen = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut pages = 0;
-        loop {
-            let (page, next) = read
-                .load_page(cursor.as_deref(), 50)
-                .await
-                .expect("page loads");
-            assert!(page.len() <= 50, "page {pages} exceeded the 50-row limit");
-            pages += 1;
-            seen.extend(page.into_iter().map(|row| row.record_id));
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        assert_eq!(pages, 3, "120 rows at 50 per page is exactly three pages");
-        assert_eq!(seen.len(), 120);
-        let unique: std::collections::HashSet<&String> = seen.iter().collect();
-        assert_eq!(unique.len(), 120, "no row is returned by two pages");
-        assert_eq!(read.load().await.expect("full load"), 120);
+        assert_eq!(record.response_payload, Some(serde_json::json!({"ok": true})));
     }
 
     #[tokio::test]
@@ -431,7 +344,9 @@ mod tests {
 
     #[tokio::test]
     async fn two_owners_derive_distinct_idempotency_keys() {
-        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("engine opens");
         let owner_a = IdempotencyLedger::with_engine(engine.clone(), "owner-a");
         let owner_b = IdempotencyLedger::with_engine(engine.clone(), "owner-b");
         owner_a
@@ -444,28 +359,9 @@ mod tests {
             .expect("owner-b start is not an owner-a replay");
         assert_eq!(owner_a.load().await.expect("owner-a load"), 1);
         assert_eq!(owner_b.load().await.expect("owner-b load"), 1);
-        assert_eq!(
-            owner_a
-                .check("shared-key")
-                .await
-                .unwrap()
-                .external_target_ref,
-            "target-a"
-        );
-        assert_eq!(
-            owner_b
-                .check("shared-key")
-                .await
-                .unwrap()
-                .external_target_ref,
-            "target-b"
-        );
-        assert_eq!(
-            owner_a
-                .durable
-                .derive_key(&owner_a.check("shared-key").await.unwrap()),
-            "owner-a::shared-key"
-        );
+        assert_eq!(owner_a.check("shared-key").await.unwrap().external_target_ref, "target-a");
+        assert_eq!(owner_b.check("shared-key").await.unwrap().external_target_ref, "target-b");
+        assert_eq!(owner_a.durable.derive_key(&owner_a.check("shared-key").await.unwrap()), "owner-a::shared-key");
         drop(engine);
     }
 }

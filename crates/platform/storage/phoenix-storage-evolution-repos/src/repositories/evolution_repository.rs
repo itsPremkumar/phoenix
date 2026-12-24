@@ -264,106 +264,6 @@ impl SurrealEvolutionRepository {
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
-
-    /// Rows per keyset page when a detail list drains its whole result.
-    const DETAIL_PAGE_SIZE: usize = 500;
-
-    /// One bounded keyset page of a detail query ordered by `record_id`.
-    ///
-    /// `base` is a complete SELECT with its WHERE clause; the cursor and the
-    /// LIMIT are appended, so no statement ever reads the whole experiment.
-    async fn detail_page<T>(
-        &self,
-        base: &str,
-        bindings: &[crate::engine::Param],
-        cursor: Option<&str>,
-        limit: usize,
-    ) -> Result<(Vec<T>, Option<String>)>
-    where
-        T: SurrealValue + PageKey,
-    {
-        let limit = limit.clamp(1, 500);
-        // One row past the page tells us whether a next page exists.
-        let fetch = limit.saturating_add(1);
-        let mut statement = String::from(base);
-        let mut page_bindings = bindings.to_vec();
-        if let Some(cursor) = cursor {
-            statement.push_str(" AND record_id > $cursor");
-            page_bindings.push(("cursor", value(cursor.to_owned())));
-        }
-        statement.push_str(" ORDER BY record_id ASC LIMIT ");
-        statement.push_str(&fetch.to_string());
-        statement.push(';');
-        let mut page: Vec<T> = self
-            .engine
-            .query_with(&statement, page_bindings)
-            .await
-            .map_err(Self::storage)?;
-        let next = if page.len() > limit {
-            page.truncate(limit);
-            page.last().map(|row| row.page_key().to_owned())
-        } else {
-            None
-        };
-        Ok((page, next))
-    }
-
-    /// Drain every row of a detail query through `record_id` keyset pages.
-    ///
-    /// Callers re-sort the drained rows to their public order.
-    async fn drain_detail_pages<T>(
-        &self,
-        base: &str,
-        bindings: Vec<crate::engine::Param>,
-    ) -> Result<Vec<T>>
-    where
-        T: SurrealValue + PageKey,
-    {
-        let mut rows = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let (mut page, next) = self
-                .detail_page(base, &bindings, cursor.as_deref(), Self::DETAIL_PAGE_SIZE)
-                .await?;
-            rows.append(&mut page);
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        Ok(rows)
-    }
-}
-
-/// A detail row ordered by its string `record_id` keyset.
-trait PageKey {
-    fn page_key(&self) -> &str;
-}
-
-impl PageKey for Candidate {
-    fn page_key(&self) -> &str {
-        &self.record_id
-    }
-}
-impl PageKey for Evaluation {
-    fn page_key(&self) -> &str {
-        &self.record_id
-    }
-}
-impl PageKey for Example {
-    fn page_key(&self) -> &str {
-        &self.record_id
-    }
-}
-impl PageKey for Version {
-    fn page_key(&self) -> &str {
-        &self.record_id
-    }
-}
-impl PageKey for Decision {
-    fn page_key(&self) -> &str {
-        &self.record_id
-    }
 }
 
 #[async_trait]
@@ -494,18 +394,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         Ok(r.into())
     }
     async fn list_evolution_candidates(&self, exp: &str) -> Result<Vec<EvolutionCandidateRow>> {
-        let mut rows: Vec<Candidate> = self
-            .drain_detail_pages(
-                "SELECT * FROM evolution_candidate WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
-                vec![("id", value(exp.to_owned())), ("owner", self.owner())],
-            )
-            .await?;
-        rows.sort_by(|a, b| {
-            a.iteration
-                .cmp(&b.iteration)
-                .then_with(|| a.created_at.cmp(&b.created_at))
-                .then_with(|| a.record_id.cmp(&b.record_id))
-        });
+        let rows:Vec<Candidate>=self.engine.query_with("SELECT * FROM evolution_candidate WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY iteration ASC, created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn set_evolution_candidate_state(
@@ -574,17 +463,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         Ok(r.into())
     }
     async fn list_evolution_evaluations(&self, exp: &str) -> Result<Vec<EvolutionEvaluationRow>> {
-        let mut rows: Vec<Evaluation> = self
-            .drain_detail_pages(
-                "SELECT * FROM evolution_evaluation WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
-                vec![("id", value(exp.to_owned())), ("owner", self.owner())],
-            )
-            .await?;
-        rows.sort_by(|a, b| {
-            a.created_at
-                .cmp(&b.created_at)
-                .then_with(|| a.record_id.cmp(&b.record_id))
-        });
+        let rows:Vec<Evaluation>=self.engine.query_with("SELECT * FROM evolution_evaluation WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn insert_evolution_examples(
@@ -626,11 +505,13 @@ impl EvolutionRepository for SurrealEvolutionRepository {
     }
     async fn list_evolution_examples(&self, exp: &str) -> Result<Vec<EvolutionExampleRow>> {
         let rows: Vec<Example> = self
-            .drain_detail_pages(
-                "SELECT * FROM evolution_example WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
+            .engine
+            .query_with(
+                "SELECT * FROM evolution_example WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY record_id ASC;",
                 vec![("id", value(exp.to_owned())), ("owner", self.owner())],
             )
-            .await?;
+            .await
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn insert_evolution_traces(
@@ -728,17 +609,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         kind: &str,
         name: &str,
     ) -> Result<Vec<EvolutionVersionRow>> {
-        let mut rows: Vec<Version> = self
-            .drain_detail_pages(
-                "SELECT * FROM evolution_version WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name",
-                vec![
-                    ("owner", self.owner()),
-                    ("kind", value(kind.to_owned())),
-                    ("name", value(name.to_owned())),
-                ],
-            )
-            .await?;
-        rows.sort_by_key(|row| row.version);
+        let rows:Vec<Version>=self.engine.query_with("SELECT * FROM evolution_version WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name ORDER BY version ASC;",vec![("owner",self.owner()),("kind",value(kind.to_owned())),("name",value(name.to_owned()))]).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn set_evolution_live_version(
@@ -800,217 +671,372 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         }
     }
     async fn list_evolution_decisions(&self, exp: &str) -> Result<Vec<EvolutionDecisionRow>> {
-        let mut rows: Vec<Decision> = self
-            .drain_detail_pages(
-                "SELECT * FROM evolution_decision WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
-                vec![("id", value(exp.to_owned())), ("owner", self.owner())],
-            )
-            .await?;
-        rows.sort_by(|a, b| {
-            a.created_at
-                .cmp(&b.created_at)
-                .then_with(|| a.record_id.cmp(&b.record_id))
-        });
+        let rows:Vec<Decision>=self.engine.query_with("SELECT * FROM evolution_decision WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The live-version pointer as read inside a commit transaction.
+#[derive(Debug, Clone, SurrealValue)]
+struct VersionPointer {
+    version: i64,
+    live: bool,
+}
 
-    const SEEDED: usize = 120;
-    const PAGE: usize = 50;
+/// One attempt of a commit transaction. A refused guard is a committed no-op,
+/// not an error, so the engine's retry wrapper can re-run it after a write
+/// conflict and the caller receives a typed conflict instead of a storage fault.
+enum CommitAttempt {
+    Committed(Box<EvolutionCommitOutcome>),
+    Conflict(String),
+}
 
-    /// Walk a detail query at a 50-row page size and prove the pages partition
-    /// the seeded rows: exactly three pages, every key exactly once.
-    async fn walk<T>(
-        repository: &SurrealEvolutionRepository,
-        base: &str,
-        bindings: Vec<crate::engine::Param>,
-    ) where
-        T: SurrealValue + PageKey,
-    {
-        let mut seen = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut pages = 0;
-        loop {
-            let (page, next) = repository
-                .detail_page::<T>(base, &bindings, cursor.as_deref(), PAGE)
+fn query_error(error: impl std::fmt::Display) -> SurrealError {
+    SurrealError::Query(error.to_string())
+}
+
+/// The guarded read of the live-version pointer before a version change.
+enum VersionGuard {
+    Ready {
+        next_version: i64,
+        result_version: Option<i64>,
+    },
+    Conflict(String),
+}
+
+/// The target of an experiment, read when an audit-only decision guards the
+/// live-version pointer.
+#[derive(Debug, Clone, SurrealValue)]
+struct ExperimentTarget {
+    target_kind: String,
+    target_name: String,
+}
+
+/// The body of [`EvolutionRepository::commit_evolution_decision`], run inside
+/// one retrying SurrealDB transaction. Nothing is written before every guard
+/// passes, and the guards re-run on retry, so a concurrent promotion is either
+/// retried into a clean conflict or rejected by the unique version index.
+async fn commit_in_transaction(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner_id: Option<&str>,
+) -> crate::SurrealResult<CommitAttempt> {
+    let owner = optional(owner_id.map(str::to_owned));
+    let (next_version, result_version) = match guard_version(transaction, spec, &owner).await? {
+        VersionGuard::Ready {
+            next_version,
+            result_version,
+        } => (next_version, result_version),
+        VersionGuard::Conflict(reason) => return Ok(CommitAttempt::Conflict(reason)),
+    };
+    if let Some(reason) = guard_candidate(transaction, spec, &owner).await? {
+        return Ok(CommitAttempt::Conflict(reason));
+    }
+    let record = write_decision(transaction, spec, owner_id, result_version).await?;
+    let version = write_version(transaction, spec, owner_id, next_version).await?;
+    write_candidate_state(transaction, spec, &owner).await?;
+    Ok(CommitAttempt::Committed(Box::new(EvolutionCommitOutcome {
+        decision: record.into(),
+        version,
+    })))
+}
+
+async fn guard_version(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner: &surrealdb::types::Value,
+) -> crate::SurrealResult<VersionGuard> {
+    // The target whose live pointer is guarded: the version change's target
+    // when there is one, else the experiment's target for an audit-only
+    // decision that still supplied an expected baseline.
+    let (kind, name) = match &spec.version_change {
+        Some(change) => match change {
+            EvolutionVersionChange::Publish {
+                target_kind,
+                target_name,
+                ..
+            }
+            | EvolutionVersionChange::Activate {
+                target_kind,
+                target_name,
+                ..
+            } => (target_kind.clone(), target_name.clone()),
+        },
+        None if spec.expected_live_version.is_some() => {
+            let mut response = transaction
+                .query(
+                    "SELECT target_kind, target_name FROM evolution_experiment \
+                     WHERE record_id = $id AND ($owner = NONE OR owner_id = $owner) LIMIT 1;",
+                )
+                .bind(("id", value(spec.decision.experiment_id.clone())))
+                .bind(("owner", owner.clone()))
                 .await
-                .expect("page loads");
-            assert!(page.len() <= PAGE, "page {pages} exceeded the limit");
-            pages += 1;
-            seen.extend(page.iter().map(|row| row.page_key().to_owned()));
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
+                .map_err(query_error)?
+                .check()
+                .map_err(query_error)?;
+            let rows: Vec<ExperimentTarget> = response.take(0).map_err(query_error)?;
+            match rows.into_iter().next() {
+                Some(row) => (row.target_kind, row.target_name),
+                None => {
+                    return Ok(VersionGuard::Conflict(format!(
+                        "the experiment `{}` has no target to guard",
+                        spec.decision.experiment_id
+                    )))
+                }
             }
         }
-        assert_eq!(pages, 3, "{SEEDED} rows at {PAGE} per page is three pages");
-        assert_eq!(seen.len(), SEEDED);
-        let unique: std::collections::HashSet<&String> = seen.iter().collect();
-        assert_eq!(unique.len(), SEEDED, "no row is returned by two pages");
-    }
-
-    /// Task 10: the five evolution detail lists used to read a whole experiment
-    /// in one SELECT. Each now drains bounded record_id keyset pages.
-    #[tokio::test]
-    async fn evolution_detail_lists_are_paged_and_walk_every_row_once() {
-        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
-        let repository = SurrealEvolutionRepository::new(engine);
-        let exp = "exp-page";
-        repository
-            .create_evolution_experiment(exp, "skill", "target", "{}", None, None)
-            .await
-            .expect("experiment persists");
-        for n in 0..SEEDED {
-            repository
-                .insert_evolution_candidate(
-                    &format!("cand-{n:03}"),
-                    exp,
-                    n as i64,
-                    "skill",
-                    "target",
-                    "body",
-                    None,
-                    "proposed",
-                    None,
-                    None,
-                    "{}",
-                    None,
-                    None,
-                )
-                .await
-                .expect("candidate persists");
-            repository
-                .insert_evolution_evaluation(
-                    &format!("eval-{n:03}"),
-                    exp,
-                    None,
-                    "dataset",
-                    "train",
-                    1,
-                    0.5,
-                    "{}",
-                    None,
-                )
-                .await
-                .expect("evaluation persists");
-            repository
-                .insert_evolution_decision(
-                    &format!("decision-{n:03}"),
-                    exp,
-                    None,
-                    "accept",
-                    None,
-                    None,
-                )
-                .await
-                .expect("decision persists");
-            repository
-                .push_evolution_version(
-                    &format!("version-{n:03}"),
-                    "skill",
-                    "versioned",
-                    "body",
-                    None,
-                    None,
-                )
-                .await
-                .expect("version persists");
+        None => {
+            return Ok(VersionGuard::Ready {
+                next_version: 0,
+                result_version: None,
+            });
         }
-        let examples: Vec<(String, String, String, String, String)> = (0..SEEDED)
-            .map(|n| {
-                (
-                    format!("example-{n:03}"),
-                    "train".to_owned(),
-                    "source".to_owned(),
-                    "input".to_owned(),
-                    "expected".to_owned(),
-                )
-            })
-            .collect();
-        repository
-            .insert_evolution_examples(exp, "dataset", &examples)
-            .await
-            .expect("examples persist");
-
-        let owner = repository.owner();
-        walk::<Candidate>(
-            &repository,
-            "SELECT * FROM evolution_candidate WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
-            vec![("id", value(exp.to_owned())), ("owner", owner.clone())],
+    };
+    let mut response = transaction
+        .query(
+            "SELECT version, live FROM evolution_version \
+             WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name \
+             ORDER BY version DESC;",
         )
-        .await;
-        walk::<Evaluation>(
-            &repository,
-            "SELECT * FROM evolution_evaluation WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
-            vec![("id", value(exp.to_owned())), ("owner", owner.clone())],
-        )
-        .await;
-        walk::<Example>(
-            &repository,
-            "SELECT * FROM evolution_example WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
-            vec![("id", value(exp.to_owned())), ("owner", owner.clone())],
-        )
-        .await;
-        walk::<Version>(
-            &repository,
-            "SELECT * FROM evolution_version WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name",
-            vec![
-                ("owner", owner.clone()),
-                ("kind", value("skill".to_owned())),
-                ("name", value("versioned".to_owned())),
-            ],
-        )
-        .await;
-        walk::<Decision>(
-            &repository,
-            "SELECT * FROM evolution_decision WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
-            vec![("id", value(exp.to_owned())), ("owner", owner)],
-        )
-        .await;
-
-        assert_eq!(
-            repository
-                .list_evolution_candidates(exp)
-                .await
-                .expect("candidates list")
-                .len(),
-            SEEDED
-        );
-        assert_eq!(
-            repository
-                .list_evolution_evaluations(exp)
-                .await
-                .expect("evaluations list")
-                .len(),
-            SEEDED
-        );
-        assert_eq!(
-            repository
-                .list_evolution_examples(exp)
-                .await
-                .expect("examples list")
-                .len(),
-            SEEDED
-        );
-        assert_eq!(
-            repository
-                .list_evolution_versions("skill", "versioned")
-                .await
-                .expect("versions list")
-                .len(),
-            SEEDED
-        );
-        assert_eq!(
-            repository
-                .list_evolution_decisions(exp)
-                .await
-                .expect("decisions list")
-                .len(),
-            SEEDED
-        );
+        .bind(("owner", owner.clone()))
+        .bind(("kind", value(kind.clone())))
+        .bind(("name", value(name.clone())))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    let versions: Vec<VersionPointer> = response.take(0).map_err(query_error)?;
+    let live = versions
+        .iter()
+        .find(|row| row.live)
+        .map(|row| row.version)
+        .unwrap_or(0);
+    if let Some(expected) = spec.expected_live_version {
+        if expected != live {
+            return Ok(VersionGuard::Conflict(format!(
+                "the live version of `{kind}/{name}` moved from {expected} to {live}; \
+                 re-read the target and review again"
+            )));
+        }
     }
+    let Some(change) = &spec.version_change else {
+        return Ok(VersionGuard::Ready {
+            next_version: 0,
+            result_version: None,
+        });
+    };
+    let next_version = versions.iter().map(|row| row.version).max().unwrap_or(0) + 1;
+    let result_version = match change {
+        EvolutionVersionChange::Publish { .. } => Some(next_version),
+        EvolutionVersionChange::Activate { version, .. } => {
+            if !versions.iter().any(|row| row.version == *version) {
+                return Ok(VersionGuard::Conflict(format!(
+                    "there is no version {version} of `{kind}/{name}` to restore"
+                )));
+            }
+            Some(*version)
+        }
+    };
+    Ok(VersionGuard::Ready {
+        next_version,
+        result_version,
+    })
+}
+
+/// Returns a conflict message when the candidate moved since the caller read it.
+async fn guard_candidate(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner: &surrealdb::types::Value,
+) -> crate::SurrealResult<Option<String>> {
+    let Some(transition) = &spec.candidate else {
+        return Ok(None);
+    };
+    let mut response = transaction
+        .query(
+            "SELECT VALUE state FROM evolution_candidate \
+             WHERE record_id = $id AND ($owner = NONE OR owner_id = $owner) LIMIT 1;",
+        )
+        .bind(("id", value(transition.candidate_id.to_owned())))
+        .bind(("owner", owner.clone()))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    let states: Vec<String> = response.take(0).map_err(query_error)?;
+    if states.first().map(String::as_str) != Some(transition.expected_state.as_str()) {
+        return Ok(Some(format!(
+            "the candidate `{}` is no longer in state `{}`",
+            transition.candidate_id, transition.expected_state
+        )));
+    }
+    Ok(None)
+}
+
+async fn write_decision(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner_id: Option<&str>,
+    result_version: Option<i64>,
+) -> crate::SurrealResult<Decision> {
+    let decision = &spec.decision;
+    let record = Decision {
+        record_id: decision.id.clone(),
+        experiment_id: decision.experiment_id.clone(),
+        owner_id: owner_id.map(str::to_owned),
+        candidate_id: decision.candidate_id.clone(),
+        decision: decision.decision.clone(),
+        reason: decision.reason.clone(),
+        decided_by: decision.decided_by.clone(),
+        actor_role: decision.actor_role.clone(),
+        baseline_version: decision.baseline_version,
+        candidate_digest: decision.candidate_digest.clone(),
+        result_version,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    transaction
+        .query("CREATE type::record('evolution_decision', $id) CONTENT $record;")
+        .bind(("id", value(decision.id.clone())))
+        .bind(("record", value(record.clone())))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    Ok(record)
+}
+
+async fn write_version(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner_id: Option<&str>,
+    next_version: i64,
+) -> crate::SurrealResult<Option<EvolutionVersionRow>> {
+    let now = chrono::Utc::now().to_rfc3339();
+    match &spec.version_change {
+        Some(EvolutionVersionChange::Publish {
+            id,
+            target_kind,
+            target_name,
+            body,
+            note,
+        }) => {
+            clear_live_version(transaction, target_kind, target_name, owner_id).await?;
+            let row = Version {
+                record_id: id.clone(),
+                owner_id: owner_id.map(str::to_owned),
+                target_kind: target_kind.clone(),
+                target_name: target_name.clone(),
+                version: next_version,
+                body: body.clone(),
+                live: true,
+                source_candidate_id: spec.decision.candidate_id.clone(),
+                note: note.clone(),
+                created_at: now,
+            };
+            transaction
+                .query("CREATE type::record('evolution_version', $id) CONTENT $record;")
+                .bind(("id", value(id.clone())))
+                .bind(("record", value(row.clone())))
+                .await
+                .map_err(query_error)?
+                .check()
+                .map_err(query_error)?;
+            Ok(Some(row.into()))
+        }
+        Some(EvolutionVersionChange::Activate {
+            target_kind,
+            target_name,
+            version,
+        }) => {
+            clear_live_version(transaction, target_kind, target_name, owner_id).await?;
+            transaction
+                .query(
+                    "UPDATE evolution_version SET live = true \
+                     WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name \
+                     AND version = $version;",
+                )
+                .bind(("owner", optional(owner_id.map(str::to_owned))))
+                .bind(("kind", value(target_kind.clone())))
+                .bind(("name", value(target_name.clone())))
+                .bind(("version", value(*version)))
+                .await
+                .map_err(query_error)?
+                .check()
+                .map_err(query_error)?;
+            let mut response = transaction
+                .query(
+                    "SELECT * FROM evolution_version \
+                     WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name \
+                     AND version = $version LIMIT 1;",
+                )
+                .bind(("owner", optional(owner_id.map(str::to_owned))))
+                .bind(("kind", value(target_kind.clone())))
+                .bind(("name", value(target_name.clone())))
+                .bind(("version", value(*version)))
+                .await
+                .map_err(query_error)?
+                .check()
+                .map_err(query_error)?;
+            let rows: Vec<Version> = response.take(0).map_err(query_error)?;
+            Ok(rows.into_iter().next().map(Into::into))
+        }
+        None => Ok(None),
+    }
+}
+
+async fn clear_live_version(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    target_kind: &str,
+    target_name: &str,
+    owner_id: Option<&str>,
+) -> crate::SurrealResult<()> {
+    transaction
+        .query(
+            "UPDATE evolution_version SET live = false \
+             WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name;",
+        )
+        .bind(("owner", optional(owner_id.map(str::to_owned))))
+        .bind(("kind", value(target_kind.to_owned())))
+        .bind(("name", value(target_name.to_owned())))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    Ok(())
+}
+
+async fn write_candidate_state(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner: &surrealdb::types::Value,
+) -> crate::SurrealResult<()> {
+    let Some(transition) = &spec.candidate else {
+        return Ok(());
+    };
+    // The guarded update runs in the same transaction as the state guard, so a
+    // rejection reason is committed with the decision that recorded it.
+    let query = if transition.rejection_reason.is_some() {
+        "UPDATE evolution_candidate SET state = $next, rejection_reason = $reason \
+         WHERE record_id = $id AND state = $expected \
+         AND ($owner = NONE OR owner_id = $owner);"
+    } else {
+        "UPDATE evolution_candidate SET state = $next \
+         WHERE record_id = $id AND state = $expected \
+         AND ($owner = NONE OR owner_id = $owner);"
+    };
+    let mut request = transaction
+        .query(query)
+        .bind(("next", value(transition.next_state.to_owned())))
+        .bind(("id", value(transition.candidate_id.to_owned())))
+        .bind(("expected", value(transition.expected_state.to_owned())))
+        .bind(("owner", owner.clone()));
+    if let Some(reason) = &transition.rejection_reason {
+        request = request.bind(("reason", value(reason.clone())));
+    }
+    request
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    Ok(())
 }

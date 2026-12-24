@@ -17,9 +17,6 @@ use tokio::sync::RwLock;
 use phoenix_surreal_engine::{value, SurrealEngine, LOCAL_OWNER_SCOPE};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-/// Rows per keyset page when the checkpoint projection is rebuilt.
-const CHECKPOINT_LOAD_PAGE_SIZE: usize = 500;
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkflowCheckpoint {
     pub checkpoint_id: String,
@@ -285,62 +282,23 @@ impl CheckpointStore {
         CheckpointRow::workflow_key(self.durable.owner_id(), run_id)
     }
 
-    /// One bounded keyset page of durable checkpoint rows ordered by `record_id`.
+    /// Load every checkpoint owned by this store into the projection.
     ///
-    /// `load` drains it so the projection is rebuilt from bounded statements
-    /// while the public `load` result stays unchanged.
-    async fn load_page(
-        &self,
-        cursor: Option<&str>,
-        limit: usize,
-    ) -> Result<(Vec<WorkflowCheckpointRow>, Option<String>), String> {
+    /// # Errors
+    ///
+    /// Returns an error when the durable query fails or a persisted row cannot
+    /// be decoded into a [`WorkflowCheckpoint`].
+    pub async fn load(&self) -> Result<usize, String> {
         let Some(engine) = self.durable.engine() else {
-            return Ok((Vec::new(), None));
+            return Ok(0);
         };
-        let limit = limit.clamp(1, 500);
-        // One row past the page tells us whether a next page exists.
-        let fetch = limit.saturating_add(1);
-        let mut statement =
-            String::from("SELECT * FROM persistence_checkpoint WHERE owner_id = $owner");
-        let mut bindings = vec![
-            ("owner", value(self.durable.owner_id())),
-            ("limit", value(fetch as i64)),
-        ];
-        if let Some(cursor) = cursor {
-            statement.push_str(" AND record_id > $cursor");
-            bindings.push(("cursor", value(cursor.to_owned())));
-        }
-        statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
-        let mut rows: Vec<WorkflowCheckpointRow> = engine
-            .query_with(&statement, bindings)
+        let rows: Vec<WorkflowCheckpointRow> = engine
+            .query_with(
+                "SELECT * FROM persistence_checkpoint WHERE owner_id = $owner;",
+                vec![("owner", value(self.durable.owner_id()))],
+            )
             .await
             .map_err(|error| format!("cannot load checkpoints: {error}"))?;
-        let next = if rows.len() > limit {
-            rows.truncate(limit);
-            rows.last().map(|row| row.record_id.clone())
-        } else {
-            None
-        };
-        Ok((rows, next))
-    }
-
-    /// Load every checkpoint owned by this store into the projection.
-    pub async fn load(&self) -> Result<usize, String> {
-        if self.durable.engine().is_none() {
-            return Ok(0);
-        }
-        let mut rows = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let (mut page, next) = self
-                .load_page(cursor.as_deref(), CHECKPOINT_LOAD_PAGE_SIZE)
-                .await?;
-            rows.append(&mut page);
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
         let mut loaded = 0;
         let mut map = self.checkpoints.write().await;
         for row in rows {
@@ -359,7 +317,10 @@ impl CheckpointStore {
     ///
     /// Returns an error when the checkpoint cannot be encoded, its timestamp is
     /// invalid, or the durable write fails.
-    pub async fn try_save_checkpoint(&self, checkpoint: WorkflowCheckpoint) -> Result<(), String> {
+    pub async fn try_save_checkpoint(
+        &self,
+        checkpoint: WorkflowCheckpoint,
+    ) -> Result<(), String> {
         let payload = serde_json::to_string(&checkpoint)
             .map_err(|error| format!("cannot encode checkpoint: {error}"))?;
         let created_at: Datetime = checkpoint
@@ -369,10 +330,7 @@ impl CheckpointStore {
             .map_err(|error| format!("invalid checkpoint timestamp: {error}"))?;
         let owner_id = self.durable.owner_id().to_string();
         let row = WorkflowCheckpointRow {
-            id: RecordId::new(
-                "persistence_checkpoint",
-                self.row_id(&checkpoint.run_id).as_str(),
-            ),
+            id: RecordId::new("persistence_checkpoint", self.row_id(&checkpoint.run_id).as_str()),
             record_id: self.row_id(&checkpoint.run_id),
             owner_id,
             run_id: checkpoint.run_id.clone(),
@@ -402,10 +360,10 @@ impl CheckpointStore {
                 move || {
                     let checkpoints = Arc::clone(&checkpoints);
                     async move {
-                        checkpoints
-                            .write()
-                            .await
-                            .insert(projected.run_id.clone(), projected);
+                        checkpoints.write().await.insert(
+                            projected.run_id.clone(),
+                            projected,
+                        );
                     }
                 },
             )
@@ -478,46 +436,6 @@ mod tests {
         assert_eq!(other.load().await.expect("empty store loads"), 0);
     }
 
-    /// Task 10: `load` used to read every durable checkpoint in one SELECT. 120
-    /// rows at page size 50 must take exactly three bounded pages, every row
-    /// once, and the full `load` must still return all of them.
-    #[tokio::test]
-    async fn checkpoint_load_is_paged_and_walks_every_row_once() {
-        let engine = SurrealEngine::open_isolated()
-            .await
-            .expect("engine opens with the durability migration");
-        let write = CheckpointStore::with_engine(engine.clone(), "owner-a");
-        for n in 0..120 {
-            write
-                .try_save_checkpoint(checkpoint(&format!("run-{n:03}")))
-                .await
-                .expect("checkpoint persists");
-        }
-
-        let read = CheckpointStore::with_engine(engine, "owner-a");
-        let mut seen = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut pages = 0;
-        loop {
-            let (page, next) = read
-                .load_page(cursor.as_deref(), 50)
-                .await
-                .expect("page loads");
-            assert!(page.len() <= 50, "page {pages} exceeded the 50-row limit");
-            pages += 1;
-            seen.extend(page.into_iter().map(|row| row.record_id));
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        assert_eq!(pages, 3, "120 rows at 50 per page is exactly three pages");
-        assert_eq!(seen.len(), 120);
-        let unique: std::collections::HashSet<&String> = seen.iter().collect();
-        assert_eq!(unique.len(), 120, "no row is returned by two pages");
-        assert_eq!(read.load().await.expect("full load"), 120);
-    }
-
     #[test]
     fn tagged_row_conversion_is_lossless_and_keeps_the_family_tag() {
         let cp = checkpoint("run-1");
@@ -571,16 +489,10 @@ mod tests {
         // the named concrete store type, not to a local stand-in.
         let git: Option<GitCheckpointStore> = None;
         let real_git: Option<phoenix_storage_artifacts::checkpoint::CheckpointStore> = git;
-        assert!(
-            real_git.is_none(),
-            "placeholder resolves to the artifact store"
-        );
+        assert!(real_git.is_none(), "placeholder resolves to the artifact store");
         let workflow: Option<WorkflowCheckpointStore> = None;
         let real_workflow: Option<CheckpointStore> = workflow;
-        assert!(
-            real_workflow.is_none(),
-            "placeholder resolves to the workflow store"
-        );
+        assert!(real_workflow.is_none(), "placeholder resolves to the workflow store");
 
         assert_eq!(
             TypeId::of::<GitCheckpointStore>(),
@@ -599,7 +511,9 @@ mod tests {
 
     #[tokio::test]
     async fn durable_projection_derives_owner_keys_and_persists_before_projecting() {
-        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("engine opens");
         let projection = DurableProjection::<WorkflowCheckpoint>::new(
             Some(engine),
             "owner-a",
@@ -630,7 +544,9 @@ mod tests {
 
     #[tokio::test]
     async fn durable_projection_never_projects_a_failed_persist() {
-        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("engine opens");
         let projection = DurableProjection::<WorkflowCheckpoint>::new(
             Some(engine),
             "owner-b",
@@ -650,9 +566,6 @@ mod tests {
             )
             .await;
         assert_eq!(result, Err("durable write failed".into()));
-        assert!(
-            !projected,
-            "a failed durable write must not touch the projection"
-        );
+        assert!(!projected, "a failed durable write must not touch the projection");
     }
 }

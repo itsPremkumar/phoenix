@@ -350,19 +350,20 @@ impl BatchRepository for SurrealBatchRepository {
                         .map_err(query_error)?
                         .check()
                         .map_err(query_error)?;
-                    if !tasks.is_empty() {
-                        // One statement for the whole batch instead of one
-                        // CREATE round trip per task.
-                        tx.query(
-                            "FOR $task IN $tasks { \
-                                 CREATE type::record('subagent_batch_task', $task.record_id) CONTENT $task; \
-                             };",
-                        )
-                        .bind(("tasks", value(tasks)))
-                        .await
-                        .map_err(query_error)?
-                        .check()
-                        .map_err(query_error)?;
+                    for task in tasks {
+                        tx.query("CREATE $id CONTENT $task;")
+                            .bind((
+                                "id",
+                                value(RecordId::new(
+                                    "subagent_batch_task",
+                                    task.record_id.as_str(),
+                                )),
+                            ))
+                            .bind(("task", value(task)))
+                            .await
+                            .map_err(query_error)?
+                            .check()
+                            .map_err(query_error)?;
                     }
                     Ok(())
                 })
@@ -651,10 +652,7 @@ mod tests {
             after_cancel.state, "cancelled",
             "the last open task was cancelled, so the batch did not complete"
         );
-        assert_eq!(
-            after_cancel.completed, 0,
-            "a cancellation is not a completion"
-        );
+        assert_eq!(after_cancel.completed, 0, "a cancellation is not a completion");
         assert_eq!(after_cancel.failed, 0, "a cancellation is not a failure");
         assert_eq!(after_cancel.cancelled, 1, "the cancelled row is counted");
     }
@@ -785,10 +783,7 @@ mod tests {
             .expect("the batch is read")
             .expect("the batch exists");
         assert_eq!(unchanged.state, "running");
-        assert_eq!(
-            unchanged.ended_at, None,
-            "a refused completion writes nothing"
-        );
+        assert_eq!(unchanged.ended_at, None, "a refused completion writes nothing");
 
         // The refusal is not a dead end: the batch still admits running and
         // every task can settle into a truthful aggregate.

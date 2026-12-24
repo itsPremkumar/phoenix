@@ -9,9 +9,6 @@ use crate::schema::{
     GRAPH_RELATION_VECTOR_TABLE,
 };
 
-/// Rows per keyset page when a graph list drains its whole result.
-const GRAPH_PAGE_SIZE: usize = 500;
-
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct GraphDocumentRow {
     pub id: RecordId,
@@ -408,55 +405,17 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// One bounded keyset page of entities ordered by `entity_id`.
-    ///
-    /// `all_entities` drains it, so the search fallback no longer reads the
-    /// whole graph in one statement.
-    pub async fn all_entities_page(
-        &self,
-        scope: &GraphScope,
-        cursor: Option<&str>,
-        limit: usize,
-    ) -> SurrealResult<(Vec<GraphEntityRow>, Option<String>)> {
-        let limit = limit.clamp(1, 500);
-        // One row past the page tells us whether a next page exists.
-        let fetch = limit.saturating_add(1);
-        let mut statement =
-            String::from("SELECT * FROM graph_entity WHERE owner_id = $owner AND workspace = $ws");
-        let mut bindings = vec![
-            ("owner", value(scope.owner_id.clone())),
-            ("ws", value(scope.workspace.clone())),
-            ("limit", value(fetch as i64)),
-        ];
-        if let Some(cursor) = cursor {
-            statement.push_str(" AND entity_id > $cursor");
-            bindings.push(("cursor", value(cursor.to_owned())));
-        }
-        statement.push_str(" ORDER BY entity_id ASC LIMIT $limit;");
-        let mut rows: Vec<GraphEntityRow> = self.engine.query_with(&statement, bindings).await?;
-        let next = if rows.len() > limit {
-            rows.truncate(limit);
-            rows.last().map(|row| row.entity_id.clone())
-        } else {
-            None
-        };
-        Ok((rows, next))
-    }
-
     pub async fn all_entities(&self, scope: &GraphScope) -> SurrealResult<Vec<GraphEntityRow>> {
-        let mut rows = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let (mut page, next) = self
-                .all_entities_page(scope, cursor.as_deref(), GRAPH_PAGE_SIZE)
-                .await?;
-            rows.append(&mut page);
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        Ok(rows)
+        self.engine
+            .query_with(
+                "SELECT * FROM graph_entity \
+                 WHERE owner_id = $owner AND workspace = $ws;",
+                vec![
+                    ("owner", value(scope.owner_id.clone())),
+                    ("ws", value(scope.workspace.clone())),
+                ],
+            )
+            .await
     }
 
     pub async fn update_entity_metrics(
@@ -831,37 +790,25 @@ impl SurrealGraphRepository {
                         .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?
                         .check()
                         .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?;
-                    if !communities.is_empty() {
-                        tx.query("INSERT INTO graph_community $rows;")
-                            .bind(("rows", value(communities)))
+                    for community in &communities {
+                        tx.query("INSERT INTO graph_community $row;")
+                            .bind(("row", value(community.clone())))
                             .await
                             .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?
                             .check()
                             .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?;
                     }
-                    if !memberships.is_empty() {
-                        // One statement for every membership instead of one
-                        // RELATE round trip per pair.
-                        let pairs: Vec<Vec<String>> = memberships
-                            .into_iter()
-                            .map(|(community_id, entity_id)| vec![community_id, entity_id])
-                            .collect();
-                        tx.query(
-                            "FOR $pair IN $pairs { \
-                                 LET $community = type::record('graph_community', $pair[0]); \
-                                 LET $entity = type::record('graph_entity', $pair[1]); \
-                                 RELATE $community->graph_member->$entity \
-                                 SET owner_id = $owner, workspace = $ws, level = $level; \
-                             };",
-                        )
-                        .bind(("pairs", value(pairs)))
-                        .bind(("owner", value(scope.owner_id.clone())))
-                        .bind(("ws", value(scope.workspace.clone())))
-                        .bind(("level", value(level)))
-                        .await
-                        .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?
-                        .check()
-                        .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?;
+                    for (community_id, entity_id) in &memberships {
+                        tx.query("RELATE $community->graph_member->$entity SET owner_id = $owner, workspace = $ws, level = $level;")
+                            .bind(("community", value(RecordId::new(GRAPH_COMMUNITY_TABLE, community_id.clone()))))
+                            .bind(("entity", value(RecordId::new(GRAPH_ENTITY_TABLE, entity_id.clone()))))
+                            .bind(("owner", value(scope.owner_id.clone())))
+                            .bind(("ws", value(scope.workspace.clone())))
+                            .bind(("level", value(level)))
+                            .await
+                            .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?;
                     }
                     Ok(())
                 })
@@ -1023,66 +970,26 @@ impl SurrealGraphRepository {
         Ok(())
     }
 
-    /// One bounded keyset page of relations ordered by `relation_id`.
-    async fn relations_page(
-        &self,
-        scope: &GraphScope,
-        filter: &str,
-        extra: &[crate::engine::Param],
-        cursor: Option<&str>,
-        limit: usize,
-    ) -> SurrealResult<(Vec<GraphRelationRow>, Option<String>)> {
-        let limit = limit.clamp(1, 500);
-        // One row past the page tells us whether a next page exists.
-        let fetch = limit.saturating_add(1);
-        let mut statement = format!(
-            "SELECT relation_id, owner_id, workspace, record::id(in) AS from_entity, \
-             record::id(out) AS to_entity, predicate, fact, weight, confidence, polarity, \
-             source_chunk_ids, source_count, valid_at, invalid_at, expired_at, \
-             created_at, updated_at \
-             FROM graph_rel \
-             WHERE owner_id = $owner AND workspace = $ws AND ({filter})"
-        );
-        let mut params: Vec<crate::engine::Param> = vec![
-            ("owner", value(scope.owner_id.clone())),
-            ("ws", value(scope.workspace.clone())),
-            ("limit", value(fetch as i64)),
-        ];
-        params.extend_from_slice(extra);
-        if let Some(cursor) = cursor {
-            statement.push_str(" AND relation_id > $cursor");
-            params.push(("cursor", value(cursor.to_owned())));
-        }
-        statement.push_str(" ORDER BY relation_id ASC LIMIT $limit;");
-        let mut rows: Vec<GraphRelationRow> = self.engine.query_with(&statement, params).await?;
-        let next = if rows.len() > limit {
-            rows.truncate(limit);
-            rows.last().map(|row| row.relation_id.clone())
-        } else {
-            None
-        };
-        Ok((rows, next))
-    }
-
     async fn relations_where(
         &self,
         scope: &GraphScope,
         filter: &str,
         extra: &[crate::engine::Param],
     ) -> SurrealResult<Vec<GraphRelationRow>> {
-        let mut rows = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let (mut page, next) = self
-                .relations_page(scope, filter, extra, cursor.as_deref(), GRAPH_PAGE_SIZE)
-                .await?;
-            rows.append(&mut page);
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        Ok(rows)
+        let statement = format!(
+            "SELECT relation_id, owner_id, workspace, record::id(in) AS from_entity, \
+             record::id(out) AS to_entity, predicate, fact, weight, confidence, polarity, \
+             source_chunk_ids, source_count, valid_at, invalid_at, expired_at, \
+             created_at, updated_at \
+             FROM graph_rel \
+             WHERE owner_id = $owner AND workspace = $ws AND {filter};"
+        );
+        let mut params: Vec<crate::engine::Param> = vec![
+            ("owner", value(scope.owner_id.clone())),
+            ("ws", value(scope.workspace.clone())),
+        ];
+        params.extend_from_slice(extra);
+        self.engine.query_with(&statement, params).await
     }
 }
 
@@ -1204,15 +1111,30 @@ mod tests {
         assert_eq!(stats.entities, 1);
     }
 
-    fn entity(scope: &GraphScope, id: &str) -> GraphEntityRow {
-        GraphEntityRow {
-            id: RecordId::new(GRAPH_ENTITY_TABLE, id),
-            entity_id: id.into(),
+    fn chunk_row(chunk_id: &str, scope: &GraphScope, ordinal: i64) -> GraphChunkRow {
+        GraphChunkRow {
+            id: RecordId::new(GRAPH_CHUNK_TABLE, chunk_id.to_string()),
+            chunk_id: chunk_id.to_string(),
             owner_id: scope.owner_id.clone(),
             workspace: scope.workspace.clone(),
-            name: format!("entity {id}"),
-            normalized_name: id.into(),
-            entity_type: "project".into(),
+            document_id: "parity-document".into(),
+            ordinal,
+            text: format!("chunk {chunk_id}"),
+            token_estimate: 3,
+            content_hash: format!("hash-{chunk_id}"),
+            created_at: Datetime::now(),
+        }
+    }
+
+    fn entity_row(entity_id: &str, scope: &GraphScope) -> GraphEntityRow {
+        GraphEntityRow {
+            id: RecordId::new(GRAPH_ENTITY_TABLE, entity_id.to_string()),
+            entity_id: entity_id.to_string(),
+            owner_id: scope.owner_id.clone(),
+            workspace: scope.workspace.clone(),
+            name: entity_id.to_string(),
+            normalized_name: entity_id.to_ascii_lowercase(),
+            entity_type: "concept".into(),
             description: String::new(),
             source_chunk_ids: Vec::new(),
             source_count: 0,
@@ -1226,148 +1148,125 @@ mod tests {
         }
     }
 
-    fn relation(scope: &GraphScope, id: &str, n: usize) -> GraphRelationRow {
-        let (from, to) = if n % 2 == 0 {
-            ("e000", "e001")
-        } else {
-            ("e001", "e000")
-        };
-        GraphRelationRow {
-            relation_id: id.into(),
-            owner_id: scope.owner_id.clone(),
-            workspace: scope.workspace.clone(),
-            from_entity: from.into(),
-            to_entity: to.into(),
-            predicate: "depends_on".into(),
-            fact: "fact".into(),
-            weight: 1.0,
-            confidence: 1.0,
-            polarity: "positive".into(),
-            source_chunk_ids: Vec::new(),
-            source_count: 0,
-            valid_at: None,
-            invalid_at: None,
-            expired_at: None,
-            created_at: Datetime::now(),
-            updated_at: Datetime::now(),
-        }
-    }
-
-    /// Task 10: the search fallback used to read the whole graph in one
-    /// statement (`all_entities` / relation WHERE). 120 rows at page size 50
-    /// must take exactly three bounded pages, every row once.
+    /// `chunks_for_entities` reads the `graph_mentions` edge table and extracts
+    /// `record::id(in)` by hand. SurrealQL graph traversal
+    /// (`<-graph_mentions<-graph_chunk`) must return the same chunk ids with
+    /// the same per-chunk mention counts, and both must stay owner-scoped.
     #[tokio::test]
-    async fn graph_lists_are_paged_and_walk_every_row_once() {
+    async fn graph_traversal_matches_the_manual_mentions_join() {
         let engine = SurrealEngine::open_isolated().await.expect("engine opens");
-        let repository = SurrealGraphRepository::from_engine(engine);
+        let repository = SurrealGraphRepository::from_engine(engine.clone());
         let scope = GraphScope {
-            owner_id: "tester".into(),
-            workspace: "default".into(),
+            owner_id: format!("parity-owner-{}", uuid::Uuid::new_v4().simple()),
+            workspace: "parity-workspace".into(),
         };
-        for n in 0..120 {
+        let foreign = GraphScope {
+            owner_id: format!("foreign-owner-{}", uuid::Uuid::new_v4().simple()),
+            workspace: scope.workspace.clone(),
+        };
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let chunk_a = format!("chunk-a-{suffix}");
+        let chunk_b = format!("chunk-b-{suffix}");
+        let entity_a = format!("entity-a-{suffix}");
+        let entity_b = format!("entity-b-{suffix}");
+        let foreign_chunk = format!("chunk-foreign-{suffix}");
+
+        for (ordinal, chunk_id) in [&chunk_a, &chunk_b].into_iter().enumerate() {
             repository
-                .upsert_entity(entity(&scope, &format!("e{n:03}")), None, None)
+                .put_chunk(chunk_row(chunk_id, &scope, ordinal as i64), None, None)
+                .await
+                .expect("chunk upserts");
+        }
+        repository
+            .put_chunk(chunk_row(&foreign_chunk, &foreign, 0), None, None)
+            .await
+            .expect("foreign chunk upserts");
+        for entity_id in [&entity_a, &entity_b] {
+            repository
+                .upsert_entity(entity_row(entity_id, &scope), None, None)
                 .await
                 .expect("entity upserts");
-            repository
-                .upsert_relation(&relation(&scope, &format!("r{n:03}"), n), None, None)
-                .await
-                .expect("relation upserts");
         }
 
-        let mut seen = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut pages = 0;
-        loop {
-            let (page, next) = repository
-                .all_entities_page(&scope, cursor.as_deref(), 50)
-                .await
-                .expect("entity page loads");
-            assert!(page.len() <= 50, "entity page {pages} exceeded the limit");
-            pages += 1;
-            seen.extend(page.into_iter().map(|row| row.entity_id));
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        assert_eq!(pages, 3, "120 entities at 50 per page is three pages");
-        assert_eq!(seen.len(), 120);
-        let unique: std::collections::HashSet<&String> = seen.iter().collect();
-        assert_eq!(unique.len(), 120, "no entity is returned by two pages");
-        assert_eq!(
-            repository.all_entities(&scope).await.expect("drains").len(),
-            120
-        );
+        repository
+            .record_mention(&scope, &chunk_a, &entity_a)
+            .await
+            .expect("mention a->A");
+        repository
+            .record_mention(&scope, &chunk_a, &entity_b)
+            .await
+            .expect("mention a->B");
+        repository
+            .record_mention(&scope, &chunk_b, &entity_a)
+            .await
+            .expect("mention b->A");
+        // The same parity entity is mentioned by another owner's chunk. Both
+        // the manual join (edge owner) and the filtered traversal (chunk
+        // owner) must exclude it.
+        repository
+            .record_mention(&foreign, &foreign_chunk, &entity_a)
+            .await
+            .expect("foreign mention");
 
-        let mut seen = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut pages = 0;
-        loop {
-            let (page, next) = repository
-                .relations_page(&scope, "expired_at = NONE", &[], cursor.as_deref(), 50)
-                .await
-                .expect("relation page loads");
-            assert!(page.len() <= 50, "relation page {pages} exceeded the limit");
-            pages += 1;
-            seen.extend(page.into_iter().map(|row| row.relation_id));
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        assert_eq!(pages, 3, "120 relations at 50 per page is three pages");
-        assert_eq!(seen.len(), 120);
-        let unique: std::collections::HashSet<&String> = seen.iter().collect();
-        assert_eq!(unique.len(), 120, "no relation is returned by two pages");
-        assert_eq!(
-            repository
-                .active_relations(&scope)
-                .await
-                .expect("drains")
-                .len(),
-            120
-        );
+        let hits = repository
+            .chunks_for_entities(&scope, &[entity_a.clone(), entity_b.clone()], 10)
+            .await
+            .expect("manual mentions join");
+        let mut manual: Vec<(String, i64)> = hits
+            .iter()
+            .map(|hit| (hit.chunk_id.clone(), hit.weight))
+            .collect();
+        manual.sort();
 
-        // `relations_of_entity` composes an OR filter; the cursor must apply to
-        // the whole predicate, not just the last branch. Half the seeded edges
-        // touch e000 through `in` and half through `out`, so a cursor bound to
-        // only one branch would repeat pages and never advance.
-        let record = RecordId::new(GRAPH_ENTITY_TABLE, "e000");
-        let mut seen = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut pages = 0;
-        loop {
-            let (page, next) = repository
-                .relations_page(
-                    &scope,
-                    "in = $record OR out = $record",
-                    &[("record", value(record.clone()))],
-                    cursor.as_deref(),
-                    50,
+        let mut weights: HashMap<String, i64> = HashMap::new();
+        for entity_id in [&entity_a, &entity_b] {
+            let rows: Vec<Vec<String>> = engine
+                .query_with(
+                    "SELECT VALUE <-graph_mentions<-(graph_chunk WHERE owner_id = $owner AND workspace = $ws).chunk_id \
+                     FROM $entity;",
+                    vec![
+                        ("entity", value(RecordId::new(GRAPH_ENTITY_TABLE, entity_id.clone()))),
+                        ("owner", value(scope.owner_id.clone())),
+                        ("ws", value(scope.workspace.clone())),
+                    ],
                 )
                 .await
-                .expect("OR page loads");
-            assert!(page.len() <= 50, "OR page {pages} exceeded the limit");
-            assert!(pages < 10, "the cursor must advance past the OR filter");
-            pages += 1;
-            seen.extend(page.into_iter().map(|row| row.relation_id));
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
+                .expect("graph traversal");
+            for chunk_id in rows.into_iter().flatten() {
+                *weights.entry(chunk_id).or_default() += 1;
             }
         }
-        assert_eq!(pages, 3, "120 relations at 50 per page is three pages");
-        assert_eq!(seen.len(), 120);
-        let unique: std::collections::HashSet<&String> = seen.iter().collect();
-        assert_eq!(unique.len(), 120, "no relation is returned by two pages");
+        let mut traversal: Vec<(String, i64)> = weights.into_iter().collect();
+        traversal.sort();
+
+        let unfiltered: Vec<Vec<String>> = engine
+            .query_with(
+                "SELECT VALUE <-graph_mentions<-graph_chunk.chunk_id FROM $entity;",
+                vec![(
+                    "entity",
+                    value(RecordId::new(GRAPH_ENTITY_TABLE, entity_a.clone())),
+                )],
+            )
+            .await
+            .expect("unfiltered traversal");
+        assert!(
+            unfiltered
+                .into_iter()
+                .flatten()
+                .any(|chunk| chunk == foreign_chunk),
+            "the owner predicate is what keeps the walk scoped: without it \
+             traversal reaches another owner's chunk"
+        );
+
+        assert_eq!(manual, traversal, "traversal must match the manual join");
         assert_eq!(
-            repository
-                .relations_of_entity(&scope, "e000")
-                .await
-                .expect("drains the OR filter")
-                .len(),
-            120
+            manual,
+            vec![(chunk_a.clone(), 2), (chunk_b.clone(), 1)],
+            "the seeded mention counts are pinned"
+        );
+        assert!(
+            !manual.iter().any(|(chunk, _)| chunk == &foreign_chunk),
+            "another owner's graph must never leak into the scoped read"
         );
     }
 }

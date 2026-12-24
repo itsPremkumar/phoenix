@@ -7,9 +7,6 @@ use surrealdb::types::SurrealValue;
 use super::common::storage_error;
 use crate::{engine::value, SurrealEngine};
 
-/// Owners per keyset page when `list_worker_owners` drains the whole set.
-const MCP_TASK_OWNER_PAGE_SIZE: usize = 500;
-
 #[derive(Debug, Clone, SurrealValue)]
 struct McpTaskRecord {
     record_id: String,
@@ -172,40 +169,6 @@ impl SurrealMcpTaskRepository {
         }
         Ok(())
     }
-
-    /// One bounded keyset page of distinct worker owners ordered by owner id.
-    ///
-    /// `owner_id > $cursor` filters rows before the grouping, and every row of
-    /// a group shares the same owner id, so the group keys themselves advance.
-    /// `list_worker_owners` drains it and keeps its `Vec<String>` shape.
-    async fn worker_owners_page(
-        &self,
-        cursor: Option<&str>,
-        limit: usize,
-    ) -> Result<(Vec<String>, Option<String>)> {
-        let limit = limit.clamp(1, 500);
-        // One row past the page tells us whether a next page exists.
-        let fetch = limit.saturating_add(1);
-        let mut statement = String::from("SELECT owner_id FROM mcp_task");
-        let mut bindings = vec![("limit", value(fetch as i64))];
-        if let Some(cursor) = cursor {
-            statement.push_str(" WHERE owner_id > $cursor");
-            bindings.push(("cursor", value(cursor.to_owned())));
-        }
-        statement.push_str(" GROUP BY owner_id ORDER BY owner_id ASC LIMIT $limit;");
-        let mut rows: Vec<McpTaskOwnerRecord> = self
-            .engine
-            .query_with(&statement, bindings)
-            .await
-            .map_err(storage_error)?;
-        let next = if rows.len() > limit {
-            rows.truncate(limit);
-            rows.last().map(|row| row.owner_id.clone())
-        } else {
-            None
-        };
-        Ok((rows.into_iter().map(|row| row.owner_id).collect(), next))
-    }
 }
 
 #[async_trait]
@@ -215,19 +178,15 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
     }
 
     async fn list_worker_owners(&self) -> Result<Vec<String>> {
-        let mut owners = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let (mut page, next) = self
-                .worker_owners_page(cursor.as_deref(), MCP_TASK_OWNER_PAGE_SIZE)
-                .await?;
-            owners.append(&mut page);
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        Ok(owners)
+        let rows: Vec<McpTaskOwnerRecord> = self
+            .engine
+            .query_with(
+                "SELECT owner_id FROM mcp_task GROUP BY owner_id;",
+                Vec::new(),
+            )
+            .await
+            .map_err(storage_error)?;
+        Ok(rows.into_iter().map(|row| row.owner_id).collect())
     }
 
     async fn insert(&self, task: &McpTaskRow) -> Result<()> {
@@ -826,105 +785,5 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
             ],
         ).await.map_err(storage_error)?;
         Ok(!rows.is_empty())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn task(owner: &str, n: usize) -> McpTaskRow {
-        McpTaskRow {
-            id: format!("task-{n:03}"),
-            owner_id: owner.to_owned(),
-            thread_id: "thread-1".into(),
-            run_id: None,
-            tool_call_id: None,
-            server_id: "server-1".into(),
-            driver_name: "driver".into(),
-            remote_task_id: format!("remote-{n}"),
-            task_name: "long operation".into(),
-            status: "working".into(),
-            poll_tool: "poll".into(),
-            cancel_tool: None,
-            result_json: None,
-            result_preview: None,
-            result_truncated: false,
-            result_artifact_json: None,
-            input_required_json: None,
-            driver_data_json: "{}".into(),
-            error: None,
-            cancel_requested: false,
-            last_polled_at: None,
-            last_poll_error: None,
-            poll_attempt_count: 0,
-            consecutive_poll_error_count: 0,
-            next_poll_at: None,
-            cancel_attempt_count: 0,
-            last_cancel_error: None,
-            next_cancel_at: None,
-            notification_status: "pending".into(),
-            notification_error: None,
-            notification_attempt_count: 0,
-            notification_run_id: None,
-            notification_next_at: None,
-            notification_lease_owner: None,
-            notification_lease_expires_at: None,
-            notification_dispatch_attempt: 0,
-            notification_capacity_wait_count: 0,
-            lease_owner: None,
-            lease_expires_at: None,
-            completed_at: None,
-            created_at: "2026-01-01T00:00:00Z".into(),
-            updated_at: "2026-01-01T00:00:00Z".into(),
-        }
-    }
-
-    /// Task 10: `list_worker_owners` used to group the whole table in one
-    /// statement. 120 owners at page size 50 must take exactly three bounded
-    /// pages, every owner once, and the public list must still return all.
-    #[tokio::test]
-    async fn worker_owners_are_paged_and_walk_every_owner_once() {
-        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
-        let repository = SurrealMcpTaskRepository::new(engine, "owner-000");
-        for n in 0..120 {
-            let owner = format!("owner-{n:03}");
-            repository
-                .scoped_to(&owner)
-                .insert(&task(&owner, n))
-                .await
-                .expect("task persists");
-        }
-
-        let mut seen = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut pages = 0;
-        loop {
-            let (page, next) = repository
-                .worker_owners_page(cursor.as_deref(), 50)
-                .await
-                .expect("page loads");
-            assert!(page.len() <= 50, "page {pages} exceeded the 50-row limit");
-            pages += 1;
-            seen.extend(page);
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        assert_eq!(pages, 3, "120 owners at 50 per page is exactly three pages");
-        assert_eq!(seen.len(), 120);
-        let unique: std::collections::HashSet<&String> = seen.iter().collect();
-        assert_eq!(unique.len(), 120, "no owner is returned by two pages");
-
-        let all = repository
-            .list_worker_owners()
-            .await
-            .expect("list drains every page");
-        assert_eq!(
-            all.len(),
-            120,
-            "the draining list still returns every owner"
-        );
     }
 }

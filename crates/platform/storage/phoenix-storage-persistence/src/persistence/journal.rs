@@ -9,9 +9,6 @@ use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use super::checkpoint::DurableProjection;
 
-/// Rows per keyset page when the journal projection is rebuilt from durable rows.
-const JOURNAL_LOAD_PAGE_SIZE: usize = 500;
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JournalEntry {
     pub entry_id: String,
@@ -71,10 +68,13 @@ impl ExecutionJournal {
     }
 
     fn with_owner(engine: Option<SurrealEngine>, owner_id: impl Into<String>) -> Self {
-        let durable =
-            DurableProjection::new(engine, owner_id, |owner_id: &str, entry: &JournalEntry| {
+        let durable = DurableProjection::new(
+            engine,
+            owner_id,
+            |owner_id: &str, entry: &JournalEntry| {
                 format!("{}::{}::{}", owner_id, entry.run_id, entry.sequence_number)
-            });
+            },
+        );
         Self {
             durable,
             entries: Arc::new(Mutex::new(Vec::new())),
@@ -92,69 +92,29 @@ impl ExecutionJournal {
         )
     }
 
-    /// One bounded keyset page of durable journal rows ordered by `record_id`.
+    /// Rebuild the projection from durable rows, ordered by sequence.
     ///
-    /// `load` drains it, so the projection is rebuilt from pages instead of one
-    /// unbounded SELECT while the public `load` result stays unchanged.
-    async fn load_page(
-        &self,
-        cursor: Option<&str>,
-        limit: usize,
-    ) -> Result<(Vec<JournalRow>, Option<String>), String> {
+    /// # Errors
+    ///
+    /// Returns an error when the durable query fails or a persisted row cannot
+    /// be decoded into a [`JournalEntry`].
+    pub async fn load(&self) -> Result<usize, String> {
         let Some(engine) = self.durable.engine() else {
-            return Ok((Vec::new(), None));
+            return Ok(0);
         };
-        let limit = limit.clamp(1, 500);
-        // One row past the page tells us whether a next page exists.
-        let fetch = limit.saturating_add(1);
-        let mut statement =
-            String::from("SELECT * FROM persistence_journal WHERE owner_id = $owner");
-        let mut bindings = vec![
-            ("owner", value(self.durable.owner_id())),
-            ("limit", value(fetch as i64)),
-        ];
-        if let Some(cursor) = cursor {
-            statement.push_str(" AND record_id > $cursor");
-            bindings.push(("cursor", value(cursor.to_owned())));
-        }
-        statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
         let mut rows: Vec<JournalRow> = engine
-            .query_with(&statement, bindings)
+            .query_with(
+                "SELECT * FROM persistence_journal WHERE owner_id = $owner ORDER BY sequence_number ASC;",
+                vec![("owner", value(self.durable.owner_id()))],
+            )
             .await
             .map_err(|error| format!("cannot load journal: {error}"))?;
-        let next = if rows.len() > limit {
-            rows.truncate(limit);
-            rows.last().map(|row| row.record_id.clone())
-        } else {
-            None
-        };
-        Ok((rows, next))
-    }
-
-    /// Rebuild the projection from durable rows, ordered by sequence.
-    pub async fn load(&self) -> Result<usize, String> {
-        if self.durable.engine().is_none() {
-            return Ok(0);
-        }
-        let mut rows = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let (mut page, next) = self
-                .load_page(cursor.as_deref(), JOURNAL_LOAD_PAGE_SIZE)
-                .await?;
-            rows.append(&mut page);
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
         rows.sort_by_key(|row| row.sequence_number);
         let mut entries = Vec::with_capacity(rows.len());
         for row in rows {
             entries.push(
-                serde_json::from_str::<JournalEntry>(&row.payload).map_err(|error| {
-                    format!("cannot decode journal entry {}: {error}", row.record_id)
-                })?,
+                serde_json::from_str::<JournalEntry>(&row.payload)
+                    .map_err(|error| format!("cannot decode journal entry {}: {error}", row.record_id))?,
             );
         }
         let count = entries.len();
@@ -316,70 +276,20 @@ mod tests {
         );
     }
 
-    /// Task 10: `load` used to read every durable row in one SELECT. 120 rows at
-    /// page size 50 must take exactly three bounded pages, every row once, and
-    /// the full `load` must still return all of them.
-    #[tokio::test]
-    async fn journal_load_is_paged_and_walks_every_row_once() {
-        let engine = SurrealEngine::open_isolated()
-            .await
-            .expect("engine opens with the durability migration");
-        let write = ExecutionJournal::with_engine(engine.clone(), "owner-a");
-        for n in 0..120 {
-            write
-                .try_append("run-page", "task-1", "step", serde_json::json!({"n": n}))
-                .await
-                .expect("journal entry persists");
-        }
-
-        let read = ExecutionJournal::with_engine(engine, "owner-a");
-        let mut seen = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut pages = 0;
-        loop {
-            let (page, next) = read
-                .load_page(cursor.as_deref(), 50)
-                .await
-                .expect("page loads");
-            assert!(page.len() <= 50, "page {pages} exceeded the 50-row limit");
-            pages += 1;
-            seen.extend(page.into_iter().map(|row| row.record_id));
-            match next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        assert_eq!(pages, 3, "120 rows at 50 per page is exactly three pages");
-        assert_eq!(seen.len(), 120);
-        let unique: std::collections::HashSet<&String> = seen.iter().collect();
-        assert_eq!(unique.len(), 120, "no row is returned by two pages");
-        assert_eq!(read.load().await.expect("full load"), 120);
-    }
-
     #[tokio::test]
     async fn failed_persist_does_not_leave_a_readable_journal_entry() {
         let mut journal = ExecutionJournal::new();
         journal.fail_persist = true;
 
         assert!(journal
-            .try_append(
-                "run-failed",
-                "task-1",
-                "started",
-                serde_json::json!({"n": 1})
-            )
+            .try_append("run-failed", "task-1", "started", serde_json::json!({"n": 1}))
             .await
             .is_err());
 
         // `append` keeps its historical return type but must not project the
         // failed entry into the list served by `read_run`.
         let _not_durable = journal
-            .append(
-                "run-failed",
-                "task-1",
-                "retried",
-                serde_json::json!({"n": 2}),
-            )
+            .append("run-failed", "task-1", "retried", serde_json::json!({"n": 2}))
             .await;
         assert!(
             journal.read_run("run-failed").await.is_empty(),
@@ -388,12 +298,7 @@ mod tests {
 
         journal.fail_persist = false;
         journal
-            .try_append(
-                "run-failed",
-                "task-1",
-                "recovered",
-                serde_json::json!({"n": 3}),
-            )
+            .try_append("run-failed", "task-1", "recovered", serde_json::json!({"n": 3}))
             .await
             .expect("persist succeeds once the failure is cleared");
         let entries = journal.read_run("run-failed").await;
@@ -418,14 +323,8 @@ mod tests {
             timestamp: Utc::now(),
         };
         let owner = journal.durable.owner_id();
-        assert_eq!(
-            journal.durable.derive_key(&entry),
-            format!("{owner}::run-1::3")
-        );
+        assert_eq!(journal.durable.derive_key(&entry), format!("{owner}::run-1::3"));
         entry.run_id = "run-2".into();
-        assert_eq!(
-            journal.durable.derive_key(&entry),
-            format!("{owner}::run-2::3")
-        );
+        assert_eq!(journal.durable.derive_key(&entry), format!("{owner}::run-2::3"));
     }
 }
