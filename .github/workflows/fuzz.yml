@@ -1,4 +1,4 @@
-﻿name: Fuzz smoke
+name: Fuzz smoke
 
 on:
   workflow_dispatch:

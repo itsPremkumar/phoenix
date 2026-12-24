@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * Workflow action-pin checker.
  * Fails when a workflow uses a non-local action not pinned to a 40-hex SHA,
@@ -113,9 +113,42 @@ export function scanWorkflowDir(dirPath) {
   return findings;
 }
 
+function collectFilesArgs(argv) {
+  const files = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--files") {
+      for (let j = i + 1; j < argv.length && !argv[j].startsWith("--"); j++) {
+        files.push(argv[j]);
+        i = j;
+      }
+    }
+  }
+  return files;
+}
+
+export function scanWorkflowFiles(filePaths) {
+  const findings = [];
+  for (const file of filePaths) {
+    findings.push(...scanWorkflowFile(file));
+  }
+  return findings;
+}
+
 export function main(argv = process.argv.slice(2)) {
-  const dir = path.resolve(ROOT, argValue("--dir") ?? ".github/workflows");
-  const findings = scanWorkflowDir(dir);
+  const explicitFiles = collectFilesArgs(argv);
+  let findings;
+  let label;
+  if (explicitFiles.length > 0) {
+    const files = explicitFiles
+      .map((f) => path.resolve(ROOT, f))
+      .sort();
+    findings = scanWorkflowFiles(files);
+    label = `${files.length} workflow file(s)`;
+  } else {
+    const dir = path.resolve(ROOT, argValue("--dir") ?? ".github/workflows");
+    findings = scanWorkflowDir(dir);
+    label = dir;
+  }
   if (findings.length > 0) {
     console.error(`Workflow pin check failed (${findings.length} finding(s)):`);
     for (const f of findings) {
@@ -123,7 +156,7 @@ export function main(argv = process.argv.slice(2)) {
     }
     return 1;
   }
-  console.log(`Workflow pin check passed (${dir}).`);
+  console.log(`Workflow pin check passed (${label}).`);
   return 0;
 }
 

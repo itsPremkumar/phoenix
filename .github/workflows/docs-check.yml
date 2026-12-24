@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Read the pinned Node version
         id: versions
@@ -31,7 +31,7 @@ jobs:
           $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ steps.versions.outputs.node }}
 
