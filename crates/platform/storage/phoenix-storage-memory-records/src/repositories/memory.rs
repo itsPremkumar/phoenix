@@ -243,6 +243,7 @@ struct VectorRecordId {
 
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
 struct MemoryProfileRecord {
+    record_id: String,
     memory_type: String,
     source_kind: Option<String>,
     created_at: Datetime,
@@ -2052,6 +2053,55 @@ fn conflict_row(record: ConflictRecord) -> crate::MemoryConflictRow {
     }
 }
 
+impl SurrealMemoryStore {
+    /// Rows per keyset page when a list method drains its whole result.
+    const LIST_PAGE_SIZE: usize = 500;
+
+    /// One bounded keyset page of `base` rows ordered by `key_column`.
+    ///
+    /// `base` is a complete SELECT with its WHERE clause; the cursor and the
+    /// LIMIT are appended here, so no single statement is unbounded. `key`
+    /// reads the page key back out of a row.
+    async fn memory_page<T, F>(
+        &self,
+        base: &str,
+        key_column: &str,
+        bindings: &[crate::engine::Param],
+        cursor: Option<&str>,
+        limit: usize,
+        key: F,
+    ) -> SurrealResult<(Vec<T>, Option<String>)>
+    where
+        T: SurrealValue,
+        F: Fn(&T) -> &str,
+    {
+        let limit = limit.clamp(1, 500);
+        // One row past the page tells us whether a next page exists.
+        let fetch = limit.saturating_add(1);
+        let mut statement = String::from(base);
+        let mut page_bindings = bindings.to_vec();
+        if let Some(cursor) = cursor {
+            statement.push_str(" AND ");
+            statement.push_str(key_column);
+            statement.push_str(" > $cursor");
+            page_bindings.push(("cursor", value(cursor.to_owned())));
+        }
+        statement.push_str(" ORDER BY ");
+        statement.push_str(key_column);
+        statement.push_str(" ASC LIMIT ");
+        statement.push_str(&fetch.to_string());
+        statement.push(';');
+        let mut page: Vec<T> = self.engine.query_with(&statement, page_bindings).await?;
+        let next = if page.len() > limit {
+            page.truncate(limit);
+            page.last().map(|row| key(row).to_owned())
+        } else {
+            None
+        };
+        Ok((page, next))
+    }
+}
+
 #[async_trait]
 impl crate::MemoryRepository for SurrealMemoryStore {
     fn memory_substrate(&self) -> Option<crate::memory_substrate::MemorySubstrate> {
@@ -2878,10 +2928,33 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         &self,
         scope: &str,
     ) -> phoenix_core::Result<Vec<crate::ProceduralRow>> {
-        let rows: Vec<ProceduralRecord> = self.engine.query_with(
-            "SELECT * FROM memory_procedural WHERE owner_id = $owner AND scope = $scope ORDER BY success_count DESC, updated_at DESC;",
-            vec![("owner", value(self.repository_owner()?)), ("scope", value(scope))],
-        ).await?;
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .memory_page(
+                    "SELECT * FROM memory_procedural WHERE owner_id = $owner AND scope = $scope",
+                    "record_id",
+                    &[
+                        ("owner", value(self.repository_owner()?)),
+                        ("scope", value(scope)),
+                    ],
+                    cursor.as_deref(),
+                    Self::LIST_PAGE_SIZE,
+                    |row: &ProceduralRecord| row.record_id.as_str(),
+                )
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        rows.sort_by(|a, b| {
+            b.success_count
+                .cmp(&a.success_count)
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+        });
         Ok(rows.into_iter().map(procedural_row).collect())
     }
 
@@ -3225,10 +3298,33 @@ impl crate::MemoryRepository for SurrealMemoryStore {
     }
 
     async fn list_working(&self, scope: &str) -> phoenix_core::Result<Vec<crate::WorkingRow>> {
-        let rows: Vec<WorkingRecord> = self.engine.query_with(
-            "SELECT * FROM memory_working WHERE owner_id = $owner AND scope = $scope ORDER BY created_at ASC;",
-            vec![("owner", value(self.repository_owner()?)), ("scope", value(scope))],
-        ).await?;
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .memory_page(
+                    "SELECT * FROM memory_working WHERE owner_id = $owner AND scope = $scope",
+                    "record_id",
+                    &[
+                        ("owner", value(self.repository_owner()?)),
+                        ("scope", value(scope)),
+                    ],
+                    cursor.as_deref(),
+                    Self::LIST_PAGE_SIZE,
+                    |row: &WorkingRecord| row.record_id.as_str(),
+                )
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        rows.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.record_id.cmp(&b.record_id))
+        });
         Ok(rows.into_iter().map(working_row).collect())
     }
 
@@ -3293,10 +3389,33 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         &self,
         scope: &str,
     ) -> phoenix_core::Result<Vec<crate::ProspectiveRow>> {
-        let rows: Vec<ProspectiveRecord> = self.engine.query_with(
-            "SELECT * FROM memory_prospective WHERE owner_id = $owner AND scope = $scope ORDER BY created_at ASC;",
-            vec![("owner", value(self.repository_owner()?)), ("scope", value(scope))],
-        ).await?;
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .memory_page(
+                    "SELECT * FROM memory_prospective WHERE owner_id = $owner AND scope = $scope",
+                    "record_id",
+                    &[
+                        ("owner", value(self.repository_owner()?)),
+                        ("scope", value(scope)),
+                    ],
+                    cursor.as_deref(),
+                    Self::LIST_PAGE_SIZE,
+                    |row: &ProspectiveRecord| row.record_id.as_str(),
+                )
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        rows.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.record_id.cmp(&b.record_id))
+        });
         Ok(rows.into_iter().map(prospective_row).collect())
     }
 
@@ -3420,14 +3539,26 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         }
 
         let owner = self.repository_owner()?;
-        let rows: Vec<HashedMemory> = self
-            .engine
-            .query_with(
-                "SELECT record_id, content_hash, scope, memory_type FROM memory_item \
-                 WHERE owner_id = $owner AND content_hash != NONE;",
-                vec![("owner", value(owner))],
-            )
-            .await?;
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .memory_page(
+                    "SELECT record_id, content_hash, scope, memory_type FROM memory_item \
+                     WHERE owner_id = $owner AND content_hash != NONE",
+                    "record_id",
+                    &[("owner", value(owner))],
+                    cursor.as_deref(),
+                    Self::LIST_PAGE_SIZE,
+                    |row: &HashedMemory| row.record_id.as_str(),
+                )
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
         let mut groups = std::collections::BTreeMap::<(String, String, String), Vec<String>>::new();
         for row in rows {
             if let Some(hash) = row.content_hash {
@@ -3623,10 +3754,29 @@ impl crate::MemoryRepository for SurrealMemoryStore {
     }
 
     async fn memory_age_profile(&self, scope: &str) -> phoenix_core::Result<Vec<crate::MemoryAge>> {
-        let records: Vec<MemoryProfileRecord> = self.engine.query_with(
-            "SELECT memory_type, source_kind, created_at FROM memory_item WHERE owner_id = $owner AND scope = $scope AND state = 'active';",
-            vec![("owner", value(self.repository_owner()?)), ("scope", value(scope))],
-        ).await?;
+        let mut records = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .memory_page(
+                    "SELECT record_id, memory_type, source_kind, created_at FROM memory_item \
+                     WHERE owner_id = $owner AND scope = $scope AND state = 'active'",
+                    "record_id",
+                    &[
+                        ("owner", value(self.repository_owner()?)),
+                        ("scope", value(scope)),
+                    ],
+                    cursor.as_deref(),
+                    Self::LIST_PAGE_SIZE,
+                    |row: &MemoryProfileRecord| row.record_id.as_str(),
+                )
+                .await?;
+            records.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
         let now = chrono::Utc::now();
         let mut groups = std::collections::BTreeMap::<String, (usize, f64)>::new();
         for record in records {
@@ -3650,21 +3800,45 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         scope: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::MemoryCapture>> {
-        let records: Vec<MemoryProfileRecord> = self.engine.query_with(
-            "SELECT memory_type, source_kind, created_at FROM memory_item WHERE owner_id = $owner AND scope = $scope AND source_kind != NONE ORDER BY created_at DESC;",
-            vec![("owner", value(self.repository_owner()?)), ("scope", value(scope))],
-        ).await?;
+        let mut records = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .memory_page(
+                    "SELECT record_id, memory_type, source_kind, created_at FROM memory_item \
+                     WHERE owner_id = $owner AND scope = $scope AND source_kind != NONE",
+                    "record_id",
+                    &[
+                        ("owner", value(self.repository_owner()?)),
+                        ("scope", value(scope)),
+                    ],
+                    cursor.as_deref(),
+                    Self::LIST_PAGE_SIZE,
+                    |row: &MemoryProfileRecord| row.record_id.as_str(),
+                )
+                .await?;
+            records.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
         let mut groups =
-            std::collections::BTreeMap::<(String, String), (usize, Option<String>)>::new();
+            std::collections::BTreeMap::<(String, String), (usize, Option<Datetime>)>::new();
         for record in records {
             let Some(source_kind) = record.source_kind else {
                 continue;
             };
             let key = (source_kind, record.memory_type);
-            let entry = groups
-                .entry(key)
-                .or_insert((0, Some(record.created_at.to_string())));
+            let entry = groups.entry(key).or_insert((0, None));
             entry.0 += 1;
+            if entry
+                .1
+                .as_ref()
+                .is_none_or(|current| current < &record.created_at)
+            {
+                entry.1 = Some(record.created_at);
+            }
         }
         let mut captures: Vec<_> = groups
             .into_iter()
@@ -3673,7 +3847,7 @@ impl crate::MemoryRepository for SurrealMemoryStore {
                     source_kind,
                     kind,
                     count,
-                    last_captured_at,
+                    last_captured_at: last_captured_at.map(|time| time.to_string()),
                 },
             )
             .collect();
@@ -3732,10 +3906,30 @@ impl crate::MemoryRepository for SurrealMemoryStore {
     async fn list_pending_memory_proposals(
         &self,
     ) -> phoenix_core::Result<Vec<crate::PendingMemoryProposalRow>> {
-        let rows: Vec<PendingProposalRecord> = self.engine.query_with(
-            "SELECT * FROM memory_proposal WHERE owner_id = $owner AND proposal_json != NONE ORDER BY created_at, proposal_id;",
-            vec![("owner", value(self.repository_owner()?))],
-        ).await?;
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .memory_page(
+                    "SELECT * FROM memory_proposal WHERE owner_id = $owner AND proposal_json != NONE",
+                    "proposal_id",
+                    &[("owner", value(self.repository_owner()?))],
+                    cursor.as_deref(),
+                    Self::LIST_PAGE_SIZE,
+                    |row: &PendingProposalRecord| row.proposal_id.as_str(),
+                )
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        rows.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.proposal_id.cmp(&b.proposal_id))
+        });
         Ok(rows
             .into_iter()
             .filter_map(|row| {
@@ -4368,6 +4562,255 @@ mod retry_tests {
                 .to_string()
                 .contains("retry budget exhausted for semantic memory reconciliation"),
             "the terminal is a typed error, not a panic: {error}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod paged_list_tests {
+    use super::*;
+    use crate::MemoryRepository;
+
+    const SEEDED: usize = 120;
+    const PAGE: usize = 50;
+
+    /// Walk a keyset query at a 50-row page size and prove the pages partition
+    /// the seeded rows: exactly three pages, every key exactly once.
+    async fn walk<T, F>(
+        store: &SurrealMemoryStore,
+        base: &str,
+        key_column: &str,
+        bindings: &[crate::engine::Param],
+        key: F,
+    ) where
+        T: SurrealValue,
+        F: Fn(&T) -> &str,
+    {
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let (page, next) = store
+                .memory_page(base, key_column, bindings, cursor.as_deref(), PAGE, &key)
+                .await
+                .expect("page loads");
+            assert!(page.len() <= PAGE, "page {pages} exceeded the limit");
+            pages += 1;
+            seen.extend(page.iter().map(|row| key(row).to_owned()));
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3, "{SEEDED} rows at {PAGE} per page is three pages");
+        assert_eq!(seen.len(), SEEDED);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), SEEDED, "no row is returned by two pages");
+    }
+
+    /// Task 10: the memory list/profile scans used to read a whole family in
+    /// one SELECT. Each now drains bounded record_id keyset pages.
+    #[tokio::test]
+    async fn memory_lists_and_profiles_are_paged_and_walk_every_row_once() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let mut store = SurrealMemoryStore::new(engine);
+        store.repository_owner = Some("owner-a".to_owned());
+
+        for n in 0..SEEDED {
+            store
+                .set_working(
+                    &format!("working-{n:03}"),
+                    "page",
+                    "task-1",
+                    &format!("key-{n:03}"),
+                    "value",
+                    None,
+                )
+                .await
+                .expect("working row persists");
+            store
+                .insert_procedural(&crate::ProceduralRow {
+                    id: format!("proc-{n:03}"),
+                    scope: "page".into(),
+                    skill_id: format!("skill-{n:03}"),
+                    title: "title".into(),
+                    steps: "[]".into(),
+                    success_count: n as i64,
+                    failure_count: 0,
+                    created_at: "2026-01-01T00:00:00Z".into(),
+                    updated_at: None,
+                })
+                .await
+                .expect("procedural row persists");
+            store
+                .insert_prospective(&crate::ProspectiveRow {
+                    id: format!("pros-{n:03}"),
+                    scope: "page".into(),
+                    intent: "intent".into(),
+                    state: "pending".into(),
+                    trigger: "{}".into(),
+                    due_at: None,
+                    created_at: format!("2026-01-01T00:00:{:02}Z", n % 60),
+                    completed_at: None,
+                })
+                .await
+                .expect("prospective row persists");
+            let id = format!("proposal-{n:03}");
+            let reason = "reason";
+            let created_at = format!("2026-01-01T00:00:{:02}Z", n % 60);
+            store
+                .insert_pending_memory_proposal(&crate::PendingMemoryProposalRow {
+                    id: id.clone(),
+                    proposal_json: serde_json::json!({
+                        "id": id,
+                        "kind": "semantic",
+                        "scope": "page",
+                        "content": "content",
+                        "summary": null,
+                        "tags": [],
+                        "confidence": 0.5,
+                        "salience": 0.5,
+                        "reason": reason,
+                        "created_at": created_at,
+                    })
+                    .to_string(),
+                    reason: reason.to_owned(),
+                    created_at,
+                })
+                .await
+                .expect("proposal persists");
+            store
+                .engine()
+                .execute_with(
+                    "CREATE type::record('memory_item', $id) CONTENT { record_id: $id, \
+                     memory_type: 'semantic', scope: 'page', owner_id: 'owner-a', \
+                     content: 'row', source_kind: 'chat', content_hash: $hash, \
+                     confidence: 0.0, salience: 0.0, importance: 0.0, uncertainty: 0.0, \
+                     created_at: time::now(), updated_at: time::now() };",
+                    vec![
+                        ("id", value(format!("item-{n:03}"))),
+                        ("hash", value(format!("hash-{:02}", n % 40))),
+                    ],
+                )
+                .await
+                .expect("memory item persists");
+        }
+
+        walk::<WorkingRecord, _>(
+            &store,
+            "SELECT * FROM memory_working WHERE owner_id = $owner AND scope = $scope",
+            "record_id",
+            &[
+                ("owner", value("owner-a".to_owned())),
+                ("scope", value("page".to_owned())),
+            ],
+            |row| row.record_id.as_str(),
+        )
+        .await;
+        walk::<ProceduralRecord, _>(
+            &store,
+            "SELECT * FROM memory_procedural WHERE owner_id = $owner AND scope = $scope",
+            "record_id",
+            &[
+                ("owner", value("owner-a".to_owned())),
+                ("scope", value("page".to_owned())),
+            ],
+            |row| row.record_id.as_str(),
+        )
+        .await;
+        walk::<ProspectiveRecord, _>(
+            &store,
+            "SELECT * FROM memory_prospective WHERE owner_id = $owner AND scope = $scope",
+            "record_id",
+            &[
+                ("owner", value("owner-a".to_owned())),
+                ("scope", value("page".to_owned())),
+            ],
+            |row| row.record_id.as_str(),
+        )
+        .await;
+        walk::<PendingProposalRecord, _>(
+            &store,
+            "SELECT * FROM memory_proposal WHERE owner_id = $owner AND proposal_json != NONE",
+            "proposal_id",
+            &[("owner", value("owner-a".to_owned()))],
+            |row| row.proposal_id.as_str(),
+        )
+        .await;
+        walk::<MemoryProfileRecord, _>(
+            &store,
+            "SELECT record_id, memory_type, source_kind, created_at FROM memory_item \
+             WHERE owner_id = $owner AND scope = $scope AND state = 'active'",
+            "record_id",
+            &[
+                ("owner", value("owner-a".to_owned())),
+                ("scope", value("page".to_owned())),
+            ],
+            |row| row.record_id.as_str(),
+        )
+        .await;
+        walk::<MemoryProfileRecord, _>(
+            &store,
+            "SELECT record_id, memory_type, source_kind, created_at FROM memory_item \
+             WHERE owner_id = $owner AND scope = $scope AND source_kind != NONE",
+            "record_id",
+            &[
+                ("owner", value("owner-a".to_owned())),
+                ("scope", value("page".to_owned())),
+            ],
+            |row| row.record_id.as_str(),
+        )
+        .await;
+
+        // Every public list still returns the whole family exactly once.
+        assert_eq!(
+            store
+                .list_working("page")
+                .await
+                .expect("working list")
+                .len(),
+            SEEDED
+        );
+        assert_eq!(
+            store
+                .list_procedural("page")
+                .await
+                .expect("procedural list")
+                .len(),
+            SEEDED
+        );
+        assert_eq!(
+            store
+                .list_prospective("page")
+                .await
+                .expect("prospective list")
+                .len(),
+            SEEDED
+        );
+        assert_eq!(
+            store
+                .list_pending_memory_proposals()
+                .await
+                .expect("proposal list")
+                .len(),
+            SEEDED
+        );
+        let ages = store.memory_age_profile("page").await.expect("age profile");
+        assert_eq!(
+            ages.iter().map(|age| age.count).sum::<usize>(),
+            SEEDED,
+            "every active row is profiled once"
+        );
+
+        // 40 hashes x 3 rows: the duplicate scan must see all 120 rows and
+        // remove exactly two per group, so a missed or repeated page changes
+        // the count.
+        assert_eq!(
+            store
+                .prune_duplicate_memories()
+                .await
+                .expect("duplicate scan"),
+            80
         );
     }
 }

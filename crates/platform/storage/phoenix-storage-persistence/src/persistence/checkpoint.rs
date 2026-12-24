@@ -17,6 +17,9 @@ use tokio::sync::RwLock;
 use phoenix_surreal_engine::{value, SurrealEngine, LOCAL_OWNER_SCOPE};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+/// Rows per keyset page when the checkpoint projection is rebuilt.
+const CHECKPOINT_LOAD_PAGE_SIZE: usize = 500;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkflowCheckpoint {
     pub checkpoint_id: String,
@@ -282,23 +285,62 @@ impl CheckpointStore {
         CheckpointRow::workflow_key(self.durable.owner_id(), run_id)
     }
 
-    /// Load every checkpoint owned by this store into the projection.
+    /// One bounded keyset page of durable checkpoint rows ordered by `record_id`.
     ///
-    /// # Errors
-    ///
-    /// Returns an error when the durable query fails or a persisted row cannot
-    /// be decoded into a [`WorkflowCheckpoint`].
-    pub async fn load(&self) -> Result<usize, String> {
+    /// `load` drains it so the projection is rebuilt from bounded statements
+    /// while the public `load` result stays unchanged.
+    async fn load_page(
+        &self,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> std::result::Result<(Vec<WorkflowCheckpointRow>, Option<String>), String> {
         let Some(engine) = self.durable.engine() else {
-            return Ok(0);
+            return Ok((Vec::new(), None));
         };
-        let rows: Vec<WorkflowCheckpointRow> = engine
-            .query_with(
-                "SELECT * FROM persistence_checkpoint WHERE owner_id = $owner;",
-                vec![("owner", value(self.durable.owner_id()))],
-            )
+        let limit = limit.clamp(1, 500);
+        // One row past the page tells us whether a next page exists.
+        let fetch = limit.saturating_add(1);
+        let mut statement =
+            String::from("SELECT * FROM persistence_checkpoint WHERE owner_id = $owner");
+        let mut bindings = vec![
+            ("owner", value(self.durable.owner_id())),
+            ("limit", value(fetch as i64)),
+        ];
+        if let Some(cursor) = cursor {
+            statement.push_str(" AND record_id > $cursor");
+            bindings.push(("cursor", value(cursor.to_owned())));
+        }
+        statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
+        let mut rows: Vec<WorkflowCheckpointRow> = engine
+            .query_with(&statement, bindings)
             .await
             .map_err(|error| format!("cannot load checkpoints: {error}"))?;
+        let next = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last().map(|row| row.record_id.clone())
+        } else {
+            None
+        };
+        Ok((rows, next))
+    }
+
+    /// Load every checkpoint owned by this store into the projection.
+    pub async fn load(&self) -> std::result::Result<usize, String> {
+        if self.durable.engine().is_none() {
+            return Ok(0);
+        }
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .load_page(cursor.as_deref(), CHECKPOINT_LOAD_PAGE_SIZE)
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
         let mut loaded = 0;
         let mut map = self.checkpoints.write().await;
         for row in rows {
@@ -434,6 +476,46 @@ mod tests {
             "owner-a",
         );
         assert_eq!(other.load().await.expect("empty store loads"), 0);
+    }
+
+    /// Task 10: `load` used to read every durable checkpoint in one SELECT. 120
+    /// rows at page size 50 must take exactly three bounded pages, every row
+    /// once, and the full `load` must still return all of them.
+    #[tokio::test]
+    async fn checkpoint_load_is_paged_and_walks_every_row_once() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("engine opens with the durability migration");
+        let write = CheckpointStore::with_engine(engine.clone(), "owner-a");
+        for n in 0..120 {
+            write
+                .try_save_checkpoint(checkpoint(&format!("run-{n:03}")))
+                .await
+                .expect("checkpoint persists");
+        }
+
+        let read = CheckpointStore::with_engine(engine, "owner-a");
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let (page, next) = read
+                .load_page(cursor.as_deref(), 50)
+                .await
+                .expect("page loads");
+            assert!(page.len() <= 50, "page {pages} exceeded the 50-row limit");
+            pages += 1;
+            seen.extend(page.into_iter().map(|row| row.record_id));
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3, "120 rows at 50 per page is exactly three pages");
+        assert_eq!(seen.len(), 120);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 120, "no row is returned by two pages");
+        assert_eq!(read.load().await.expect("full load"), 120);
     }
 
     #[test]
