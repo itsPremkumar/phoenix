@@ -1,17 +1,17 @@
-# Replace @phoenix-maintainers with the real GitHub team/users before relying on CODEOWNERS enforcement.
+# Repository owner handle used as CODEOWNER (replace with a team handle when one exists).
 # Paths are evaluated top-to-bottom; last match wins.
 
-* @phoenix-maintainers
+* @itsPremkumar
 
-/.github/workflows/ @phoenix-maintainers
-/.github/CODEOWNERS @phoenix-maintainers
-/lefthook.yml @phoenix-maintainers
-/scripts/qa/ @phoenix-maintainers
-/scripts/release/ @phoenix-maintainers
-/powershell/qa/ @phoenix-maintainers
-/config/versions.json @phoenix-maintainers
-/config/endpoints.json @phoenix-maintainers
-/deny.toml @phoenix-maintainers
-/rust-toolchain.toml @phoenix-maintainers
-/Cargo.lock @phoenix-maintainers
-/docs/security/ @phoenix-maintainers
+/.github/workflows/ @itsPremkumar
+/.github/CODEOWNERS @itsPremkumar
+/lefthook.yml @itsPremkumar
+/scripts/qa/ @itsPremkumar
+/scripts/release/ @itsPremkumar
+/powershell/qa/ @itsPremkumar
+/config/versions.json @itsPremkumar
+/config/endpoints.json @itsPremkumar
+/deny.toml @itsPremkumar
+/rust-toolchain.toml @itsPremkumar
+/Cargo.lock @itsPremkumar
+/docs/security/ @itsPremkumar

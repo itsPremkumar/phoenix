@@ -27,18 +27,18 @@ Managed by `lefthook.yml`. Hooks are installed in `.git/hooks/pre-commit` and `.
 
 ## CI required checks
 
-All run on pull requests and pushes to `main` unless noted.
+All run on pull requests and pushes to `main` unless noted. The **Required check name** column is the exact GitHub status check name to select in branch protection/rulesets (it matches `scripts/qa/verify-required-checks.mjs`).
 
-| Workflow / job | Source | What it blocks |
-|---|---|---|
-| Hardcode checks / Repository safety and type checks | `.github/workflows/hardcode-check.yml` | Secret/PII sweep, endpoint drift, plugin format/status consistency, PowerShell contract tests, version/model/config/protocol/generated-artifact checks, SurrealQL validation, frontend typecheck, frontend dependency audit |
-| docs-check / Documentation consistency | `.github/workflows/docs-check.yml` | Generated facts, docs links/JSON/versions/index targets, env-var documentation |
-| Production foundation checks / Rust, frontend and isolated E2E (ubuntu-latest) | `.github/workflows/production-verification.yml` | Warnings-denied Cargo check/clippy, nextest workspace tests, doctests, rustdoc `-D warnings`, frontend verify, isolated browser E2E, gate contracts |
-| Production foundation checks / Rust, frontend and isolated E2E (windows-latest) | `.github/workflows/production-verification.yml` | Same as Ubuntu matrix leg |
-| Production foundation checks / Rust dependency security audit | `.github/workflows/production-verification.yml` | `cargo audit` |
-| Production foundation checks / Rust formatting checks | `.github/workflows/production-verification.yml` | Changed-scope fmt enforcement + workspace `cargo fmt --all --check` |
-| Security scan / gitleaks | `.github/workflows/security-scan.yml` | Committed secret leaks (full history scan) |
-| Security scan / codeql-js | `.github/workflows/security-scan.yml` | JavaScript/TypeScript code scanning alerts |
+| Required check name | Workflow / job | Source | What it blocks |
+|---|---|---|---|
+| `Repository safety and type checks` | Hardcode checks / Repository safety and type checks | `.github/workflows/hardcode-check.yml` | Secret/PII sweep, endpoint drift, plugin format/status consistency, PowerShell contract tests, version/model/config/protocol/generated-artifact checks, SurrealQL validation, frontend typecheck, frontend dependency audit |
+| `Documentation consistency` | docs-check / Documentation consistency | `.github/workflows/docs-check.yml` | Generated facts, docs links/JSON/versions/index targets, env-var documentation |
+| `Rust, frontend and isolated E2E (ubuntu-latest)` | Production foundation checks / Rust, frontend and isolated E2E (ubuntu-latest) | `.github/workflows/production-verification.yml` | Warnings-denied Cargo check/clippy, nextest workspace tests, doctests, rustdoc `-D warnings`, frontend verify, isolated browser E2E, gate contracts |
+| `Rust, frontend and isolated E2E (windows-latest)` | Production foundation checks / Rust, frontend and isolated E2E (windows-latest) | `.github/workflows/production-verification.yml` | Same as Ubuntu matrix leg |
+| `Rust dependency security audit` | Production foundation checks / Rust dependency security audit | `.github/workflows/production-verification.yml` | `cargo audit` |
+| `Rust formatting checks` | Production foundation checks / Rust formatting checks | `.github/workflows/production-verification.yml` | Changed-scope fmt enforcement + workspace `cargo fmt --all --check` |
+| `Secret leak scan` | Security scan / Secret leak scan | `.github/workflows/security-scan.yml` | Committed secret leaks (full history scan) |
+| `CodeQL (JavaScript/TypeScript)` | Security scan / CodeQL (JavaScript/TypeScript) | `.github/workflows/security-scan.yml` | JavaScript/TypeScript code scanning alerts |
 
 ## Release checks
 
@@ -57,10 +57,18 @@ These are repository settings (not enforceable by committed files alone). An adm
 - Require pull request before merging; require at least 1 approving review; dismiss stale approvals on new commits.
 - Require review from Code Owners for owned paths (`.github/CODEOWNERS`).
 - Require status checks to pass before merging; require branches to be up to date.
-- Required checks (select the exact job names above): Hardcode checks, docs-check, Production foundation checks Ubuntu/Windows/security-audit/rust-format, Security scan gitleaks/codeql-js.
+- Required status checks (exact GitHub check names):
+  - `Repository safety and type checks` (Hardcode checks)
+  - `Documentation consistency` (docs-check)
+  - `Rust, frontend and isolated E2E (ubuntu-latest)` (Production foundation checks)
+  - `Rust, frontend and isolated E2E (windows-latest)` (Production foundation checks)
+  - `Rust dependency security audit` (Production foundation checks)
+  - `Rust formatting checks` (Production foundation checks)
+  - `Secret leak scan` (Security scan)
+  - `CodeQL (JavaScript/TypeScript)` (Security scan)
 - Disallow force pushes and branch deletion for `main`.
 - Restrict bypass actors; do not allow admins to bypass required checks except emergency break-glass with documented incident.
 - Enable GitHub secret scanning and push protection (repo/org setting).
 - Enable Dependabot alerts and security updates (Dependabot config is in `.github/dependabot.yml`).
 
-Verification (read-only): `gh api repos/<owner>/<repo>/branches/main/protection` or the repository rulesets UI. Record evidence when applied.
+Verification (read-only): `node scripts/qa/verify-required-checks.mjs --repo <owner>/<repo> --branch main` (uses `gh api repos/<owner>/<repo>/branches/<branch>/protection`; exits 2 with "NOT VERIFIED" when gh auth/admin access is unavailable). Record evidence when applied.
