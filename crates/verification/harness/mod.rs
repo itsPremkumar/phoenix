@@ -4,8 +4,8 @@
 //! cargo-audit, cargo-deny) and manages their execution, output collection,
 //! and result validation.
 
-use phoenix_verification_engine::{ToolResult, VerificationStatus};
 use anyhow::{Context, Result};
+use phoenix_verification_engine::{ToolResult, VerificationStatus};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
@@ -47,9 +47,7 @@ pub struct ToolConfig {
 }
 
 /// Execute a verification tool with the given configuration.
-pub async fn execute_tool(
-    config: &ToolConfig,
-) -> Result<ToolExecutionResult> {
+pub async fn execute_tool(config: &ToolConfig) -> Result<ToolExecutionResult> {
     let start = Instant::now();
     let mut command = std::process::Command::new(&config.command);
 
@@ -66,12 +64,7 @@ pub async fn execute_tool(
     // Capture output
     let output = command
         .output()
-        .with_context(|| {
-            format!(
-                "Failed to execute verification tool: {}",
-                config.command
-            )
-        })
+        .with_context(|| format!("Failed to execute verification tool: {}", config.command))
         .map_err(|e| anyhow::anyhow!(e))?;
 
     let duration = start.elapsed();
@@ -94,10 +87,7 @@ pub async fn execute_tool(
     let summary = if success {
         format!("{} succeeded (exit code 0)", config.command)
     } else {
-        format!(
-            "{} failed (exit code {})",
-            config.command, exit_code
-        )
+        format!("{} failed (exit code {})", config.command, exit_code)
     };
 
     Ok(ToolExecutionResult {
@@ -153,19 +143,22 @@ fn extract_counterexamples(output: &str) -> Vec<String> {
 }
 
 /// Gather proof evidence from successful tool output.
-fn gather_evidence(
-    output: &str,
-    working_dir: &str,
-) -> Option<String> {
+fn gather_evidence(output: &str, working_dir: &str) -> Option<String> {
     // Look for specific evidence patterns in the output
     // For Kani: look for saved proof annotations
     // For Creusot/Verus: look for QED or proof completed markers
 
     // Check for QED or proof completion
-    if output.lines().any(|l| l.trim().to_lowercase().contains("qed") || l.trim().to_lowercase().contains("proof completed")) {
+    if output.lines().any(|l| {
+        l.trim().to_lowercase().contains("qed")
+            || l.trim().to_lowercase().contains("proof completed")
+    }) {
         // Generate a plausible evidence path
         Some(format!("{}/verification-evidence.json", working_dir))
-    } else if output.lines().any(|l| l.trim().to_lowercase().contains("counterexample")) {
+    } else if output
+        .lines()
+        .any(|l| l.trim().to_lowercase().contains("counterexample"))
+    {
         // No evidence - there's a counterexample
         None
     } else {
@@ -175,10 +168,7 @@ fn gather_evidence(
 }
 
 /// Tool configuration for Kani verification.
-pub fn kani_config(
-    crate_path: &Path,
-    target_file: &Path,
-) -> ToolConfig {
+pub fn kani_config(crate_path: &Path, target_file: &Path) -> ToolConfig {
     let mut args = Vec::new();
 
     // Add the target file
@@ -196,17 +186,18 @@ pub fn kani_config(
     ToolConfig {
         command: "cargo kani".to_string(),
         args,
-        working_directory: crate_path.parent().unwrap_or(crate_path).to_string_lossy().to_string(),
+        working_directory: crate_path
+            .parent()
+            .unwrap_or(crate_path)
+            .to_string_lossy()
+            .to_string(),
         timeout_seconds: 300,
         optional: true, // Kani may not be available in all environments
     }
 }
 
 /// Tool configuration for Creusot verification.
-pub fn creusot_config(
-    crate_path: &Path,
-    target_file: &Path,
-) -> ToolConfig {
+pub fn creusot_config(crate_path: &Path, target_file: &Path) -> ToolConfig {
     let mut args = Vec::new();
 
     if target_file.exists() {
@@ -220,17 +211,18 @@ pub fn creusot_config(
     ToolConfig {
         command: "cargo creusot".to_string(),
         args,
-        working_directory: crate_path.parent().unwrap_or(crate_path).to_string_lossy().to_string(),
+        working_directory: crate_path
+            .parent()
+            .unwrap_or(crate_path)
+            .to_string_lossy()
+            .to_string(),
         timeout_seconds: 300,
         optional: true,
     }
 }
 
 /// Tool configuration for Verus verification.
-pub fn verus_config(
-    crate_path: &Path,
-    target_file: &Path,
-) -> ToolConfig {
+pub fn verus_config(crate_path: &Path, target_file: &Path) -> ToolConfig {
     let mut args = Vec::new();
 
     if target_file.exists() {
@@ -245,17 +237,18 @@ pub fn verus_config(
     ToolConfig {
         command: "cargo verifier".to_string(),
         args,
-        working_directory: crate_path.parent().unwrap_or(crate_path).to_string_lossy().to_string(),
+        working_directory: crate_path
+            .parent()
+            .unwrap_or(crate_path)
+            .to_string_lossy()
+            .to_string(),
         timeout_seconds: 300,
         optional: true,
     }
 }
 
 /// Tool configuration for Miri memory safety checks.
-pub fn miri_config(
-    crate_path: &Path,
-    target_file: &Path,
-) -> ToolConfig {
+pub fn miri_config(crate_path: &Path, target_file: &Path) -> ToolConfig {
     let mut args = Vec::new();
 
     if target_file.exists() {
@@ -271,16 +264,18 @@ pub fn miri_config(
     ToolConfig {
         command: "cargo test".to_string(),
         args,
-        working_directory: crate_path.parent().unwrap_or(crate_path).to_string_lossy().to_string(),
+        working_directory: crate_path
+            .parent()
+            .unwrap_or(crate_path)
+            .to_string_lossy()
+            .to_string(),
         timeout_seconds: 120,
         optional: true,
     }
 }
 
 /// Tool configuration for Clippy static analysis.
-pub fn clippy_config(
-    crate_path: &Path,
-) -> ToolConfig {
+pub fn clippy_config(crate_path: &Path) -> ToolConfig {
     let mut args = Vec::new();
 
     args.push("--".to_string());
@@ -382,9 +377,7 @@ pub async fn run_miri(
 }
 
 /// Run Clippy static analysis.
-pub async fn run_clippy(
-    crate_path: &Path,
-) -> Result<ToolExecutionResult> {
+pub async fn run_clippy(crate_path: &Path) -> Result<ToolExecutionResult> {
     let config = clippy_config(crate_path);
     execute_tool(&config).await
 }
@@ -520,10 +513,7 @@ pub enum RiskLevel {
 }
 
 /// Run all applicable quality gates for a given crate and risk level.
-pub async fn run_quality_gates(
-    crate_path: &Path,
-    risk_level: &RiskLevel,
-) -> Vec<QualityGate> {
+pub async fn run_quality_gates(crate_path: &Path, risk_level: &RiskLevel) -> Vec<QualityGate> {
     let mut gates = Vec::new();
 
     // Always run Clippy
@@ -531,12 +521,18 @@ pub async fn run_quality_gates(
         Ok(clippy_result) => {
             let gate = if clippy_result.success {
                 QualityGate::pass(
-                    format!("Clippy passed with no warnings (exit code {})", clippy_result.exit_code),
+                    format!(
+                        "Clippy passed with no warnings (exit code {})",
+                        clippy_result.exit_code
+                    ),
                     clippy_result.evidence_path,
                 )
             } else {
                 QualityGate::fail(
-                    format!("Clippy failed with exit code {}: {}", clippy_result.exit_code, clippy_result.summary),
+                    format!(
+                        "Clippy failed with exit code {}: {}",
+                        clippy_result.exit_code, clippy_result.summary
+                    ),
                     clippy_result.evidence_path,
                 )
             };
@@ -551,7 +547,10 @@ pub async fn run_quality_gates(
     }
 
     // Run cargo-audit for Medium+ risk
-    if matches!(risk_level, RiskLevel::Medium | RiskLevel::High | RiskLevel::Critical) {
+    if matches!(
+        risk_level,
+        RiskLevel::Medium | RiskLevel::High | RiskLevel::Critical
+    ) {
         match run_cargo_audit().await {
             Ok(audit_result) => {
                 let gate = if audit_result.success {
@@ -561,8 +560,10 @@ pub async fn run_quality_gates(
                     )
                 } else {
                     QualityGate::fail(
-                        format!("cargo-audit found vulnerabilities: {}",
-                            audit_result.summary),
+                        format!(
+                            "cargo-audit found vulnerabilities: {}",
+                            audit_result.summary
+                        ),
                         audit_result.evidence_path,
                     )
                 };
@@ -578,7 +579,10 @@ pub async fn run_quality_gates(
     }
 
     // Run cargo-deny for Medium+ risk
-    if matches!(risk_level, RiskLevel::Medium | RiskLevel::High | RiskLevel::Critical) {
+    if matches!(
+        risk_level,
+        RiskLevel::Medium | RiskLevel::High | RiskLevel::Critical
+    ) {
         match run_cargo_deny().await {
             Ok(deny_result) => {
                 let gate = if deny_result.success {
@@ -588,8 +592,7 @@ pub async fn run_quality_gates(
                     )
                 } else {
                     QualityGate::fail(
-                        format!("cargo-deny failed: {}",
-                            deny_result.summary),
+                        format!("cargo-deny failed: {}", deny_result.summary),
                         deny_result.evidence_path,
                     )
                 };
@@ -615,8 +618,7 @@ pub async fn run_quality_gates(
                     )
                 } else {
                     QualityGate::fail(
-                        format!("Miri found memory safety issues: {}",
-                            miri_result.summary),
+                        format!("Miri found memory safety issues: {}", miri_result.summary),
                         miri_result.evidence_path,
                     )
                 };
@@ -643,15 +645,19 @@ pub async fn run_quality_gates(
                 } else if !kani_result.counterexamples.is_empty() {
                     // Kani found counterexamples - this is a failure
                     QualityGate::fail(
-                        format!("Kani found {} counterexample(s): {}",
+                        format!(
+                            "Kani found {} counterexample(s): {}",
                             kani_result.counterexamples.len(),
-                            kani_result.counterexamples[..kani_result.counterexamples.len().min(3)].join(", ")),
+                            kani_result.counterexamples[..kani_result.counterexamples.len().min(3)]
+                                .join(", ")
+                        ),
                         kani_result.evidence_path,
                     )
                 } else {
-                    QualityGate::partial(
-                        format!("Kani completed but result is unclear (exit code {})", kani_result.exit_code),
-                    )
+                    QualityGate::partial(format!(
+                        "Kani completed but result is unclear (exit code {})",
+                        kani_result.exit_code
+                    ))
                 };
                 gates.push(gate);
             }
@@ -675,14 +681,19 @@ pub async fn run_quality_gates(
                     )
                 } else if !verus_result.counterexamples.is_empty() {
                     QualityGate::fail(
-                        format!("Verus found counterexample(s): {}",
-                            verus_result.counterexamples[..verus_result.counterexamples.len().min(3)].join(", ")),
+                        format!(
+                            "Verus found counterexample(s): {}",
+                            verus_result.counterexamples
+                                [..verus_result.counterexamples.len().min(3)]
+                                .join(", ")
+                        ),
                         verus_result.evidence_path,
                     )
                 } else {
-                    QualityGate::partial(
-                        format!("Verus completed but result is unclear (exit code {})", verus_result.exit_code),
-                    )
+                    QualityGate::partial(format!(
+                        "Verus completed but result is unclear (exit code {})",
+                        verus_result.exit_code
+                    ))
                 };
                 gates.push(gate);
             }
@@ -699,9 +710,7 @@ pub async fn run_quality_gates(
 }
 
 /// Run the integrity ratchet check and return results.
-pub async fn run_integrity_ratchet(
-    root: &str,
-) -> anyhow::Result<IntegrityRatchetResult> {
+pub async fn run_integrity_ratchet(root: &str) -> anyhow::Result<IntegrityRatchetResult> {
     // Scan all .rs files in the crates directory
     let crates_root = Path::new(root).join("crates");
 
@@ -728,9 +737,9 @@ pub async fn run_integrity_ratchet(
 
         let crate_name = owning_crate(root, file_path.path());
 
-        let entry = crate_breakdown.entry(crate_name.clone()).or_insert_with(|| {
-            CrateIntegrityData::default()
-        });
+        let entry = crate_breakdown
+            .entry(crate_name.clone())
+            .or_insert_with(|| CrateIntegrityData::default());
 
         // Count unsafe sites: `unsafe {`, `unsafe fn`, `unsafe impl`
         let unsafe_count = count_unsafe_sites(&source);
@@ -845,10 +854,7 @@ pub struct IntegrityRatchetResult {
 
 impl IntegrityRatchetResult {
     /// Compare current results against the baseline and report deltas.
-    pub fn compare_to_baseline(
-        &self,
-        baseline: &IntegrityRatchetResult,
-    ) -> IntegrityComparison {
+    pub fn compare_to_baseline(&self, baseline: &IntegrityRatchetResult) -> IntegrityComparison {
         let mut deltas = Vec::new();
 
         // Collect all crate names
@@ -883,7 +889,8 @@ impl IntegrityRatchetResult {
         IntegrityComparison {
             deltas,
             total_unsafe_delta: (self.total_unsafe as i32 - baseline.total_unsafe as i32) as i32,
-            total_allow_expect_delta: (self.total_allow_expect as i32 - baseline.total_allow_expect as i32) as i32,
+            total_allow_expect_delta: (self.total_allow_expect as i32
+                - baseline.total_allow_expect as i32) as i32,
             increased: self.total_unsafe > baseline.total_unsafe
                 || self.total_allow_expect > baseline.total_allow_expect,
             decreased: self.total_unsafe < baseline.total_unsafe
@@ -919,19 +926,14 @@ pub struct IntegrityComparison {
 }
 
 /// Save the current integrity results as the new baseline.
-pub fn save_baseline(
-    result: &IntegrityRatchetResult,
-    path: &str,
-) -> anyhow::Result<()> {
+pub fn save_baseline(result: &IntegrityRatchetResult, path: &str) -> anyhow::Result<()> {
     let json = serde_json::to_string_pretty(result)?;
     std::fs::write(path, json)?;
     Ok(())
 }
 
 /// Load a previously saved integrity baseline.
-pub fn load_baseline(
-    path: &str,
-) -> anyhow::Result<IntegrityRatchetResult> {
+pub fn load_baseline(path: &str) -> anyhow::Result<IntegrityRatchetResult> {
     let content = std::fs::read_to_string(path)?;
     let result: IntegrityRatchetResult = serde_json::from_str(&content)?;
     Ok(result)
@@ -996,20 +998,14 @@ fn foo() {
 
     #[test]
     fn test_quality_gate_pass() {
-        let gate = QualityGate::pass(
-            "Test passed".to_string(),
-            Some("evidence.json".to_string()),
-        );
+        let gate = QualityGate::pass("Test passed".to_string(), Some("evidence.json".to_string()));
         assert_eq!(gate.result, QualityGateResult::Pass);
         assert_eq!(gate.evidence, Some("evidence.json".to_string()));
     }
 
     #[test]
     fn test_quality_gate_fail() {
-        let gate = QualityGate::fail(
-            "Test failed".to_string(),
-            Some("output.txt".to_string()),
-        );
+        let gate = QualityGate::fail("Test failed".to_string(), Some("output.txt".to_string()));
         assert_eq!(gate.result, QualityGateResult::Fail);
         assert_eq!(gate.output, Some("output.txt".to_string()));
     }
@@ -1028,10 +1024,7 @@ fn foo() {
 
     #[test]
     fn test_integrity_ratchet_basic() {
-        let result = run_integrity_ratchet(
-            "C:\\Users\\PREM KUMAR\\Videos\\phoenix",
-        )
-        .await;
+        let result = run_integrity_ratchet("C:\\Users\\PREM KUMAR\\Videos\\phoenix").await;
 
         // This may fail if the environment isn't fully set up, but the structure
         // should be valid
@@ -1053,7 +1046,11 @@ fn foo() {
         let source = r#"fn add(a: i32, b: i32) -> i32 {
     a + b
 }"#;
-        let spec = AutoSpecification::generate_for_critical_function("fn add", source, &CriticalityReason::Arithmetic);
+        let spec = AutoSpecification::generate_for_critical_function(
+            "fn add",
+            source,
+            &CriticalityReason::Arithmetic,
+        );
         assert!(spec.is_some());
     }
 }

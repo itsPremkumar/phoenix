@@ -195,9 +195,13 @@ impl IdempotencyLedger {
         let mut loaded = 0;
         let mut map = self.records.write().await;
         for row in rows {
-            let record: IdempotencyRecord = serde_json::from_str(&row.payload).map_err(|error| {
-                format!("cannot decode idempotency record {}: {error}", row.record_id)
-            })?;
+            let record: IdempotencyRecord =
+                serde_json::from_str(&row.payload).map_err(|error| {
+                    format!(
+                        "cannot decode idempotency record {}: {error}",
+                        row.record_id
+                    )
+                })?;
             map.insert(record.idempotency_key.clone(), record);
             loaded += 1;
         }
@@ -242,10 +246,9 @@ impl IdempotencyLedger {
             .await
             .map_err(|error| format!("cannot read idempotency record: {error}"))?;
         match rows.pop() {
-            Some(row) => Ok(Some(
-                serde_json::from_str(&row.payload)
-                    .map_err(|error| format!("cannot decode idempotency record: {error}"))?,
-            )),
+            Some(row) => Ok(Some(serde_json::from_str(&row.payload).map_err(
+                |error| format!("cannot decode idempotency record: {error}"),
+            )?)),
             None => Ok(None),
         }
     }
@@ -344,7 +347,10 @@ mod tests {
         assert_eq!(read.load().await.expect("load succeeds"), 1);
         let record = read.check("key-1").await.expect("record reloaded");
         assert!(record.is_committed);
-        assert_eq!(record.response_payload, Some(serde_json::json!({"ok": true})));
+        assert_eq!(
+            record.response_payload,
+            Some(serde_json::json!({"ok": true}))
+        );
     }
 
     /// Task 10: `load` used to read every durable ledger row in one SELECT. 120
@@ -425,9 +431,7 @@ mod tests {
 
     #[tokio::test]
     async fn two_owners_derive_distinct_idempotency_keys() {
-        let engine = SurrealEngine::open_isolated()
-            .await
-            .expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let owner_a = IdempotencyLedger::with_engine(engine.clone(), "owner-a");
         let owner_b = IdempotencyLedger::with_engine(engine.clone(), "owner-b");
         owner_a
@@ -440,9 +444,28 @@ mod tests {
             .expect("owner-b start is not an owner-a replay");
         assert_eq!(owner_a.load().await.expect("owner-a load"), 1);
         assert_eq!(owner_b.load().await.expect("owner-b load"), 1);
-        assert_eq!(owner_a.check("shared-key").await.unwrap().external_target_ref, "target-a");
-        assert_eq!(owner_b.check("shared-key").await.unwrap().external_target_ref, "target-b");
-        assert_eq!(owner_a.durable.derive_key(&owner_a.check("shared-key").await.unwrap()), "owner-a::shared-key");
+        assert_eq!(
+            owner_a
+                .check("shared-key")
+                .await
+                .unwrap()
+                .external_target_ref,
+            "target-a"
+        );
+        assert_eq!(
+            owner_b
+                .check("shared-key")
+                .await
+                .unwrap()
+                .external_target_ref,
+            "target-b"
+        );
+        assert_eq!(
+            owner_a
+                .durable
+                .derive_key(&owner_a.check("shared-key").await.unwrap()),
+            "owner-a::shared-key"
+        );
         drop(engine);
     }
 }

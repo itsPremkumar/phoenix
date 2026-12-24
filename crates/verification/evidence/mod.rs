@@ -82,10 +82,7 @@ impl EvidenceRepository {
     }
 
     /// Store verification evidence.
-    pub fn store_evidence(
-        &mut self,
-        evidence: &VerificationEvidence,
-    ) -> anyhow::Result<()> {
+    pub fn store_evidence(&mut self, evidence: &VerificationEvidence) -> anyhow::Result<()> {
         // Generate a file path for the evidence
         let file_name = format!("{}.json", evidence.evidence_id);
         let file_path = Path::new(&self.storage_dir).join(&file_name);
@@ -102,19 +99,13 @@ impl EvidenceRepository {
     }
 
     /// Retrieve stored evidence by ID.
-    pub fn retrieve_evidence(
-        &self,
-        evidence_id: &str,
-    ) -> Option<VerificationEvidence> {
+    pub fn retrieve_evidence(&self, evidence_id: &str) -> Option<VerificationEvidence> {
         self.evidence_cache.get(evidence_id).cloned()
     }
 
     /// List all stored evidence IDs.
     pub fn list_evidence(&self) -> Vec<String> {
-        self.evidence_cache
-            .keys()
-            .cloned()
-            .collect()
+        self.evidence_cache.keys().cloned().collect()
     }
 
     /// List all evidence files in the storage directory.
@@ -135,10 +126,7 @@ impl EvidenceRepository {
     }
 
     /// Delete evidence records older than the specified age (in seconds).
-    pub fn cleanup_old_evidence(
-        &mut self,
-        max_age_seconds: u64,
-    ) -> anyhow::Result<()> {
+    pub fn cleanup_old_evidence(&mut self, max_age_seconds: u64) -> anyhow::Result<()> {
         let now = SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -179,13 +167,13 @@ impl EvidenceRepository {
     /// Get statistics about the evidence repository.
     pub fn get_statistics(&self) -> EvidenceStatistics {
         let total = self.evidence_cache.len();
-        let by_status: BTreeMap<VerificationStatus, usize> = self
-            .evidence_cache
-            .values()
-            .fold(BTreeMap::new(), |mut acc, evidence| {
-                *acc.entry(evidence.status.clone()).or_insert(0) += 1;
-                acc
-            });
+        let by_status: BTreeMap<VerificationStatus, usize> =
+            self.evidence_cache
+                .values()
+                .fold(BTreeMap::new(), |mut acc, evidence| {
+                    *acc.entry(evidence.status.clone()).or_insert(0) += 1;
+                    acc
+                });
 
         EvidenceStatistics {
             total_evidence: total,
@@ -289,14 +277,14 @@ impl EvidenceRepository {
 
     /// Export a JSON report suitable for dashboard consumption.
     pub fn export_report(&self) -> anyhow::Result<EvidenceReport> {
-        let status_counts: BTreeMap<String, usize> = self
-            .evidence_cache
-            .values()
-            .fold(BTreeMap::new(), |mut acc, evidence| {
-                let status_key = format!("{:?}", evidence.status);
-                *acc.entry(status_key).or_insert(0) += 1;
-                acc
-            });
+        let status_counts: BTreeMap<String, usize> =
+            self.evidence_cache
+                .values()
+                .fold(BTreeMap::new(), |mut acc, evidence| {
+                    let status_key = format!("{:?}", evidence.status);
+                    *acc.entry(status_key).or_insert(0) += 1;
+                    acc
+                });
 
         let recent: Vec<RecentVerification> = self
             .evidence_cache
@@ -308,7 +296,8 @@ impl EvidenceRepository {
                 tool: evidence.tool.clone(),
                 timestamp: format!(
                     "{:?}",
-                    evidence.timestamp
+                    evidence
+                        .timestamp
                         .duration_since(std::time::UNIX_EPOCH)
                         .unwrap_or_default()
                 ),
@@ -323,12 +312,12 @@ impl EvidenceRepository {
             .values()
             .filter(|e| matches!(e.status, VerificationStatus::Verified))
             .max_by(|a, b| a.timestamp.cmp(&b.timestamp))
-            .map(|e| format!(
-                "{:?}",
-                e.timestamp
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-            ));
+            .map(|e| {
+                format!(
+                    "{:?}",
+                    e.timestamp.duration_since(std::time::UNIX_EPOCH).unwrap()
+                )
+            });
 
         let failed_proofs: Vec<FailedProofInfo> = self
             .evidence_cache
@@ -341,7 +330,8 @@ impl EvidenceRepository {
                 error: evidence.summary.clone(),
                 timestamp: format!(
                     "{:?}",
-                    evidence.timestamp
+                    evidence
+                        .timestamp
                         .duration_since(std::time::UNIX_EPOCH)
                         .unwrap()
                 ),
@@ -422,8 +412,11 @@ mod tests {
         let report = repo.export_report();
         match report {
             Ok(r) => {
-                assert!(r.status_counts.contains_key("Verified") ||
-                    r.status_counts.contains_key("verification_status::Verified"));
+                assert!(
+                    r.status_counts.contains_key("Verified")
+                        || r.status_counts
+                            .contains_key("verification_status::Verified")
+                );
             }
             Err(e) => {
                 // Expected if no evidence is stored yet

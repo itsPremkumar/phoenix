@@ -359,10 +359,7 @@ impl CheckpointStore {
     ///
     /// Returns an error when the checkpoint cannot be encoded, its timestamp is
     /// invalid, or the durable write fails.
-    pub async fn try_save_checkpoint(
-        &self,
-        checkpoint: WorkflowCheckpoint,
-    ) -> Result<(), String> {
+    pub async fn try_save_checkpoint(&self, checkpoint: WorkflowCheckpoint) -> Result<(), String> {
         let payload = serde_json::to_string(&checkpoint)
             .map_err(|error| format!("cannot encode checkpoint: {error}"))?;
         let created_at: Datetime = checkpoint
@@ -372,7 +369,10 @@ impl CheckpointStore {
             .map_err(|error| format!("invalid checkpoint timestamp: {error}"))?;
         let owner_id = self.durable.owner_id().to_string();
         let row = WorkflowCheckpointRow {
-            id: RecordId::new("persistence_checkpoint", self.row_id(&checkpoint.run_id).as_str()),
+            id: RecordId::new(
+                "persistence_checkpoint",
+                self.row_id(&checkpoint.run_id).as_str(),
+            ),
             record_id: self.row_id(&checkpoint.run_id),
             owner_id,
             run_id: checkpoint.run_id.clone(),
@@ -402,10 +402,10 @@ impl CheckpointStore {
                 move || {
                     let checkpoints = Arc::clone(&checkpoints);
                     async move {
-                        checkpoints.write().await.insert(
-                            projected.run_id.clone(),
-                            projected,
-                        );
+                        checkpoints
+                            .write()
+                            .await
+                            .insert(projected.run_id.clone(), projected);
                     }
                 },
             )
@@ -571,10 +571,16 @@ mod tests {
         // the named concrete store type, not to a local stand-in.
         let git: Option<GitCheckpointStore> = None;
         let real_git: Option<phoenix_storage_artifacts::checkpoint::CheckpointStore> = git;
-        assert!(real_git.is_none(), "placeholder resolves to the artifact store");
+        assert!(
+            real_git.is_none(),
+            "placeholder resolves to the artifact store"
+        );
         let workflow: Option<WorkflowCheckpointStore> = None;
         let real_workflow: Option<CheckpointStore> = workflow;
-        assert!(real_workflow.is_none(), "placeholder resolves to the workflow store");
+        assert!(
+            real_workflow.is_none(),
+            "placeholder resolves to the workflow store"
+        );
 
         assert_eq!(
             TypeId::of::<GitCheckpointStore>(),
@@ -593,9 +599,7 @@ mod tests {
 
     #[tokio::test]
     async fn durable_projection_derives_owner_keys_and_persists_before_projecting() {
-        let engine = SurrealEngine::open_isolated()
-            .await
-            .expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let projection = DurableProjection::<WorkflowCheckpoint>::new(
             Some(engine),
             "owner-a",
@@ -626,9 +630,7 @@ mod tests {
 
     #[tokio::test]
     async fn durable_projection_never_projects_a_failed_persist() {
-        let engine = SurrealEngine::open_isolated()
-            .await
-            .expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let projection = DurableProjection::<WorkflowCheckpoint>::new(
             Some(engine),
             "owner-b",
@@ -648,6 +650,9 @@ mod tests {
             )
             .await;
         assert_eq!(result, Err("durable write failed".into()));
-        assert!(!projected, "a failed durable write must not touch the projection");
+        assert!(
+            !projected,
+            "a failed durable write must not touch the projection"
+        );
     }
 }

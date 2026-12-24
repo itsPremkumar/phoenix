@@ -3,9 +3,14 @@
 //! Integrates the verification engine with the existing Phoenix frontend for
 //! displaying verification status, test results, and quality gate outcomes.
 
-use crate::evidence::{EvidenceRepository, EvidenceReport, EvidenceStatistics, FailedProofInfo, RecentVerification, HealthSummary};
 use crate::counterexamples::CounterexampleRepository;
-use crate::engine::{VerificationStatus, VerificationEngine, QualityGate, QualityGateResult, RiskLevel};
+use crate::engine::{
+    QualityGate, QualityGateResult, RiskLevel, VerificationEngine, VerificationStatus,
+};
+use crate::evidence::{
+    EvidenceReport, EvidenceRepository, EvidenceStatistics, FailedProofInfo, HealthSummary,
+    RecentVerification,
+};
 use std::path::Path;
 
 /// Dashboard data structure for the Phoenix frontend.
@@ -159,7 +164,7 @@ impl VerificationDashboard {
         counter_repo: &CounterexampleRepository,
     ) -> Self {
         let status_counts = engine.collect_results();
-        
+
         let total = status_counts.total_functions;
         let verified = status_counts.verified;
         let tested = status_counts.tested;
@@ -204,9 +209,7 @@ impl VerificationDashboard {
                             tool: ev.tool.clone(),
                             timestamp: format!(
                                 "{:?}",
-                                ev.timestamp
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .unwrap()
+                                ev.timestamp.duration_since(std::time::UNIX_EPOCH).unwrap()
                             ),
                             summary: ev.summary.clone(),
                         }
@@ -266,25 +269,21 @@ impl VerificationDashboard {
 }
 
 /// Scan the workspace and generate dashboard data.
-pub async fn generate_dashboard(
-    workspace_root: &str,
-) -> anyhow::Result<VerificationDashboard> {
+pub async fn generate_dashboard(workspace_root: &str) -> anyhow::Result<VerificationDashboard> {
     // Collect verification results from the engine
     let engine = VerificationEngine::default();
-    
+
     // Load evidence repository
     let repo = EvidenceRepository::default_repo()?;
-    
+
     // Load counterexample repository
     let counter_repo = CounterexampleRepository::default_repo()?;
-    
+
     VerificationDashboard::from_engine(&engine, &repo, &counter_repo)
 }
 
 /// Generate a status report suitable for the Phoenix frontend.
-pub async fn generate_status_report(
-    workspace_root: &str,
-) -> anyhow::Result<serde_json::Value> {
+pub async fn generate_status_report(workspace_root: &str) -> anyhow::Result<serde_json::Value> {
     let dashboard = generate_dashboard(workspace_root).await?;
     let json = dashboard.to_json()?;
     let value: serde_json::Value = serde_json::from_str(&json)?;
@@ -302,7 +301,7 @@ mod tests {
             &EvidenceRepository::default_repo().unwrap(),
             &CounterexampleRepository::default_repo().unwrap(),
         );
-        
+
         // Just verify it creates successfully
         assert!(dashboard.summary.total >= 0);
     }
@@ -314,7 +313,7 @@ mod tests {
             &EvidenceRepository::default_repo().unwrap(),
             &CounterexampleRepository::default_repo().unwrap(),
         );
-        
+
         let s = &dashboard.summary;
         assert_eq!(s.total, dashboard.crate_status.len());
     }

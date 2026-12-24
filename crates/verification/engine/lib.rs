@@ -1,5 +1,5 @@
 //! Phoenix Formal Verification Engine - Core.
-//! 
+//!
 //! Core verification orchestration for Phoenix. This module provides the
 //! fundamental types and engine structure used across the verification subsystem.
 
@@ -220,9 +220,15 @@ impl VerificationEngine {
     pub fn identify_critical_functions(&self, source: &str) -> Vec<CriticalFunction> {
         let mut critical = Vec::new();
 
-        if source.contains("unsafe {") || source.contains("unsafe fn") || source.contains("unsafe impl") {
+        if source.contains("unsafe {")
+            || source.contains("unsafe fn")
+            || source.contains("unsafe impl")
+        {
             for (i, line) in source.lines().enumerate() {
-                if line.contains("unsafe {") || line.contains("unsafe fn ") || line.contains("unsafe impl ") {
+                if line.contains("unsafe {")
+                    || line.contains("unsafe fn ")
+                    || line.contains("unsafe impl ")
+                {
                     critical.push(CriticalFunction {
                         path: String::new(),
                         criticality_reason: CriticalityReason::Unsafe,
@@ -232,7 +238,10 @@ impl VerificationEngine {
             }
         }
 
-        if source.contains("wrapping") || source.contains("unchecked") || source.contains("overflow") {
+        if source.contains("wrapping")
+            || source.contains("unchecked")
+            || source.contains("overflow")
+        {
             critical.push(CriticalFunction {
                 path: String::new(),
                 criticality_reason: CriticalityReason::Arithmetic,
@@ -261,10 +270,8 @@ impl VerificationEngine {
 
     pub fn collect_results(&self) -> VerificationSummary {
         let total = self.results.len();
-        let by_status: BTreeMap<VerificationStatus, usize> = self
-            .results
-            .iter()
-            .fold(BTreeMap::new(), |mut acc, r| {
+        let by_status: BTreeMap<VerificationStatus, usize> =
+            self.results.iter().fold(BTreeMap::new(), |mut acc, r| {
                 *acc.entry(r.status.clone()).or_insert(0) += 1;
                 acc
             });
@@ -277,7 +284,9 @@ impl VerificationEngine {
             partial: *by_status.get(&VerificationStatus::Partial).unwrap_or(&0),
             unverified: *by_status.get(&VerificationStatus::Unverified).unwrap_or(&0),
             failed: *by_status.get(&VerificationStatus::Failed).unwrap_or(&0),
-            unsupported: *by_status.get(&VerificationStatus::Unsupported).unwrap_or(&0),
+            unsupported: *by_status
+                .get(&VerificationStatus::Unsupported)
+                .unwrap_or(&0),
         }
     }
 }

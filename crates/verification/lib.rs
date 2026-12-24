@@ -52,32 +52,25 @@
 //!
 //! // Check integrity against baseline
 //! let result = run_integrity_ratchet("C:\\Phoenix").await?;
-//! let comparison = result.compare_to_baseline(&baseline);
-//! ```
+pub mod dashboard;
 
-use crate::engine::VerificationEngine;
-pub use crate::engine::VerificationStatus;
-
-pub use crate::specifications::generate_for_critical_function;
-pub use crate::specifications::CriticalityReason;
-pub use crate::specifications::SpecificationCategory;
-
-pub use crate::harness::{
-    execute_tool, ToolConfig, ToolExecutionResult, QualityGate, QualityGateResult,
-    RiskLevel, run_quality_gates, run_integrity_ratchet, IntegrityRatchetResult,
-    save_baseline, load_baseline,
+pub use dashboard::{generate_dashboard, generate_status_report, VerificationDashboard};
+pub use phoenix_verification_counterexamples::{
+    Counterexample, CounterexampleRepository, CounterexampleStatistics, RegressionTest,
 };
-
-pub use crate::evidence::{
-    VerificationEvidence, IntegrityEvidence, IntegrityCrateEvidence,
-    EvidenceRepository, EvidenceStatistics, EvidenceReport, FailedProofInfo,
-    RecentVerification, HealthSummary,
+pub use phoenix_verification_engine::{EngineConfig, VerificationEngine, VerificationStatus};
+pub use phoenix_verification_evidence::{
+    EvidenceReport, EvidenceRepository, EvidenceStatistics, FailedProofInfo, HealthSummary,
+    IntegrityCrateEvidence, IntegrityEvidence, RecentVerification, VerificationEvidence,
 };
-
-pub use crate::counterexamples::{
-    Counterexample, CounterexampleRepository, CounterexampleStatistics,
-    RegressionTest,
-}
+pub use phoenix_verification_harness::{
+    execute_tool, load_baseline, run_integrity_ratchet, run_quality_gates, save_baseline,
+    IntegrityRatchetResult, QualityGate, QualityGateResult, RiskLevel, ToolConfig,
+    ToolExecutionResult,
+};
+pub use phoenix_verification_specifications::{
+    generate_for_critical_function, CriticalityReason, SpecificationCategory,
+};
 
 /// Convenience function to create a default verification engine.
 pub fn default_engine() -> VerificationEngine {
@@ -85,9 +78,7 @@ pub fn default_engine() -> VerificationEngine {
 }
 
 /// Convenience function to run integrity ratchet on the Phoenix project root.
-pub async fn check_integrity_ratchet(
-    root: &str,
-) -> anyhow::Result<IntegrityRatchetResult> {
+pub async fn check_integrity_ratchet(root: &str) -> anyhow::Result<IntegrityRatchetResult> {
     run_integrity_ratchet(root).await
 }
 
@@ -97,44 +88,4 @@ pub async fn check_quality_gates(
     risk_level: &RiskLevel,
 ) -> Vec<QualityGate> {
     run_quality_gates(crate_path, risk_level).await
-}
-
-/// Generate a verification dashboard for the frontend.
-pub async fn generate_dashboard(
-    workspace_root: &str,
-) -> anyhow::Result<VerificationDashboard> {
-    generate_dashboard(workspace_root).await
-}
-
-/// Generate a status report JSON for the Phoenix frontend.
-pub async fn generate_status_report(
-    workspace_root: &str,
-) -> anyhow::Result<serde_json::Value> {
-    generate_status_report(workspace_root).await
-}
-
-mod engine;
-mod specifications;
-mod harness;
-mod evidence;
-mod counterexamples;
-mod dashboard;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_default_engine_creation() {
-        let engine = default_engine();
-        // Just verify it creates successfully
-        let _ = engine;
-    }
-
-    #[test]
-    fn test_convenience_functions() {
-        // These should compile without error
-        let _ = check_integrity_ratchet;
-        let _ = check_quality_gates;
-    }
 }

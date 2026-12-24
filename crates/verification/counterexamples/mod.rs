@@ -58,27 +58,23 @@ impl CounterexampleRepository {
     }
 
     /// Store a counterexample.
-    pub fn store_counterexample(
-        &mut self,
-        counterexample: &Counterexample,
-    ) -> anyhow::Result<()> {
+    pub fn store_counterexample(&mut self, counterexample: &Counterexample) -> anyhow::Result<()> {
         let file_name = format!("{}.json", counterexample.counterexample_id);
         let file_path = Path::new(&self.storage_dir).join(&file_name);
 
         let json = serde_json::to_string_pretty(counterexample)?;
         std::fs::write(&file_path, json)?;
 
-        self.counterexamples
-            .insert(counterexample.counterexample_id.clone(), counterexample.clone());
+        self.counterexamples.insert(
+            counterexample.counterexample_id.clone(),
+            counterexample.clone(),
+        );
 
         Ok(())
     }
 
     /// Retrieve a counterexample by ID.
-    pub fn retrieve_counterexample(
-        &self,
-        counterexample_id: &str,
-    ) -> Option<Counterexample> {
+    pub fn retrieve_counterexample(&self, counterexample_id: &str) -> Option<Counterexample> {
         self.counterexamples.get(counterexample_id).cloned()
     }
 
@@ -108,10 +104,7 @@ impl CounterexampleRepository {
     ///
     /// This generates a cargo test that will fail when the counterexample
     /// inputs still violate the property, and pass once the bug is fixed.
-    pub fn into_regression_test(
-        &self,
-        counterexample_id: &str,
-    ) -> Option<RegressionTest> {
+    pub fn into_regression_test(&self, counterexample_id: &str) -> Option<RegressionTest> {
         let ce = self.counterexamples.get(counterexample_id)?;
         Some(RegressionTest {
             name: format!("{}_no_counterexample", counterexample_id),
@@ -137,13 +130,13 @@ impl CounterexampleRepository {
             .filter(|ce| ce.regression_test)
             .count();
 
-        let by_tool: BTreeMap<String, usize> = self
-            .counterexamples
-            .values()
-            .fold(BTreeMap::new(), |mut acc, ce| {
-                *acc.entry(ce.tool.clone()).or_insert(0) += 1;
-                acc
-            });
+        let by_tool: BTreeMap<String, usize> =
+            self.counterexamples
+                .values()
+                .fold(BTreeMap::new(), |mut acc, ce| {
+                    *acc.entry(ce.tool.clone()).or_insert(0) += 1;
+                    acc
+                });
 
         CounterexampleStatistics {
             total_counterexamples: total,
@@ -153,10 +146,7 @@ impl CounterexampleRepository {
     }
 
     /// Clean up old counterexamples beyond the specified age.
-    pub fn cleanup_old(
-        &mut self,
-        max_age_seconds: u64,
-    ) -> anyhow::Result<()> {
+    pub fn cleanup_old(&mut self, max_age_seconds: u64) -> anyhow::Result<()> {
         let now = SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -167,8 +157,13 @@ impl CounterexampleRepository {
             .iter()
             .filter(|(_, ce)| {
                 let age = now
-                .checked_sub(ce.timestamp.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs())
-                .unwrap_or(0);
+                    .checked_sub(
+                        ce.timestamp
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs(),
+                    )
+                    .unwrap_or(0);
 
                 age > max_age_seconds
             })
@@ -222,9 +217,7 @@ impl CounterexampleRepository {
     /// This can help identify which crates have the most unsafe sites or
     /// allow/expect attributes, providing a starting point for prioritizing
     /// verification efforts.
-    pub fn import_from_integrity_baseline(
-        baseline_path: &str,
-    ) -> anyhow::Result<()> {
+    pub fn import_from_integrity_baseline(baseline_path: &str) -> anyhow::Result<()> {
         let content = std::fs::read_to_string(baseline_path)?;
         let baseline: serde_json::Value = serde_json::from_str(&content)?;
 

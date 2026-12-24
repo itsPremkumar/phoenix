@@ -30,6 +30,7 @@ const TEST_ONLY = new Map([
   ['PHOENIX_TEST_SURREAL_PORT', 'test harness only; documented in docs/development/TESTING.md'],
   ['PHOENIX_MANAGED_CHILD_FIXTURE', 'supervisor integration-test child fixture only'],
   ['PHOENIX_ORPHAN_RECOVERY_FIXTURE', 'supervisor orphan-recovery test child fixture only'],
+  ['PHOENIX_PROJECT_ROOT', 'verification tooling project-root fallback; not operator config'],
 ]);
 
 /** Project-owned environment variable names read in one Rust source text. */

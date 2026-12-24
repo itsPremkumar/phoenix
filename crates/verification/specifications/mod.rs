@@ -74,22 +74,35 @@ pub fn generate_for_critical_function(
         CriticalityReason::Performance => SpecificationCategory::BusinessLogic,
         CriticalityReason::Security => SpecificationCategory::BusinessLogic,
         CriticalityReason::Configuration => SpecificationCategory::BusinessLogic,
-        CriticalityReason::Other(_) => SpecificationCategory::Other("critical function".to_string()),
+        CriticalityReason::Other(_) => {
+            SpecificationCategory::Other("critical function".to_string())
+        }
     };
 
-    let (precondition, postcondition, loop_invariants, flags, confidence) =
-        match criticality {
-            CriticalityReason::Arithmetic => arithmetic_specification(source, category.clone()),
-            CriticalityReason::Unsafe => unsafe_specification(source, category.clone()),
-            CriticalityReason::FFI => ffi_specification(source, category.clone()),
-            CriticalityReason::Concurrency => concurrency_specification(source, category.clone()),
-            CriticalityReason::Invariant => invariant_specification(source, category.clone()),
-            CriticalityReason::Model => model_specification(source, category.clone()),
-            CriticalityReason::Performance => performance_specification(source, category.clone()),
-            CriticalityReason::Security => security_specification(source, category.clone()),
-            CriticalityReason::Configuration => (None, None, Vec::new(), SpecificationFlags::NeedsManualReview, 0.3),
-            CriticalityReason::Other(_) => (None, None, Vec::new(), SpecificationFlags::NeedsManualReview, 0.3),
-        };
+    let (precondition, postcondition, loop_invariants, flags, confidence) = match criticality {
+        CriticalityReason::Arithmetic => arithmetic_specification(source, category.clone()),
+        CriticalityReason::Unsafe => unsafe_specification(source, category.clone()),
+        CriticalityReason::FFI => ffi_specification(source, category.clone()),
+        CriticalityReason::Concurrency => concurrency_specification(source, category.clone()),
+        CriticalityReason::Invariant => invariant_specification(source, category.clone()),
+        CriticalityReason::Model => model_specification(source, category.clone()),
+        CriticalityReason::Performance => performance_specification(source, category.clone()),
+        CriticalityReason::Security => security_specification(source, category.clone()),
+        CriticalityReason::Configuration => (
+            None,
+            None,
+            Vec::new(),
+            SpecificationFlags::NeedsManualReview,
+            0.3,
+        ),
+        CriticalityReason::Other(_) => (
+            None,
+            None,
+            Vec::new(),
+            SpecificationFlags::NeedsManualReview,
+            0.3,
+        ),
+    };
 
     Some(AutoSpecification {
         path: function_path.to_string(),
@@ -106,7 +119,13 @@ pub fn generate_for_critical_function(
 fn arithmetic_specification(
     source: &str,
     category: SpecificationCategory,
-) -> (Option<String>, Option<String>, Vec<String>, SpecificationFlags, f64) {
+) -> (
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    SpecificationFlags,
+    f64,
+) {
     let mut invariants = Vec::new();
     let mut flags = SpecificationFlags::PatternBased;
     let mut confidence = 0.7;
@@ -120,18 +139,16 @@ fn arithmetic_specification(
     let has_explicit_params = source.contains("fn ") && source.contains("->");
 
     if has_explicit_params && (has_wrapping || has_unchecked || !has_checked) {
-        let precondition = Some(
-            "/* Precondition: inputs must not cause arithmetic overflow */\n".to_string()
-        );
+        let precondition =
+            Some("/* Precondition: inputs must not cause arithmetic overflow */\n".to_string());
         let postcondition = Some(
-            "/* Postcondition: result is mathematically correct or wraps definedly */\n".to_string()
+            "/* Postcondition: result is mathematically correct or wraps definedly */\n"
+                .to_string(),
         );
 
         // Generate loop invariants if loops are present
         if source.contains("for ") || source.contains("while ") {
-            invariants.push(
-                "/* Loop invariant: accumulator tracks partial sum */".to_string()
-            );
+            invariants.push("/* Loop invariant: accumulator tracks partial sum */".to_string());
             flags = SpecificationFlags::HighConfidence;
             confidence = 0.85;
         }
@@ -139,11 +156,13 @@ fn arithmetic_specification(
         (precondition, postcondition, invariants, flags, confidence)
     } else if has_explicit_params {
         // Normal function without explicit wrapping - still generate candidates
-        (Some("/* Precondition: inputs are valid numeric values */".to_string()),
-         Some("/* Postcondition: result is consistent with inputs */".to_string()),
-         invariants,
-         SpecificationFlags::PatternBased,
-         0.5)
+        (
+            Some("/* Precondition: inputs are valid numeric values */".to_string()),
+            Some("/* Postcondition: result is consistent with inputs */".to_string()),
+            invariants,
+            SpecificationFlags::PatternBased,
+            0.5,
+        )
     } else {
         (None, None, invariants, flags, confidence)
     }
@@ -153,7 +172,13 @@ fn arithmetic_specification(
 fn unsafe_specification(
     source: &str,
     category: SpecificationCategory,
-) -> (Option<String>, Option<String>, Vec<String>, SpecificationFlags, f64) {
+) -> (
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    SpecificationFlags,
+    f64,
+) {
     let mut invariants = Vec::new();
     let mut flags = SpecificationFlags::PatternBased;
     let mut confidence = 0.6;
@@ -169,25 +194,21 @@ fn unsafe_specification(
 
     if is_unsafe_fn {
         invariants.push(
-            "/* Unsafe fn invariant: all preconditions established before entry */".to_string()
+            "/* Unsafe fn invariant: all preconditions established before entry */".to_string(),
         );
-        invariants.push(
-            "/* Unsafe fn invariant: all postconditions maintained on exit */".to_string()
-        );
+        invariants
+            .push("/* Unsafe fn invariant: all postconditions maintained on exit */".to_string());
     }
 
     if has_raw_ptr {
-        invariants.push(
-            "/* Raw pointer invariant: pointer is valid for reads/writes */".to_string()
-        );
+        invariants
+            .push("/* Raw pointer invariant: pointer is valid for reads/writes */".to_string());
         flags = SpecificationFlags::NeedsManualReview;
         confidence = 0.4; // Raw pointers are hard to verify automatically
     }
 
     if has_ffi && !is_unsafe_fn {
-        invariants.push(
-            "/* FFI invariant: foreign function respects its contract */".to_string()
-        );
+        invariants.push("/* FFI invariant: foreign function respects its contract */".to_string());
     }
 
     let precondition = if is_unsafe_fn || has_raw_ptr || has_ffi {
@@ -209,32 +230,34 @@ fn unsafe_specification(
 fn ffi_specification(
     source: &str,
     category: SpecificationCategory,
-) -> (Option<String>, Option<String>, Vec<String>, SpecificationFlags, f64) {
+) -> (
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    SpecificationFlags,
+    f64,
+) {
     let mut invariants = Vec::new();
     let mut flags = SpecificationFlags::Comparative;
     let mut confidence = 0.5;
 
     // Check for C FFI patterns
-    let has_c_ffi = source.contains("c_str") || source.contains("c_char") || source.contains("c_types");
+    let has_c_ffi =
+        source.contains("c_str") || source.contains("c_char") || source.contains("c_types");
 
     // Check for OsString/OsVec patterns
     let has_os_str = source.contains("os_str") || source.contains("os_string");
 
     if has_c_ffi {
-        invariants.push(
-            "/* FFI invariant: C string is null-terminated */".to_string()
-        );
-        invariants.push(
-            "/* FFI invariant: C function does not mutate Phoenix state */".to_string()
-        );
+        invariants.push("/* FFI invariant: C string is null-terminated */".to_string());
+        invariants
+            .push("/* FFI invariant: C function does not mutate Phoenix state */".to_string());
         flags = SpecificationFlags::HighConfidence;
         confidence = 0.8;
     }
 
     if has_os_str {
-        invariants.push(
-            "/* OS string invariant: valid OS encoding */".to_string()
-        );
+        invariants.push("/* OS string invariant: valid OS encoding */".to_string());
     }
 
     let precondition = if has_c_ffi || has_os_str {
@@ -256,7 +279,13 @@ fn ffi_specification(
 fn concurrency_specification(
     source: &str,
     category: SpecificationCategory,
-) -> (Option<String>, Option<String>, Vec<String>, SpecificationFlags, f64) {
+) -> (
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    SpecificationFlags,
+    f64,
+) {
     let mut invariants = Vec::new();
     let mut flags = SpecificationFlags::PatternBased;
     let mut confidence = 0.5;
@@ -272,27 +301,23 @@ fn concurrency_specification(
 
     if has_mutex {
         invariants.push(
-            "/* Concurrency invariant: mutex is held exclusively when accessed */".to_string()
+            "/* Concurrency invariant: mutex is held exclusively when accessed */".to_string(),
         );
-        invariants.push(
-            "/* Concurrency invariant: mutex is released on all exit paths */".to_string()
-        );
+        invariants
+            .push("/* Concurrency invariant: mutex is released on all exit paths */".to_string());
         flags = SpecificationFlags::NeedsManualReview;
         confidence = 0.6;
     }
 
     if has_atomic {
-        invariants.push(
-            "/* Concurrency invariant: atomic operation is linearizable */".to_string()
-        );
+        invariants
+            .push("/* Concurrency invariant: atomic operation is linearizable */".to_string());
         flags = SpecificationFlags::HighConfidence;
         confidence = 0.75;
     }
 
     if has_rwlock {
-        invariants.push(
-            "/* Concurrency invariant: RwLock write lock is exclusive */".to_string()
-        );
+        invariants.push("/* Concurrency invariant: RwLock write lock is exclusive */".to_string());
     }
 
     let precondition = if has_mutex || has_atomic || has_rwlock {
@@ -314,7 +339,13 @@ fn concurrency_specification(
 fn invariant_specification(
     source: &str,
     category: SpecificationCategory,
-) -> (Option<String>, Option<String>, Vec<String>, SpecificationFlags, f64) {
+) -> (
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    SpecificationFlags,
+    f64,
+) {
     let mut invariants = Vec::new();
     let mut flags = SpecificationFlags::PatternBased;
     let mut confidence = 0.5;
@@ -323,16 +354,12 @@ fn invariant_specification(
     // e.g., "assert!", "maintain", "ensure" comments
 
     if source.contains("invariant") || source.contains("Invariant") {
-        invariants.push(
-            "/* Documented invariant: see code comments */".to_string()
-        );
+        invariants.push("/* Documented invariant: see code comments */".to_string());
         confidence = 0.7;
     }
 
     if source.contains("assert") {
-        invariants.push(
-            "/* Assertion-backed invariant */".to_string()
-        );
+        invariants.push("/* Assertion-backed invariant */".to_string());
     }
 
     let precondition = if !invariants.is_empty() {
@@ -354,22 +381,24 @@ fn invariant_specification(
 fn model_specification(
     source: &str,
     category: SpecificationCategory,
-) -> (Option<String>, Option<String>, Vec<String>, SpecificationFlags, f64) {
+) -> (
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    SpecificationFlags,
+    f64,
+) {
     let mut invariants = Vec::new();
     let mut flags = SpecificationFlags::PatternBased;
     let mut confidence = 0.4;
 
     // Model-related patterns
     if source.contains("model") || source.contains("Model") {
-        invariants.push(
-            "/* Model invariant: input preprocessing is deterministic */".to_string()
-        );
+        invariants.push("/* Model invariant: input preprocessing is deterministic */".to_string());
     }
 
     if source.contains("prompt") || source.contains("Prompt") {
-        invariants.push(
-            "/* Model invariant: prompt handling is side-effect free */".to_string()
-        );
+        invariants.push("/* Model invariant: prompt handling is side-effect free */".to_string());
     }
 
     let precondition = if !invariants.is_empty() {
@@ -391,16 +420,20 @@ fn model_specification(
 fn performance_specification(
     source: &str,
     category: SpecificationCategory,
-) -> (Option<String>, Option<String>, Vec<String>, SpecificationFlags, f64) {
+) -> (
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    SpecificationFlags,
+    f64,
+) {
     let mut invariants = Vec::new();
     let mut flags = SpecificationFlags::PatternBased;
     let mut confidence = 0.4;
 
     // Look for performance-critical patterns
     if source.contains("loop") || source.contains("Loop") {
-        invariants.push(
-            "/* Performance invariant: loop termination is guaranteed */".to_string()
-        );
+        invariants.push("/* Performance invariant: loop termination is guaranteed */".to_string());
     }
 
     let precondition = if !invariants.is_empty() {
@@ -422,22 +455,24 @@ fn performance_specification(
 fn security_specification(
     source: &str,
     category: SpecificationCategory,
-) -> (Option<String>, Option<String>, Vec<String>, SpecificationFlags, f64) {
+) -> (
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    SpecificationFlags,
+    f64,
+) {
     let mut invariants = Vec::new();
     let mut flags = SpecificationFlags::PatternBased;
     let mut confidence = 0.5;
 
     // Security-focused patterns
     if source.contains("sanitize") || source.contains("Sanitize") {
-        invariants.push(
-            "/* Security invariant: input is validated/sanitized */".to_string()
-        );
+        invariants.push("/* Security invariant: input is validated/sanitized */".to_string());
     }
 
     if source.contains("validate") || source.contains("Validate") {
-        invariants.push(
-            "/* Security invariant: input validation is performed */".to_string()
-        );
+        invariants.push("/* Security invariant: input validation is performed */".to_string());
     }
 
     let precondition = if !invariants.is_empty() {
@@ -458,10 +493,7 @@ fn security_specification(
 /// Extract the function source from a larger source file.
 ///
 /// Finds the function at the given line number and returns its body.
-pub fn extract_function_source(
-    source: &str,
-    function_line: usize,
-) -> Option<String> {
+pub fn extract_function_source(source: &str, function_line: usize) -> Option<String> {
     let lines: Vec<&str> = source.lines().collect();
     if function_line == 0 || function_line > lines.len() {
         return None;
@@ -520,7 +552,11 @@ mod tests {
         let source = r#"unsafe fn raw_pointer_deref(ptr: *const i32) -> i32 {
     *ptr
 }"#;
-        let spec = generate_for_critical_function("fn raw_pointer_deref", source, &CriticalityReason::Unsafe);
+        let spec = generate_for_critical_function(
+            "fn raw_pointer_deref",
+            source,
+            &CriticalityReason::Unsafe,
+        );
         assert!(spec.is_some());
         let spec = spec.unwrap();
         assert_eq!(spec.category, SpecificationCategory::Safety);
@@ -545,7 +581,8 @@ mod tests {
     let _guard = mutex.lock().unwrap();
     *mutex.get_mut().unwrap() = 42;
 }"#;
-        let spec = generate_for_critical_function("fn use_mutex", source, &CriticalityReason::Concurrency);
+        let spec =
+            generate_for_critical_function("fn use_mutex", source, &CriticalityReason::Concurrency);
         assert!(spec.is_some());
         let spec = spec.unwrap();
         assert_eq!(spec.category, SpecificationCategory::Concurrency);

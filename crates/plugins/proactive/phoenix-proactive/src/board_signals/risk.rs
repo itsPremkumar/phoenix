@@ -50,7 +50,11 @@ pub struct ProjectRisk {
 ///   from the slice (the `dependencies::analyze` output feeds this).
 /// - **OverCapacity**: any column whose WIP count exceeds its limit (reuses the
 ///   existing WIP breach detector's counts).
-pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: chrono::DateTime<chrono::Utc>) -> Vec<ProjectRisk> {
+pub fn assess(
+    cards: &[BoardCard],
+    config: &ProactiveConfig,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<ProjectRisk> {
     let mut risks: Vec<ProjectRisk> = Vec::new();
 
     // Build a set of done card ids for quick check
@@ -61,7 +65,11 @@ pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: chrono::DateTi
         .collect();
 
     // Helper: a card's deadline is inside the window (inclusive boundary)
-    fn deadline_inside_window(card: &BoardCard, config: &ProactiveConfig, now: chrono::DateTime<chrono::Utc>) -> bool {
+    fn deadline_inside_window(
+        card: &BoardCard,
+        config: &ProactiveConfig,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> bool {
         let Some(raw) = card.deadline.as_deref() else {
             return false;
         };
@@ -75,7 +83,11 @@ pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: chrono::DateTi
     }
 
     // Helper: card is stale (updated_at older than board_stale_hours)
-    fn is_stale(card: &BoardCard, config: &ProactiveConfig, now: chrono::DateTime<chrono::Utc>) -> bool {
+    fn is_stale(
+        card: &BoardCard,
+        config: &ProactiveConfig,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> bool {
         // Parse the updated_at RFC3339 string and compute age
         let updated = match chrono::DateTime::parse_from_rfc3339(&card.updated_at) {
             Ok(dt) => dt.with_timezone(&chrono::Utc),
@@ -93,7 +105,10 @@ pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: chrono::DateTi
         }
         let date = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
         let end_of_day = date.and_hms_opt(23, 59, 59)?;
-        Some(chrono::DateTime::from_naive_utc_and_offset(end_of_day, chrono::Utc))
+        Some(chrono::DateTime::from_naive_utc_and_offset(
+            end_of_day,
+            chrono::Utc,
+        ))
     }
 
     for card in cards {
@@ -101,7 +116,10 @@ pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: chrono::DateTi
 
         // 1) DeadlineMiss
         if !is_done && deadline_inside_window(card, config, now) {
-            let open_count = cards.iter().filter(|c| !c.status.as_str().eq("done")).count();
+            let open_count = cards
+                .iter()
+                .filter(|c| !c.status.as_str().eq("done"))
+                .count();
             let done_count_last14 = cards
                 .iter()
                 .filter(|c| c.status.as_str() == "done")
@@ -137,9 +155,7 @@ pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: chrono::DateTi
                 kind: RiskKind::Stalled,
                 detail: format!(
                     "status {} stalled for >{}h (updated_at {})",
-                    card.status,
-                    config.board_stale_hours,
-                    card.updated_at
+                    card.status, config.board_stale_hours, card.updated_at
                 ),
                 severity: Severity::Notable,
             });
@@ -156,10 +172,7 @@ pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: chrono::DateTi
             let missing_desc = if deps_not_done.len() == 1 {
                 format!("dependency '{}' not done or missing", deps_not_done[0])
             } else {
-                format!(
-                    "{} dependencies not done or missing",
-                    deps_not_done.len()
-                )
+                format!("{} dependencies not done or missing", deps_not_done.len())
             };
             risks.push(ProjectRisk {
                 card_id: card.id.clone(),
@@ -318,7 +331,10 @@ mod tests {
             project_id: None,
             company_id: None,
             dependencies: vec![],
-            deadline: Some((now + chrono::Duration::hours(i64::from(config.board_deadline_hours))).to_rfc3339()),
+            deadline: Some(
+                (now + chrono::Duration::hours(i64::from(config.board_deadline_hours)))
+                    .to_rfc3339(),
+            ),
             blocked_reason: None,
             evidence: None,
             progress: None,

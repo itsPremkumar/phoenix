@@ -3,7 +3,9 @@
 //! Integrates Miri, AddressSanitizer, MemorySanitizer, and ThreadSanitizer
 //! for detecting memory safety issues in Rust code.
 
-use crate::engine::{VerificationStatus, VerificationResult, CriticalFunction, SpecificationCategory};
+use crate::engine::{
+    CriticalFunction, SpecificationCategory, VerificationResult, VerificationStatus,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -54,10 +56,7 @@ impl MemorySafetyEngine {
     }
 
     /// Run all enabled memory safety checks on a Rust file.
-    pub async fn check_file(
-        &self,
-        file_path: &str,
-    ) -> MemorySafetyResult {
+    pub async fn check_file(&self, file_path: &str) -> MemorySafetyResult {
         let mut tools_run = Vec::new();
         let mut tool_results = BTreeMap::new();
         let mut all_errors = Vec::new();
@@ -179,10 +178,7 @@ impl MemorySafetyEngine {
     }
 
     /// Identify functions that need memory safety checks.
-    pub fn identify_memory_risks(
-        &self,
-        source: &str,
-    ) -> Vec<CriticalFunction> {
+    pub fn identify_memory_risks(&self, source: &str) -> Vec<CriticalFunction> {
         let mut risks = Vec::new();
 
         // Check for unsafe code
@@ -258,10 +254,10 @@ impl Default for MemorySafetyConfig {
         // Memory sanitizers require Nightly Rust which may not be available
         // on all platforms (especially Windows with MSVC)
         Self {
-            run_miri: false,      // Off by default - requires special build
-            run_asan: false,      // Not available on MSVC
-            run_msan: false,      // Not available on MSVC
-            run_tsan: false,      // Not available on MSVC
+            run_miri: false, // Off by default - requires special build
+            run_asan: false, // Not available on MSVC
+            run_msan: false, // Not available on MSVC
+            run_tsan: false, // Not available on MSVC
             profile: crate::engine::VerificationResourceProfile::Standard,
         }
     }
@@ -269,10 +265,7 @@ impl Default for MemorySafetyConfig {
 
 impl MemorySafetyEngine {
     /// Run memory safety checks with the given configuration on a crate.
-    pub async fn check_crate(
-        &self,
-        crate_path: &std::path::Path,
-    ) -> Vec<MemorySafetyResult> {
+    pub async fn check_crate(&self, crate_path: &std::path::Path) -> Vec<MemorySafetyResult> {
         let mut results = Vec::new();
 
         // Read all Rust files in the crate

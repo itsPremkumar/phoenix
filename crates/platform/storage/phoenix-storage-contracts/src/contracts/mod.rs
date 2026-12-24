@@ -319,10 +319,9 @@ pub use self::provider_diagnostics::{
 };
 pub use self::provider_key::ProviderKeyMetadata;
 pub use self::provider_key_repository::{
-    provider_key_fingerprint, provider_key_last4, provider_key_name,
-    validate_provider_key_name, validate_provider_key_provider, validate_provider_key_secret,
-    ProviderKeyRepository, PROVIDER_KEY_LAST4_MIN_CHARS, PROVIDER_KEY_MAX_BYTES,
-    PROVIDER_KEY_NAME_MAX_BYTES,
+    provider_key_fingerprint, provider_key_last4, provider_key_name, validate_provider_key_name,
+    validate_provider_key_provider, validate_provider_key_secret, ProviderKeyRepository,
+    PROVIDER_KEY_LAST4_MIN_CHARS, PROVIDER_KEY_MAX_BYTES, PROVIDER_KEY_NAME_MAX_BYTES,
 };
 pub use self::run_recovery::{
     AmbiguousOutcome, RecoveryStatus, RunRecovery, RunRecoveryRepository,
