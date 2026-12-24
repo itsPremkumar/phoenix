@@ -201,8 +201,7 @@ fn apply_thinking_params(
                                     .and_then(|value| value.as_deref())
                                     .unwrap_or("none")
                                     .to_string();
-                                params
-                                    .insert("reasoning".into(), json!({ "effort": off_value }));
+                                params.insert("reasoning".into(), json!({ "effort": off_value }));
                             } else {
                                 params.insert("reasoning".into(), json!({ "enabled": false }));
                             }
@@ -212,35 +211,34 @@ fn apply_thinking_params(
                 }
             }
         }
-        crate::types::ThinkingFormat::Openai => match (
-            options.reasoning_effort,
-            options.reasoning_enabled,
-        ) {
-            (Some(effort), _) => {
-                if compat.supports_reasoning_effort {
-                    let mapped = model
-                        .thinking_level_map_value(effort)
-                        .flatten()
-                        .cloned()
-                        .unwrap_or_else(|| effort.wire_name().to_string());
-                    params.insert("reasoning_effort".into(), json!(mapped));
+        crate::types::ThinkingFormat::Openai => {
+            match (options.reasoning_effort, options.reasoning_enabled) {
+                (Some(effort), _) => {
+                    if compat.supports_reasoning_effort {
+                        let mapped = model
+                            .thinking_level_map_value(effort)
+                            .flatten()
+                            .cloned()
+                            .unwrap_or_else(|| effort.wire_name().to_string());
+                        params.insert("reasoning_effort".into(), json!(mapped));
+                    }
                 }
-            }
-            (None, Some(false)) if compat.supports_reasoning_effort => {
-                let off = model
-                    .thinking_level_map
-                    .as_ref()
-                    .and_then(|map| map.get(&ModelThinkingLevel::Off));
-                if !off.is_some_and(Option::is_none) {
-                    let off_value = off
-                        .and_then(|value| value.as_deref())
-                        .unwrap_or("none")
-                        .to_string();
-                    params.insert("reasoning_effort".into(), json!(off_value));
+                (None, Some(false)) if compat.supports_reasoning_effort => {
+                    let off = model
+                        .thinking_level_map
+                        .as_ref()
+                        .and_then(|map| map.get(&ModelThinkingLevel::Off));
+                    if !off.is_some_and(Option::is_none) {
+                        let off_value = off
+                            .and_then(|value| value.as_deref())
+                            .unwrap_or("none")
+                            .to_string();
+                        params.insert("reasoning_effort".into(), json!(off_value));
+                    }
                 }
+                _ => {}
             }
-            _ => {}
-        },
+        }
     }
 }
 
@@ -379,10 +377,8 @@ mod tests {
             "the provider must not inject a team header: {headers:?}"
         );
 
-        let caller = HashMap::from([(
-            "X-Prime-Team-ID".to_string(),
-            "auth-owner-team".to_string(),
-        )]);
+        let caller =
+            HashMap::from([("X-Prime-Team-ID".to_string(), "auth-owner-team".to_string())]);
         let headers = build_headers(model, "k", Some(&caller), None, &compat, None);
         assert!(
             headers.iter().any(|(name, value)| {

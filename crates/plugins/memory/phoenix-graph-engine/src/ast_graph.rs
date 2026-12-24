@@ -67,8 +67,7 @@ impl AstGraphExtractor {
                         docstring: None,
                     });
                 }
-            }
-            else if trimmed.starts_with("pub enum ") || trimmed.starts_with("enum ") {
+            } else if trimmed.starts_with("pub enum ") || trimmed.starts_with("enum ") {
                 let name = extract_identifier(trimmed, &["pub enum ", "enum "]);
                 if let Some(ename) = name {
                     let sym_id = format!("{file_path}::{ename}");
@@ -83,8 +82,7 @@ impl AstGraphExtractor {
                         docstring: None,
                     });
                 }
-            }
-            else if trimmed.starts_with("pub fn ")
+            } else if trimmed.starts_with("pub fn ")
                 || trimmed.starts_with("fn ")
                 || trimmed.starts_with("pub async fn ")
                 || trimmed.starts_with("async fn ")

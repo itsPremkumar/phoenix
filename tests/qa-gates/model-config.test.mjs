@@ -45,19 +45,20 @@ function hasCode(result, code) {
 
 function replaceIn(root, rel, from, to) {
   const file = path.join(root, rel);
-  const text = fs.readFileSync(file, "utf8");
+  const text = fs.readFileSync(file, "utf8").replace(/\r\n?/g, "\n");
   assert.ok(text.includes(from), `fixture ${rel} does not contain ${JSON.stringify(from)}`);
   fs.writeFileSync(file, text.replace(from, to));
 }
 
 function appendTo(root, rel, addition) {
   const file = path.join(root, rel);
-  fs.writeFileSync(file, fs.readFileSync(file, "utf8") + addition);
+  const text = fs.readFileSync(file, "utf8").replace(/\r\n?/g, "\n");
+  fs.writeFileSync(file, text + addition);
 }
 
 function removeFirstBlock(root, rel, header) {
   const file = path.join(root, rel);
-  const text = fs.readFileSync(file, "utf8");
+  const text = fs.readFileSync(file, "utf8").replace(/\r\n?/g, "\n");
   const marker = `\n${header}\n`;
   const start = text.indexOf(marker);
   assert.ok(start >= 0, `fixture ${rel} has no ${header} block`);
@@ -305,7 +306,10 @@ test("the spec registry is complete: every code declares at least one engine", (
 });
 
 test("the spec registry covers every emitted code with matching engine ownership", () => {
-  const jsSource = fs.readFileSync(path.join(REPO_ROOT, "scripts/check-model-config.mjs"), "utf8");
+  const jsSource = fs.readFileSync(
+    path.join(REPO_ROOT, "scripts/model-config/check-model-config.mjs"),
+    "utf8",
+  );
   const rustSource = fs.readFileSync(
     path.join(REPO_ROOT, "crates/contracts/phoenix-model-config/src/validate.rs"),
     "utf8",

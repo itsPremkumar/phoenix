@@ -32,13 +32,12 @@ fn is_hashed_asset(path: &str) -> bool {
         return false;
     };
     let stem = name.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(name);
-    stem.split(['.', '-', '_'])
-        .any(|part| {
-            part.len() >= 8
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        })
+    stem.split(['.', '-', '_']).any(|part| {
+        part.len() >= 8
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    })
 }
 
 /// The static shell (HTML, JS, CSS) is intentionally unauthenticated: it holds
@@ -129,10 +128,9 @@ pub(crate) fn attach_missing<S: Clone + Send + Sync + 'static>(
                 )
                     .into_response()
             };
-            response.headers_mut().insert(
-                header::CACHE_CONTROL,
-                "no-store".parse().unwrap(),
-            );
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
             Ok::<Response, std::convert::Infallible>(response)
         }
     }))
@@ -271,7 +269,11 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::OK, "{path}");
-            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache", "{path}");
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "no-cache",
+                "{path}"
+            );
         }
     }
 
@@ -324,10 +326,9 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
             assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-            let body = String::from_utf8_lossy(
-                &to_bytes(response.into_body(), 8192).await.unwrap(),
-            )
-            .into_owned();
+            let body =
+                String::from_utf8_lossy(&to_bytes(response.into_body(), 8192).await.unwrap())
+                    .into_owned();
             assert!(body.contains("Phoenix UI build missing"), "{path}: {body}");
             assert!(body.contains("bun run build"), "{path}: {body}");
             assert!(body.contains(&directory.path().to_string_lossy().into_owned()));

@@ -67,9 +67,16 @@ pub enum StatusKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChatEntry {
-    Status { text: String, kind: StatusKind },
-    User { text: String },
-    SlashCommand { text: String },
+    Status {
+        text: String,
+        kind: StatusKind,
+    },
+    User {
+        text: String,
+    },
+    SlashCommand {
+        text: String,
+    },
     CompactionSummary {
         summary: String,
         tokens_before: u64,
@@ -86,10 +93,10 @@ pub enum ChatEntry {
     CustomPanel(Box<crate::custom_message::CustomPanelRow>),
 }
 
-pub use crate::tool_card::{render_tool_card, ToolCallCard, ToolResultView};
 pub use crate::compaction_row::{
     render_compaction_loader, render_compaction_summary, CompactionReason, CompactionState,
 };
+pub use crate::tool_card::{render_tool_card, ToolCallCard, ToolResultView};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssistantMessage {

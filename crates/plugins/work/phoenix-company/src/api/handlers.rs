@@ -31,8 +31,6 @@ pub struct HireEmployeeRequest {
     pub department_id: String,
 }
 
-
-
 pub async fn get_plugin_info() -> Response {
     Json(json!({
         "plugin": "phoenix.company.core",

@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-harness"
+publish = false
 description = "Recursive agent harnessing for Phoenix: contrastive propose-probe-compose over the harness"
 version.workspace = true
 edition.workspace = true
@@ -31,3 +32,5 @@ walkdir.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]

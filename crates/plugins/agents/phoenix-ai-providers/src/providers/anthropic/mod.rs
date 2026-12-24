@@ -605,4 +605,3 @@ mod subscription_identity_tests {
         assert!(beta.contains("claude-code-20250219"));
     }
 }
-

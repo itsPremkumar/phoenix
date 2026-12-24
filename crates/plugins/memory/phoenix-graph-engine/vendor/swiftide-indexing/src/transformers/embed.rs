@@ -3,8 +3,8 @@ use std::{collections::VecDeque, sync::Arc};
 use anyhow::bail;
 use async_trait::async_trait;
 use swiftide_core::{
-    BatchableTransformer, EmbeddingModel, WithBatchIndexingDefaults, WithIndexingDefaults,
     indexing::{IndexingStream, TextNode},
+    BatchableTransformer, EmbeddingModel, WithBatchIndexingDefaults, WithIndexingDefaults,
 };
 
 #[derive(Clone)]
@@ -55,7 +55,6 @@ impl BatchableTransformer for Embed {
 
     #[tracing::instrument(skip_all, name = "transformers.embed")]
     async fn batch_transform(&self, mut nodes: Vec<TextNode>) -> IndexingStream<String> {
-
         let mut embeddings_keys_groups = VecDeque::with_capacity(nodes.len());
         let embeddables_data = nodes
             .iter_mut()

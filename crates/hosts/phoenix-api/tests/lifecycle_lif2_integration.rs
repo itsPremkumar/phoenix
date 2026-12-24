@@ -324,13 +324,7 @@ async fn mcp_config_crud_declares_its_runtime_is_staged() {
     assert_eq!(replaced["runtime"], "staged");
     assert_eq!(replaced["result"]["removed"][0], "staged-server");
 
-    let deleted = request(
-        &app,
-        "DELETE",
-        "/api/mcp/config/servers/other-server",
-        None,
-    )
-    .await;
+    let deleted = request(&app, "DELETE", "/api/mcp/config/servers/other-server", None).await;
     assert_eq!(deleted.status(), StatusCode::OK);
     let deleted = read_json(deleted).await;
     assert_eq!(deleted["deleted"], true);

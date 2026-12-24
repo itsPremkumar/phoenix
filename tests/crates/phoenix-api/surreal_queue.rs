@@ -3,7 +3,7 @@ use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage_surrealdb::{ConversationRepository};
+use phoenix_storage_surrealdb::ConversationRepository;
 use phoenix_storage_surrealdb::{
     SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealRunRepository,
 };
@@ -13,7 +13,10 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn add_message_drains_and_persists_the_injected_surreal_queue() {
-    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .unwrap()
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let mut config = Config::default();
     config.default_model = Some("missing-test-provider".into());
     let models = ModelRouter::new(

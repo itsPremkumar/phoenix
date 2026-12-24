@@ -267,6 +267,7 @@ depends_on = [
     "phoenix-models",
     "phoenix-orchestrator",
     "phoenix-sandbox",
+    "phoenix-scheduler-cron",
     "phoenix-security",
     "phoenix-skills",
     "phoenix-storage-surrealdb",
@@ -293,6 +294,7 @@ depends_on = [
 depends_on = [
     "phoenix-agent",
     "phoenix-api-kernel",
+    "phoenix-bot",
     "phoenix-core",
     "phoenix-evolution",
     "phoenix-learning",
@@ -470,8 +472,10 @@ depends_on = []
 depends_on = [
     "phoenix-core",
     "phoenix-kanban",
+    "phoenix-learning",
     "phoenix-plugins",
     "phoenix-proactive",
+    "phoenix-security",
     "phoenix-storage-surrealdb",
     "phoenix-ticket-worker",
 ]
@@ -585,6 +589,12 @@ depends_on = [
 [crates.phoenix-computer]
 depends_on = [
     "phoenix-core",
+]
+
+[crates.phoenix-computer-use]
+depends_on = [
+    "phoenix-core",
+    "phoenix-plugin-sdk",
 ]
 
 [crates.phoenix-config]
@@ -822,10 +832,12 @@ depends_on = [
     "phoenix-channels",
     "phoenix-company",
     "phoenix-company-workspace",
+    "phoenix-computer-use",
     "phoenix-config",
     "phoenix-core",
     "phoenix-decisions",
     "phoenix-desktop-control",
+    "phoenix-desktop-hud",
     "phoenix-desktop-native",
     "phoenix-desktop-types",
     "phoenix-evolution",
@@ -833,6 +845,7 @@ depends_on = [
     "phoenix-goals-core",
     "phoenix-governance",
     "phoenix-graph-engine",
+    "phoenix-grounding",
     "phoenix-groupchat",
     "phoenix-kanban",
     "phoenix-learning",
@@ -1050,6 +1063,7 @@ depends_on = [
     "phoenix-plugin-sdk",
     "phoenix-provider-types",
     "phoenix-security",
+    "phoenix-speech",
     "phoenix-storage-surrealdb",
     "phoenix-utils",
 ]
@@ -1131,7 +1145,6 @@ depends_on = [
 
 [crates.phoenix-proactive]
 depends_on = [
-    "phoenix-config",
     "phoenix-contracts",
     "phoenix-core",
     "phoenix-plugin-sdk",
@@ -1644,6 +1657,38 @@ depends_on = [
 
 [crates.phoenix-utils-absolute-path]
 depends_on = []
+
+[crates.phoenix-verification]
+depends_on = [
+    "phoenix-verification-counterexamples",
+    "phoenix-verification-engine",
+    "phoenix-verification-evidence",
+    "phoenix-verification-harness",
+    "phoenix-verification-specifications",
+]
+
+[crates.phoenix-verification-counterexamples]
+depends_on = [
+    "phoenix-verification-engine",
+]
+
+[crates.phoenix-verification-engine]
+depends_on = []
+
+[crates.phoenix-verification-evidence]
+depends_on = [
+    "phoenix-verification-engine",
+]
+
+[crates.phoenix-verification-harness]
+depends_on = [
+    "phoenix-verification-engine",
+]
+
+[crates.phoenix-verification-specifications]
+depends_on = [
+    "phoenix-verification-engine",
+]
 
 [crates.phoenix-vitals]
 depends_on = [

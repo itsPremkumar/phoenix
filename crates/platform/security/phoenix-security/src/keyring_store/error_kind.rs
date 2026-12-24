@@ -32,4 +32,3 @@ pub(super) fn classify(error: &CredentialStoreError) -> ErrorKind {
     }
     ErrorKind::Other
 }
-

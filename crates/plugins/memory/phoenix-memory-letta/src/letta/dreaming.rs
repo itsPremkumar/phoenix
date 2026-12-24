@@ -344,8 +344,10 @@ impl DreamStore {
         value: &str,
         reason: &str,
     ) -> LettaResult<DreamProposal> {
-        self.propose_with_evidence(owner_id, scope, run_id, kind, label, value, reason, "", false)
-            .await
+        self.propose_with_evidence(
+            owner_id, scope, run_id, kind, label, value, reason, "", false,
+        )
+        .await
     }
 
     pub async fn propose_with_evidence(
@@ -436,11 +438,17 @@ impl DreamStore {
         proposal_id: &str,
     ) -> LettaResult<String> {
         let key = crate::letta::blocks::block_key(owner_id, scope, proposal_id);
-        let Some(row) = self.store.engine().select_one(DREAM_PROPOSAL_TABLE, &key).await? else {
+        let Some(row) = self
+            .store
+            .engine()
+            .select_one(DREAM_PROPOSAL_TABLE, &key)
+            .await?
+        else {
             return Err(LettaError::not_found("dream proposal", proposal_id));
         };
-        let proposal: DreamProposal = serde_json::from_value(row)
-            .map_err(|error| LettaError::Storage(format!("cannot read the dream proposal: {error}")))?;
+        let proposal: DreamProposal = serde_json::from_value(row).map_err(|error| {
+            LettaError::Storage(format!("cannot read the dream proposal: {error}"))
+        })?;
         if proposal.state == ProposalState::Rejected.as_str() {
             return Err(LettaError::Invalid(format!(
                 "proposal {proposal_id} was rejected and cannot be applied"
@@ -451,13 +459,25 @@ impl DreamStore {
                 LettaError::Invalid(format!("proposal {proposal_id} is already applied"))
             });
         }
-        let Some(block) = self.store.blocks().get(owner_id, scope, &proposal.label).await? else {
-            return Err(LettaError::not_found("memory block", proposal.label.clone()));
+        let Some(block) = self
+            .store
+            .blocks()
+            .get(owner_id, scope, &proposal.label)
+            .await?
+        else {
+            return Err(LettaError::not_found(
+                "memory block",
+                proposal.label.clone(),
+            ));
         };
         let merged = merge_lesson(&block.value, &proposal.value);
         let reason = format!(
             "dream proposal {proposal_id}: {}",
-            if proposal.reason.is_empty() { "no reason given" } else { &proposal.reason }
+            if proposal.reason.is_empty() {
+                "no reason given"
+            } else {
+                &proposal.reason
+            }
         );
         let edit = self
             .store
@@ -493,7 +513,9 @@ impl DreamStore {
     ) -> LettaResult<()> {
         let value = value.trim();
         if value.is_empty() {
-            return Err(LettaError::Invalid("a revised value is required".to_string()));
+            return Err(LettaError::Invalid(
+                "a revised value is required".to_string(),
+            ));
         }
         let key = crate::letta::blocks::block_key(owner_id, scope, proposal_id);
         self.store
@@ -550,7 +572,12 @@ impl DreamStore {
 
     pub async fn counter(&self, owner_id: &str, scope: &str) -> LettaResult<DreamCounter> {
         let key = crate::letta::blocks::block_key(owner_id, scope, "counter");
-        let Some(row) = self.store.engine().select_one(DREAM_STATE_TABLE, &key).await? else {
+        let Some(row) = self
+            .store
+            .engine()
+            .select_one(DREAM_STATE_TABLE, &key)
+            .await?
+        else {
             return Ok(DreamCounter::default());
         };
         let steps = row

@@ -229,6 +229,39 @@ function powerShellProgram() {
   return process.platform === "win32" ? "powershell.exe" : "pwsh";
 }
 
+export function cargoProcessProblem(pids) {
+  const active = [...new Set(pids.map(String).filter((pid) => /^\d+$/.test(pid)))].sort(
+    (left, right) => Number(left) - Number(right),
+  );
+  if (active.length === 0) return null;
+  return `Cargo is already active in process(es) ${active.join(", ")}. Wait for them to finish before retrying this gate.`;
+}
+
+export function activeCargoPids() {
+  let output;
+  if (process.platform === "win32") {
+    const command = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(cargo|cargo-nextest)(\\.exe)?$' } | ForEach-Object { $_.ProcessId }";
+    output = execFileSync(powerShellProgram(), ["-NoProfile", "-NonInteractive", "-Command", command], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return String(output).split(/\r?\n/).map((pid) => pid.trim()).filter((pid) => /^\d+$/.test(pid));
+  }
+
+  output = execFileSync("ps", ["-eo", "pid=,comm="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const pids = [];
+  for (const line of String(output).split(/\r?\n/)) {
+    const match = line.trim().match(/^(\d+)\s+(.+)$/);
+    if (match && /(?:^|[/\\])cargo(?:-nextest)?(?:\.exe)?$/i.test(match[2])) pids.push(match[1]);
+  }
+  return pids;
+}
+
 function commandLabel(step) {
   return [step.program, ...step.args].join(" ");
 }
@@ -313,6 +346,28 @@ export function buildSteps(plan, root) {
     cwd: root,
     kind: "check",
   });
+  steps.push({
+    id: "rust-workspace-clippy",
+    program: "cargo",
+    args: ["clippy", "--workspace", "--all-targets", "--locked", "-j", "1", "--", "-D", "warnings"],
+    cwd: root,
+    kind: "check",
+  });
+  steps.push({
+    id: "rust-workspace-docs",
+    program: "cargo",
+    args: ["doc", "--workspace", "--no-deps", "--locked", "-j", "1"],
+    cwd: root,
+    kind: "check",
+    environment: { RUSTDOCFLAGS: "-D warnings" },
+  });
+  steps.push({
+    id: "rust-cli-no-default-features",
+    program: "cargo",
+    args: ["check", "-p", "phoenix-cli", "--no-default-features", "--locked", "-j", "1"],
+    cwd: root,
+    kind: "check",
+  });
   if (plan.workspaceWide) {
     steps.push(testCommand(root, null, true));
   }
@@ -367,11 +422,19 @@ async function runGate({ refsInput, remoteName }) {
           CARGO_BUILD_WARNINGS: "deny",
         };
         for (const step of steps) {
+          if (step.program === "cargo" || step.kind === "test") {
+            const problem = cargoProcessProblem(activeCargoPids());
+            if (problem) {
+              exitCode = 1;
+              console.error(`[pre-push] ${problem}`);
+              break;
+            }
+          }
           if (step.kind === "test" && !unlockDb) unlockDb = await acquireDirectoryLock(join(target, ".db-slot"), waitSeconds);
           console.log(`[pre-push] Running ${commandLabel(step)}`);
           const result = await runStep(step, logDirectory, {
             timeoutSeconds,
-            environment,
+            environment: { ...environment, ...step.environment },
           });
           const total = result.test_totals;
           const noTests = step.kind === "test" && (!total || total.passed + total.failed === 0);

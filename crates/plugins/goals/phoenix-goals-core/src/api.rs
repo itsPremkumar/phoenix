@@ -274,7 +274,10 @@ mod tests {
     use tower::ServiceExt;
 
     async fn in_memory_service() -> (Arc<RepositoryGoalsService>, SurrealRepositories) {
-        let repositories = SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
+        let repositories =
+            SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await
+                .unwrap();
         let repositories = repositories.scoped_to(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         (
             RepositoryGoalsService::new(

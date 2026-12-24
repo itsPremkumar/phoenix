@@ -2,9 +2,9 @@ pub use phoenix_api_cognitive::cognitive;
 pub use phoenix_api_collaboration::collaboration;
 pub use phoenix_api_core::core;
 pub mod admin_config;
-pub mod parity;
 pub mod company;
 pub mod models_quota_claims;
+pub mod parity;
 pub use phoenix_api_evolution::evolution;
 pub use phoenix_api_execution::execution;
 pub use phoenix_api_governance::governance;
@@ -41,8 +41,8 @@ pub use self::integrations::{
 
 // Shared route helpers moved to `phoenix-api-kernel`; re-exported here so
 // historical `crate::routes::*` paths keep working.
-pub(crate) use phoenix_api_kernel::{kv_read, kv_write};
 pub use phoenix_api_kernel::iso_now;
+pub(crate) use phoenix_api_kernel::{kv_read, kv_write};
 
 // Shared preamble for the many handlers that need the capability ledger.
 // The macro moved to `phoenix-api-kernel`; kept here under the historical path.

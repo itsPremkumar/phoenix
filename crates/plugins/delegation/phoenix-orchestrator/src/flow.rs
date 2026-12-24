@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::graph::collect_paths;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
-use crate::graph::collect_paths;
 
 pub const MAX_FLOW_BYTES: usize = 4096;
 pub const MAX_FLOW_STAGES: usize = 32;
@@ -167,7 +167,6 @@ pub fn compile_flow(
     Ok(CompiledFlow { tasks, analysis })
 }
 
-
 pub fn analyze_task_graph(tasks: &[FlowTask]) -> Result<FlowGraphAnalysis> {
     if tasks.is_empty() || tasks.len() > MAX_FLOW_TASKS {
         return Err(invalid("graph must contain 1..64 task nodes"));
@@ -285,7 +284,6 @@ pub fn analyze_task_graph(tasks: &[FlowTask]) -> Result<FlowGraphAnalysis> {
         dot,
     })
 }
-
 
 fn dot_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")

@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-api"
+publish = false
 description = "HTTP/SSE transport for the Phoenix runtime"
 version.workspace = true
 edition.workspace = true
@@ -210,3 +211,5 @@ path = "../../../tests/crates/phoenix-api/workforce.rs"
 
 
 
+
+[lints]

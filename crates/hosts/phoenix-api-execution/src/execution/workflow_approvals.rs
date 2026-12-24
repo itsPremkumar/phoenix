@@ -547,6 +547,14 @@ mod tests {
         ) -> Result<Vec<WorkflowTriggerRow>> {
             unmodelled()
         }
+        async fn list_workflow_triggers_page(
+            &self,
+            _workflow_ids: Option<&[String]>,
+            _cursor: Option<&str>,
+            _limit: usize,
+        ) -> Result<phoenix_storage_surrealdb::WorkflowTriggerPage> {
+            unmodelled()
+        }
         async fn get_workflow_trigger(&self, _id: &str) -> Result<Option<WorkflowTriggerRow>> {
             unmodelled()
         }

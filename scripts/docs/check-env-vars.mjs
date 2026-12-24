@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listTrackedFiles } from './tracked-files.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PROJECT_PREFIX = /^(PHOENIX|SURREAL)_/;
@@ -27,6 +28,9 @@ const BASELINE_PATH = 'config/env-var-baseline.json';
 const TEST_ONLY = new Map([
   ['PHOENIX_TEST_SURREAL_ENDPOINT', 'test harness only; documented in docs/development/TESTING.md'],
   ['PHOENIX_TEST_SURREAL_PORT', 'test harness only; documented in docs/development/TESTING.md'],
+  ['PHOENIX_MANAGED_CHILD_FIXTURE', 'supervisor integration-test child fixture only'],
+  ['PHOENIX_ORPHAN_RECOVERY_FIXTURE', 'supervisor orphan-recovery test child fixture only'],
+  ['PHOENIX_PROJECT_ROOT', 'verification tooling project-root fallback; not operator config'],
 ]);
 
 /** Project-owned environment variable names read in one Rust source text. */
@@ -64,7 +68,8 @@ function main() {
   const check = process.argv.includes('--check');
   const writeBaseline = process.argv.includes('--write-baseline');
   const names = new Set();
-  for (const rel of walk('crates', (p) => p.endsWith('.rs'))) {
+  const trackedFiles = listTrackedFiles(ROOT);
+  for (const rel of walk('crates', (p) => p.endsWith('.rs') && trackedFiles.has(p))) {
     for (const name of findEnvVars(fs.readFileSync(path.join(ROOT, rel), 'utf8'))) names.add(name);
   }
   const corpus = [

@@ -1,5 +1,5 @@
-use crate::querying::{self, Query, states};
-use anyhow::{Result, anyhow};
+use crate::querying::{self, states, Query};
+use anyhow::{anyhow, Result};
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;

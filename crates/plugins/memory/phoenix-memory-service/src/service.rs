@@ -1152,9 +1152,9 @@ impl MemoryService {
         if let Some(vector) = embed_content(self.embedder.as_ref(), &row.content).await? {
             row.embedding_dim = Some(vector.len() as i64);
             row.embedding_model = Some("embedder".to_string());
-            row.embedding = Some(
-                phoenix_storage_surrealdb::memory_records::encode_embedding(&vector),
-            );
+            row.embedding = Some(phoenix_storage_surrealdb::memory_records::encode_embedding(
+                &vector,
+            ));
         }
 
         if self.store.memory_substrate().is_some() {
@@ -1266,7 +1266,10 @@ impl MemoryService {
             id: MemoryId::new().to_string(),
             kind: memory_type.as_str().to_string(),
             scope,
-            workspace: request.workspace.clone().or_else(|| Some("workspace".into())),
+            workspace: request
+                .workspace
+                .clone()
+                .or_else(|| Some("workspace".into())),
             agent_id: request.agent_id.clone(),
             content,
             summary: request.summary.clone(),
@@ -1675,9 +1678,7 @@ impl MemoryService {
                 requested_limit.saturating_mul(2).clamp(1, 50)
             }
             crate::agentic_router::AgenticQueryStrategy::DirectHybrid
-            | crate::agentic_router::AgenticQueryStrategy::TemporalAudit => {
-                requested_limit
-            }
+            | crate::agentic_router::AgenticQueryStrategy::TemporalAudit => requested_limit,
         };
         let terms = query_terms(query);
         let rows = if terms.is_empty() {
@@ -2477,7 +2478,10 @@ mod embed_tests {
         let result = service
             .remember(crate::types::MemoryType::Semantic, "workspace", "a fact")
             .await;
-        assert!(result.is_err(), "the write must report the embedder failure");
+        assert!(
+            result.is_err(),
+            "the write must report the embedder failure"
+        );
 
         let rows = service
             .store()
@@ -2502,8 +2506,8 @@ mod embed_tests {
         let store = phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:"))
             .expect("open the isolated test store");
         let repository: Arc<dyn MemoryRepository> = Arc::new(store);
-        let service = MemoryService::new(repository)
-            .with_embedder(Arc::new(HashingEmbedder::default()));
+        let service =
+            MemoryService::new(repository).with_embedder(Arc::new(HashingEmbedder::default()));
 
         let item = service
             .remember(crate::types::MemoryType::Semantic, "workspace", "a fact")
@@ -2554,10 +2558,7 @@ mod memory_count_tests {
         async fn get_memory(&self, _id: &str) -> Result<Option<MemoryRow>> {
             Ok(None)
         }
-        async fn count_memory_records_by_kind(
-            &self,
-            _scope: &str,
-        ) -> Result<Vec<(String, usize)>> {
+        async fn count_memory_records_by_kind(&self, _scope: &str) -> Result<Vec<(String, usize)>> {
             Ok(vec![
                 ("semantic".to_string(), 4),
                 ("episodic".to_string(), 2),

@@ -28,15 +28,9 @@ impl Evidence {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "verdict", rename_all = "snake_case")]
 pub enum Grounding {
-    Supported {
-        evidence: Vec<EvidenceRef>,
-    },
-    Contradicted {
-        evidence: Vec<EvidenceRef>,
-    },
-    Ungrounded {
-        considered: usize,
-    },
+    Supported { evidence: Vec<EvidenceRef> },
+    Contradicted { evidence: Vec<EvidenceRef> },
+    Ungrounded { considered: usize },
 }
 
 impl Grounding {

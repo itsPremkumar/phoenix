@@ -30,7 +30,9 @@ pub(crate) fn build_params(
     );
     params.insert(
         "max_tokens".into(),
-        json!(base.max_tokens.unwrap_or(model.max_tokens.saturating_div(3))),
+        json!(base
+            .max_tokens
+            .unwrap_or(model.max_tokens.saturating_div(3))),
     );
     params.insert("stream".into(), json!(true));
 
@@ -70,10 +72,7 @@ pub(crate) fn build_params(
                         json!({ "type": "adaptive", "display": display.as_str() }),
                     );
                     if let Some(effort) = options.and_then(|options| options.effort) {
-                        params.insert(
-                            "output_config".into(),
-                            json!({ "effort": effort.as_str() }),
-                        );
+                        params.insert("output_config".into(), json!({ "effort": effort.as_str() }));
                     }
                 } else {
                     params.insert(

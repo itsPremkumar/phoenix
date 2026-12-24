@@ -1,4 +1,4 @@
-use super::{Criterion, DISTINCT_TARGET, Oklab, as_percent, graph};
+use super::{as_percent, graph, Criterion, Oklab, DISTINCT_TARGET};
 use crate::style::palette::{Palette, Role};
 
 pub(super) fn visual_variety(palette: &Palette) -> Criterion {

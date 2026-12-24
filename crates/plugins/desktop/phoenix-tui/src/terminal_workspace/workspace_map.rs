@@ -374,13 +374,12 @@ mod tests {
         let workspaces: Vec<_> = rows.iter().map(|row| row.workspace).collect();
         assert_eq!(workspaces, vec![2, 1, 0]);
         assert!(rows.iter().any(|row| row.workspace == 1 && row.is_current));
-        assert!(
-            rows.iter()
-                .find(|row| row.workspace == 1)
-                .expect("current workspace row")
-                .sessions
-                .is_empty()
-        );
+        assert!(rows
+            .iter()
+            .find(|row| row.workspace == 1)
+            .expect("current workspace row")
+            .sessions
+            .is_empty());
     }
 
     #[test]

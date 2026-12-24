@@ -364,9 +364,7 @@ mod tests {
     #[test]
     fn subagent_terminal_state_is_sealed() {
         assert!(
-            ALL_SUBAGENT_STATES
-                .iter()
-                .any(|state| state.is_terminal()),
+            ALL_SUBAGENT_STATES.iter().any(|state| state.is_terminal()),
             "the subagent lifecycle must have at least one terminal state"
         );
         for from in ALL_SUBAGENT_STATES {

@@ -587,8 +587,11 @@ mod tests {
                 .len(),
             1
         );
-        let matched = policy
-            .matches_for_command_with_options(&[other.to_string(), "status".into()], None, &options);
+        let matched = policy.matches_for_command_with_options(
+            &[other.to_string(), "status".into()],
+            None,
+            &options,
+        );
         assert!(matched.is_empty(), "unexpected matches: {matched:?}");
     }
 

@@ -123,7 +123,9 @@ impl SurrealStorage {
         };
         let db: Db = phoenix_surreal_engine::SurrealEngine::connect_client(&config)
             .await
-            .map_err(|error| StorageError::Backend(format!("cannot open the datastore: {error}")))?;
+            .map_err(|error| {
+                StorageError::Backend(format!("cannot open the datastore: {error}"))
+            })?;
         apply_schema(&db).await?;
         Ok(Self {
             db: Arc::new(db),
@@ -672,7 +674,9 @@ mod tests {
     use std::sync::Arc;
 
     fn parse_remote_endpoint(raw: &str) -> Result<SurrealEndpoint, String> {
-        let endpoint = SurrealEndpoint::Remote { url: raw.to_string() };
+        let endpoint = SurrealEndpoint::Remote {
+            url: raw.to_string(),
+        };
         endpoint.validate_client()?;
         Ok(endpoint)
     }

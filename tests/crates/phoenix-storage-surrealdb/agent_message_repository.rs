@@ -1,6 +1,6 @@
 use phoenix_core::AgentMessageKind;
-use phoenix_storage_surrealdb::AgentMessageRepository;
 use phoenix_storage_surrealdb::runtime::SurrealRepositories;
+use phoenix_storage_surrealdb::AgentMessageRepository;
 
 #[tokio::test]
 async fn direct_messages_are_owner_scoped_and_acknowledged_atomically() {

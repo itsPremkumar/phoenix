@@ -112,7 +112,10 @@ pub enum DaemonPeerCommand {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[expect(clippy::enum_variant_names, reason = "public wire enum re-exported by the daemon contracts; the variant rename is tracked as a follow-up")]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "public wire enum re-exported by the daemon contracts; the variant rename is tracked as a follow-up"
+)]
 pub enum DaemonWorkerCommand {
     WorkerAuth {
         #[serde(default, skip_serializing_if = "Option::is_none")]

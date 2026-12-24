@@ -45,7 +45,7 @@ import { ProjectCard } from "@/components/projects/ProjectCard";
 import { ProjectConversationRows } from "@/components/projects/project-conversations";
 import { ProjectStaffingPanel } from "@/components/projects/project-staffing-panel";
 import { ProjectCrewPanel } from "@/components/projects/ProjectCrewPanel";
-import { ProjectOverviewPanel } from "@/components/sections/ProjectOverviewPanel";
+import { ProjectOverviewPanel } from "@/components/projects/project-overview-panel";
 import { presentationRows } from "@/components/projects/project-presentation";
 import type { ProjectBot, ProjectConversationListRow } from "@/components/projects/project-types";
 import Link from "@/components/Link";
@@ -395,7 +395,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                                           value={editMeta.folder}
                                           onChange={(e) => setEditMeta({ ...editMeta, folder: e.target.value })}
                                           className={inputCls}
-                                          placeholder="C:\work\my-project"
+                                          placeholder="/path/to/my-project"
                                           aria-label="Project folder"
                                         />
                                         <Btn variant="ghost" onClick={() => setFolderPickerFor("edit")}>

@@ -4,8 +4,11 @@ use serde_json::{json, Value};
 const MAX_PEER_ID_BYTES: usize = 128;
 
 fn valid_peer_id(peer_id: &str) -> bool {
-    !peer_id.is_empty() && peer_id.len() <= MAX_PEER_ID_BYTES
-        && peer_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+    !peer_id.is_empty()
+        && peer_id.len() <= MAX_PEER_ID_BYTES
+        && peer_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
 }
 
 fn bounded_string_list(value: Option<&Value>, max_items: usize, max_length: usize) -> Vec<String> {
@@ -123,4 +126,3 @@ pub fn sanitize_card(raw: &Value, local_id: Option<&str>, source: &str) -> Optio
         "trust": "discovered",
     }))
 }
-

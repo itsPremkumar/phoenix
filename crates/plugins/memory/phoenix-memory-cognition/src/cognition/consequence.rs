@@ -244,7 +244,10 @@ mod tests {
         };
         let wire = serde_json::to_value(&consequence).unwrap();
         assert_eq!(wire["confidence"], serde_json::Value::Null);
-        assert_eq!(wire["confidence_basis"], json!(confidence::basis::UNMEASURED));
+        assert_eq!(
+            wire["confidence_basis"],
+            json!(confidence::basis::UNMEASURED)
+        );
         assert_ne!(wire["confidence"], json!(0.5));
     }
 

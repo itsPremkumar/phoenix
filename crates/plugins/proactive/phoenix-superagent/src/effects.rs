@@ -282,10 +282,7 @@ impl Effects {
                         error = %message,
                         "effect dead-lettered after repeated failures"
                     );
-                    return self
-                        .store
-                        .dead_effect(key, generation, message)
-                        .await;
+                    return self.store.dead_effect(key, generation, message).await;
                 }
                 let due = now.saturating_add(backoff.delay_ms(attempts));
                 self.store
@@ -648,11 +645,7 @@ mod tests {
         let mut now = now_ms();
         let mut key = String::new();
         for _ in 0..EFFECT_DEAD_LETTER_FAILURES {
-            let row = effects
-                .claim("delivery", 1, now)
-                .await
-                .unwrap()
-                .remove(0);
+            let row = effects.claim("delivery", 1, now).await.unwrap().remove(0);
             key = row.key.clone();
             now = now.saturating_add(DEFAULT_BACKOFF.delay_ms(row.attempts + 1));
             assert!(effects
@@ -798,11 +791,7 @@ mod tests {
             .unwrap();
         let mut now = now_ms();
         for _ in 0..EFFECT_DEAD_LETTER_FAILURES {
-            let row = effects
-                .claim("delivery", 1, now)
-                .await
-                .unwrap()
-                .remove(0);
+            let row = effects.claim("delivery", 1, now).await.unwrap().remove(0);
             now = now.saturating_add(DEFAULT_BACKOFF.delay_ms(row.attempts + 1));
             effects
                 .fail(

@@ -218,10 +218,7 @@ mod tests {
     #[tokio::test]
     async fn retries_every_restart_transient_failure_and_reports_the_wait() {
         let transient_failures: Vec<(&str, anyhow::Error)> = vec![
-            (
-                "the preparing rejection",
-                preparing_rejection(),
-            ),
+            ("the preparing rejection", preparing_rejection()),
             (
                 "connect refused",
                 anyhow!("Failed to connect to the Phoenix daemon. Socket: /s."),
@@ -238,13 +235,12 @@ mod tests {
                 "pre-handshake closed",
                 anyhow!("the daemon connection closed before the handshake"),
             ),
-            (
-                "dead writer",
-                anyhow!("the daemon connection is closed"),
-            ),
+            ("dead writer", anyhow!("the daemon connection is closed")),
             (
                 "response timeout",
-                anyhow!("Timed out after 30000ms waiting for the Phoenix daemon response. Socket: /s."),
+                anyhow!(
+                    "Timed out after 30000ms waiting for the Phoenix daemon response. Socket: /s."
+                ),
             ),
             (
                 "connect timeout",
@@ -252,7 +248,9 @@ mod tests {
             ),
             (
                 "handshake timeout",
-                anyhow!("Timed out after 5000ms waiting for the Phoenix daemon handshake. Socket: /s."),
+                anyhow!(
+                    "Timed out after 5000ms waiting for the Phoenix daemon handshake. Socket: /s."
+                ),
             ),
             (
                 "unknown session",
@@ -262,9 +260,11 @@ mod tests {
                 "recovering session",
                 rejection(
                     "Active session update-restart-session is recovering; retry shortly",
-                    Some(phoenix_agent_types::daemon::DaemonErrorInfo::SessionRecovering {
-                        active_session_id: "update-restart-session".to_string(),
-                    }),
+                    Some(
+                        phoenix_agent_types::daemon::DaemonErrorInfo::SessionRecovering {
+                            active_session_id: "update-restart-session".to_string(),
+                        },
+                    ),
                 ),
             ),
         ];

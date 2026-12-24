@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-supervisor"
+publish = false
 description = "Always-on process supervision, self-healing and service registration for Phoenix"
 version.workspace = true
 edition.workspace = true
@@ -33,3 +34,5 @@ windows-sys = { version = "0.101", features = [
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]

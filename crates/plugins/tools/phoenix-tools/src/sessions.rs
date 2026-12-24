@@ -194,15 +194,16 @@ pub async fn send_message(
             ToolOutput::ok(format!("the message was delivered to `{}`", peer.name))
                 .with_structured(json!({"to": peer.name, "status": "delivered"}))
         }
-        phoenix_security::trust::MessageDisposition::Hold { reason, .. } => ToolOutput::ok(format!(
-            "the message to `{}` is held for an explicit approval: {reason}",
-            peer.name
-        ))
-        .with_structured(json!({"to": peer.name, "status": "held", "reason": reason})),
-        phoenix_security::trust::MessageDisposition::Refuse { reason } => ToolOutput::error(format!(
-            "the message to `{}` was refused: {reason}",
-            peer.name
-        )),
+        phoenix_security::trust::MessageDisposition::Hold { reason, .. } => {
+            ToolOutput::ok(format!(
+                "the message to `{}` is held for an explicit approval: {reason}",
+                peer.name
+            ))
+            .with_structured(json!({"to": peer.name, "status": "held", "reason": reason}))
+        }
+        phoenix_security::trust::MessageDisposition::Refuse { reason } => ToolOutput::error(
+            format!("the message to `{}` was refused: {reason}", peer.name),
+        ),
     }
 }
 

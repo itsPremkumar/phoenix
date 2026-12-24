@@ -248,14 +248,13 @@ async fn update_section(
     Path(section_id): Path<String>,
     payload: Result<Json<UpdateSectionRequest>, JsonRejection>,
 ) -> Response {
-    let Json(input) = match payload {
-        Ok(payload) => payload,
-        Err(_) => {
-            return malformed_body(
+    let Json(input) =
+        match payload {
+            Ok(payload) => payload,
+            Err(_) => return malformed_body(
                 "the section body must be a JSON object with an optional `name` and `sort_order`",
-            )
-        }
-    };
+            ),
+        };
     if input
         .name
         .as_deref()

@@ -92,7 +92,7 @@ where
 mod tests {
     use super::*;
 
-    use futures_util::{StreamExt, pin_mut, poll, stream};
+    use futures_util::{pin_mut, poll, stream, StreamExt};
     use std::{task::Poll, time::Duration};
     use tokio::{self, sync::mpsc};
 

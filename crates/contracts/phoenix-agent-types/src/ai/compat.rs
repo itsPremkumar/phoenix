@@ -129,9 +129,9 @@ impl ModelCompat {
                 value,
             )?))
         } else if has_key(RESPONSES_COMPAT_KEYS) {
-            Ok(CompatKind::OpenAiResponses(Box::new(serde_json::from_value(
-                value,
-            )?)))
+            Ok(CompatKind::OpenAiResponses(Box::new(
+                serde_json::from_value(value)?,
+            )))
         } else {
             Ok(CompatKind::OpenAiCompletions(Box::new(
                 serde_json::from_value(value)?,

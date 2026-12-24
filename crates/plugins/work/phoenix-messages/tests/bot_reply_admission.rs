@@ -28,7 +28,10 @@ async fn replaying_a_bot_reply_admission_persists_exactly_one_message() {
         .admit_room_bot_reply(&room, &source, "architect", first)
         .await
         .expect("first admission");
-    assert!(admitted.is_some(), "the first admission must persist the reply");
+    assert!(
+        admitted.is_some(),
+        "the first admission must persist the reply"
+    );
 
     let replayed = store
         .admit_room_bot_reply(&room, &source, "architect", replay)

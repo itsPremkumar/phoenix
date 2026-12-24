@@ -407,8 +407,9 @@ impl ModelPicker {
                 })
                 .collect();
             let configured = |model: &Model| self.configured_providers.contains(&model.provider);
-            let pinned =
-                |model: &Model| model.provider == PHOENIX_INFERENCE_PROVIDER_ID && configured(model);
+            let pinned = |model: &Model| {
+                model.provider == PHOENIX_INFERENCE_PROVIDER_ID && configured(model)
+            };
             matches.sort_by(|(a_index, a_match), (b_index, b_match)| {
                 use std::cmp::Ordering;
                 let a = &self.all_models[*a_index];

@@ -70,10 +70,11 @@ impl SherpaTranscriber {
     /// recognizer configuration.
     pub fn new(files: &SttModelFiles, threads: i32) -> Result<Self, VoiceError> {
         let config = online_config(files, threads);
-        let recognizer = OnlineRecognizer::create(&config).ok_or_else(|| VoiceError::EngineInit {
-            engine: ENGINE.into(),
-            reason: "sherpa-onnx refused the recognizer configuration".into(),
-        })?;
+        let recognizer =
+            OnlineRecognizer::create(&config).ok_or_else(|| VoiceError::EngineInit {
+                engine: ENGINE.into(),
+                reason: "sherpa-onnx refused the recognizer configuration".into(),
+            })?;
         Ok(Self { recognizer })
     }
 }
@@ -84,11 +85,7 @@ impl Transcriber for SherpaTranscriber {
         ENGINE
     }
 
-    async fn transcribe(
-        &self,
-        audio: &Path,
-        config: &SttConfig,
-    ) -> Result<String, VoiceError> {
+    async fn transcribe(&self, audio: &Path, config: &SttConfig) -> Result<String, VoiceError> {
         // Fail closed: an empty model must never reach the native engine.
         ensure_stt_request(config)?;
         let metadata = tokio::fs::metadata(audio)
@@ -97,11 +94,10 @@ impl Transcriber for SherpaTranscriber {
         if usize::try_from(metadata.len()).map_or(true, |len| len > MAX_AUDIO_BYTES) {
             return Err(VoiceError::TooLarge);
         }
-        let wave = Wave::read(&audio.display().to_string()).ok_or_else(|| {
-            VoiceError::AudioInvalid {
+        let wave =
+            Wave::read(&audio.display().to_string()).ok_or_else(|| VoiceError::AudioInvalid {
                 reason: format!("could not decode {}", audio.display()),
-            }
-        })?;
+            })?;
         let stream = self.recognizer.create_stream();
         stream.accept_waveform(wave.sample_rate(), wave.samples());
         stream.input_finished();
@@ -139,10 +135,11 @@ impl SherpaStreamingRecognizer {
     /// recognizer configuration.
     pub fn new(files: &SttModelFiles, threads: i32) -> Result<Self, VoiceError> {
         let config = online_config(files, threads);
-        let recognizer = OnlineRecognizer::create(&config).ok_or_else(|| VoiceError::EngineInit {
-            engine: ENGINE.into(),
-            reason: "sherpa-onnx refused the streaming recognizer configuration".into(),
-        })?;
+        let recognizer =
+            OnlineRecognizer::create(&config).ok_or_else(|| VoiceError::EngineInit {
+                engine: ENGINE.into(),
+                reason: "sherpa-onnx refused the streaming recognizer configuration".into(),
+            })?;
         Ok(Self {
             recognizer: Arc::new(recognizer),
         })

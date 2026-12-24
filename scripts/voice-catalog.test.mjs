@@ -20,19 +20,20 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const CATALOG = join(ROOT, "config/catalogs/voice_models.json");
 
 // Keep in sync with phoenix-voice's SttEngine/TtsEngine `as_str()` lists.
-const STT_ENGINES = ["openai_compatible", "groq", "voicebox", "local_whisper"];
-const TTS_ENGINES = ["openai_compatible", "voicebox", "local_piper"];
+const STT_ENGINES = ["openai_compatible", "groq", "voicebox", "local_whisper", "sherpa"];
+const TTS_ENGINES = ["openai_compatible", "voicebox", "local_piper", "sherpa"];
 const DEFAULT_STT = "openai_compatible";
 const DEFAULT_TTS = "openai_compatible";
 
 const catalog = JSON.parse(readFileSync(CATALOG, "utf8").replace(/^\uFEFF/, ""));
 
-test("the catalog exposes exactly the three known sections", () => {
+test("the catalog exposes the known voice and local OCR sections", () => {
   assert.deepEqual(
     Object.keys(catalog).sort(),
-    ["_comment", "stt_models", "tts_models", "tts_voices"].sort(),
+    ["_comment", "_ocr_comment", "ocr_engines", "ocr_models", "stt_models", "tts_models", "tts_voices"].sort(),
   );
   assert.equal(typeof catalog._comment, "string");
+  assert.equal(typeof catalog._ocr_comment, "string");
 });
 
 test("every entry maps an engine to a non-empty string", () => {

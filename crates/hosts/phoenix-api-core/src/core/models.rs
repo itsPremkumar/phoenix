@@ -45,7 +45,10 @@ async fn discover_models(
             phoenix_security::identity::Action::Read,
         ),
     ) {
-        return phoenix_api_kernel::api_error(StatusCode::FORBIDDEN, "model read permission is required");
+        return phoenix_api_kernel::api_error(
+            StatusCode::FORBIDDEN,
+            "model read permission is required",
+        );
     }
     if let Some(provider) = query.provider.as_deref() {
         let Some(configured) = state
@@ -54,10 +57,16 @@ async fn discover_models(
             .iter()
             .find(|item| item.id == provider)
         else {
-            return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "configured provider not found");
+            return phoenix_api_kernel::api_error(
+                StatusCode::BAD_REQUEST,
+                "configured provider not found",
+            );
         };
         if !configured.enabled {
-            return phoenix_api_kernel::api_error(StatusCode::CONFLICT, "configured provider is disabled");
+            return phoenix_api_kernel::api_error(
+                StatusCode::CONFLICT,
+                "configured provider is disabled",
+            );
         }
     }
     let discovered = if let Some(provider) = query.provider.as_deref() {
@@ -235,7 +244,10 @@ async fn moa_status(State(state): State<AppState>, principal: Principal) -> Resp
             phoenix_security::identity::Action::Read,
         ),
     ) {
-        return phoenix_api_kernel::api_error(StatusCode::FORBIDDEN, "model read permission is required");
+        return phoenix_api_kernel::api_error(
+            StatusCode::FORBIDDEN,
+            "model read permission is required",
+        );
     }
     Json(json!({
         "capability_id": "moa_engine",

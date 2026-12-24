@@ -40,8 +40,8 @@ async fn application(
     let mut config = Config::default();
     config.auth.enabled = true;
     config.server.api_token = Some(phoenix_security::Secret::new(API_TOKEN));
-    let models = phoenix_models::build_router(&config, None, None)
-        .expect("the default model router builds");
+    let models =
+        phoenix_models::build_router(&config, None, None).expect("the default model router builds");
     let tools = ToolRegistry::new(&[], true, &[]).expect("an empty tool registry builds");
 
     let mut host = PluginHost::new();
@@ -112,7 +112,10 @@ async fn call(
     let bytes = to_bytes(response.into_body(), 1024 * 1024)
         .await
         .expect("the response body reads");
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 async fn seed_thread(repositories: &SurrealRepositories) -> phoenix_core::ThreadId {
@@ -139,7 +142,10 @@ async fn request_turn(
     .await
 }
 
-async fn engage_through_plugin_route(app: &axum::Router, scope: Option<&str>) -> (StatusCode, Value) {
+async fn engage_through_plugin_route(
+    app: &axum::Router,
+    scope: Option<&str>,
+) -> (StatusCode, Value) {
     call(
         app,
         "POST",
@@ -362,7 +368,10 @@ async fn plugin_enablement_written_by_standalone_cli_is_visible_to_the_server_re
     // Package artifacts stay on disk...
     assert!(root.path().join("packages").join("acme.status").is_dir());
     // ...and no file-backed state was written by the canonical path.
-    assert!(!root.path().join(phoenix_plugins::registry::STATE_FILE).exists());
+    assert!(!root
+        .path()
+        .join(phoenix_plugins::registry::STATE_FILE)
+        .exists());
 
     // The server registry (host startup) reads the same SurrealDB state.
     let server_store = Arc::new(SurrealPluginStateStore::new(

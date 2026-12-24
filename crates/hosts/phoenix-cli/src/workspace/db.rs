@@ -14,8 +14,8 @@ pub const EXIT_INCOMPATIBLE: i32 = 2;
 
 pub async fn run(args: DbArgs) -> Result<i32> {
     let config = load_config()?;
-    let surreal = SurrealConfig::from_settings(&config.database.surreal)
-        .map_err(anyhow::Error::msg)?;
+    let surreal =
+        SurrealConfig::from_settings(&config.database.surreal).map_err(anyhow::Error::msg)?;
     match args.command {
         DbSubcommand::Status => status(&surreal).await,
         DbSubcommand::Migrate { backup, no_backup } => {
@@ -41,7 +41,10 @@ fn print_status(endpoint: &str, status: &MigrationStatus) {
         status.applied.len(),
         status.database_latest()
     );
-    println!("binary:    supports through version {}", status.supported_latest);
+    println!(
+        "binary:    supports through version {}",
+        status.supported_latest
+    );
     if status.pending.is_empty() && status.pending_data_backfills.is_empty() {
         println!("pending:   none");
     } else {
@@ -77,16 +80,15 @@ async fn status(surreal: &SurrealConfig) -> Result<i32> {
     let engine = SurrealEngine::open_for_verification(surreal)
         .await
         .map_err(anyhow::Error::from)?;
-    let status = engine.migration_status().await.map_err(anyhow::Error::from)?;
+    let status = engine
+        .migration_status()
+        .await
+        .map_err(anyhow::Error::from)?;
     print_status(&surreal.endpoint.as_url(), &status);
     Ok(status_exit_code(&status))
 }
 
-async fn migrate(
-    surreal: &SurrealConfig,
-    backup: Option<&Path>,
-    no_backup: bool,
-) -> Result<i32> {
+async fn migrate(surreal: &SurrealConfig, backup: Option<&Path>, no_backup: bool) -> Result<i32> {
     // Preflight first: never mutate a database this binary cannot use.
     let inspection = SurrealEngine::open_for_verification(surreal)
         .await
@@ -97,9 +99,7 @@ async fn migrate(
         .map_err(anyhow::Error::from)?;
     print_status(&surreal.endpoint.as_url(), &before);
     if let Some(drift) = &before.drift {
-        eprintln!(
-            "refusing to migrate: the database is not compatible with this binary: {drift}"
-        );
+        eprintln!("refusing to migrate: the database is not compatible with this binary: {drift}");
         return Ok(EXIT_INCOMPATIBLE);
     }
     if before.pending.is_empty() && before.pending_data_backfills.is_empty() {
@@ -142,8 +142,14 @@ async fn migrate(
     if backfills > 0 {
         println!("{backfills} data backfill group(s) applied");
     }
-    let after = engine.migration_status().await.map_err(anyhow::Error::from)?;
-    println!("migrations applied; database is at version {}", after.database_latest());
+    let after = engine
+        .migration_status()
+        .await
+        .map_err(anyhow::Error::from)?;
+    println!(
+        "migrations applied; database is at version {}",
+        after.database_latest()
+    );
     Ok(EXIT_OK)
 }
 
@@ -176,7 +182,11 @@ mod tests {
 
     #[test]
     fn an_up_to_date_database_exits_zero() {
-        let status = status(vec![applied(101, "0101_task_legacy_defaults")], Vec::new(), None);
+        let status = status(
+            vec![applied(101, "0101_task_legacy_defaults")],
+            Vec::new(),
+            None,
+        );
         assert_eq!(status_exit_code(&status), EXIT_OK);
         assert_eq!(status.database_latest(), 101);
     }

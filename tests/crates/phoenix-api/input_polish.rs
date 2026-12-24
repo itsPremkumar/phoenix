@@ -139,7 +139,10 @@ async fn polish(app: &axum::Router, body: Value) -> (StatusCode, Value) {
     let bytes = to_bytes(response.into_body(), 1024 * 1024)
         .await
         .expect("the response body reads");
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[tokio::test]

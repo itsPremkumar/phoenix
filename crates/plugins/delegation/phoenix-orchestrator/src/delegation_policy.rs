@@ -145,13 +145,33 @@ pub fn budget_exhaustion(budget: &Budget, spent: &BudgetSnapshot) -> Option<Budg
     };
     let wall_clock_secs = spent.elapsed_ms / 1_000;
     [
-        (BudgetDimension::InputTokens, budget.max_input_tokens, spent.input_tokens),
-        (BudgetDimension::OutputTokens, budget.max_output_tokens, spent.output_tokens),
-        (BudgetDimension::TotalTokens, budget.max_total_tokens, total_tokens),
+        (
+            BudgetDimension::InputTokens,
+            budget.max_input_tokens,
+            spent.input_tokens,
+        ),
+        (
+            BudgetDimension::OutputTokens,
+            budget.max_output_tokens,
+            spent.output_tokens,
+        ),
+        (
+            BudgetDimension::TotalTokens,
+            budget.max_total_tokens,
+            total_tokens,
+        ),
         (BudgetDimension::CostMicros, budget.max_cost_micros, cost),
         (BudgetDimension::Steps, budget.max_steps, spent.steps),
-        (BudgetDimension::ToolCalls, budget.max_tool_calls, spent.tool_calls),
-        (BudgetDimension::WallClockSecs, budget.max_wall_clock_secs, wall_clock_secs),
+        (
+            BudgetDimension::ToolCalls,
+            budget.max_tool_calls,
+            spent.tool_calls,
+        ),
+        (
+            BudgetDimension::WallClockSecs,
+            budget.max_wall_clock_secs,
+            wall_clock_secs,
+        ),
     ]
     .into_iter()
     .find_map(|(dimension, limit, used)| {

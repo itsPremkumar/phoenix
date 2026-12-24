@@ -6,11 +6,11 @@ use crate::model_catalog::bundled::{
 };
 use crate::model_catalog::cache::{CatalogCache, RefreshOptions, PUBLIC_SCOPE};
 use crate::model_catalog::fetch::{CatalogFetcher, MODEL_CATALOG_URL};
-use crate::model_catalog::pinning::{parse_provider_model_catalog, PinnedTemplates};
 use crate::model_catalog::phoenix_inference::{
     merge_phoenix_inference_models, phoenix_inference_base_url,
     resolve_phoenix_inference_sentinels, PhoenixInferenceCatalog, PhoenixInferenceCredentials,
 };
+use crate::model_catalog::pinning::{parse_provider_model_catalog, PinnedTemplates};
 use crate::model_catalog::transports;
 use crate::model_catalog::Model;
 
@@ -158,7 +158,10 @@ impl ModelCatalog {
     fn runtime_catalog_models(&self) -> Option<Vec<Model>> {
         let mut models = transports::load_runtime_models_from_path(self.runtime_catalog_path()?)?;
         resolve_phoenix_inference_sentinels(&mut models, &self.phoenix_base_url);
-        Some(append_offline_phoenix_models(models, &self.phoenix_base_url))
+        Some(append_offline_phoenix_models(
+            models,
+            &self.phoenix_base_url,
+        ))
     }
 
     pub fn phoenix_inference_base_url(&self) -> &str {
@@ -368,8 +371,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // Force the legacy chain: with V2 on by default the repo's generated
         // catalog would otherwise be discovered from an ancestor directory.
-        let catalog = ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
-            .with_runtime_catalog_path(None);
+        let catalog =
+            ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
+                .with_runtime_catalog_path(None);
         let models = catalog.resolve(None);
         assert_eq!(
             models.len(),
@@ -416,8 +420,8 @@ mod tests {
             })
         };
         let mut bundled: Vec<serde_json::Value> =
-            serde_json::from_str::<serde_json::Value>(&models_json(&["bundled-anchor"]))
-                .unwrap()["models"]
+            serde_json::from_str::<serde_json::Value>(&models_json(&["bundled-anchor"])).unwrap()
+                ["models"]
                 .as_array()
                 .unwrap()
                 .clone();
@@ -432,13 +436,9 @@ mod tests {
             serde_json::to_string(&json!({"schemaVersion": 1, "models": bundled})).unwrap(),
         )
         .unwrap();
-        let catalog = ModelCatalog::with_urls(
-            None,
-            Some(dir.path().into()),
-            MODEL_CATALOG_URL,
-            RESOLVED,
-        )
-        .with_runtime_catalog_path(None);
+        let catalog =
+            ModelCatalog::with_urls(None, Some(dir.path().into()), MODEL_CATALOG_URL, RESOLVED)
+                .with_runtime_catalog_path(None);
         assert_eq!(catalog.phoenix_inference_base_url(), RESOLVED);
         let models = catalog.resolve(None);
         assert!(models.iter().any(|model| model.id == "pi-resolved"));
@@ -467,8 +467,9 @@ mod tests {
             serde_json::to_string(&snapshot).unwrap(),
         )
         .unwrap();
-        let catalog = ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
-            .with_runtime_catalog_path(None);
+        let catalog =
+            ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
+                .with_runtime_catalog_path(None);
         let models = catalog.resolve(None);
         assert!(models.iter().any(|m| m.id == "cached-a"));
         assert!(!models.iter().any(|m| m.id == "bundled-a"), "cache wins");
@@ -483,8 +484,9 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.path().join(PROVIDER_CATALOG_CACHE_FILE), "{broken").unwrap();
-        let catalog = ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
-            .with_runtime_catalog_path(None);
+        let catalog =
+            ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
+                .with_runtime_catalog_path(None);
         let models = catalog.resolve(None);
         assert!(models.iter().any(|m| m.id == "bundled-a"));
     }
@@ -497,8 +499,9 @@ mod tests {
             models_json(&["bundled-a"]),
         )
         .unwrap();
-        let catalog = ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
-            .with_runtime_catalog_path(None);
+        let catalog =
+            ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
+                .with_runtime_catalog_path(None);
         let before = catalog.resolve(None);
         let active = before
             .iter()
@@ -628,7 +631,10 @@ mod tests {
                 .with_runtime_catalog_path(Some(path.clone()));
         assert_eq!(catalog.runtime_catalog_path(), Some(path.as_path()));
         assert!(
-            catalog.resolve(None).iter().any(|m| m.id == "runtime-anchor"),
+            catalog
+                .resolve(None)
+                .iter()
+                .any(|m| m.id == "runtime-anchor"),
             "the on-disk generated catalog is the V2 source of truth"
         );
 
@@ -646,8 +652,9 @@ mod tests {
     fn absent_runtime_catalog_keeps_the_legacy_chain_without_panicking() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("no-model-catalog.json");
-        let catalog = ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
-            .with_runtime_catalog_path(Some(missing.clone()));
+        let catalog =
+            ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
+                .with_runtime_catalog_path(Some(missing.clone()));
         assert_eq!(catalog.runtime_catalog_path(), Some(missing.as_path()));
         let resolved = catalog.resolve(None);
         assert_eq!(
@@ -704,8 +711,8 @@ mod tests {
             .expect("compiled phoenix-inference template");
         let dir = tempfile::tempdir().unwrap();
         let mut models: Vec<serde_json::Value> =
-            serde_json::from_str::<serde_json::Value>(&models_json(&["bundled-anchor"]))
-                .unwrap()["models"]
+            serde_json::from_str::<serde_json::Value>(&models_json(&["bundled-anchor"])).unwrap()
+                ["models"]
                 .as_array()
                 .unwrap()
                 .clone();
@@ -723,7 +730,8 @@ mod tests {
         }));
         let asset = json!({"schemaVersion": 1, "models": models});
         std::fs::write(
-            dir.path().join(crate::model_catalog::bundled::PACKAGED_MODEL_CATALOG_FILE),
+            dir.path()
+                .join(crate::model_catalog::bundled::PACKAGED_MODEL_CATALOG_FILE),
             asset.to_string(),
         )
         .unwrap();

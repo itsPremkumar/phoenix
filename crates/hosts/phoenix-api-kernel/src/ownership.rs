@@ -202,7 +202,9 @@ mod tests {
         fn claim_legacy_rows<'life0, 'async_trait>(
             &'life0 self,
             _owner: UserId,
-        ) -> Pin<Box<dyn Future<Output = CoreResult<Vec<(OwnedResource, usize)>>> + Send + 'async_trait>>
+        ) -> Pin<
+            Box<dyn Future<Output = CoreResult<Vec<(OwnedResource, usize)>>> + Send + 'async_trait>,
+        >
         where
             'life0: 'async_trait,
             Self: 'async_trait,

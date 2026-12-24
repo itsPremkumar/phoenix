@@ -277,10 +277,7 @@ impl MemorySource {
 impl SecretSource for MemorySource {
     async fn resolve(&self, reference: &SecretRef) -> Result<Secret, SecretError> {
         require_source(reference, SecretSourceId::Memory)?;
-        let values = self
-            .values
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let values = self.values.lock().unwrap_or_else(PoisonError::into_inner);
         match values.get(&reference.name) {
             Some(value) if !value.trim().is_empty() => Ok(Secret::new(value.clone())),
             Some(_) => Err(SecretError::EmptyValue(reference.to_string())),
@@ -385,7 +382,10 @@ impl SecretCache {
             return Ok(secret);
         }
         let key_lock = {
-            let mut in_flight = self.in_flight.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut in_flight = self
+                .in_flight
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             Arc::clone(
                 in_flight
                     .entry(reference.clone())

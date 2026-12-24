@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-agent-eye"
+publish = false
 description = "Real-time agent observation, screen inspection, and perceptual tracing plugin for Phoenix"
 version.workspace = true
 edition.workspace = true
@@ -19,3 +20,5 @@ tracing.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

@@ -148,10 +148,7 @@ impl MessagesService {
             Some(key) => source_message_id(room, &params.sender, key),
             None => format!("msg-{}", uuid::Uuid::new_v4()),
         };
-        let intent = params
-            .intent
-            .clone()
-            .unwrap_or_else(|| "discussion".into());
+        let intent = params.intent.clone().unwrap_or_else(|| "discussion".into());
         let mut msg = ChatMessage::new(&id, &params.sender, &params.content, intent).in_room(room);
         if let Some(reply) = params.reply_to.clone() {
             msg = msg.with_reply_to(reply);
@@ -402,7 +399,10 @@ mod tests {
     fn a_retry_key_addresses_one_source_message() {
         let first = source_message_id("general", "operator", "retry-1");
         assert_eq!(first, source_message_id("general", "operator", "retry-1"));
-        assert_eq!(first, source_message_id(" general ", " operator ", " retry-1 "));
+        assert_eq!(
+            first,
+            source_message_id(" general ", " operator ", " retry-1 ")
+        );
         assert_ne!(first, source_message_id("general", "operator", "retry-2"));
         assert_ne!(first, source_message_id("other", "operator", "retry-1"));
         assert_ne!(first, source_message_id("general", "alice", "retry-1"));

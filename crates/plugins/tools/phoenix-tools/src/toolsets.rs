@@ -482,7 +482,9 @@ mod tests {
         assert!(shell.enabled());
         assert_eq!(shell.tools, vec!["exec_command".to_string()]);
         assert_eq!(shell.unavailable, vec!["shell_exec".to_string()]);
-        assert!(shell.reason().is_some_and(|reason| reason.contains("not registered")));
+        assert!(shell
+            .reason()
+            .is_some_and(|reason| reason.contains("not registered")));
     }
 
     #[test]
@@ -511,9 +513,10 @@ mod tests {
         registry.register(Toolset::new("b", "b", &[], &["a"]));
         let entries = registry.availability(&BTreeSet::new());
         assert_eq!(entries.len(), 2);
-        assert!(entries
-            .iter()
-            .all(|entry| entry.error.as_deref().is_some_and(|error| error.contains("cycle"))));
+        assert!(entries.iter().all(|entry| entry
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("cycle"))));
     }
 }
 

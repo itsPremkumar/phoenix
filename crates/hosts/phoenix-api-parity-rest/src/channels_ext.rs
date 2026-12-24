@@ -200,7 +200,10 @@ pub fn router() -> Router<AppState> {
             "/api/channels/{channel}/bind-bot",
             get(get_channel_bot_binding).post(bind_channel_bot),
         )
-        .route("/api/channels/{channel}/sync-commands", post(sync_channel_commands))
+        .route(
+            "/api/channels/{channel}/sync-commands",
+            post(sync_channel_commands),
+        )
         .route("/api/channels/connections", get(list_connections))
         .route(
             "/api/channels/connections/{connection_id}",
@@ -1057,8 +1060,7 @@ async fn disconnect_channel(
                     Some(provider) => match ledger.list(CONNECTION, Some("connected"), 200).await {
                         Ok(remaining)
                             if remaining.iter().any(|row| {
-                                row.body.get("provider").and_then(Value::as_str)
-                                    == Some(provider)
+                                row.body.get("provider").and_then(Value::as_str) == Some(provider)
                             }) =>
                         {
                             false
@@ -1391,7 +1393,10 @@ async fn bind_channel_bot(
             channels.push(channel.clone());
             let _ = state
                 .store
-                .kv_set(&bot_channels_key, &serde_json::to_string(&channels).unwrap_or_default())
+                .kv_set(
+                    &bot_channels_key,
+                    &serde_json::to_string(&channels).unwrap_or_default(),
+                )
                 .await;
         }
     }
@@ -1418,9 +1423,7 @@ async fn bind_channel_bot(
     }))
 }
 
-pub(crate) fn build_channel_slash_menu(
-    allowed_filter: Option<&[String]>,
-) -> Vec<Value> {
+pub(crate) fn build_channel_slash_menu(allowed_filter: Option<&[String]>) -> Vec<Value> {
     let catalog = phoenix_memory::brain::CommandCatalog::builtin()
         .merge(crate::routes::command_handlers::alpha_system_catalog());
     catalog
@@ -1429,9 +1432,9 @@ pub(crate) fn build_channel_slash_menu(
         .filter(|cmd| !cmd.review_gate)
         .filter(|cmd| {
             allowed_filter.is_none_or(|allowed| {
-                allowed.iter().any(|name| {
-                    command_matches_allow_list(std::slice::from_ref(name), &cmd.name)
-                })
+                allowed
+                    .iter()
+                    .any(|name| command_matches_allow_list(std::slice::from_ref(name), &cmd.name))
             })
         })
         .take(100)
@@ -1463,11 +1466,8 @@ async fn sync_channel_commands(
         .ok()
         .flatten()
         .and_then(|raw| serde_json::from_str(&raw).ok());
-    let user_menu = build_channel_slash_menu(
-        binding
-            .as_ref()
-            .map(|b| b.user_allowed_commands.as_slice()),
-    );
+    let user_menu =
+        build_channel_slash_menu(binding.as_ref().map(|b| b.user_allowed_commands.as_slice()));
     let admin_menu = build_channel_slash_menu(None);
     ok(json!({
         "channel": channel,
@@ -1511,8 +1511,7 @@ mod tests {
             "allowed_users": [],
         }));
         let raw = serde_json::to_string(&binding).expect("the binding serializes");
-        let reloaded: ChannelBotBinding =
-            serde_json::from_str(&raw).expect("the binding reloads");
+        let reloaded: ChannelBotBinding = serde_json::from_str(&raw).expect("the binding reloads");
         assert_eq!(reloaded.allowed_users, Some(Vec::new()));
         assert_eq!(reloaded.allowed_chats, None);
     }
@@ -1526,7 +1525,10 @@ mod tests {
     #[test]
     fn an_explicit_empty_allowlist_clears_the_live_policy() {
         let existing = vec!["u1".to_string()];
-        assert_eq!(resolve_allow_list(Some(&[]), &existing), Vec::<String>::new());
+        assert_eq!(
+            resolve_allow_list(Some(&[]), &existing),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

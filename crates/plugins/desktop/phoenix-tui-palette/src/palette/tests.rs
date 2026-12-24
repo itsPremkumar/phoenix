@@ -1,18 +1,18 @@
 use super::adapt::{
-    ColorDepth, adapt_bg, adapt_bg_for_palette_mode, adapt_bg_for_theme, adapt_color,
-    adapt_fg_for_depth, adapt_fg_for_palette_mode, adapt_fg_for_theme, blend, luma, nearest_ansi16,
-    pulse_brightness, reasoning_surface_tint, rgb_to_ansi256,
+    adapt_bg, adapt_bg_for_palette_mode, adapt_bg_for_theme, adapt_color, adapt_fg_for_depth,
+    adapt_fg_for_palette_mode, adapt_fg_for_theme, blend, luma, nearest_ansi16, pulse_brightness,
+    reasoning_surface_tint, rgb_to_ansi256, ColorDepth,
 };
 use super::detect::{
-    BackgroundSource, PaletteMode, palette_mode_for_background,
-    palette_mode_from_apple_interface_style, resolve_terminal_background,
+    palette_mode_for_background, palette_mode_from_apple_interface_style,
+    resolve_terminal_background, BackgroundSource, PaletteMode,
 };
-use super::ids::{SELECTABLE_THEMES, ThemeId, normalize_hex_rgb_color, normalize_theme_name};
+use super::ids::{normalize_hex_rgb_color, normalize_theme_name, ThemeId, SELECTABLE_THEMES};
 use super::rgb::*;
 use super::themes::{
+    parse_hex_rgb_color, theme_label_for_mode, ui_theme_from_settings, UiTheme,
     CATPPUCCIN_MOCHA_UI_THEME, GRAYSCALE_UI_THEME, LIGHT_UI_THEME, MATRIX_UI_THEME,
-    SOLARIZED_LIGHT_UI_THEME, TERMINAL_UI_THEME, TOKYO_NIGHT_UI_THEME, UI_THEME, UiTheme,
-    parse_hex_rgb_color, theme_label_for_mode, ui_theme_from_settings,
+    SOLARIZED_LIGHT_UI_THEME, TERMINAL_UI_THEME, TOKYO_NIGHT_UI_THEME, UI_THEME,
 };
 use super::tokens::{
     ACCENT_REASONING_LIVE, DIFF_ADDED, DIFF_ADDED_BG, DIFF_DELETED_BG, GRAYSCALE_BORDER,
@@ -662,12 +662,12 @@ fn no_color_forces_the_mono_depth_even_on_truecolor() {
 }
 
 use super::contrast::{
-    AA_BODY_CONTRAST, contrast_ratio, effective_surface, enforce_contrast, meets_contrast,
-    relative_luminance, symbol_needs_text_contrast, theme_contrast_violations,
-    theme_uses_terminal_owned_surfaces,
+    contrast_ratio, effective_surface, enforce_contrast, meets_contrast, relative_luminance,
+    symbol_needs_text_contrast, theme_contrast_violations, theme_uses_terminal_owned_surfaces,
+    AA_BODY_CONTRAST,
 };
 use super::detect::TerminalBackground;
-use super::osc11::{ProbeSplit, ProbeStep, parse_osc11_reply};
+use super::osc11::{parse_osc11_reply, ProbeSplit, ProbeStep};
 use super::tokens::{
     MODE_OPERATE, STATUS_SUCCESS, TEXT_MUTED, TEXT_SECONDARY, TEXT_SOFT, USER_BODY,
 };

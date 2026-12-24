@@ -1,6 +1,6 @@
-use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 use crate::base::{ConfigKey, ProviderMetadata};
 
@@ -24,8 +24,8 @@ pub const PROVIDER_METADATA_FILE_ENV: &str = "PHOENIX_PROVIDER_METADATA_FILE";
 pub const PROVIDER_METADATA_RELATIVE: &str = "config/providers.toml";
 
 fn provider_metadata_path() -> Option<std::path::PathBuf> {
-    if let Some(path) = std::env::var_os(PROVIDER_METADATA_FILE_ENV)
-        .filter(|value| !value.is_empty())
+    if let Some(path) =
+        std::env::var_os(PROVIDER_METADATA_FILE_ENV).filter(|value| !value.is_empty())
     {
         return Some(std::path::PathBuf::from(path));
     }
@@ -419,13 +419,16 @@ fn setup_field(config_key: &ConfigKey, setup: &ProviderSetupMetadata) -> Provide
         .find(|field| field.key == config_key.name);
     ProviderSetupField {
         key: config_key.name.clone(),
-        label: field_override.map_or_else(|| {
+        label: field_override.map_or_else(
+            || {
                 if config_key.secret && setup.setup_method == ProviderSetupMethod::SingleApiKey {
                     "API Key".to_string()
                 } else {
                     field_label(&config_key.name)
                 }
-            }, |field| field.label.clone()),
+            },
+            |field| field.label.clone(),
+        ),
         secret: config_key.secret,
         required: config_key.required,
         placeholder: field_override

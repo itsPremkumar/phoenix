@@ -33,7 +33,7 @@ reqwest = { version = "0.13", default-features = false, features = [
     "http2",
 ] }
 # h2/bytes: the bedrock cleartext transport speaks h2c prior-knowledge HTTP/2
-# directly (the TS default transport â€” the AWS SDK's NodeHttp2Handler â€” is
+# directly (the TS default transport Ã¢â‚¬â€ the AWS SDK's NodeHttp2Handler Ã¢â‚¬â€ is
 # http2 there).
 h2 = { version = "0.4", features = ["stream"] }
 bytes = "1"
@@ -60,3 +60,5 @@ sha1 = "0.10"
 tempfile = "3"
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+[lints]

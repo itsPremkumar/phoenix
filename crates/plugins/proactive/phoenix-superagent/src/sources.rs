@@ -8,9 +8,7 @@ fn default_addressing() -> Addressing {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default)]
 #[serde(transparent)]
-pub struct ThreadKey(
-    pub String,
-);
+pub struct ThreadKey(pub String);
 
 impl ThreadKey {
     pub fn as_str(&self) -> &str {

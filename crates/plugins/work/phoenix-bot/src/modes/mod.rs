@@ -105,10 +105,8 @@ pub struct BotFocusModeRegistryPlugin {
 
 impl BotFocusModeRegistryPlugin {
     pub fn new(registry: Arc<BotFocusModeRegistry>) -> Self {
-        let mut manifest = PluginManifest::new(
-            BotFocusModeRegistry::PLUGIN_ID,
-            env!("CARGO_PKG_VERSION"),
-        );
+        let mut manifest =
+            PluginManifest::new(BotFocusModeRegistry::PLUGIN_ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("bots", "mode_registry"));
         manifest.capabilities.push("bots.mode_registry".into());
         manifest
@@ -263,9 +261,8 @@ mod tests {
     #[tokio::test]
     async fn behavior_mode_plugin_registers_and_unregisters_without_policy_grants() {
         let registry = Arc::new(BotFocusModeRegistry::new());
-        let mode = Arc::new(
-            StaticBotFocusMode::new("planning", "Write a checkable plan first.").unwrap(),
-        );
+        let mode =
+            Arc::new(StaticBotFocusMode::new("planning", "Write a checkable plan first.").unwrap());
         let plugin = BotFocusModePlugin::new(mode, registry.clone()).unwrap();
         let manifest = plugin.manifest();
         let plugin_id = manifest.id.clone();

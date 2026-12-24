@@ -1,0 +1,17 @@
+[package]
+name = "phoenix-verification-engine"
+publish = false
+description = "Formal Verification Engine for Phoenix"
+version.workspace = true
+edition = "2021"
+license = "MIT"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+anyhow = "1"
+
+[lints]

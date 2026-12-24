@@ -179,9 +179,11 @@ mod tests {
     #[test]
     fn legacy_embedded_catalog_is_empty_after_catalog_migration() {
         assert!(crate::providers::declarative::FIXED_PROVIDERS.is_empty());
-        assert!(crate::providers::declarative::fixed_provider_config_entries()
-            .iter()
-            .all(|(_, json)| json.is_empty()));
+        assert!(
+            crate::providers::declarative::fixed_provider_config_entries()
+                .iter()
+                .all(|(_, json)| json.is_empty())
+        );
     }
 
     #[test]

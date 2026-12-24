@@ -10,8 +10,8 @@ use axum::response::{
 use axum::routing::get;
 use axum::{Json, Router};
 use phoenix_core::{ApprovalId, PhoenixError, RunId, TaskId, ThreadId};
-use phoenix_security::identity::{Action, Permission, Principal, Resource};
 use phoenix_models::PublicDiagnostic;
+use phoenix_security::identity::{Action, Permission, Principal, Resource};
 use phoenix_storage_surrealdb::{
     EventRow, OwnedResource, Ownership, OwnershipRepository, RunRepository, RunRow,
 };
@@ -619,13 +619,26 @@ mod diagnostic_contract_tests {
     fn diagnostic_body_preserves_exact_keys_and_sentence() {
         let diagnostic = sample_diagnostic();
         let body = diagnostic_body(&diagnostic, false);
-        let mut keys = body.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        let mut keys = body
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
         keys.sort();
         assert_eq!(keys, vec!["detail", "diagnostic"]);
-        assert_eq!(body["detail"], json!("browser capability is not configured"));
+        assert_eq!(
+            body["detail"],
+            json!("browser capability is not configured")
+        );
 
         let body = diagnostic_body(&diagnostic, true);
-        let mut keys = body.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        let mut keys = body
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
         keys.sort();
         assert_eq!(keys, vec!["detail", "diagnostic", "unimplemented"]);
         assert_eq!(body["unimplemented"], json!(true));

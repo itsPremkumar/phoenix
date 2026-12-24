@@ -27,9 +27,17 @@ pub(crate) const DESKTOP_NATIVE_PLUGIN_ID: &str = "phoenix.desktop.native";
 #[cfg(feature = "desktop")]
 pub(crate) const DESKTOP_CONTROL_PLUGIN_ID: &str = "phoenix.desktop.control";
 #[cfg(feature = "desktop")]
+pub(crate) const DESKTOP_GROUNDING_PLUGIN_ID: &str = "phoenix.grounding";
+#[cfg(feature = "desktop")]
+pub(crate) const COMPUTER_USE_PLUGIN_ID: &str = "phoenix.computer_use.core";
+#[cfg(feature = "desktop")]
 pub(crate) const DESKTOP_DRIVER_SERVICE: &str = "phoenix.desktop.driver";
 #[cfg(feature = "desktop")]
 pub(crate) const DESKTOP_CONTROL_SERVICE: &str = "phoenix.desktop.control";
+#[cfg(feature = "desktop")]
+pub(crate) const DESKTOP_GROUNDING_SERVICE: &str = "phoenix.grounding";
+#[cfg(feature = "desktop")]
+pub(crate) const COMPUTER_USE_PLUGIN_ROUTE: &str = "/api/plugins/phoenix.computer_use.core/v1";
 
 pub(crate) const DELEGATION_REGISTRY_PLUGIN_ID: &str = "phoenix.subagents.provider_registry";
 pub(crate) const DELEGATION_REGISTRY_SERVICE: &str = "phoenix.subagents.provider_registry";
@@ -49,8 +57,7 @@ pub(crate) const SESSION_FORMAT_SERVICE: &str = "session.format";
 
 pub(crate) const SUBAGENT_EXTENSION_REGISTRY_PLUGIN_ID: &str =
     "phoenix.subagents.extension_registry";
-pub(crate) const SUBAGENT_EXTENSION_REGISTRY_SERVICE: &str =
-    "phoenix.subagents.extension_registry";
+pub(crate) const SUBAGENT_EXTENSION_REGISTRY_SERVICE: &str = "phoenix.subagents.extension_registry";
 
 pub(crate) const SUBAGENT_STORE_PLUGIN_ID: &str = "phoenix.subagents.storage.surreal";
 pub(crate) const SUBAGENT_RUN_STORE_SERVICE: &str = "phoenix.subagents.run_store";
@@ -80,13 +87,32 @@ pub(crate) const SURFACE: &[(&str, &str, &str, bool)] = &[
         "service",
         false,
     ),
+    #[cfg(feature = "desktop")]
+    (
+        DESKTOP_GROUNDING_PLUGIN_ID,
+        DESKTOP_GROUNDING_SERVICE,
+        "service",
+        false,
+    ),
+    #[cfg(feature = "desktop")]
+    (
+        COMPUTER_USE_PLUGIN_ID,
+        COMPUTER_USE_PLUGIN_ROUTE,
+        "route",
+        false,
+    ),
     (
         DELEGATION_REGISTRY_PLUGIN_ID,
         DELEGATION_REGISTRY_SERVICE,
         "service",
         true,
     ),
-    (FILESYSTEM_PLUGIN_ID, FILESYSTEM_PLUGIN_ID, "plugin_id", false),
+    (
+        FILESYSTEM_PLUGIN_ID,
+        FILESYSTEM_PLUGIN_ID,
+        "plugin_id",
+        false,
+    ),
     (GOALS_PLUGIN_ID, GOALS_PLUGIN_ROUTE, "route", false),
     (LETTA_PLUGIN_ID, LETTA_SERVICE, "service", false),
     (LINK_PLUGIN_ID, LINK_PLUGIN_ID, "plugin_id", false),

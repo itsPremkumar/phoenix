@@ -263,18 +263,55 @@ mod tests {
 
         let messages = payload.get("messages").unwrap().as_array().unwrap();
         assert_eq!(
-            messages.first().unwrap().get("content").unwrap().get(0).unwrap().get("cache_control").unwrap().get("type").unwrap(),
+            messages
+                .first()
+                .unwrap()
+                .get("content")
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .get("cache_control")
+                .unwrap()
+                .get("type")
+                .unwrap(),
             "ephemeral"
         );
         assert!(messages.get(1).unwrap().get("content").unwrap().is_string());
         assert!(messages.get(3).unwrap().get("content").unwrap().is_string());
         assert_eq!(
-            messages.get(5).unwrap().get("content").unwrap().get(0).unwrap().get("cache_control").unwrap().get("type").unwrap(),
+            messages
+                .get(5)
+                .unwrap()
+                .get("content")
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .get("cache_control")
+                .unwrap()
+                .get("type")
+                .unwrap(),
             "ephemeral"
         );
         let tools = payload.get("tools").unwrap().as_array().unwrap();
-        assert!(tools.first().unwrap().get("function").unwrap().get("cache_control").is_none());
-        assert_eq!(tools.get(1).unwrap().get("function").unwrap().get("cache_control").unwrap().get("type").unwrap(), "ephemeral");
+        assert!(tools
+            .first()
+            .unwrap()
+            .get("function")
+            .unwrap()
+            .get("cache_control")
+            .is_none());
+        assert_eq!(
+            tools
+                .get(1)
+                .unwrap()
+                .get("function")
+                .unwrap()
+                .get("cache_control")
+                .unwrap()
+                .get("type")
+                .unwrap(),
+            "ephemeral"
+        );
     }
 
     #[test]
@@ -322,8 +359,25 @@ mod tests {
             ]
         });
         apply_chat_payload_breakpoints(&mut payload);
-        let blocks = payload.get("messages").unwrap().get(0).unwrap().get("content").unwrap().as_array().unwrap();
+        let blocks = payload
+            .get("messages")
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .get("content")
+            .unwrap()
+            .as_array()
+            .unwrap();
         assert!(blocks.first().unwrap().get("cache_control").is_none());
-        assert_eq!(blocks.get(1).unwrap().get("cache_control").unwrap().get("type").unwrap(), "ephemeral");
+        assert_eq!(
+            blocks
+                .get(1)
+                .unwrap()
+                .get("cache_control")
+                .unwrap()
+                .get("type")
+                .unwrap(),
+            "ephemeral"
+        );
     }
 }

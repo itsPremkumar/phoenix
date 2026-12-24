@@ -131,7 +131,6 @@ async fn create_company(
     Ok(Json(json!({"company": company})))
 }
 
-
 async fn get_company(
     State(state): State<ApiState>,
     Path(company): Path<String>,
@@ -174,7 +173,10 @@ async fn get_workspace(
         .workspace
         .sync_rooms_with_store(&resolved.company_id)
         .await?;
-    let view = state.workspace.workspace(&resolved.company_id, None).await?;
+    let view = state
+        .workspace
+        .workspace(&resolved.company_id, None)
+        .await?;
     Ok(Json(json!(view)))
 }
 

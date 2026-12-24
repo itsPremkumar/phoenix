@@ -71,7 +71,7 @@ function Get-CratePrefix([string]$relativePath) {
 
 # ------------------------------------------------------------------ sources
 $rustFiles = @(Get-ChildItem -LiteralPath (Join-Path $Root 'crates') -Recurse -File -Filter '*.rs' |
-    Where-Object { $_.FullName -notmatch '\\(tests?|examples|benches)(\\|$)' })
+    Where-Object { $_.FullName -notmatch '[\\/](tests?|examples|benches)([\\/]|$)' })
 
 $rustSources = @()
 foreach ($file in $rustFiles) {

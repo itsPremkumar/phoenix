@@ -86,12 +86,10 @@ impl Fixture {
              run through powershell/tests/Run-IsolatedDbTests.ps1",
         );
         let database = surreal.database.clone();
-        let repositories = SurrealRepositories::open(
-            &surreal,
-            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-        )
-        .await
-        .expect("open the isolated external database");
+        let repositories =
+            SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await
+                .expect("open the isolated external database");
         let workspace = TempDir::new().expect("workspace temp dir");
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let mut config = phoenix_config::Config::default();
@@ -100,8 +98,7 @@ impl Fixture {
         config.security.workspace_roots = vec![workspace.path().to_path_buf()];
         let models =
             phoenix_models::build_router(&config, None, None).expect("build the model router");
-        let tools =
-            phoenix_tools::ToolRegistry::new(&[], true, &[]).expect("empty tool registry");
+        let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).expect("empty tool registry");
         let app = phoenix_api::router_with_extras(
             store,
             config,
@@ -391,7 +388,11 @@ async fn run_scope_case(fixture: &Fixture, case: ScopeCase) {
         // own codeword while both other bots stay blind.
         remember(app, &bots.c_key, &gamma).await;
         assert_knows(&bot_memory(app, &bots.c).await, "the control", &gamma);
-        assert_recalls(&recall(app, &bots.c_key, &gamma).await, "the control", &gamma);
+        assert_recalls(
+            &recall(app, &bots.c_key, &gamma).await,
+            "the control",
+            &gamma,
+        );
         assert_does_not_know(&bot_memory(app, &bots.a).await, "A", &gamma);
         assert_does_not_know(&bot_memory(app, &bots.b).await, "B", &gamma);
     }

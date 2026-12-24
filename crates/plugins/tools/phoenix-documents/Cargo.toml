@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-documents"
+publish = false
 description = "Document parsing and generation: thirteen input formats, four output formats"
 version.workspace = true
 edition.workspace = true

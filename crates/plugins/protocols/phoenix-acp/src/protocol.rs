@@ -298,14 +298,18 @@ pub struct PromptRequest {
     rename_all_fields = "camelCase"
 )]
 pub enum ContentBlock {
-    Text { text: String },
+    Text {
+        text: String,
+    },
     Image {
         data: String,
         mime_type: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         uri: Option<String>,
     },
-    Resource { resource: Resource },
+    Resource {
+        resource: Resource,
+    },
     ResourceLink {
         uri: String,
         name: String,
@@ -367,13 +371,27 @@ pub struct SessionUpdateNotification {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "sessionUpdate", rename_all = "snake_case")]
 pub enum SessionUpdate {
-    UserMessageChunk { content: ContentBlock },
-    AgentMessageChunk { content: ContentBlock },
-    AgentThoughtChunk { content: ContentBlock },
-    ToolCall { tool_call: ToolCall },
-    ToolCallUpdate { tool_call_update: ToolCallUpdate },
-    Plan { plan: Plan },
-    CurrentModeUpdate { current_mode_id: String },
+    UserMessageChunk {
+        content: ContentBlock,
+    },
+    AgentMessageChunk {
+        content: ContentBlock,
+    },
+    AgentThoughtChunk {
+        content: ContentBlock,
+    },
+    ToolCall {
+        tool_call: ToolCall,
+    },
+    ToolCallUpdate {
+        tool_call_update: ToolCallUpdate,
+    },
+    Plan {
+        plan: Plan,
+    },
+    CurrentModeUpdate {
+        current_mode_id: String,
+    },
     ConfigOptionUpdate {
         config_options: Vec<SessionConfigOption>,
     },
@@ -436,14 +454,18 @@ pub enum ToolCallStatus {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToolCallContent {
-    Content { content: ContentBlock },
+    Content {
+        content: ContentBlock,
+    },
     Diff {
         path: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         old_text: Option<String>,
         new_text: String,
     },
-    Terminal { terminal_id: String },
+    Terminal {
+        terminal_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]

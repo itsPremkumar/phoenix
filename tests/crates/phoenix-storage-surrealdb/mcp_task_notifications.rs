@@ -1,7 +1,6 @@
 use phoenix_storage_surrealdb::{McpTaskRepository, McpTaskRow, NotificationRepository};
 use phoenix_storage_surrealdb::{
-    SurrealCoreStore, SurrealEngine, SurrealMcpTaskRepository,
-    SurrealNotificationRepository,
+    SurrealCoreStore, SurrealEngine, SurrealMcpTaskRepository, SurrealNotificationRepository,
 };
 
 fn task() -> McpTaskRow {
@@ -61,10 +60,8 @@ fn timestamp(value: chrono::DateTime<chrono::Utc>) -> String {
 async fn terminal_task_transition_creates_one_owner_scoped_inbox_notice_atomically() {
     let engine = SurrealEngine::open_isolated().await.unwrap();
     let tasks = SurrealMcpTaskRepository::new(engine.clone(), "owner-a");
-    let owner_notifications = SurrealNotificationRepository::new(
-        SurrealCoreStore::new(engine.clone()),
-        "owner-a",
-    );
+    let owner_notifications =
+        SurrealNotificationRepository::new(SurrealCoreStore::new(engine.clone()), "owner-a");
     let other_notifications = owner_notifications.scoped_to("owner-b");
     tasks.insert(&task()).await.unwrap();
 
@@ -146,7 +143,10 @@ async fn terminal_task_transition_creates_one_owner_scoped_inbox_notice_atomical
         .unwrap()
         .unwrap();
     assert_eq!(dispatched.notification_status, "dispatched");
-    assert_eq!(dispatched.notification_run_id.as_deref(), Some("run-notification-a"));
+    assert_eq!(
+        dispatched.notification_run_id.as_deref(),
+        Some("run-notification-a")
+    );
     assert_eq!(dispatched.notification_attempt_count, 1);
 
     let now = chrono::Utc::now();
@@ -175,7 +175,10 @@ async fn terminal_task_transition_creates_one_owner_scoped_inbox_notice_atomical
         .unwrap()
         .unwrap();
     assert_eq!(deferred.notification_status, "dispatched");
-    assert_eq!(deferred.notification_run_id.as_deref(), Some("run-notification-a"));
+    assert_eq!(
+        deferred.notification_run_id.as_deref(),
+        Some("run-notification-a")
+    );
     assert_eq!(deferred.notification_attempt_count, 1);
 
     // The lease was cleared by the successful commit, so replay cannot create a duplicate.
@@ -209,10 +212,8 @@ async fn terminal_task_transition_creates_one_owner_scoped_inbox_notice_atomical
 async fn terminal_cancellation_also_creates_one_owner_scoped_inbox_notice() {
     let engine = SurrealEngine::open_isolated().await.unwrap();
     let tasks = SurrealMcpTaskRepository::new(engine.clone(), "owner-a");
-    let notifications = SurrealNotificationRepository::new(
-        SurrealCoreStore::new(engine),
-        "owner-a",
-    );
+    let notifications =
+        SurrealNotificationRepository::new(SurrealCoreStore::new(engine), "owner-a");
     tasks.insert(&task()).await.unwrap();
     assert!(tasks
         .request_cancel("thread-a", "mcp-task-notification-test")
@@ -222,7 +223,12 @@ async fn terminal_cancellation_also_creates_one_owner_scoped_inbox_notice() {
     let now = chrono::Utc::now();
     let lease_expires = now + chrono::Duration::seconds(30);
     let claims = tasks
-        .claim_cancel_requests(&timestamp(now), "worker-cancel", &timestamp(lease_expires), 10)
+        .claim_cancel_requests(
+            &timestamp(now),
+            "worker-cancel",
+            &timestamp(lease_expires),
+            10,
+        )
         .await
         .unwrap();
     assert_eq!(claims.len(), 1);
@@ -254,10 +260,8 @@ async fn terminal_cancellation_also_creates_one_owner_scoped_inbox_notice() {
 async fn already_terminal_insert_creates_the_inbox_notice_transactionally() {
     let engine = SurrealEngine::open_isolated().await.unwrap();
     let tasks = SurrealMcpTaskRepository::new(engine.clone(), "owner-a");
-    let notifications = SurrealNotificationRepository::new(
-        SurrealCoreStore::new(engine),
-        "owner-a",
-    );
+    let notifications =
+        SurrealNotificationRepository::new(SurrealCoreStore::new(engine), "owner-a");
     let mut terminal = task();
     terminal.status = "completed".into();
     terminal.result_json = Some("{\"ok\":true}".into());
@@ -273,7 +277,11 @@ async fn already_terminal_insert_creates_the_inbox_notice_transactionally() {
         .unwrap();
     assert_eq!(persisted.notification_status, "pending");
     assert_eq!(
-        notifications.list_notifications(None, 10).await.unwrap().len(),
+        notifications
+            .list_notifications(None, 10)
+            .await
+            .unwrap()
+            .len(),
         1
     );
     let now = chrono::Utc::now();

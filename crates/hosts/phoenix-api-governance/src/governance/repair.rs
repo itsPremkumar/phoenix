@@ -87,7 +87,10 @@ async fn list_handoffs(
             "data": handoffs.iter().map(handoff_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -105,7 +108,10 @@ async fn list_attempts(
             "data": attempts.iter().map(attempt_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -125,7 +131,9 @@ async fn resolve_handoff(
             StatusCode::NOT_FOUND,
             "no open handoff with that identifier",
         ),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 

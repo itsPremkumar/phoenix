@@ -177,16 +177,17 @@ impl BudgetUse {
     /// unreported stream contributes zero *measured* tokens; it is never a
     /// claim that the call was free. A missing cost signal fails closed:
     /// there is no way to prove the budget was respected.
-    fn add(&mut self, usage: Option<Usage>, config: &EvolutionConfig) -> Result<(), EvolutionError> {
+    fn add(
+        &mut self,
+        usage: Option<Usage>,
+        config: &EvolutionConfig,
+    ) -> Result<(), EvolutionError> {
         self.usage.accumulate(&usage.unwrap_or_default());
         let tokens = self.usage.total_tokens();
         if tokens > config.max_tokens {
             return Err(EvolutionError::TokenBudget(config.max_tokens));
         }
-        let cost = self
-            .usage
-            .cost_usd()
-            .ok_or(EvolutionError::CostUnknown)?;
+        let cost = self.usage.cost_usd().ok_or(EvolutionError::CostUnknown)?;
         if cost > config.max_cost_usd {
             return Err(EvolutionError::CostBudget(config.max_cost_usd));
         }
@@ -589,8 +590,7 @@ async fn evaluate(
                 correctness: parsed.correctness,
                 procedure: parsed.procedure_following,
                 concise: parsed.conciseness,
-                tokens: task.usage.total_tokens()
-                    + judged.usage.unwrap_or_default().total_tokens(),
+                tokens: task.usage.total_tokens() + judged.usage.unwrap_or_default().total_tokens(),
                 latency: task.latency_ms + judged.latency_ms,
                 feedback: parsed.feedback.chars().take(600).collect(),
             });

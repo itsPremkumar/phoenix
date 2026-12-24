@@ -1,7 +1,9 @@
 use chrono::{Duration, Utc};
 use phoenix_security::identity::{Principal, Role};
 use phoenix_security::identity::{SessionId, TokenId, UserId};
-use phoenix_storage_surrealdb::{IdentityRepository, OwnedResource, Ownership, OwnershipRepository};
+use phoenix_storage_surrealdb::{
+    IdentityRepository, OwnedResource, Ownership, OwnershipRepository,
+};
 use phoenix_storage_surrealdb::{SurrealEngine, SurrealIdentityRepository};
 
 #[tokio::test]

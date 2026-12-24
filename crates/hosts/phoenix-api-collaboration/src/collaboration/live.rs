@@ -5,9 +5,7 @@ use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
-use phoenix_api_kernel::{
-    api_error_json as api_error, AppState, AuthorizedGroupRoom, Principal,
-};
+use phoenix_api_kernel::{api_error_json as api_error, AppState, AuthorizedGroupRoom, Principal};
 use serde_json::Value;
 use tokio::sync::broadcast;
 

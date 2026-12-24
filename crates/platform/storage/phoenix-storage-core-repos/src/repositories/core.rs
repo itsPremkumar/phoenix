@@ -6485,7 +6485,10 @@ mod tests {
         engine
             .execute_with(
                 "UPDATE $id SET lease_expires = time::now() - 1s;",
-                vec![("id", value(SurrealCoreStore::id("run", "run-expired-lease")))],
+                vec![(
+                    "id",
+                    value(SurrealCoreStore::id("run", "run-expired-lease")),
+                )],
             )
             .await
             .expect("force the lease to expire");
@@ -6494,7 +6497,10 @@ mod tests {
             .recover_in_flight_runs_for_owner(OWNER)
             .await
             .expect("recover");
-        assert_eq!(summary.failed, 1, "an expired lease means the executor is gone");
+        assert_eq!(
+            summary.failed, 1,
+            "an expired lease means the executor is gone"
+        );
         let run = store
             .get_run("run-expired-lease")
             .await

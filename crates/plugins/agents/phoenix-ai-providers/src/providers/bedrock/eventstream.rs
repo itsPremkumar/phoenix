@@ -58,7 +58,9 @@ fn parse_headers(bytes: &[u8]) -> Vec<(String, Option<String>)> {
         let name_start = offset + 1;
         let name = bytes
             .get(name_start..name_start + name_len)
-            .map_or_else(String::new, |slice| String::from_utf8_lossy(slice).to_string());
+            .map_or_else(String::new, |slice| {
+                String::from_utf8_lossy(slice).to_string()
+            });
         offset = name_start + name_len;
         if offset >= bytes.len() {
             break;
@@ -95,7 +97,9 @@ fn parse_headers(bytes: &[u8]) -> Vec<(String, Option<String>)> {
                 }
                 let value = bytes
                     .get(offset..offset + len)
-                    .map_or_else(String::new, |slice| String::from_utf8_lossy(slice).to_string());
+                    .map_or_else(String::new, |slice| {
+                        String::from_utf8_lossy(slice).to_string()
+                    });
                 offset += len;
                 Some(value)
             }
@@ -135,8 +139,8 @@ impl EventStreamDecoder {
             if self.buffer.len() < total_len {
                 break;
             }
-            let headers_len = usize::try_from(read_u32(self.buffer.get(4..).unwrap_or_default()))
-                .unwrap_or(0);
+            let headers_len =
+                usize::try_from(read_u32(self.buffer.get(4..).unwrap_or_default())).unwrap_or(0);
             let prelude_crc = read_u32(self.buffer.get(8..).unwrap_or_default());
             if crc32(self.buffer.get(..8).unwrap_or_default()) != prelude_crc {
                 self.buffer.clear();
@@ -185,7 +189,8 @@ mod tests {
             headers.push(u8::try_from(name.len()).unwrap_or(u8::MAX));
             headers.extend_from_slice(name.as_bytes());
             headers.push(7);
-            headers.extend_from_slice(&u16::try_from(value.len()).unwrap_or(u16::MAX).to_be_bytes());
+            headers
+                .extend_from_slice(&u16::try_from(value.len()).unwrap_or(u16::MAX).to_be_bytes());
             headers.extend_from_slice(value.as_bytes());
         };
         push_header(":message-type", "event");

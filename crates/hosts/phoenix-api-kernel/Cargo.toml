@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-api-kernel"
+publish = false
 description = "Shared kernel of the Phoenix HTTP gateway: AppState, auth, ownership, response contract"
 version.workspace = true
 edition.workspace = true
@@ -41,3 +42,5 @@ tokio-util.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]

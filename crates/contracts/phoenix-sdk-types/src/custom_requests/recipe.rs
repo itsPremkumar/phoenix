@@ -269,4 +269,3 @@ pub struct RecipeParamsResponse {
     #[serde(default)]
     pub values: HashMap<String, String>,
 }
-

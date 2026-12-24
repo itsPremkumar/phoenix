@@ -363,8 +363,7 @@ pub fn scale_to_reported_cost(
                 input: (reported * u64_as_f64(tokens.input) / total_tokens_f64).into(),
                 output: (reported * u64_as_f64(tokens.output) / total_tokens_f64).into(),
                 cache_read: (reported * u64_as_f64(tokens.cache_read) / total_tokens_f64).into(),
-                cache_write: (reported * u64_as_f64(tokens.cache_write) / total_tokens_f64)
-                    .into(),
+                cache_write: (reported * u64_as_f64(tokens.cache_write) / total_tokens_f64).into(),
                 total: reported.into(),
             };
             if breakdown_is_finite(&apportioned) {
@@ -791,14 +790,8 @@ mod tests {
                 .unwrap_or_default(),
         };
         let usage = Usage::new(
-            Some(
-                i32::try_from(case.tokens.input)
-                    .expect("corpus input token count fits i32"),
-            ),
-            Some(
-                i32::try_from(case.tokens.output)
-                    .expect("corpus output token count fits i32"),
-            ),
+            Some(i32::try_from(case.tokens.input).expect("corpus input token count fits i32")),
+            Some(i32::try_from(case.tokens.output).expect("corpus output token count fits i32")),
             None,
         )
         .with_cache_tokens(

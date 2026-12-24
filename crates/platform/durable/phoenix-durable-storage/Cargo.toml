@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-durable-storage"
+publish = false
 description = "The SurrealDB backend for Phoenix Durable: the only persistent storage implementation, plus the conformance suite"
 version.workspace = true
 edition.workspace = true
@@ -26,3 +27,5 @@ surrealdb.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

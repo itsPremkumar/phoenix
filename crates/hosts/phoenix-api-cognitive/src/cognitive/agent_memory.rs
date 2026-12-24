@@ -834,12 +834,6 @@ async fn consolidate(
     }
 }
 
-
-
-
-
-
-
 fn summary_service(state: &AppState) -> Result<phoenix_memory::SummaryService, Response> {
     let service = memory_plugin_service(state, "phoenix.memory.summarization", || {
         phoenix_memory::SummaryService::new(state.memory.clone())

@@ -2,7 +2,8 @@ use async_trait::async_trait;
 use phoenix_core::{EventId, PhoenixError, Severity};
 use phoenix_models::{UsageRecord as ProviderUsage, UsageSink};
 use phoenix_storage_surrealdb::{
-    EventRow, OwnedResource, OwnershipRepository, RunRepository, Store, UsageRecord, UsageRepository,
+    EventRow, OwnedResource, OwnershipRepository, RunRepository, Store, UsageRecord,
+    UsageRepository,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -121,36 +122,37 @@ impl StoreUsageSink {
             ok: rec.ok,
             error_kind: rec.error_kind,
         };
-        let (usage, owner): (Arc<dyn UsageRepository>, Option<String>) =
-            if let Some(run_id) = record.run_id.as_deref() {
-                match self
-                    .ownership
-                    .resource_owner(OwnedResource::Runs, run_id)
-                    .await
-                {
-                    Ok(Some(owner)) if !owner.trim().is_empty() => {
-                        (self.usage.scoped_to(&owner), Some(owner))
-                    }
-                    Ok(_) => {
-                        tracing::error!(
-                            run_id,
-                            "provider usage has no owning run; accounting was not written"
-                        );
-                        return Err(PhoenixError::Storage(format!(
+        let (usage, owner): (Arc<dyn UsageRepository>, Option<String>) = if let Some(run_id) =
+            record.run_id.as_deref()
+        {
+            match self
+                .ownership
+                .resource_owner(OwnedResource::Runs, run_id)
+                .await
+            {
+                Ok(Some(owner)) if !owner.trim().is_empty() => {
+                    (self.usage.scoped_to(&owner), Some(owner))
+                }
+                Ok(_) => {
+                    tracing::error!(
+                        run_id,
+                        "provider usage has no owning run; accounting was not written"
+                    );
+                    return Err(PhoenixError::Storage(format!(
                             "provider usage for run {run_id} has no owning run; accounting was not written"
                         )));
-                    }
-                    Err(error) => {
-                        tracing::error!(run_id, %error, "could not resolve provider-usage owner");
-                        return Err(PhoenixError::Storage(format!(
-                            "could not resolve provider-usage owner for run {run_id}: {}",
-                            error.public_message()
-                        )));
-                    }
                 }
-            } else {
-                (self.usage.clone(), None)
-            };
+                Err(error) => {
+                    tracing::error!(run_id, %error, "could not resolve provider-usage owner");
+                    return Err(PhoenixError::Storage(format!(
+                        "could not resolve provider-usage owner for run {run_id}: {}",
+                        error.public_message()
+                    )));
+                }
+            }
+        } else {
+            (self.usage.clone(), None)
+        };
         match usage.apply_provider_usage(&record, 1).await {
             Ok(()) => {
                 if !cost_known {
@@ -291,7 +293,10 @@ mod tests {
         assert_eq!(totals.requests, 2);
         assert_eq!(totals.failures, 1);
         assert_eq!(totals.cost_micros, 12_500);
-        assert!(totals.cost_unknown, "the unpriced observation must be disclosed");
+        assert!(
+            totals.cost_unknown,
+            "the unpriced observation must be disclosed"
+        );
 
         let records = store
             .list_usage_records(Some(run.to_string()), 10)
@@ -356,8 +361,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(records.len(), 1);
-        assert!(records[0].cost_unknown, "an unpriced model must stay unknown");
-        assert_eq!(records[0].cost_micros, None, "never persist a fabricated zero");
+        assert!(
+            records[0].cost_unknown,
+            "an unpriced model must stay unknown"
+        );
+        assert_eq!(
+            records[0].cost_micros, None,
+            "never persist a fabricated zero"
+        );
     }
 
     /// A repository that fails only the write, while every read still works,
@@ -394,9 +405,8 @@ mod tests {
         async fn usage_totals(
             &self,
             run_id: Option<String>,
-        ) -> phoenix_core::Result<
-            phoenix_storage_surrealdb::contracts::core_records::UsageTotals,
-        > {
+        ) -> phoenix_core::Result<phoenix_storage_surrealdb::contracts::core_records::UsageTotals>
+        {
             self.inner.usage_totals(run_id).await
         }
 
@@ -454,10 +464,7 @@ mod tests {
             "{error}"
         );
 
-        let events = runs
-            .list_events_after(run, 0, 100)
-            .await
-            .unwrap();
+        let events = runs.list_events_after(run, 0, 100).await.unwrap();
         assert!(
             events
                 .iter()
@@ -695,7 +702,8 @@ mod tests {
             _record: &UsageRecord,
             _steps: u64,
         ) -> phoenix_core::Result<()> {
-            self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.writes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         }
 

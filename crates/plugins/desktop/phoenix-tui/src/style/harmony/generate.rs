@@ -1,4 +1,4 @@
-use super::{CONTRAST_TARGET, DISTINCT_TARGET, MUST_DISTINGUISH, Oklab, hue_delta, simulate_cvd};
+use super::{hue_delta, simulate_cvd, Oklab, CONTRAST_TARGET, DISTINCT_TARGET, MUST_DISTINGUISH};
 use crate::style::palette::{Palette, Role};
 
 const COLORFUL_L_MIN: f32 = 0.36;
@@ -46,7 +46,11 @@ pub fn generate_from_seed(seed: (u8, u8, u8), background: (u8, u8, u8)) -> Palet
             (bg.l + CONTRAST_TARGET * 0.8).min(COLORFUL_L_MAX)
         };
         let extent = if fraction >= 0.0 {
-            if light_background { fg_l } else { 1.0 - fg_l }
+            if light_background {
+                fg_l
+            } else {
+                1.0 - fg_l
+            }
         } else {
             (fg_l - toward_bg_limit).abs()
         };

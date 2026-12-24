@@ -26,7 +26,10 @@ fn post(path: &str, body: Value) -> Request<Body> {
 
 #[tokio::test]
 async fn typed_memory_api_uses_surreal_for_records_recall_and_graph_relations() {
-    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .unwrap()
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -159,7 +162,10 @@ async fn typed_memory_api_uses_surreal_for_records_recall_and_graph_relations() 
 
 #[tokio::test]
 async fn typed_and_cognitive_memory_writes_redact_credentials_before_surreal_persistence() {
-    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .unwrap()
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -224,17 +230,28 @@ async fn typed_and_cognitive_memory_writes_redact_credentials_before_surreal_per
         )
         .await
         .unwrap();
-    assert!(flat_rows.iter().any(|row| row.content.contains("[REDACTED]")));
-    assert!(flat_rows.iter().all(|row| !row.content.contains(raw_secret)));
+    assert!(flat_rows
+        .iter()
+        .any(|row| row.content.contains("[REDACTED]")));
+    assert!(flat_rows
+        .iter()
+        .all(|row| !row.content.contains(raw_secret)));
 
     let semantic_rows = memory.list_semantic("workspace", 10).await.unwrap();
-    assert!(semantic_rows.iter().any(|row| row.content.contains("[REDACTED]")));
-    assert!(semantic_rows.iter().all(|row| !row.content.contains(raw_secret)));
+    assert!(semantic_rows
+        .iter()
+        .any(|row| row.content.contains("[REDACTED]")));
+    assert!(semantic_rows
+        .iter()
+        .all(|row| !row.content.contains(raw_secret)));
 }
 
 #[tokio::test]
 async fn composed_api_does_not_fall_back_when_core_memory_plugin_is_absent() {
-    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .unwrap()
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),

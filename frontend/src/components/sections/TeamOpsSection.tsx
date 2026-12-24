@@ -10,7 +10,7 @@ import {
 } from "@/lib/teamops";
 import type { GroupRoom } from "@/lib/teamops";
 import { WorkerFleetPanel } from "@/components/teamops/worker-fleet-panel";
-import { ArenaTab } from "@/components/teamops/arena-panel";
+import { ArenaTab } from "@/components/teamops/arena-tab";
 import { JobsPanel } from "@/components/teamops/jobs-panel";
 import { CompanyPanel } from "@/components/teamops/company-panel";
 import { InboxPanel } from "@/components/teamops/inbox-panel";

@@ -579,11 +579,7 @@ impl ChangefeedPipeline {
     /// changefeed window. Retention has silently dropped the entries between
     /// the cursor and the oldest retained one; returning "no changes" here
     /// would make a lagging consumer look caught up forever.
-    pub async fn ensure_cursor_retained(
-        &self,
-        table_name: &str,
-        cursor: u64,
-    ) -> SurrealResult<()> {
+    pub async fn ensure_cursor_retained(&self, table_name: &str, cursor: u64) -> SurrealResult<()> {
         if cursor == 0 {
             return Ok(());
         }
@@ -1245,7 +1241,10 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            pipeline.get_cursor("consumer", "memory_item").await.unwrap(),
+            pipeline
+                .get_cursor("consumer", "memory_item")
+                .await
+                .unwrap(),
             10
         );
         pipeline
@@ -1253,7 +1252,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            pipeline.get_cursor("consumer", "memory_item").await.unwrap(),
+            pipeline
+                .get_cursor("consumer", "memory_item")
+                .await
+                .unwrap(),
             11
         );
     }
@@ -1375,10 +1377,7 @@ mod tests {
             .await
             .unwrap();
 
-        let effects: Vec<Json> = engine
-            .query("SELECT * FROM effect;")
-            .await
-            .unwrap();
+        let effects: Vec<Json> = engine.query("SELECT * FROM effect;").await.unwrap();
         assert_eq!(
             effects.len(),
             1,
@@ -1792,10 +1791,7 @@ mod tests {
     fn malformed_versionstamps_are_errors_never_a_cursor_fallback() {
         let entry = |json: Json| versionstamp_of_json(&json, "memory_item");
 
-        assert_eq!(
-            entry(serde_json::json!({"versionstamp": 42})).unwrap(),
-            42
-        );
+        assert_eq!(entry(serde_json::json!({"versionstamp": 42})).unwrap(), 42);
         assert_eq!(
             entry(serde_json::json!({"versionstamp": "42"})).unwrap(),
             42
@@ -1807,10 +1803,7 @@ mod tests {
             serde_json::json!({"versionstamp": null}),
             serde_json::json!({"versionstamp": [1]}),
         ] {
-            assert!(
-                entry(malformed.clone()).is_err(),
-                "must reject {malformed}"
-            );
+            assert!(entry(malformed.clone()).is_err(), "must reject {malformed}");
         }
     }
 

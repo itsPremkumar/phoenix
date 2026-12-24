@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-skills"
+publish = false
 description = "SKILL.md manifest parsing, validation and installation"
 version.workspace = true
 edition.workspace = true

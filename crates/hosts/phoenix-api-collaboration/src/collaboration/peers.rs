@@ -53,7 +53,9 @@ async fn list_peers(
             }
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -124,18 +126,16 @@ async fn create_invite(
         }
     };
     match result {
-        Ok(invite) => {
-            (
-                StatusCode::CREATED,
-                Json(json!({
-                    "data": {
-                        "invite": invite,
-                        "qr_payload": invite.code,
-                    }
-                })),
-            )
-                .into_response()
-        }
+        Ok(invite) => (
+            StatusCode::CREATED,
+            Json(json!({
+                "data": {
+                    "invite": invite,
+                    "qr_payload": invite.code,
+                }
+            })),
+        )
+            .into_response(),
         Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
 }
@@ -203,7 +203,9 @@ async fn get_pairing(
     };
     match result {
         Ok(pairing) => Json(json!({ "data": pairing })).into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -246,7 +248,10 @@ async fn pair(
                     .bind_peer_conversation_owner(&peer_id, &owner_id)
                     .await
                 {
-                    return phoenix_api_kernel::api_error(StatusCode::SERVICE_UNAVAILABLE, error.to_string());
+                    return phoenix_api_kernel::api_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        error.to_string(),
+                    );
                 }
             }
             (StatusCode::CREATED, Json(json!({ "data": pairing }))).into_response()
@@ -269,7 +274,9 @@ async fn revoke(
     match result {
         Ok(true) => Json(json!({ "data": { "revoked": true } })).into_response(),
         Ok(false) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no such live pairing"),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -298,7 +305,9 @@ async fn get_receipt(
     };
     match result {
         Ok(receipt) => Json(json!({ "data": receipt })).into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 

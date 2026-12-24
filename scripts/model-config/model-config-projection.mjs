@@ -20,7 +20,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { PATHS, parseToml, computeArtifacts, SCRIPT_ROOT } from "./generate-model-config.mjs";
+import { PATHS, canonicalSourceBytes, parseToml, computeArtifacts, SCRIPT_ROOT } from "./generate-model-config.mjs";
 import { sha256Hex } from "../lib/digest.mjs";
 
 /**
@@ -145,7 +145,10 @@ export async function project(root, generatorOrOptions, mode) {
   const fileFact = (rel) => {
     if (!exists(rel)) return { path: rel, bytes: 0, sha256: "", exists: false };
     const bytes = fs.readFileSync(full(rel));
-    return { path: rel, bytes: bytes.length, sha256: sha256Hex(bytes), exists: true };
+    const canonicalBytes = [sourcePaths.models, sourcePaths.providers].includes(rel)
+      ? canonicalSourceBytes(bytes)
+      : bytes;
+    return { path: rel, bytes: canonicalBytes.length, sha256: sha256Hex(canonicalBytes), exists: true };
   };
   const sources = {};
   if (!light) {
@@ -172,7 +175,7 @@ export async function project(root, generatorOrOptions, mode) {
     if (manifest) {
       for (const [rel, info] of Object.entries(manifest.sources ?? {})) {
         if (!exists(rel)) { manifestDrift.push(rel + ": source missing"); continue; }
-        const bytes = fs.readFileSync(full(rel));
+        const bytes = canonicalSourceBytes(fs.readFileSync(full(rel)));
         if (bytes.length !== info.bytes || sha256Hex(bytes) !== info.sha256) {
           manifestDrift.push(rel + ": source hash mismatch");
         }

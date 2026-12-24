@@ -4,8 +4,8 @@ use phoenix_surreal_engine::SurrealEngine;
 use std::sync::Arc;
 
 use crate::persistence::{
-    checkpoint::CheckpointStore, idempotency::IdempotencyLedger, journal::ExecutionJournal,
-    router, supervisor::ServiceSupervisor,
+    checkpoint::CheckpointStore, idempotency::IdempotencyLedger, journal::ExecutionJournal, router,
+    supervisor::ServiceSupervisor,
 };
 
 #[derive(Debug)]

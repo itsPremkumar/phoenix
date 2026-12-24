@@ -140,7 +140,9 @@ impl BotBindings {
 
     /// Whether any bot still holds an identity on the channel.
     pub fn has_channel(&self, channel: &str) -> bool {
-        self.owners.keys().any(|(bound, _)| bound.as_str() == channel)
+        self.owners
+            .keys()
+            .any(|(bound, _)| bound.as_str() == channel)
     }
 
     pub fn len(&self) -> usize {

@@ -13,7 +13,7 @@ use sherpa_onnx::{
 };
 
 use crate::sherpa_models::TtsModelFiles;
-use crate::{TtsConfig, Synthesizer, VoiceError, MAX_SPEECH_CHARS};
+use crate::{Synthesizer, TtsConfig, VoiceError, MAX_SPEECH_CHARS};
 
 /// Engine name reported to the API and the frontend.
 pub const ENGINE: &str = "sherpa";
@@ -64,7 +64,10 @@ impl SherpaSynthesizer {
             ..OfflineTtsModelConfig::default()
         };
         let data_dir = files.data_dir.as_ref().map(|dir| dir.display().to_string());
-        let lexicon = files.lexicon.as_ref().map(|file| file.display().to_string());
+        let lexicon = files
+            .lexicon
+            .as_ref()
+            .map(|file| file.display().to_string());
         match &files.voices {
             Some(voices) => {
                 model.kokoro = OfflineTtsKokoroModelConfig {
@@ -129,7 +132,10 @@ impl Synthesizer for SherpaSynthesizer {
             audio.sample_rate(),
         );
         if !written {
-            return Err(VoiceError::Io(format!("could not write {}", output.display())));
+            return Err(VoiceError::Io(format!(
+                "could not write {}",
+                output.display()
+            )));
         }
         Ok(())
     }

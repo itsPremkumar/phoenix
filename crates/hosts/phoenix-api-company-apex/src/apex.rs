@@ -7,12 +7,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use phoenix_core::{ApprovalId, RunId, ThreadId};
-use phoenix_security::identity::{Action, Principal, Resource, Role};
 use phoenix_orchestrator::apex::{
     AgentFactory, AutonomyContract, ControlPlane, DecisionCandidate, LockRegistry, Refusal,
     SubjectState,
 };
 use phoenix_orchestrator::enterprise;
+use phoenix_security::identity::{Action, Principal, Resource, Role};
 use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 use phoenix_storage_surrealdb::estop::{SCOPE_GLOBAL, SCOPE_OWNER};
 use serde::Deserialize;
@@ -316,7 +316,10 @@ struct ApexPolicyQuery {
     profile: Option<String>,
 }
 
-async fn apex_policy(State(state): State<AppState>, Query(query): Query<ApexPolicyQuery>) -> Response {
+async fn apex_policy(
+    State(state): State<AppState>,
+    Query(query): Query<ApexPolicyQuery>,
+) -> Response {
     let profile = query.profile.as_deref().unwrap_or("off");
     if !matches!(profile, "off" | "assist" | "autonomous" | "apex_max") {
         return crate::api_error(
@@ -538,7 +541,8 @@ fn require_enterprise_admin(state: &AppState, principal: &Principal) -> Result<(
     if !state.auth.is_enabled() && !principal.is_authenticated() {
         return Ok(());
     }
-    let permission = phoenix_security::identity::Permission::new(Resource::Workflows, Action::Admin);
+    let permission =
+        phoenix_security::identity::Permission::new(Resource::Workflows, Action::Admin);
     if principal.has_role(Role::Admin) || state.auth.allows(principal, permission) {
         Ok(())
     } else {
@@ -565,7 +569,12 @@ fn enterprise_rfc_gate(body: &Value) -> (Option<f64>, bool, String, &'static str
         .cloned()
         .unwrap_or_default();
     if reviews.is_empty() {
-        return (None, false, "No reviews submitted yet.".to_owned(), "caller_omitted");
+        return (
+            None,
+            false,
+            "No reviews submitted yet.".to_owned(),
+            "caller_omitted",
+        );
     }
     for review in &reviews {
         let verdict = review
@@ -631,7 +640,9 @@ fn enterprise_rfc_gate(body: &Value) -> (Option<f64>, bool, String, &'static str
         (_, 0) => "caller_supplied",
         _ => "mixed",
     };
-    let display = score.map(|value| format!("{value:.2}")).unwrap_or_else(|| "unknown".to_owned());
+    let display = score
+        .map(|value| format!("{value:.2}"))
+        .unwrap_or_else(|| "unknown".to_owned());
     let required: BTreeSet<String> = body
         .get("affected_departments")
         .and_then(Value::as_array)
@@ -1690,7 +1701,10 @@ pub struct SpawnAgentRequest {
     pub isolated_workspace: bool,
 }
 
-async fn spawn_agent(State(state): State<AppState>, Json(body): Json<SpawnAgentRequest>) -> Response {
+async fn spawn_agent(
+    State(state): State<AppState>,
+    Json(body): Json<SpawnAgentRequest>,
+) -> Response {
     let Some(role) = phoenix_orchestrator::apex::ApexAgentRole::parse(body.role.trim()) else {
         return crate::api_error(
             StatusCode::BAD_REQUEST,

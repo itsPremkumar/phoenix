@@ -1,8 +1,8 @@
 use phoenix_core::{GoalId, PhoenixError, RunId, TaskId};
-use phoenix_storage_surrealdb::{GoalRow, TaskCancellationStatus, TaskRepository, TaskRow};
 use phoenix_storage_surrealdb::{
     GoalRecord, RunRecord, SurrealCoreStore, SurrealEngine, SurrealTaskRepository,
 };
+use phoenix_storage_surrealdb::{GoalRow, TaskCancellationStatus, TaskRepository, TaskRow};
 
 #[tokio::test]
 async fn repository_runs_owner_scoped_task_lifecycle_on_surrealdb() {

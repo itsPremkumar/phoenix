@@ -27,9 +27,8 @@ pub const ACP_PLUGIN_ID: &str = "phoenix.protocols.acp";
 
 // W3 protocol core: shared vocabulary plus flag-gated dispatch in both transports.
 pub use core::{
-    flags, method_role, AcpCore, AgentCardView, CoreRoute, MethodRole, WireProfile,
-    ACP_METHOD_COUNT, ACP_METHODS, EXTRA_METHODS, OUTBOUND_METHODS, UNION_METHOD_COUNT,
-    UNION_METHODS,
+    flags, method_role, AcpCore, AgentCardView, CoreRoute, MethodRole, WireProfile, ACP_METHODS,
+    ACP_METHOD_COUNT, EXTRA_METHODS, OUTBOUND_METHODS, UNION_METHODS, UNION_METHOD_COUNT,
 };
 
 #[cfg(test)]
@@ -45,9 +44,6 @@ mod plugin_format_tests {
     fn advertised_method_counts_are_stable() {
         assert_eq!(ACP_METHODS.len(), ACP_METHOD_COUNT);
         assert_eq!(ACP_METHOD_COUNT, 19);
-        assert_eq!(
-            WireProfile::A2aHttp.advertised_methods().len(),
-            10
-        );
+        assert_eq!(WireProfile::A2aHttp.advertised_methods().len(), 10);
     }
 }

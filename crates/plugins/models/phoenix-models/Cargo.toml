@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-models"
+publish = false
 description = "Provider-independent LLM abstraction, adapters, routing and usage accounting, plus the live model catalog and the provider adapter suite (the former phoenix-model-catalog and phoenix-providers crates)"
 version.workspace = true
 edition.workspace = true
@@ -81,3 +82,5 @@ required-features = ["rustls-tls"]
 [[example]]
 name = "openai_live"
 required-features = ["live-websocket", "rustls-tls"]
+
+[lints]

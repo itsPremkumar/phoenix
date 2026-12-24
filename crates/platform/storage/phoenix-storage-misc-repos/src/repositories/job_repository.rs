@@ -259,10 +259,7 @@ impl JobRepository for SurrealJobRepository {
         // silently replace them - `receipt_once` reports that as a conflict.
         let identity = serde_json::to_vec(&(&receipt.owner_id, &receipt.run_id, &receipt.kind))
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        let id = RecordId::new(
-            "execution_delivery",
-            hex::encode(Sha256::digest(identity)),
-        );
+        let id = RecordId::new("execution_delivery", hex::encode(Sha256::digest(identity)));
         let mut attempt = 0;
         loop {
             match self.receipt_once(receipt.clone(), id.clone()).await {

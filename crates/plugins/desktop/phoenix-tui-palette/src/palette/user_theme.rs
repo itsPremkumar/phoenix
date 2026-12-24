@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use ratatui::style::Color;
 use serde::Deserialize;
 
-use super::ids::{USER_THEME_PREFIX, normalize_theme_setting, normalize_user_theme_selector};
-use super::{ThemeId, UiTheme, parse_hex_rgb_color};
+use super::ids::{normalize_theme_setting, normalize_user_theme_selector, USER_THEME_PREFIX};
+use super::{parse_hex_rgb_color, ThemeId, UiTheme};
 
 pub const USER_THEME_SCHEMA: &str =
     include_str!("../../../../../../config/schemas/user-theme.schema.json");

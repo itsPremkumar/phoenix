@@ -140,8 +140,9 @@ fn json_value(value: &JsValue, context: &mut Context) -> JsResult<Option<Value>>
                 .into());
         }
         let result = if object.is_array() {
-            let length = usize::try_from(object.get(js_string!("length"), context)?.to_u32(context)?)
-                .unwrap_or(usize::MAX);
+            let length =
+                usize::try_from(object.get(js_string!("length"), context)?.to_u32(context)?)
+                    .unwrap_or(usize::MAX);
             if length > *remaining {
                 return Err(JsNativeError::range()
                     .with_message("JSON array exceeds the item limit")

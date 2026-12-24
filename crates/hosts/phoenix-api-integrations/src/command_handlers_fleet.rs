@@ -342,13 +342,21 @@ async fn fleet_bots(state: &AppState) -> Response {
             }),
         }));
     }
-    ok("bots", format!("{} bots in the fleet", rows.len()), json!({ "bots": rows, "count": rows.len() }))
+    ok(
+        "bots",
+        format!("{} bots in the fleet", rows.len()),
+        json!({ "bots": rows, "count": rows.len() }),
+    )
 }
 
 async fn bot_create(state: &AppState, owner: &str, arguments: &str) -> Response {
     let mut tokens = arguments.split_whitespace();
     let Some(name) = tokens.next() else {
-        return fail("bot:create", "usage: /bot create <name> <role>".into(), json!({}));
+        return fail(
+            "bot:create",
+            "usage: /bot create <name> <role>".into(),
+            json!({}),
+        );
     };
     let role = tokens.next().unwrap_or("specialist").to_string();
     match state
@@ -372,7 +380,10 @@ async fn bot_create(state: &AppState, owner: &str, arguments: &str) -> Response 
     {
         Ok(row) => ok(
             "bot:create",
-            format!("Forged bot '{}' (role {}, id {})", row.name, row.role, row.id),
+            format!(
+                "Forged bot '{}' (role {}, id {})",
+                row.name, row.role, row.id
+            ),
             json!({ "bot": row }),
         ),
         Err(error) => fail("bot:create", error.to_string(), json!({ "name": name })),
@@ -405,7 +416,10 @@ async fn bot_pause_resume(state: &AppState, name: Option<&str>, pause: bool) -> 
         );
     };
     let result = if pause {
-        state.bots().pause_bot(&bot.id, "paused via /bot pause", "operator").await
+        state
+            .bots()
+            .pause_bot(&bot.id, "paused via /bot pause", "operator")
+            .await
     } else {
         state.bots().resume_bot(&bot.id, "operator").await
     };
@@ -436,11 +450,23 @@ async fn bot_delete(state: &AppState, name: Option<&str>) -> Response {
         Err(error) => return fail("bot:delete", error.to_string(), json!({})),
     };
     let Some(bot) = bots.iter().find(|b| b.name == name).cloned() else {
-        return fail("bot:delete", format!("bot '{name}' not found"), json!({ "name": name }));
+        return fail(
+            "bot:delete",
+            format!("bot '{name}' not found"),
+            json!({ "name": name }),
+        );
     };
     match state.bots().delete_bot(&bot.id, "operator").await {
-        Ok(true) => ok("bot:delete", format!("Deleted bot '{name}'"), json!({ "deleted": true, "id": bot.id })),
-        Ok(false) => fail("bot:delete", format!("bot '{name}' not found"), json!({ "name": name })),
+        Ok(true) => ok(
+            "bot:delete",
+            format!("Deleted bot '{name}'"),
+            json!({ "deleted": true, "id": bot.id }),
+        ),
+        Ok(false) => fail(
+            "bot:delete",
+            format!("bot '{name}' not found"),
+            json!({ "name": name }),
+        ),
         Err(error) => fail("bot:delete", error.to_string(), json!({ "name": name })),
     }
 }
@@ -454,7 +480,11 @@ async fn bot_evolve_cmd(state: &AppState, name: Option<&str>) -> Response {
         Err(error) => return fail("bot:evolve", error.to_string(), json!({})),
     };
     let Some(bot) = bots.iter().find(|b| b.name == name).cloned() else {
-        return fail("bot:evolve", format!("bot '{name}' not found"), json!({ "name": name }));
+        return fail(
+            "bot:evolve",
+            format!("bot '{name}' not found"),
+            json!({ "name": name }),
+        );
     };
     match state.store.create_bot_profile_proposal(&bot.id, bot.version, None, "Operator-drafted evolution from /bot evolve", None, "operator").await {
         Ok(proposal) => ok(
@@ -478,7 +508,11 @@ async fn bot_inbox_cmd(state: &AppState, name: Option<&str>) -> Response {
         Err(error) => return fail("bot:inbox", error.to_string(), json!({})),
     };
     let Some(bot) = bots.iter().find(|b| b.name == name).cloned() else {
-        return fail("bot:inbox", format!("bot '{name}' not found"), json!({ "name": name }));
+        return fail(
+            "bot:inbox",
+            format!("bot '{name}' not found"),
+            json!({ "name": name }),
+        );
     };
     let unread = match state.store.bot_inbox_unread_count(&bot.id).await {
         Ok(unread) => unread,
@@ -504,20 +538,32 @@ async fn bot_inbox_cmd(state: &AppState, name: Option<&str>) -> Response {
 async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
     let mut tokens = arguments.split_whitespace();
     let Some(name) = tokens.next() else {
-        return fail("bot:routines", "usage: /bot routines <name> [run <routine>]".into(), json!({}));
+        return fail(
+            "bot:routines",
+            "usage: /bot routines <name> [run <routine>]".into(),
+            json!({}),
+        );
     };
     let action = tokens.next();
     let routine_target = tokens.next();
     if matches!(action, Some("run")) {
         let Some(routine_name) = routine_target else {
-            return fail("bot:routines", "usage: /bot routines <name> run <routine>".into(), json!({ "name": name }));
+            return fail(
+                "bot:routines",
+                "usage: /bot routines <name> run <routine>".into(),
+                json!({ "name": name }),
+            );
         };
         let routines = match state.bot_config().list_routines(name).await {
             Ok(routines) => routines,
             Err(error) => return fail("bot:routines", error.to_string(), json!({ "name": name })),
         };
         let Some(routine) = routines.into_iter().find(|r| r.name == routine_name) else {
-            return fail("bot:routines", format!("routine '{routine_name}' not found for '{name}'"), json!({ "name": name, "routine": routine_name }));
+            return fail(
+                "bot:routines",
+                format!("routine '{routine_name}' not found for '{name}'"),
+                json!({ "name": name, "routine": routine_name }),
+            );
         };
         let steps: Value = serde_json::from_str(&routine.steps).unwrap_or(json!([]));
         let delivered = match state
@@ -539,7 +585,13 @@ async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
             .await
         {
             Ok(msg) => msg,
-            Err(error) => return fail("bot:routines", error.to_string(), json!({ "name": name, "routine": routine_name })),
+            Err(error) => {
+                return fail(
+                    "bot:routines",
+                    error.to_string(),
+                    json!({ "name": name, "routine": routine_name }),
+                )
+            }
         };
         let ran_at = chrono::Utc::now().to_rfc3339();
         if let Err(error) = state
@@ -558,7 +610,10 @@ async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
         }
         return ok(
             "bot:routines",
-            format!("Routine '{}' queued for '{name}' (message {})", routine.name, delivered.id),
+            format!(
+                "Routine '{}' queued for '{name}' (message {})",
+                routine.name, delivered.id
+            ),
             json!({ "bot": name, "routine": routine.name, "delivered": delivered.id, "ran_at": ran_at }),
         );
     }
@@ -576,20 +631,32 @@ async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
 async fn bot_skills_cmd(state: &AppState, arguments: &str) -> Response {
     let mut tokens = arguments.split_whitespace();
     let Some(name) = tokens.next() else {
-        return fail("bot:skills", "usage: /bot skills <name> [add <skill>]".into(), json!({}));
+        return fail(
+            "bot:skills",
+            "usage: /bot skills <name> [add <skill>]".into(),
+            json!({}),
+        );
     };
     let bots = match state.store.list_bots(None, None, 500).await {
         Ok(bots) => bots,
         Err(error) => return fail("bot:skills", error.to_string(), json!({})),
     };
     let Some(bot) = bots.iter().find(|b| b.name == name).cloned() else {
-        return fail("bot:skills", format!("bot '{name}' not found"), json!({ "name": name }));
+        return fail(
+            "bot:skills",
+            format!("bot '{name}' not found"),
+            json!({ "name": name }),
+        );
     };
     let action = tokens.next();
     let skill_arg = tokens.next();
     if matches!(action, Some("add")) {
         let Some(skill) = skill_arg.map(str::trim).filter(|s| !s.is_empty()) else {
-            return fail("bot:skills", "usage: /bot skills <name> add <skill>".into(), json!({ "name": name }));
+            return fail(
+                "bot:skills",
+                "usage: /bot skills <name> add <skill>".into(),
+                json!({ "name": name }),
+            );
         };
         let mut skills: Vec<String> = serde_json::from_str(&bot.skills).unwrap_or_default();
         if !skills.iter().any(|existing| existing == skill) {
@@ -658,7 +725,11 @@ async fn fleet_pause(state: &AppState, reason: &str) -> Response {
             json!({ "active": true, "reason": switch.reason }),
         ),
         Ok(_) => {
-            let reason_text = if reason.trim().is_empty() { "engaged via /fleet pause".to_string() } else { reason.to_string() };
+            let reason_text = if reason.trim().is_empty() {
+                "engaged via /fleet pause".to_string()
+            } else {
+                reason.to_string()
+            };
             match state.store.set_kill_switch(true, Some(reason_text.as_str()), "operator").await {
                 Ok(row) => ok(
                     "fleet:pause",
@@ -697,7 +768,10 @@ async fn fleet_resume(state: &AppState) -> Response {
 
 use phoenix_storage_surrealdb::TaskRepository as _;
 
-fn task_row_json(row: &phoenix_storage_surrealdb::store::TaskRow, now: chrono::DateTime<chrono::Utc>) -> Value {
+fn task_row_json(
+    row: &phoenix_storage_surrealdb::store::TaskRow,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Value {
     let not_done = row.state != "completed";
     let overdue = not_done
         && row
@@ -707,9 +781,17 @@ fn task_row_json(row: &phoenix_storage_surrealdb::store::TaskRow, now: chrono::D
             .map(|deadline| deadline.with_timezone(&chrono::Utc) < now)
             .unwrap_or(false);
     let stale = not_done
-        && chrono::DateTime::parse_from_rfc3339(&row.updated_at.clone().unwrap_or_else(|| row.created_at.clone()))
-            .map(|stamp| now.signed_duration_since(stamp.with_timezone(&chrono::Utc)).num_days() >= 7)
-            .unwrap_or(false);
+        && chrono::DateTime::parse_from_rfc3339(
+            &row.updated_at
+                .clone()
+                .unwrap_or_else(|| row.created_at.clone()),
+        )
+        .map(|stamp| {
+            now.signed_duration_since(stamp.with_timezone(&chrono::Utc))
+                .num_days()
+                >= 7
+        })
+        .unwrap_or(false);
     json!({
         "id": row.id,
         "title": row.title,
@@ -775,7 +857,11 @@ async fn board_metrics(state: &AppState) -> Response {
 async fn card_create(state: &AppState, arguments: &str, assignee: Option<&str>) -> Response {
     let title = arguments.trim();
     if title.is_empty() {
-        return fail("card:create", "usage: /card create <title>".into(), json!({}));
+        return fail(
+            "card:create",
+            "usage: /card create <title>".into(),
+            json!({}),
+        );
     }
     let row = phoenix_storage_surrealdb::TaskRow {
         id: format!("card-{}", uuid::Uuid::new_v4()),
@@ -815,7 +901,11 @@ async fn card_create(state: &AppState, arguments: &str, assignee: Option<&str>) 
         payload: None,
     };
     match state.store.insert_task(&row).await {
-        Ok(()) => ok("card:create", format!("Created card '{}'", title), json!({ "card": task_row_card_json(&row) })),
+        Ok(()) => ok(
+            "card:create",
+            format!("Created card '{}'", title),
+            json!({ "card": task_row_card_json(&row) }),
+        ),
         Err(error) => fail("card:create", error.to_string(), json!({ "title": title })),
     }
 }
@@ -860,7 +950,13 @@ async fn card_move(
     let audit_note: String = tokens.collect::<Vec<_>>().join(" ");
     let mut row = match state.store.get_task_by_record_id(card_id).await {
         Ok(Some(row)) => row,
-        Ok(None) => return fail(cmd_name, format!("card '{card_id}' not found"), json!({ "id": card_id })),
+        Ok(None) => {
+            return fail(
+                cmd_name,
+                format!("card '{card_id}' not found"),
+                json!({ "id": card_id }),
+            )
+        }
         Err(error) => return fail(cmd_name, error.to_string(), json!({ "id": card_id })),
     };
 
@@ -951,7 +1047,11 @@ async fn card_list(state: &AppState, column: Option<&str>) -> Response {
     let now = chrono::Utc::now();
     let rows: Vec<Value> = tasks
         .iter()
-        .filter(|task| column.map(|column| task.column_id == column).unwrap_or(true))
+        .filter(|task| {
+            column
+                .map(|column| task.column_id == column)
+                .unwrap_or(true)
+        })
         .map(|task| task_row_json(task, now))
         .collect();
     ok(
@@ -964,10 +1064,18 @@ async fn card_list(state: &AppState, column: Option<&str>) -> Response {
 async fn card_time(state: &AppState, arguments: &str) -> Response {
     let mut tokens = arguments.split_whitespace();
     let Some(card_id) = tokens.next() else {
-        return fail("card:time", "usage: /card time <card-id> <minutes>".into(), json!({}));
+        return fail(
+            "card:time",
+            "usage: /card time <card-id> <minutes>".into(),
+            json!({}),
+        );
     };
     let Some(minutes) = tokens.next().and_then(|value| value.parse::<i64>().ok()) else {
-        return fail("card:time", "minutes must be a number".into(), json!({ "id": card_id }));
+        return fail(
+            "card:time",
+            "minutes must be a number".into(),
+            json!({ "id": card_id }),
+        );
     };
     match state.store.get_task_by_record_id(card_id).await {
         Ok(Some(mut row)) => {
@@ -980,50 +1088,78 @@ async fn card_time(state: &AppState, arguments: &str) -> Response {
             let seconds = minutes.max(0) * 60;
             payload["time_spent_seconds"] =
                 json!(payload["time_spent_seconds"].as_u64().unwrap_or(0) + seconds as u64);
-            payload["work_sessions"] = json!(payload["work_sessions"].as_array().cloned().unwrap_or_default());
-            payload["work_sessions"]
-                .as_array_mut()
-                .map(|sessions| {
-                    sessions.push(json!({
-                        "id": format!("ws-{}", uuid::Uuid::new_v4()),
-                        "who": "operator",
-                        "seconds": seconds,
-                        "note": "logged via /card time",
-                    }))
-                });
+            payload["work_sessions"] = json!(payload["work_sessions"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default());
+            payload["work_sessions"].as_array_mut().map(|sessions| {
+                sessions.push(json!({
+                    "id": format!("ws-{}", uuid::Uuid::new_v4()),
+                    "who": "operator",
+                    "seconds": seconds,
+                    "note": "logged via /card time",
+                }))
+            });
             row.payload = Some(payload.to_string());
             match state.store.insert_task(&row).await {
-                Ok(()) => ok("card:time", format!("Logged {minutes}m on '{card_id}'"), json!({ "id": card_id, "minutes": minutes })),
+                Ok(()) => ok(
+                    "card:time",
+                    format!("Logged {minutes}m on '{card_id}'"),
+                    json!({ "id": card_id, "minutes": minutes }),
+                ),
                 Err(error) => fail("card:time", error.to_string(), json!({ "id": card_id })),
             }
         }
-        Ok(None) => fail("card:time", format!("card '{card_id}' not found"), json!({ "id": card_id })),
+        Ok(None) => fail(
+            "card:time",
+            format!("card '{card_id}' not found"),
+            json!({ "id": card_id }),
+        ),
         Err(error) => fail("card:time", error.to_string(), json!({ "id": card_id })),
     }
 }
 
 async fn recurring_list(state: &AppState) -> Response {
-    let raw = match state.store.kv_get("plugin.kanban.recurring.v1:default").await {
+    let raw = match state
+        .store
+        .kv_get("plugin.kanban.recurring.v1:default")
+        .await
+    {
         Ok(raw) => raw,
         Err(error) => return fail("recurring:list", error.to_string(), json!({})),
     };
-    let defs: Value = raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or(json!([]));
+    let defs: Value = raw
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or(json!([]));
     ok(
         "recurring:list",
-        format!("{} recurring definition(s)", defs.as_array().map(|a| a.len()).unwrap_or(0)),
+        format!(
+            "{} recurring definition(s)",
+            defs.as_array().map(|a| a.len()).unwrap_or(0)
+        ),
         json!({ "recurring": defs }),
     )
 }
 
 async fn recurring_set(state: &AppState, arguments: &str) -> Response {
     if arguments.trim().is_empty() {
-        return fail("recurring:set", "usage: /recurring set <title>".into(), json!({}));
+        return fail(
+            "recurring:set",
+            "usage: /recurring set <title>".into(),
+            json!({}),
+        );
     }
-    let raw = match state.store.kv_get("plugin.kanban.recurring.v1:default").await {
+    let raw = match state
+        .store
+        .kv_get("plugin.kanban.recurring.v1:default")
+        .await
+    {
         Ok(raw) => raw,
         Err(error) => return fail("recurring:set", error.to_string(), json!({})),
     };
-    let mut defs: Vec<Value> = raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
+    let mut defs: Vec<Value> = raw
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
     let def = json!({
         "id": format!("rec-{}", uuid::Uuid::new_v4()),
         "board_id": "default",
@@ -1036,27 +1172,57 @@ async fn recurring_set(state: &AppState, arguments: &str) -> Response {
     defs.push(def.clone());
     match state
         .store
-        .kv_set("plugin.kanban.recurring.v1:default", &serde_json::to_string(&defs).unwrap_or_default())
+        .kv_set(
+            "plugin.kanban.recurring.v1:default",
+            &serde_json::to_string(&defs).unwrap_or_default(),
+        )
         .await
     {
-        Ok(()) => ok("recurring:set", format!("Recurring card '{}' set (daily)", def["title"]), json!({ "definition": def })),
+        Ok(()) => ok(
+            "recurring:set",
+            format!("Recurring card '{}' set (daily)", def["title"]),
+            json!({ "definition": def }),
+        ),
         Err(error) => fail("recurring:set", error.to_string(), json!({})),
     }
 }
 
 async fn recurring_instantiate(state: &AppState, def_id: Option<&str>) -> Response {
     let Some(def_id) = def_id else {
-        return fail("recurring:instantiate", "usage: /recurring instantiate <def-id>".into(), json!({}));
+        return fail(
+            "recurring:instantiate",
+            "usage: /recurring instantiate <def-id>".into(),
+            json!({}),
+        );
     };
-    let raw = match state.store.kv_get("plugin.kanban.recurring.v1:default").await {
+    let raw = match state
+        .store
+        .kv_get("plugin.kanban.recurring.v1:default")
+        .await
+    {
         Ok(raw) => raw,
-        Err(error) => return fail("recurring:instantiate", error.to_string(), json!({ "def_id": def_id })),
+        Err(error) => {
+            return fail(
+                "recurring:instantiate",
+                error.to_string(),
+                json!({ "def_id": def_id }),
+            )
+        }
     };
-    let mut defs: Vec<Value> = raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
+    let mut defs: Vec<Value> = raw
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
     let Some(def) = defs.iter_mut().find(|def| def["id"] == json!(def_id)) else {
-        return fail("recurring:instantiate", format!("definition '{def_id}' not found"), json!({ "def_id": def_id }));
+        return fail(
+            "recurring:instantiate",
+            format!("definition '{def_id}' not found"),
+            json!({ "def_id": def_id }),
+        );
     };
-    let title = def["title"].as_str().unwrap_or("recurring card").to_string();
+    let title = def["title"]
+        .as_str()
+        .unwrap_or("recurring card")
+        .to_string();
     let row = phoenix_storage_surrealdb::TaskRow {
         id: format!("card-{}", uuid::Uuid::new_v4()),
         goal_id: String::new(),
@@ -1096,11 +1262,22 @@ async fn recurring_instantiate(state: &AppState, def_id: Option<&str>) -> Respon
         state.store.insert_task(&row).await,
         state
             .store
-            .kv_set("plugin.kanban.recurring.v1:default", &serde_json::to_string(&defs).unwrap_or_default())
+            .kv_set(
+                "plugin.kanban.recurring.v1:default",
+                &serde_json::to_string(&defs).unwrap_or_default(),
+            )
             .await,
     ) {
-        (Ok(()), Ok(())) => ok("recurring:instantiate", format!("Instantiated '{title}'"), json!({ "card": task_row_card_json(&row) })),
-        (Err(error), _) | (_, Err(error)) => fail("recurring:instantiate", error.to_string(), json!({ "def_id": def_id })),
+        (Ok(()), Ok(())) => ok(
+            "recurring:instantiate",
+            format!("Instantiated '{title}'"),
+            json!({ "card": task_row_card_json(&row) }),
+        ),
+        (Err(error), _) | (_, Err(error)) => fail(
+            "recurring:instantiate",
+            error.to_string(),
+            json!({ "def_id": def_id }),
+        ),
     }
 }
 
@@ -1127,8 +1304,16 @@ async fn rooms(state: &AppState, owner: &str) -> Response {
 
 async fn room_create(state: &AppState, arguments: &str) -> Response {
     let mut tokens = arguments.split_whitespace();
-    let Some(name) = tokens.next().map(str::trim).filter(|n| !n.is_empty() && n.len() <= 128) else {
-        return fail("room:create", "usage: /room create <name> [members...]".into(), json!({}));
+    let Some(name) = tokens
+        .next()
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && n.len() <= 128)
+    else {
+        return fail(
+            "room:create",
+            "usage: /room create <name> [members...]".into(),
+            json!({}),
+        );
     };
     let members: Vec<String> = tokens
         .flat_map(|t| t.split(','))
@@ -1153,7 +1338,12 @@ async fn room_create(state: &AppState, arguments: &str) -> Response {
         Ok(()) => {
             let mut added = Vec::new();
             for member in &members {
-                if state.groups().add_group_member(&group.id, member, None).await.is_ok() {
+                if state
+                    .groups()
+                    .add_group_member(&group.id, member, None)
+                    .await
+                    .is_ok()
+                {
                     added.push(member.clone());
                 }
             }
@@ -1162,7 +1352,11 @@ async fn room_create(state: &AppState, arguments: &str) -> Response {
             } else {
                 format!(" with {} member(s): {}", added.len(), added.join(", "))
             };
-            ok("room:create", format!("Created room '{name}'{suffix}"), json!({ "room": group, "members": added }))
+            ok(
+                "room:create",
+                format!("Created room '{name}'{suffix}"),
+                json!({ "room": group, "members": added }),
+            )
         }
         Err(error) => fail("room:create", error.to_string(), json!({ "name": name })),
     }
@@ -1177,7 +1371,11 @@ async fn say(state: &AppState, owner: &str, arguments: &str, context: Option<&Va
     let (room, content) = if let Some(room) = ctx_room {
         let content = arguments.trim().to_string();
         if content.is_empty() {
-            return fail("say", "usage: /say <message>".into(), json!({ "room": room }));
+            return fail(
+                "say",
+                "usage: /say <message>".into(),
+                json!({ "room": room }),
+            );
         }
         (room.to_string(), content)
     } else {
@@ -1187,13 +1385,27 @@ async fn say(state: &AppState, owner: &str, arguments: &str, context: Option<&Va
         };
         let content = tokens.next().unwrap_or("").trim().to_string();
         if content.is_empty() {
-            return fail("say", "the message must not be empty".into(), json!({ "room": room }));
+            return fail(
+                "say",
+                "the message must not be empty".into(),
+                json!({ "room": room }),
+            );
         }
         (room.to_string(), content)
     };
-    let group = match state.groups().get_group_by_name_for_owner(&room, owner).await {
+    let group = match state
+        .groups()
+        .get_group_by_name_for_owner(&room, owner)
+        .await
+    {
         Ok(Some(group)) => group,
-        Ok(None) => return fail("say", format!("room '{room}' not found"), json!({ "room": room })),
+        Ok(None) => {
+            return fail(
+                "say",
+                format!("room '{room}' not found"),
+                json!({ "room": room }),
+            )
+        }
         Err(error) => return fail("say", error.to_string(), json!({ "room": room })),
     };
     let message = phoenix_storage_surrealdb::GroupMessageRow {
@@ -1220,18 +1432,34 @@ async fn say(state: &AppState, owner: &str, arguments: &str, context: Option<&Va
                 "operator",
                 json!({ "id": message.id, "content": content }),
             );
-            ok("say", format!("Posted to #{room}"), json!({ "room": room, "message_id": message.id }))
+            ok(
+                "say",
+                format!("Posted to #{room}"),
+                json!({ "room": room, "message_id": message.id }),
+            )
         }
         Err(error) => fail("say", error.to_string(), json!({ "room": room })),
     }
 }
 
 async fn escalate(state: &AppState, arguments: &str, thread_room: &str) -> Response {
-    let Some(room) = thread_room.split_whitespace().next().filter(|room| !room.is_empty()) else {
-        return fail("escalate", "open a room first, then /escalate <subject>".into(), json!({}));
+    let Some(room) = thread_room
+        .split_whitespace()
+        .next()
+        .filter(|room| !room.is_empty())
+    else {
+        return fail(
+            "escalate",
+            "open a room first, then /escalate <subject>".into(),
+            json!({}),
+        );
     };
     if arguments.trim().is_empty() {
-        return fail("escalate", "usage: /escalate <subject>".into(), json!({ "room": room }));
+        return fail(
+            "escalate",
+            "usage: /escalate <subject>".into(),
+            json!({ "room": room }),
+        );
     }
     match state
         .store
@@ -1257,12 +1485,24 @@ async fn escalate(state: &AppState, arguments: &str, thread_room: &str) -> Respo
 }
 
 async fn poll(state: &AppState, arguments: &str, thread_room: &str) -> Response {
-    let Some(room) = thread_room.split_whitespace().next().filter(|room| !room.is_empty()) else {
-        return fail("poll", "open a room first, then /poll <question>; <options>".into(), json!({}));
+    let Some(room) = thread_room
+        .split_whitespace()
+        .next()
+        .filter(|room| !room.is_empty())
+    else {
+        return fail(
+            "poll",
+            "open a room first, then /poll <question>; <options>".into(),
+            json!({}),
+        );
     };
     let mut parts = arguments.splitn(2, ';');
     let Some(question) = parts.next().map(str::trim).filter(|q| !q.is_empty()) else {
-        return fail("poll", "usage: /poll <question>; <option a>; <option b>".into(), json!({}));
+        return fail(
+            "poll",
+            "usage: /poll <question>; <option a>; <option b>".into(),
+            json!({}),
+        );
     };
     let options: Vec<String> = parts
         .next()
@@ -1272,11 +1512,17 @@ async fn poll(state: &AppState, arguments: &str, thread_room: &str) -> Response 
         .filter(|option| !option.is_empty())
         .collect();
     if options.len() < 2 {
-        return fail("poll", "a poll needs at least two options separated by ';'".into(), json!({}));
+        return fail(
+            "poll",
+            "a poll needs at least two options separated by ';'".into(),
+            json!({}),
+        );
     }
     let key = format!("plugin.messages.polls.v1:{}", room);
     let mut polls: Vec<Value> = match state.store.kv_get(&key).await {
-        Ok(raw) => raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default(),
+        Ok(raw) => raw
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default(),
         Err(error) => return fail("poll", error.to_string(), json!({ "room": room })),
     };
     let poll = json!({
@@ -1295,21 +1541,35 @@ async fn poll(state: &AppState, arguments: &str, thread_room: &str) -> Response 
         .kv_set(&key, &serde_json::to_string(&polls).unwrap_or_default())
         .await
     {
-        Ok(()) => ok("poll", format!("Poll created in #{room}"), json!({ "poll": poll })),
+        Ok(()) => ok(
+            "poll",
+            format!("Poll created in #{room}"),
+            json!({ "poll": poll }),
+        ),
         Err(error) => fail("poll", error.to_string(), json!({ "room": room })),
     }
 }
 
 async fn pin(state: &AppState, arguments: &str, thread_room: &str) -> Response {
-    let Some(room) = thread_room.split_whitespace().next().filter(|room| !room.is_empty()) else {
-        return fail("pin", "open a room first, then /pin <message-id>".into(), json!({}));
+    let Some(room) = thread_room
+        .split_whitespace()
+        .next()
+        .filter(|room| !room.is_empty())
+    else {
+        return fail(
+            "pin",
+            "open a room first, then /pin <message-id>".into(),
+            json!({}),
+        );
     };
     let Some(message_id) = arguments.split_whitespace().next() else {
         return fail("pin", "usage: /pin <message-id>".into(), json!({}));
     };
     let key = format!("plugin.messages.pinlinks.v1:{room}");
     let mut links: Vec<Value> = match state.store.kv_get(&key).await {
-        Ok(raw) => raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default(),
+        Ok(raw) => raw
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default(),
         Err(error) => return fail("pin", error.to_string(), json!({ "room": room })),
     };
     let link = json!({
@@ -1323,24 +1583,49 @@ async fn pin(state: &AppState, arguments: &str, thread_room: &str) -> Response {
         .kv_set(&key, &serde_json::to_string(&links).unwrap_or_default())
         .await
     {
-        Ok(()) => ok("pin", format!("Link recorded for message {message_id}"), json!({ "link": link })),
+        Ok(()) => ok(
+            "pin",
+            format!("Link recorded for message {message_id}"),
+            json!({ "link": link }),
+        ),
         Err(error) => fail("pin", error.to_string(), json!({})),
     }
 }
 
 async fn routemode(state: &AppState, owner: &str, mode: Option<&str>, room: &str) -> Response {
-    let Some(room) = room.split_whitespace().next().filter(|room| !room.is_empty()) else {
-        return fail("routemode", "open a room first, then /routemode <lead|everyone|auto|broadcast>".into(), json!({}));
+    let Some(room) = room
+        .split_whitespace()
+        .next()
+        .filter(|room| !room.is_empty())
+    else {
+        return fail(
+            "routemode",
+            "open a room first, then /routemode <lead|everyone|auto|broadcast>".into(),
+            json!({}),
+        );
     };
     let Some(mode) = mode else {
-        return fail("routemode", "usage: /routemode <lead|everyone|auto|broadcast>".into(), json!({}));
+        return fail(
+            "routemode",
+            "usage: /routemode <lead|everyone|auto|broadcast>".into(),
+            json!({}),
+        );
     };
     if !matches!(mode, "lead" | "everyone" | "auto" | "broadcast") {
-        return fail("routemode", format!("unknown mode '{mode}'"), json!({ "mode": mode }));
+        return fail(
+            "routemode",
+            format!("unknown mode '{mode}'"),
+            json!({ "mode": mode }),
+        );
     }
-    match state.groups().get_group_by_name_for_owner(room, owner).await {
+    match state
+        .groups()
+        .get_group_by_name_for_owner(room, owner)
+        .await
+    {
         Ok(Some(group)) => {
-            let mut policy: Value = serde_json::from_str(&group.policy).unwrap_or_else(|_| json!({}));
+            let mut policy: Value =
+                serde_json::from_str(&group.policy).unwrap_or_else(|_| json!({}));
             if mode == "broadcast" {
                 policy["mode"] = json!("broadcast");
             } else {
@@ -1351,14 +1636,28 @@ async fn routemode(state: &AppState, owner: &str, mode: Option<&str>, room: &str
             }
             match state
                 .groups()
-                .update_group(&group.id, None, None, Some(policy.to_string().as_str()), None)
+                .update_group(
+                    &group.id,
+                    None,
+                    None,
+                    Some(policy.to_string().as_str()),
+                    None,
+                )
                 .await
             {
-                Ok(_) => ok("routemode", format!("Room '{room}' routing set to {mode}"), json!({ "room": room, "mode": mode })),
+                Ok(_) => ok(
+                    "routemode",
+                    format!("Room '{room}' routing set to {mode}"),
+                    json!({ "room": room, "mode": mode }),
+                ),
                 Err(error) => fail("routemode", error.to_string(), json!({ "room": room })),
             }
         }
-        Ok(None) => fail("routemode", format!("room '{room}' not found"), json!({ "room": room })),
+        Ok(None) => fail(
+            "routemode",
+            format!("room '{room}' not found"),
+            json!({ "room": room }),
+        ),
         Err(error) => fail("routemode", error.to_string(), json!({ "room": room })),
     }
 }
@@ -1393,10 +1692,22 @@ async fn projects(state: &AppState, owner: &str) -> Response {
 async fn project_bind(state: &AppState, owner: &str, arguments: &str) -> Response {
     let mut tokens = arguments.splitn(2, ' ');
     let Some(project_id) = tokens.next() else {
-        return fail("project:bind", "usage: /project bind <project-id> <folder>".into(), json!({}));
+        return fail(
+            "project:bind",
+            "usage: /project bind <project-id> <folder>".into(),
+            json!({}),
+        );
     };
-    let Some(folder) = tokens.next().map(str::trim).filter(|folder| !folder.is_empty()) else {
-        return fail("project:bind", "a folder path is required".into(), json!({ "project_id": project_id }));
+    let Some(folder) = tokens
+        .next()
+        .map(str::trim)
+        .filter(|folder| !folder.is_empty())
+    else {
+        return fail(
+            "project:bind",
+            "a folder path is required".into(),
+            json!({ "project_id": project_id }),
+        );
     };
     let roots = &state.config.security.workspace_roots;
     if roots.is_empty() {
@@ -1428,11 +1739,23 @@ async fn project_bind(state: &AppState, owner: &str, arguments: &str) -> Respons
                     format!("Bound folder '{folder}' to project '{}'", project.name),
                     json!({ "project_id": project_id, "folder": folder }),
                 ),
-                Err(error) => fail("project:bind", error.to_string(), json!({ "project_id": project_id })),
+                Err(error) => fail(
+                    "project:bind",
+                    error.to_string(),
+                    json!({ "project_id": project_id }),
+                ),
             }
         }
-        Ok(None) => fail("project:bind", format!("project '{project_id}' not found"), json!({ "project_id": project_id })),
-        Err(error) => fail("project:bind", error.to_string(), json!({ "project_id": project_id })),
+        Ok(None) => fail(
+            "project:bind",
+            format!("project '{project_id}' not found"),
+            json!({ "project_id": project_id }),
+        ),
+        Err(error) => fail(
+            "project:bind",
+            error.to_string(),
+            json!({ "project_id": project_id }),
+        ),
     }
 }
 
@@ -1461,24 +1784,41 @@ async fn files(state: &AppState, path: Option<&str>) -> Response {
                 .collect();
             ok(
                 "files",
-                format!("{} entr{} in {}", listed.len(), if listed.len() == 1 { "y" } else { "ies" }, requested.display()),
+                format!(
+                    "{} entr{} in {}",
+                    listed.len(),
+                    if listed.len() == 1 { "y" } else { "ies" },
+                    requested.display()
+                ),
                 json!({ "path": requested.display().to_string(), "entries": listed, "truncated": truncated }),
             )
         }
-        Err(error) => fail("files", error.to_string(), json!({ "path": requested.display().to_string() })),
+        Err(error) => fail(
+            "files",
+            error.to_string(),
+            json!({ "path": requested.display().to_string() }),
+        ),
     }
 }
 
 async fn company_overview(state: &AppState, owner: &str, slug: Option<&str>) -> Response {
     let Some(repository) = state.company_os() else {
-        return fail("company", "no Company OS repository configured".into(), json!({}));
+        return fail(
+            "company",
+            "no Company OS repository configured".into(),
+            json!({}),
+        );
     };
     let ids = match repository.list_company_ids(owner).await {
         Ok(ids) => ids,
         Err(error) => return fail("company", error.to_string(), json!({})),
     };
     let Some(target) = slug.map(str::to_string).or_else(|| ids.first().cloned()) else {
-        return fail("company", "no companies exist yet — create one first".into(), json!({}));
+        return fail(
+            "company",
+            "no companies exist yet — create one first".into(),
+            json!({}),
+        );
     };
     match repository.get_company_doc(owner, &target).await {
         Ok(Some(doc)) => ok(
@@ -1494,14 +1834,22 @@ async fn company_overview(state: &AppState, owner: &str, slug: Option<&str>) -> 
                 "roles": doc.roles.len(),
             }),
         ),
-        Ok(None) => fail("company", format!("company '{target}' not found"), json!({})),
+        Ok(None) => fail(
+            "company",
+            format!("company '{target}' not found"),
+            json!({}),
+        ),
         Err(error) => fail("company", error.to_string(), json!({})),
     }
 }
 
 async fn company_tick(state: &AppState, owner: &str, slug: Option<&str>) -> Response {
     let Some(repository) = state.company_os() else {
-        return fail("company:tick", "no Company OS repository configured".into(), json!({}));
+        return fail(
+            "company:tick",
+            "no Company OS repository configured".into(),
+            json!({}),
+        );
     };
     let ids = match repository.list_company_ids(owner).await {
         Ok(ids) => ids,
@@ -1516,7 +1864,11 @@ async fn company_tick(state: &AppState, owner: &str, slug: Option<&str>) -> Resp
             format!("Loop tick recorded for '{}'", doc.name),
             json!({ "company_id": doc.company_id, "state": doc.state }),
         ),
-        Ok(None) => fail("company:tick", format!("company '{target}' not found"), json!({})),
+        Ok(None) => fail(
+            "company:tick",
+            format!("company '{target}' not found"),
+            json!({}),
+        ),
         Err(error) => fail("company:tick", error.to_string(), json!({})),
     }
 }
@@ -1527,7 +1879,11 @@ async fn hire(state: &AppState, arguments: &str) -> Response {
         return fail("hire", "usage: /hire <company> <bot>".into(), json!({}));
     };
     let Some(bot) = tokens.next() else {
-        return fail("hire", "usage: /hire <company> <bot>".into(), json!({ "company": company }));
+        return fail(
+            "hire",
+            "usage: /hire <company> <bot>".into(),
+            json!({ "company": company }),
+        );
     };
     ok(
         "hire",
@@ -1576,7 +1932,11 @@ async fn work(state: &AppState, owner: &str, arguments: &str) -> Response {
         payload: None,
     };
     match state.store.insert_task(&row).await {
-        Ok(()) => ok("work", format!("Work item '{}' created", title), json!({ "card": task_row_card_json(&row) })),
+        Ok(()) => ok(
+            "work",
+            format!("Work item '{}' created", title),
+            json!({ "card": task_row_card_json(&row) }),
+        ),
         Err(error) => fail("work", error.to_string(), json!({ "title": title })),
     }
 }
@@ -1631,12 +1991,19 @@ async fn resume_session(state: &AppState, owner: &str, thread_arg: Option<&str>)
             .collect();
         return ok(
             "resume",
-            format!("{} recent thread(s) — pass `/resume <thread-id>` to switch", rows.len()),
+            format!(
+                "{} recent thread(s) — pass `/resume <thread-id>` to switch",
+                rows.len()
+            ),
             json!({ "action": "resume_list", "threads": rows, "count": rows.len() }),
         );
     };
     let Ok(thread_id) = std::str::FromStr::from_str(raw_id) else {
-        return fail("resume", format!("invalid thread id '{raw_id}'"), json!({ "thread_id": raw_id }));
+        return fail(
+            "resume",
+            format!("invalid thread id '{raw_id}'"),
+            json!({ "thread_id": raw_id }),
+        );
     };
     match repo.get_thread(thread_id).await {
         Ok(Some(thread)) => {
@@ -1662,14 +2029,22 @@ async fn resume_session(state: &AppState, owner: &str, thread_arg: Option<&str>)
                 }),
             )
         }
-        Ok(None) => fail("resume", format!("thread '{raw_id}' not found"), json!({ "thread_id": raw_id })),
+        Ok(None) => fail(
+            "resume",
+            format!("thread '{raw_id}' not found"),
+            json!({ "thread_id": raw_id }),
+        ),
         Err(error) => fail("resume", error.to_string(), json!({ "thread_id": raw_id })),
     }
 }
 
 async fn undo_session(state: &AppState, owner: &str, thread_raw: &str) -> Response {
     if thread_raw.trim().is_empty() {
-        return fail("undo", "a thread_id in context is required to /undo".into(), json!({}));
+        return fail(
+            "undo",
+            "a thread_id in context is required to /undo".into(),
+            json!({}),
+        );
     }
     let Ok(thread_id) = std::str::FromStr::from_str(thread_raw.trim()) else {
         return fail("undo", "invalid thread_id in context".into(), json!({}));
@@ -1677,10 +2052,20 @@ async fn undo_session(state: &AppState, owner: &str, thread_raw: &str) -> Respon
     let repo = conv_repo(state, owner);
     let history = match repo.list_thread_history(thread_id, 500).await {
         Ok(history) => history,
-        Err(error) => return fail("undo", error.to_string(), json!({ "thread_id": thread_raw })),
+        Err(error) => {
+            return fail(
+                "undo",
+                error.to_string(),
+                json!({ "thread_id": thread_raw }),
+            )
+        }
     };
     let Some(latest) = history.last() else {
-        return fail("undo", "there is nothing to undo on this thread".into(), json!({ "thread_id": thread_raw }));
+        return fail(
+            "undo",
+            "there is nothing to undo on this thread".into(),
+            json!({ "thread_id": thread_raw }),
+        );
     };
     let undo_row = phoenix_storage_surrealdb::ThreadHistoryRow {
         id: format!("thist_{}", phoenix_core::MemoryId::new().simple()),
@@ -1702,7 +2087,11 @@ async fn undo_session(state: &AppState, owner: &str, thread_raw: &str) -> Respon
                 "previous_message_id": latest.previous_message_id,
             }),
         ),
-        Err(error) => fail("undo", error.to_string(), json!({ "thread_id": thread_raw })),
+        Err(error) => fail(
+            "undo",
+            error.to_string(),
+            json!({ "thread_id": thread_raw }),
+        ),
     }
 }
 
@@ -1713,13 +2102,19 @@ async fn export_session(
     format_arg: Option<&str>,
 ) -> Response {
     if thread_raw.trim().is_empty() {
-        return fail("export", "a thread_id in context is required to /export".into(), json!({}));
+        return fail(
+            "export",
+            "a thread_id in context is required to /export".into(),
+            json!({}),
+        );
     }
     let Ok(thread_id) = std::str::FromStr::from_str(thread_raw.trim()) else {
         return fail("export", "invalid thread_id in context".into(), json!({}));
     };
     let format = match format_arg.map(|f| f.trim().to_ascii_lowercase()).as_deref() {
-        None | Some("") | Some("md") | Some("markdown") => phoenix_storage_surrealdb::ExportFormat::Markdown,
+        None | Some("") | Some("md") | Some("markdown") => {
+            phoenix_storage_surrealdb::ExportFormat::Markdown
+        }
         Some("json") => phoenix_storage_surrealdb::ExportFormat::Json,
         Some("html") => phoenix_storage_surrealdb::ExportFormat::Html,
         Some(other) => {
@@ -1732,7 +2127,13 @@ async fn export_session(
     };
     let convs = conv_repo(state, owner);
     let runs = run_repo(state, owner);
-    match phoenix_storage_surrealdb::build_export_from_repositories(convs.as_ref(), runs.as_ref(), thread_id).await {
+    match phoenix_storage_surrealdb::build_export_from_repositories(
+        convs.as_ref(),
+        runs.as_ref(),
+        thread_id,
+    )
+    .await
+    {
         Ok(export) => {
             let content = match format {
                 phoenix_storage_surrealdb::ExportFormat::Json => {
@@ -1764,7 +2165,11 @@ async fn export_session(
                 }),
             )
         }
-        Err(error) => fail("export", error.to_string(), json!({ "thread_id": thread_raw })),
+        Err(error) => fail(
+            "export",
+            error.to_string(),
+            json!({ "thread_id": thread_raw }),
+        ),
     }
 }
 
@@ -1829,7 +2234,11 @@ async fn context_budget(state: &AppState, owner: &str, thread_raw: &str) -> Resp
 
 async fn clear_session(state: &AppState, owner: &str, thread_raw: &str) -> Response {
     if thread_raw.trim().is_empty() {
-        return fail("clear", "a thread_id in context is required to /clear".into(), json!({}));
+        return fail(
+            "clear",
+            "a thread_id in context is required to /clear".into(),
+            json!({}),
+        );
     }
     let Ok(thread_id) = std::str::FromStr::from_str(thread_raw.trim()) else {
         return fail("clear", "invalid thread_id in context".into(), json!({}));
@@ -1837,8 +2246,20 @@ async fn clear_session(state: &AppState, owner: &str, thread_raw: &str) -> Respo
     let repo = conv_repo(state, owner);
     match repo.get_thread(thread_id).await {
         Ok(Some(_)) => {}
-        Ok(None) => return fail("clear", "thread not found".into(), json!({ "thread_id": thread_raw })),
-        Err(error) => return fail("clear", error.to_string(), json!({ "thread_id": thread_raw })),
+        Ok(None) => {
+            return fail(
+                "clear",
+                "thread not found".into(),
+                json!({ "thread_id": thread_raw }),
+            )
+        }
+        Err(error) => {
+            return fail(
+                "clear",
+                error.to_string(),
+                json!({ "thread_id": thread_raw }),
+            )
+        }
     }
     let clear_row = phoenix_storage_surrealdb::ThreadHistoryRow {
         id: format!("thist_{}", phoenix_core::MemoryId::new().simple()),
@@ -1860,7 +2281,11 @@ async fn clear_session(state: &AppState, owner: &str, thread_raw: &str) -> Respo
                 "durable_history_preserved": true,
             }),
         ),
-        Err(error) => fail("clear", error.to_string(), json!({ "thread_id": thread_raw })),
+        Err(error) => fail(
+            "clear",
+            error.to_string(),
+            json!({ "thread_id": thread_raw }),
+        ),
     }
 }
 
@@ -1879,7 +2304,11 @@ async fn tools(state: &AppState, _principal: &Principal, filter: Option<&str>) -
         .unwrap_or_default();
     ok(
         "tools",
-        format!("{} visible tool(s) ({} total registered)", visible_names.len(), total),
+        format!(
+            "{} visible tool(s) ({} total registered)",
+            visible_names.len(),
+            total
+        ),
         json!({
             "visible_count": visible_names.len(),
             "total_count": total,
@@ -1891,7 +2320,11 @@ async fn tools(state: &AppState, _principal: &Principal, filter: Option<&str>) -
 async fn tools_off(state: &AppState, _principal: &Principal, arguments: &str) -> Response {
     let mut tokens = arguments.split_whitespace();
     let Some(tool) = tokens.next().map(str::trim).filter(|t| !t.is_empty()) else {
-        return fail("tools:off", "usage: /tools off <tool-name> [bot-name]".into(), json!({}));
+        return fail(
+            "tools:off",
+            "usage: /tools off <tool-name> [bot-name]".into(),
+            json!({}),
+        );
     };
     let bot_name = tokens.next();
     if let Some(bot_name) = bot_name {
@@ -1912,7 +2345,11 @@ async fn tools_off(state: &AppState, _principal: &Principal, arguments: &str) ->
                     format!("Removed '{tool}' from bot '{bot_name}' capabilities"),
                     json!({ "tool": tool, "bot": bot_name, "capabilities": caps }),
                 ),
-                Err(error) => fail("tools:off", error.to_string(), json!({ "tool": tool, "bot": bot_name })),
+                Err(error) => fail(
+                    "tools:off",
+                    error.to_string(),
+                    json!({ "tool": tool, "bot": bot_name }),
+                ),
             };
         }
     }
@@ -1958,12 +2395,26 @@ async fn permissions(state: &AppState, owner: &str) -> Response {
 }
 
 async fn permissions_auto(state: &AppState, _owner: &str, tier: Option<&str>) -> Response {
-    let valid = ["T0_observe", "T1_advise", "T2_execute_routine", "T3_self_direct", "T4_autonomous"];
+    let valid = [
+        "T0_observe",
+        "T1_advise",
+        "T2_execute_routine",
+        "T3_self_direct",
+        "T4_autonomous",
+    ];
     let Some(tier) = tier else {
-        return fail("permissions:auto", format!("usage: /permissions auto <{}>", valid.join("|")).into(), json!({}));
+        return fail(
+            "permissions:auto",
+            format!("usage: /permissions auto <{}>", valid.join("|")).into(),
+            json!({}),
+        );
     };
     if !valid.contains(&tier) {
-        return fail("permissions:auto", format!("tier must be one of {}", valid.join(", ")), json!({ "tier": tier }));
+        return fail(
+            "permissions:auto",
+            format!("tier must be one of {}", valid.join(", ")),
+            json!({ "tier": tier }),
+        );
     }
     let _ = state;
     ok(
@@ -1978,7 +2429,8 @@ async fn permissions_auto(state: &AppState, _owner: &str, tier: Option<&str>) ->
 async fn config_summary(state: &AppState) -> Response {
     ok(
         "config",
-        "Effective configuration (models, security, commands are configured in phoenix.toml)".into(),
+        "Effective configuration (models, security, commands are configured in phoenix.toml)"
+            .into(),
         json!({
             "default_model": state.config.default_model,
             "engine": state.config.database.engine,
@@ -2018,20 +2470,21 @@ async fn mcp(state: &AppState, principal: &Principal) -> Response {
 }
 
 async fn evolve(state: &AppState, name: Option<&str>, context: Option<&Value>) -> Response {
-    let resolved_name = name
-        .map(str::to_string)
-        .or_else(|| {
-            context
-                .and_then(|v| v.get("bot_name").or_else(|| v.get("bot_id")))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
+    let resolved_name = name.map(str::to_string).or_else(|| {
+        context
+            .and_then(|v| v.get("bot_name").or_else(|| v.get("bot_id")))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    });
     let bots = match state.store.list_bots(None, None, 500).await {
         Ok(bots) => bots,
         Err(error) => return fail("evolve", error.to_string(), json!({})),
     };
     let bot = match resolved_name.as_deref() {
-        Some(target) => bots.iter().find(|b| b.name == target || b.id == target).cloned(),
+        Some(target) => bots
+            .iter()
+            .find(|b| b.name == target || b.id == target)
+            .cloned(),
         None if bots.len() == 1 => bots.into_iter().next(),
         None => {
             return fail("evolve", "usage: /evolve <bot-name>".into(), json!({}));
@@ -2104,16 +2557,28 @@ async fn evolve_all(state: &AppState, owner: &str) -> Response {
 
 async fn evolution(state: &AppState, name: Option<&str>) -> Response {
     let Some(name) = name else {
-        return fail("evolution", "usage: /evolution <bot-name>".into(), json!({}));
+        return fail(
+            "evolution",
+            "usage: /evolution <bot-name>".into(),
+            json!({}),
+        );
     };
     let bots = match state.store.list_bots(None, None, 500).await {
         Ok(bots) => bots,
         Err(error) => return fail("evolution", error.to_string(), json!({})),
     };
     let Some(bot) = bots.iter().find(|b| b.name == name).cloned() else {
-        return fail("evolution", format!("bot '{name}' not found"), json!({ "name": name }));
+        return fail(
+            "evolution",
+            format!("bot '{name}' not found"),
+            json!({ "name": name }),
+        );
     };
-    let proposals = match state.store.list_bot_profile_proposals(&bot.id, None, 50).await {
+    let proposals = match state
+        .store
+        .list_bot_profile_proposals(&bot.id, None, 50)
+        .await
+    {
         Ok(proposals) => proposals,
         Err(error) => return fail("evolution", error.to_string(), json!({ "name": name })),
     };
@@ -2169,7 +2634,9 @@ async fn cost_report(state: &AppState, owner: &str) -> Response {
                     }));
                 }
             }
-            Err(error) => per_bot_errors.push(json!({ "bot": bot.name, "error": error.to_string() })),
+            Err(error) => {
+                per_bot_errors.push(json!({ "bot": bot.name, "error": error.to_string() }))
+            }
         }
     }
     // AL-06: `cost_micros` is only the sum of priced rows. When any row was
@@ -2211,12 +2678,7 @@ async fn cost_report(state: &AppState, owner: &str) -> Response {
     )
 }
 
-async fn review_diff(
-    state: &AppState,
-    owner: &str,
-    arguments: &str,
-    thread_raw: &str,
-) -> Response {
+async fn review_diff(state: &AppState, owner: &str, arguments: &str, thread_raw: &str) -> Response {
     let cwd = state
         .config
         .security
@@ -2288,7 +2750,11 @@ async fn review_diff(
             review,
             json!({ "action": "review", "stat": stat }),
         ),
-        Err(error) => fail("review", format!("review failed: {error}"), json!({ "stat": stat })),
+        Err(error) => fail(
+            "review",
+            format!("review failed: {error}"),
+            json!({ "stat": stat }),
+        ),
     }
 }
 
@@ -2384,7 +2850,10 @@ mod tests {
 
     #[test]
     fn v2_fleet_remapping_resolves_families() {
-        assert_eq!(fleet_remapping("fleet", "resume"), Some(("fleet:resume", String::new())));
+        assert_eq!(
+            fleet_remapping("fleet", "resume"),
+            Some(("fleet:resume", String::new()))
+        );
         assert_eq!(
             fleet_remapping("project", "create Alpha"),
             Some(("project:create", "Alpha".into()))

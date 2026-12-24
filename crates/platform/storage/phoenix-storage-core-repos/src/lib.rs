@@ -9,13 +9,13 @@ pub mod repositories {
     pub mod core;
     pub mod references;
     mod resume;
-    pub mod unification;
-    pub mod task_dispatch;
     pub mod swarm_repository;
+    pub mod task_dispatch;
+    pub mod unification;
 }
 
 pub use repositories::core::*;
 pub use repositories::references::*;
-pub use repositories::unification::*;
-pub use repositories::task_dispatch::*;
 pub use repositories::swarm_repository::*;
+pub use repositories::task_dispatch::*;
+pub use repositories::unification::*;

@@ -2,7 +2,7 @@ use lopdf::{content::Content as PdfContent, Document, Object};
 use rmcp::model::{ContentBlock, ErrorCode, ErrorData};
 use std::{fs, path::Path};
 
-pub async fn pdf_tool(
+pub(super) async fn pdf_tool(
     path: &str,
     operation: &str,
     cache_dir: &Path,
@@ -124,25 +124,23 @@ pub async fn pdf_tool(
             fn get_image_extension(dict: &lopdf::Dictionary) -> &'static str {
                 if let Ok(filter) = dict.get(b"Filter") {
                     match filter {
-                        Object::Name(name) => {
-                            match name.as_slice() {
-                                b"DCTDecode" => ".jpg",
-                                b"JBIG2Decode" => ".jbig2",
-                                b"JPXDecode" => ".jp2",
-                                b"CCITTFaxDecode" => ".tiff",
-                                b"FlateDecode" => {
-                                    if let Ok(cs) = dict.get(b"ColorSpace") {
-                                        if let Ok(name) = cs.as_name() {
-                                            if name == b"DeviceRGB" || name == b"DeviceGray" {
-                                                return ".png";
-                                            }
+                        Object::Name(name) => match name.as_slice() {
+                            b"DCTDecode" => ".jpg",
+                            b"JBIG2Decode" => ".jbig2",
+                            b"JPXDecode" => ".jp2",
+                            b"CCITTFaxDecode" => ".tiff",
+                            b"FlateDecode" => {
+                                if let Ok(cs) = dict.get(b"ColorSpace") {
+                                    if let Ok(name) = cs.as_name() {
+                                        if name == b"DeviceRGB" || name == b"DeviceGray" {
+                                            return ".png";
                                         }
                                     }
-                                    ".raw"
                                 }
-                                _ => ".raw",
+                                ".raw"
                             }
-                        }
+                            _ => ".raw",
+                        },
                         Object::Array(filters) => {
                             if let Some(Object::Name(name)) = filters.last() {
                                 match name.as_slice() {
@@ -348,8 +346,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_pdf_text_extraction() {
-        let test_pdf_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../tests/fixtures/test.pdf");
+        let test_pdf_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../tests/fixtures/test.pdf");
         let cache_dir = tempfile::tempdir().unwrap().keep();
 
         println!("Testing text extraction from: {}", test_pdf_path.display());
@@ -422,8 +420,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_pdf_invalid_operation() {
-        let test_pdf_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../tests/fixtures/test.pdf");
+        let test_pdf_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../tests/fixtures/test.pdf");
         let cache_dir = tempfile::tempdir().unwrap().keep();
 
         let result = pdf_tool(

@@ -270,7 +270,10 @@ mod tests {
 
         let with_detail = plain.with_detail(serde_json::json!({"tool": "search", "hits": 3}));
         let json = serde_json::to_value(&with_detail).expect("detailed event serializes");
-        assert_eq!(json["detail"], serde_json::json!({"tool": "search", "hits": 3}));
+        assert_eq!(
+            json["detail"],
+            serde_json::json!({"tool": "search", "hits": 3})
+        );
         let decoded: AuditEvent = serde_json::from_value(json).expect("detailed payload decodes");
         assert_eq!(decoded.detail, with_detail.detail);
     }

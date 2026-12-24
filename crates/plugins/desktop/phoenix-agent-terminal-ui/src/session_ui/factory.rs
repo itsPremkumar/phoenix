@@ -222,8 +222,7 @@ impl super::SessionUi {
                     let _ = tx.send(FactoryUpdate::Error {
                         session: active_session_id,
                         epoch,
-                        message: "timed out waiting for the Phoenix daemon response"
-                            .to_string(),
+                        message: "timed out waiting for the Phoenix daemon response".to_string(),
                     });
                 }
             }

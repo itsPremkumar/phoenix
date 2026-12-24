@@ -148,14 +148,14 @@ impl SurrealManagedSubagentRepository {
         Ok(!rows.is_empty())
     }
     async fn set_state_keyed(&self, key: SubagentKey<'_>, state: &str) -> Result<bool> {
-        self.update(key, "state = $state", vec![("state", value(state.to_owned()))])
-            .await
+        self.update(
+            key,
+            "state = $state",
+            vec![("state", value(state.to_owned()))],
+        )
+        .await
     }
-    async fn set_checkpoint_keyed(
-        &self,
-        key: SubagentKey<'_>,
-        checkpoint: &str,
-    ) -> Result<bool> {
+    async fn set_checkpoint_keyed(&self, key: SubagentKey<'_>, checkpoint: &str) -> Result<bool> {
         self.update(
             key,
             "checkpoint = $checkpoint, last_heartbeat_at = $now",

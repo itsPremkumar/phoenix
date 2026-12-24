@@ -11,7 +11,10 @@ pub enum SignalImmediacy {
 }
 
 impl SignalImmediacy {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -41,7 +44,10 @@ pub enum SignalDestination {
 }
 
 impl SignalDestination {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -74,7 +80,10 @@ pub enum ObligationType {
 }
 
 impl ObligationType {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {

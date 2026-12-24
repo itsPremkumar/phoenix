@@ -666,8 +666,8 @@ mod tests {
 
         // The event family keeps its sequence, because that table defines it.
         let content = domain_record(Some(7)).into_content("events");
-        let read_back = ProjectDomainRecord::from_value(content)
-            .expect("event content stays readable");
+        let read_back =
+            ProjectDomainRecord::from_value(content).expect("event content stays readable");
         assert_eq!(read_back.sequence, Some(7));
     }
 

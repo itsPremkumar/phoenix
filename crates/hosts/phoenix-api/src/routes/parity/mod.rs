@@ -1,32 +1,32 @@
-pub use phoenix_api_shared_helpers::parity_helpers::*;
 use phoenix_api_kernel::AppState;
+pub use phoenix_api_shared_helpers::parity_helpers::*;
 
-pub use phoenix_api_parity_rest::agents_ext;
+pub use phoenix_api_parity_completion::completion;
+pub use phoenix_api_parity_completion::completion_engine;
 pub use phoenix_api_parity_ext::apex_tail;
 pub use phoenix_api_parity_ext::arena_ext;
 pub use phoenix_api_parity_ext::autonomy;
-pub use phoenix_api_parity_rest::channels_ext;
-pub use phoenix_api_parity_rest::company_ops;
-pub use phoenix_api_parity_completion::completion;
-pub use phoenix_api_parity_completion::completion_engine;
 pub use phoenix_api_parity_ext::evolution_ext;
-pub use phoenix_api_parity_rest::free_router;
 pub use phoenix_api_parity_ext::gateway_aliases;
 pub use phoenix_api_parity_ext::goals_ext;
-pub use phoenix_api_parity_rest::harness;
 pub use phoenix_api_parity_ext::integrations;
-pub use phoenix_api_parity_rest::intelligence;
 pub use phoenix_api_parity_ext::mcp_ext;
 pub use phoenix_api_parity_ext::missions_ext;
 pub use phoenix_api_parity_ext::mods_ext;
-pub use phoenix_api_parity_rest::office;
-pub use phoenix_api_parity_rest::ops_tail;
 pub use phoenix_api_parity_peer::peer_delivery;
-pub use phoenix_api_parity_peer_ext::peer_discovery;
 pub use phoenix_api_parity_peer::peer_github;
 pub use phoenix_api_parity_peer::peer_invite;
-pub use phoenix_api_parity_peer_ext::peer_network;
 pub use phoenix_api_parity_peer::peer_pairing_throttle;
+pub use phoenix_api_parity_peer_ext::peer_discovery;
+pub use phoenix_api_parity_peer_ext::peer_network;
+pub use phoenix_api_parity_rest::agents_ext;
+pub use phoenix_api_parity_rest::channels_ext;
+pub use phoenix_api_parity_rest::company_ops;
+pub use phoenix_api_parity_rest::free_router;
+pub use phoenix_api_parity_rest::harness;
+pub use phoenix_api_parity_rest::intelligence;
+pub use phoenix_api_parity_rest::office;
+pub use phoenix_api_parity_rest::ops_tail;
 pub use phoenix_api_parity_rest::projects;
 pub use phoenix_api_parity_rest::scheduled;
 pub use phoenix_api_parity_rest::surfaces;
@@ -82,6 +82,3 @@ pub fn router() -> Router<AppState> {
     merge_route_group!("tail", tail::router());
     router
 }
-
-
-

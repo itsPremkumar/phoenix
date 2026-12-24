@@ -446,6 +446,11 @@ export function sha256Hex(bytes) {
   return crypto.createHash("sha256").update(bytes).digest("hex");
 }
 
+/** Normalize UTF-8 source text to the repository's LF convention before hashing or parsing. */
+export function canonicalSourceBytes(bytes) {
+  return Buffer.from(Buffer.from(bytes).toString("utf8").replace(/\r\n?/g, "\n"), "utf8");
+}
+
 function requireModelAuthority(doc) {
   if (doc.schema_version !== 1) throw new Error("models.toml: schema_version must be 1");
   if (!Array.isArray(doc.models) || !doc.models.length) throw new Error("models.toml: models must be a non-empty array");
@@ -514,8 +519,8 @@ export function formatCaseCollisions(collisions) {
 export function computeArtifacts(root = SCRIPT_ROOT, { reportWarnings = true } = {}) {
   const modelPath = path.join(root, PATHS.models);
   const providerPath = path.join(root, PATHS.providers);
-  const modelBytes = fs.readFileSync(modelPath);
-  const providerBytes = fs.readFileSync(providerPath);
+  const modelBytes = canonicalSourceBytes(fs.readFileSync(modelPath));
+  const providerBytes = canonicalSourceBytes(fs.readFileSync(providerPath));
   const models = requireModelAuthority(parseToml(modelBytes.toString("utf8"), PATHS.models));
   const providers = requireProviderAuthority(parseToml(providerBytes.toString("utf8"), PATHS.providers));
   // Refuse to emit a partial catalog: a truncated authority would otherwise

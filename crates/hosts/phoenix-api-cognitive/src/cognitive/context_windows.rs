@@ -44,7 +44,9 @@ async fn list_context_windows(
 ) -> Response {
     let id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
-        Err(_) => return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(_) => {
+            return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid thread id")
+        }
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let mut windows = match state
@@ -54,7 +56,10 @@ async fn list_context_windows(
     {
         Ok(windows) => windows,
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &error.public_message(),
+            );
         }
     };
     windows.reverse();
@@ -72,7 +77,9 @@ async fn get_context_window(
 ) -> Response {
     let id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
-        Err(_) => return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(_) => {
+            return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid thread id")
+        }
     };
     let window = match state
         .context_windows()
@@ -87,7 +94,10 @@ async fn get_context_window(
             );
         }
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &error.public_message(),
+            );
         }
     };
     let offset = query.offset.unwrap_or(0);
@@ -99,7 +109,10 @@ async fn get_context_window(
     {
         Ok(messages) => messages,
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &error.public_message(),
+            );
         }
     };
     let total = state
@@ -135,7 +148,9 @@ async fn search_context_windows(
 ) -> Response {
     let id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
-        Err(_) => return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(_) => {
+            return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid thread id")
+        }
     };
     let Some(term) = query
         .q
@@ -143,7 +158,10 @@ async fn search_context_windows(
         .map(str::trim)
         .filter(|term| !term.is_empty())
     else {
-        return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "the search needs a `q` term");
+        return phoenix_api_kernel::api_error(
+            StatusCode::BAD_REQUEST,
+            "the search needs a `q` term",
+        );
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let (hits, strategy) = match state
@@ -153,7 +171,10 @@ async fn search_context_windows(
     {
         Ok(result) => result,
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &error.public_message(),
+            );
         }
     };
     Json(json!({

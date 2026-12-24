@@ -337,8 +337,8 @@ mod tests {
             ..Default::default()
         });
         let registry = ModelRegistry::build(&config.models, &config.providers);
-        let adapter = crate::adapters::ProviderAdapter::new(
-            crate::adapters::AdapterConfig::from_parts(
+        let adapter =
+            crate::adapters::ProviderAdapter::new(crate::adapters::AdapterConfig::from_parts(
                 "google",
                 phoenix_core::ProviderKind::Gemini,
                 phoenix_config::WireApi::ChatCompletions,
@@ -347,10 +347,14 @@ mod tests {
                 1_000,
                 0,
                 std::collections::HashMap::new(),
-            ),
-        )
-        .expect("the adapter builds without a network");
-        let router = Arc::new(ModelRouter::new(vec![Arc::new(adapter)], registry, None, None));
+            ))
+            .expect("the adapter builds without a network");
+        let router = Arc::new(ModelRouter::new(
+            vec![Arc::new(adapter)],
+            registry,
+            None,
+            None,
+        ));
         let plugin = ModelCatalogPlugin::new(&config, router, RbacPolicy::default_policy())
             .expect("the plugin builds");
 

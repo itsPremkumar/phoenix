@@ -3,15 +3,18 @@ use crate::{
     SwarmStrategy, SwarmTaskRow, TaskRepository, WorkforceEventRow,
 };
 use async_trait::async_trait;
-use phoenix_core::{GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId, TaskState};
-use std::{
-    collections::HashSet,
-    str::FromStr,
-    sync::Arc,
+use phoenix_core::{
+    GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId, TaskState,
 };
+use std::{collections::HashSet, str::FromStr, sync::Arc};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
-use crate::{engine::value, error::SurrealError, repositories::core::{GoalTaskPlanApproval, TaskRecord}, SurrealCoreStore};
+use crate::{
+    engine::value,
+    error::SurrealError,
+    repositories::core::{GoalTaskPlanApproval, TaskRecord},
+    SurrealCoreStore,
+};
 use phoenix_storage_records::records::workforce::{MAX_SWARM_CONCURRENCY, MAX_SWARM_MEMBERS};
 
 #[derive(Debug, Clone, SurrealValue)]

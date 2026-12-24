@@ -57,3 +57,5 @@ optional = true
 version = "0.23"
 default-features = false
 optional = true
+
+[lints]

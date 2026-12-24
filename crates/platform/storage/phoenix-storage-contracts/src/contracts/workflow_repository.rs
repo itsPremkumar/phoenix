@@ -63,6 +63,20 @@ pub enum WorkflowPlanApprovalOutcome {
     NotDraft { state: String },
 }
 
+/// One bounded keyset-paginated page of workflow triggers.
+///
+/// Pass `next_cursor` back to [`WorkflowRepository::list_workflow_triggers_page`]
+/// to continue in the same stable `(created_at, record_id)` order. A missing
+/// cursor marks the end of the current listing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkflowTriggerPage {
+    pub triggers: Vec<WorkflowTriggerRow>,
+    pub next_cursor: Option<String>,
+}
+
+/// Maximum number of rows returned by one workflow-trigger page query.
+pub const WORKFLOW_TRIGGER_PAGE_MAX: usize = 500;
+
 /// What an atomic approval commit did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkflowApprovalCommitOutcome {
@@ -139,6 +153,18 @@ pub trait WorkflowRepository: Send + Sync {
         &self,
         workflow_id: Option<&str>,
     ) -> Result<Vec<WorkflowTriggerRow>>;
+    /// Return one bounded trigger page ordered by `created_at`, then record ID.
+    /// `None` leaves workflow IDs unfiltered. `Some` returns only rows whose
+    /// workflow ID is in the supplied slice, including no rows for an empty
+    /// slice. The cursor is opaque and must be taken from a previous page with
+    /// the same workflow filter. Implementors clamp `limit` to
+    /// [`WORKFLOW_TRIGGER_PAGE_MAX`].
+    async fn list_workflow_triggers_page(
+        &self,
+        workflow_ids: Option<&[String]>,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<WorkflowTriggerPage>;
     async fn get_workflow_trigger(&self, id: &str) -> Result<Option<WorkflowTriggerRow>>;
     async fn set_workflow_trigger_state(&self, id: &str, state: &str) -> Result<bool>;
     async fn mark_workflow_trigger_fired(&self, id: &str, due_at: Option<&str>) -> Result<bool>;

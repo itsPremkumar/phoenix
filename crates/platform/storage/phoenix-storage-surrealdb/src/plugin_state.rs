@@ -41,8 +41,9 @@ impl PluginStateStore for SurrealPluginStateStore {
     fn load(&self) -> Result<RegistryState, RegistryError> {
         let repo = self.unification.clone();
         let owner = self.owner_id.clone();
-        let rows = tokio::task::block_in_place(|| self.handle.block_on(repo.list_plugin_states(&owner)))
-            .map_err(|error| RegistryError::Io(error.to_string()))?;
+        let rows =
+            tokio::task::block_in_place(|| self.handle.block_on(repo.list_plugin_states(&owner)))
+                .map_err(|error| RegistryError::Io(error.to_string()))?;
         let mut state = RegistryState::default();
         for row in rows {
             let Some(config) = row.config_json else {

@@ -9,8 +9,13 @@ pub const SESSION_CONTRACT_VERSION: &str = "1";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TuiStreamEvent {
-    Started { run_id: String },
-    TextDelta { run_id: String, text: String },
+    Started {
+        run_id: String,
+    },
+    TextDelta {
+        run_id: String,
+        text: String,
+    },
     ToolCallStarted {
         run_id: String,
         call_id: String,
@@ -27,7 +32,10 @@ pub enum TuiStreamEvent {
         run_id: String,
         unified_diff: String,
     },
-    Completed { message_id: String, run_id: String },
+    Completed {
+        message_id: String,
+        run_id: String,
+    },
     Error {
         message: String,
         cancelled: bool,

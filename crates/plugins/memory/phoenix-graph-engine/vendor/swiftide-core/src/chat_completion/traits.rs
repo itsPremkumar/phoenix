@@ -7,10 +7,10 @@ use std::{borrow::Cow, pin::Pin, sync::Arc};
 use crate::AgentContext;
 
 use super::{
-    ToolCall, ToolOutput, ToolSpec,
     chat_completion_request::ChatCompletionRequest,
     chat_completion_response::ChatCompletionResponse,
     errors::{LanguageModelError, ToolError},
+    ToolCall, ToolOutput, ToolSpec,
 };
 
 pub type ChatCompletionStream =

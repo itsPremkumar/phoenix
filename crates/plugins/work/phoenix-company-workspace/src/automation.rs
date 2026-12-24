@@ -3,27 +3,17 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "on", rename_all = "snake_case")]
 pub enum Trigger {
-    CardMovedTo {
-        status: String,
-    },
+    CardMovedTo { status: String },
     SessionConcluded,
-    MessageInRoom {
-        room: String,
-    },
+    MessageInRoom { room: String },
     BotOverloaded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Action {
-    PostMessage {
-        room: String,
-        text: String,
-    },
-    CreateCard {
-        title: String,
-        status: String,
-    },
+    PostMessage { room: String, text: String },
+    CreateCard { title: String, status: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

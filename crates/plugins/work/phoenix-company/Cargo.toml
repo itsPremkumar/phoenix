@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-company"
+publish = false
 description = "Multi-tenant Company OS, department hierarchies, Apex executive loops, and enterprise releases"
 version.workspace = true
 edition.workspace = true
@@ -25,3 +26,5 @@ uuid.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
+
+[lints]

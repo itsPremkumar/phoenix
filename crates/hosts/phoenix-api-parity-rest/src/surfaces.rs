@@ -1971,10 +1971,7 @@ pub async fn free_probe(
     let mut available_models = Vec::new();
     let mut errors = Vec::new();
     let agent = state.agent.clone();
-    let probe_ids: Vec<String> = candidates
-        .iter()
-        .map(|(id, _)| id.clone())
-        .collect();
+    let probe_ids: Vec<String> = candidates.iter().map(|(id, _)| id.clone()).collect();
     let probe_results = futures_util::stream::iter(probe_ids)
         .map(|provider_id| {
             let agent = agent.clone();
@@ -3045,7 +3042,9 @@ mod background_job_tests {
             &egress
         )
         .is_err());
-        assert!(super::validate_provider_resolved_addresses("empty.example", &[], &egress).is_err());
+        assert!(
+            super::validate_provider_resolved_addresses("empty.example", &[], &egress).is_err()
+        );
     }
 
     #[tokio::test]
@@ -3116,16 +3115,20 @@ mod background_job_tests {
         )
         .is_ok());
 
-        assert!(
-            super::resolve_provider_runtime_addresses("http://10.0.0.4/v1", false, &private_refused)
-                .await
-                .is_err()
-        );
-        assert!(
-            super::resolve_provider_runtime_addresses("http://10.0.0.4/v1", false, &private_allowed)
-                .await
-                .is_ok()
-        );
+        assert!(super::resolve_provider_runtime_addresses(
+            "http://10.0.0.4/v1",
+            false,
+            &private_refused
+        )
+        .await
+        .is_err());
+        assert!(super::resolve_provider_runtime_addresses(
+            "http://10.0.0.4/v1",
+            false,
+            &private_allowed
+        )
+        .await
+        .is_ok());
     }
 
     #[test]

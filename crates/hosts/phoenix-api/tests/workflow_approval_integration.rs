@@ -24,13 +24,16 @@ mod support {
     include!("support/json.rs");
 }
 
-use support::{json as response_json, request_simple as request};
+use support::{
+    json as response_json, request_simple as request, request_simple_with_principal as request_as,
+};
 
 use phoenix_api::workflow_executor::{
     RunApprovalLedger, WorkflowExecutor, APPROVED_EVENT, AWAITING_APPROVAL_EVENT,
     AWAITING_APPROVAL_STATE, RECONCILIATION_STATE,
 };
 use phoenix_core::PhoenixError;
+use phoenix_security::identity::{Principal, Role, UserId};
 
 type CoreResult<T> = phoenix_core::Result<T>;
 
@@ -236,6 +239,25 @@ impl Fixture {
 
 fn approval_graph() -> Value {
     json!({"nodes": {"gate": {"type": "approval"}}, "edges": []})
+}
+
+async fn create_workflow_as(app: &Router, principal: &Principal) -> String {
+    let response = request_as(
+        app,
+        "POST",
+        "/api/workflows",
+        Some(json!({
+            "name": format!("pagination-{}", uuid::Uuid::now_v7().simple()),
+            "graph": {"nodes": {}, "edges": []}
+        })),
+        Some(principal.clone()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response_json(response).await["id"]
+        .as_str()
+        .expect("created workflow id")
+        .to_owned()
 }
 
 // ---------------------------------------------------------------------------
@@ -610,6 +632,198 @@ async fn trigger_storage_read_failures_are_not_reported_as_empty_or_missing() {
     };
     assert_eq!(fired_status, StatusCode::INTERNAL_SERVER_ERROR);
     fire_fixture.cleanup().await;
+}
+
+#[tokio::test]
+async fn trigger_list_pages_are_bounded_and_never_expose_another_owner() {
+    let fixture = fixture().await;
+    let principal = Principal::user(
+        UserId::new(),
+        "trigger-pagination@example.invalid",
+        [Role::Operator].into_iter().collect(),
+    );
+    let invalid_cursor = request_as(
+        &fixture.app,
+        "GET",
+        "/api/workflows/triggers?cursor=invalid",
+        None,
+        Some(principal.clone()),
+    )
+    .await;
+    assert_eq!(invalid_cursor.status(), StatusCode::BAD_REQUEST);
+
+    let owned_workflow = create_workflow_as(&fixture.app, &principal).await;
+    let second_owned_workflow = create_workflow_as(&fixture.app, &principal).await;
+    let foreign_workflow = "foreign-workflow-for-trigger-pagination";
+    let foreign_workflow_result = fixture
+        .repositories
+        .workflows
+        .insert_workflow(&WorkflowRow {
+            id: foreign_workflow.to_owned(),
+            name: "foreign workflow".to_owned(),
+            description: None,
+            graph: "{}".to_owned(),
+            executor: "default".to_owned(),
+            state: "draft".to_owned(),
+            owner_id: Some("other-owner".to_owned()),
+            created_at: "2026-12-24T00:00:00Z".to_owned(),
+            updated_at: None,
+        })
+        .await;
+    assert!(
+        foreign_workflow_result.is_ok(),
+        "the isolated foreign workflow is inserted: {foreign_workflow_result:?}"
+    );
+
+    for index in 0..3 {
+        let foreign_trigger_result = fixture
+            .repositories
+            .workflows
+            .insert_workflow_trigger(&WorkflowTriggerRow {
+                id: format!("foreign-trigger-{index}"),
+                workflow_id: foreign_workflow.to_owned(),
+                kind: "manual".to_owned(),
+                pattern: "manual".to_owned(),
+                enabled: true,
+                due_at: None,
+                last_fired_at: None,
+                state: "armed".to_owned(),
+                payload: "{}".to_owned(),
+                created_at: format!("2026-12-24T00:00:0{index}Z"),
+            })
+            .await;
+        assert!(
+            foreign_trigger_result.is_ok(),
+            "foreign trigger {index} is inserted: {foreign_trigger_result:?}"
+        );
+    }
+
+    for index in 0..5 {
+        let insert_result = fixture
+            .repositories
+            .workflows
+            .insert_workflow_trigger(&WorkflowTriggerRow {
+                id: format!("owned-trigger-{index}"),
+                workflow_id: owned_workflow.clone(),
+                kind: "manual".to_owned(),
+                pattern: "manual".to_owned(),
+                enabled: true,
+                due_at: None,
+                last_fired_at: None,
+                state: "armed".to_owned(),
+                payload: "{}".to_owned(),
+                created_at: format!("2026-12-24T00:00:{:02}Z", index + 10),
+            })
+            .await;
+        assert!(
+            insert_result.is_ok(),
+            "owned trigger {index} is inserted: {insert_result:?}"
+        );
+    }
+    let mut cursor: Option<String> = None;
+    let mut ids = Vec::new();
+    loop {
+        let path = match cursor.as_deref() {
+            Some(cursor) => format!(
+                "/api/workflows/triggers?limit=2&cursor={}",
+                cursor.replace('\u{1f}', "%1F")
+            ),
+            None => "/api/workflows/triggers?limit=2".to_owned(),
+        };
+        let response = request_as(&fixture.app, "GET", &path, None, Some(principal.clone())).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response_json(response).await;
+        let data = match body["data"].as_array() {
+            Some(data) => data,
+            None => {
+                assert!(
+                    body["data"].is_array(),
+                    "trigger page includes data: {body}"
+                );
+                continue;
+            }
+        };
+        assert!(data.len() <= 2, "the API must honor its page limit");
+        assert!(
+            data.iter()
+                .all(|trigger| trigger["workflow_id"] == owned_workflow
+                    || trigger["workflow_id"] == second_owned_workflow),
+            "trigger page contains only workflows owned by the caller: {body}"
+        );
+        ids.extend(
+            data.iter()
+                .filter_map(|trigger| trigger["id"].as_str().map(str::to_owned)),
+        );
+        let next_cursor = body["next_cursor"].as_str().map(str::to_owned);
+        assert!(
+            next_cursor
+                .as_deref()
+                .is_none_or(|cursor| !cursor.contains("foreign-trigger")),
+            "the pagination cursor must not reveal an inaccessible trigger ID"
+        );
+        if next_cursor.is_none() {
+            break;
+        }
+        assert_ne!(cursor, next_cursor, "page cursors must advance");
+        cursor = next_cursor;
+    }
+
+    assert_eq!(ids.len(), 5);
+    let unique: std::collections::HashSet<&String> = ids.iter().collect();
+    assert_eq!(unique.len(), 5, "pagination must not repeat trigger IDs");
+
+    let mut due_cursor: Option<String> = None;
+    let mut due_ids = Vec::new();
+    loop {
+        let path = match due_cursor.as_deref() {
+            Some(cursor) => format!(
+                "/api/workflows/triggers/due?limit=2&cursor={}",
+                cursor.replace('\u{1f}', "%1F")
+            ),
+            None => "/api/workflows/triggers/due?limit=2".to_owned(),
+        };
+        let response = request_as(&fixture.app, "GET", &path, None, Some(principal.clone())).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response_json(response).await;
+        let data = match body["data"].as_array() {
+            Some(data) => data,
+            None => {
+                assert!(
+                    body["data"].is_array(),
+                    "due trigger page includes data: {body}"
+                );
+                continue;
+            }
+        };
+        assert!(
+            data.len() <= 2,
+            "the due trigger route must honor its page limit"
+        );
+        assert!(
+            data.iter()
+                .all(|trigger| trigger["workflow_id"] == owned_workflow
+                    || trigger["workflow_id"] == second_owned_workflow),
+            "due trigger page contains only workflows owned by the caller: {body}"
+        );
+        due_ids.extend(
+            data.iter()
+                .filter_map(|trigger| trigger["id"].as_str().map(str::to_owned)),
+        );
+        let next_cursor = body["next_cursor"].as_str().map(str::to_owned);
+        if next_cursor.is_none() {
+            break;
+        }
+        assert_ne!(due_cursor, next_cursor, "due trigger cursors must advance");
+        due_cursor = next_cursor;
+    }
+    assert_eq!(due_ids.len(), 5);
+    let unique_due: std::collections::HashSet<&String> = due_ids.iter().collect();
+    assert_eq!(
+        unique_due.len(),
+        5,
+        "due pagination must not repeat trigger IDs"
+    );
+    fixture.cleanup().await;
 }
 
 #[tokio::test]
@@ -1468,6 +1682,21 @@ impl WorkflowRepository for InterceptingRepository {
             ));
         }
         self.inner.list_workflow_triggers(workflow_id).await
+    }
+    async fn list_workflow_triggers_page(
+        &self,
+        workflow_ids: Option<&[String]>,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> CoreResult<phoenix_storage_surrealdb::WorkflowTriggerPage> {
+        if matches!(self.mode, Intercept::FailTriggerList) {
+            return Err(PhoenixError::Storage(
+                "injected trigger list failure".into(),
+            ));
+        }
+        self.inner
+            .list_workflow_triggers_page(workflow_ids, cursor, limit)
+            .await
     }
     async fn get_workflow_trigger(&self, id: &str) -> CoreResult<Option<WorkflowTriggerRow>> {
         if matches!(self.mode, Intercept::FailTriggerRead) {

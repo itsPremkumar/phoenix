@@ -39,17 +39,9 @@ impl MetaTask {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MetaEdit {
-    Insert {
-        after_line: usize,
-        text: String,
-    },
-    Replace {
-        line: usize,
-        text: String,
-    },
-    Remove {
-        line: usize,
-    },
+    Insert { after_line: usize, text: String },
+    Replace { line: usize, text: String },
+    Remove { line: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

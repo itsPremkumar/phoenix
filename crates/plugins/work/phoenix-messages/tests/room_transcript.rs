@@ -59,7 +59,11 @@ async fn a_system_ack_is_a_notice_and_not_a_transcript_message() {
         .list_notices(&room, 50)
         .await
         .expect("list the notices");
-    assert_eq!(notices.len(), 1, "the ACK must remain a notice: {notices:?}");
+    assert_eq!(
+        notices.len(),
+        1,
+        "the ACK must remain a notice: {notices:?}"
+    );
     assert_eq!(notices[0].id, "gmsg_ack");
     assert_eq!(notices[0].kind, "system_ack");
 }

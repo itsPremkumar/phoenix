@@ -28,3 +28,5 @@ tokio.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 futures-util.workspace = true
+
+[lints]

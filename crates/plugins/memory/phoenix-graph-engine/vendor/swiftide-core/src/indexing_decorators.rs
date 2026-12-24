@@ -2,8 +2,8 @@ use std::fmt::Debug;
 
 use crate::chat_completion::{ChatCompletionRequest, ChatCompletionResponse};
 use crate::stream_backoff::{StreamBackoff, TokioSleeper};
+use crate::{prompt::Prompt, EmbeddingModel, Embeddings, SimplePrompt};
 use crate::{ChatCompletion, ChatCompletionStream};
-use crate::{EmbeddingModel, Embeddings, SimplePrompt, prompt::Prompt};
 
 use crate::chat_completion::errors::LanguageModelError;
 use anyhow::Result;
@@ -151,8 +151,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     #[derive(Debug, Clone)]
     struct MockSimplePrompt {

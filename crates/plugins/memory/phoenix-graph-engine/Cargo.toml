@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-graph-engine"
+publish = false
 description = "Graph engineering platform: 4-graph domains, Graph of Thoughts, HippoRAG associative memory, topologies, and SurrealDB multi-model intelligence, plus the RAG pipeline (vendored Swiftide), tree-sitter code graph, agent topology store and code intelligence (the former phoenix-rag, phoenix-codegraph, phoenix-agent-graph-store and phoenix-codeintel crates). Its durable records are owned by phoenix-storage-surrealdb."
 version.workspace = true
 edition.workspace = true
@@ -61,3 +62,5 @@ version = "0.33"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tempfile.workspace = true
 
+
+[lints]

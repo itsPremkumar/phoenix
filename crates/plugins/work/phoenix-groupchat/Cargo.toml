@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-groupchat"
+publish = false
 description = "Multi-agent group chat and peer message exchange plugin for Phoenix"
 version.workspace = true
 edition.workspace = true
@@ -23,3 +24,5 @@ uuid = { workspace = true, features = ["v5"] }
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

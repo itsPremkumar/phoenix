@@ -17,10 +17,10 @@ use crate::{
         token_usage::{ProviderUsage, Usage},
     },
     errors::ProviderError,
-    phoenix_mode::PhoenixMode,
     maybe_send::{MaybeSend, MaybeSync},
     model::ModelConfig,
     permission::PermissionConfirmation,
+    phoenix_mode::PhoenixMode,
     retry::RetryConfig,
     thinking::ThinkingEffortSupport,
 };
@@ -121,7 +121,10 @@ impl ProviderMetadata {
     /// Adapter helper: store the id already resolved by operator config
     /// (`Config::default_model_id()`), without re-resolving or inventing one.
     #[must_use]
-    pub fn with_resolved_default_model(mut self, resolved_default_model: impl Into<String>) -> Self {
+    pub fn with_resolved_default_model(
+        mut self,
+        resolved_default_model: impl Into<String>,
+    ) -> Self {
         self.default_model = resolved_default_model.into();
         self
     }
@@ -663,7 +666,11 @@ pub trait Provider: MaybeSend + MaybeSync {
         ))
     }
 
-    async fn update_mode(&self, _session_id: &str, _mode: PhoenixMode) -> Result<(), ProviderError> {
+    async fn update_mode(
+        &self,
+        _session_id: &str,
+        _mode: PhoenixMode,
+    ) -> Result<(), ProviderError> {
         Ok(())
     }
 
@@ -910,7 +917,10 @@ mod tests {
         let (message, _) = collect_stream(Box::pin(stream)).await.unwrap();
 
         assert_eq!(message.content.len(), 2);
-        match (&message.content.first().unwrap(), &message.content.get(1).unwrap()) {
+        match (
+            &message.content.first().unwrap(),
+            &message.content.get(1).unwrap(),
+        ) {
             (MessageContentBlock::Thinking(a), MessageContentBlock::Thinking(b)) => {
                 assert_eq!(a.thinking, "first");
                 assert_eq!(a.signature, "sig-a");
@@ -956,7 +966,10 @@ mod tests {
         let (message, _) = collect_stream(Box::pin(stream)).await.unwrap();
 
         assert_eq!(message.content.len(), 2);
-        match (&message.content.first().unwrap(), &message.content.get(1).unwrap()) {
+        match (
+            &message.content.first().unwrap(),
+            &message.content.get(1).unwrap(),
+        ) {
             (MessageContentBlock::Thinking(a), MessageContentBlock::Thinking(b)) => {
                 assert_eq!(a.thinking, "first");
                 assert_eq!(a.signature, "sig-a");

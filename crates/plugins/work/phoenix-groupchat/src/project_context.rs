@@ -220,7 +220,11 @@ fn board_section(tasks: &[String]) -> (String, bool) {
         return (String::new(), truncated);
     }
     (
-        format!("Open board tasks ({}):\n{}\n", lines.len(), lines.join("\n")),
+        format!(
+            "Open board tasks ({}):\n{}\n",
+            lines.len(),
+            lines.join("\n")
+        ),
         truncated,
     )
 }
@@ -317,7 +321,9 @@ mod tests {
             description: Some(huge.clone()),
             instructions: Some(huge.clone()),
             crew: (0..100).map(|index| format!("crew-{index}")).collect(),
-            open_tasks: (0..100).map(|index| format!("task-{index} {huge}")).collect(),
+            open_tasks: (0..100)
+                .map(|index| format!("task-{index} {huge}"))
+                .collect(),
             recent_messages: (0..100)
                 .map(|index| format!("bot-{index}: {huge}"))
                 .collect(),

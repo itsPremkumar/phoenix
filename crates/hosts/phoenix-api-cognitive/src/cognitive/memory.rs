@@ -1016,7 +1016,8 @@ async fn substrate_lifecycle_run(
                                     dedup_key: format!("prospective:{id}"),
                                     source: "memory.prospective".into(),
                                     source_event_id: Some(id.clone()),
-                                    title: phoenix_memory::truncate_utf8(&rec.content, 100).to_string(),
+                                    title: phoenix_memory::truncate_utf8(&rec.content, 100)
+                                        .to_string(),
                                     summary: rec.summary.unwrap_or_else(|| rec.content.clone()),
                                     evidence: json!({
                                         "record_id": id,
@@ -3155,7 +3156,10 @@ mod tests {
             now,
         );
         assert_eq!(
-            working.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            working
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
             ["live", "no-expiry"],
             "an expired working slot is history, not a recall hit"
         );

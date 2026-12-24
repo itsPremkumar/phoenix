@@ -4,10 +4,10 @@
 //! schema is applied, the records are written, the HNSW index and the full-text
 //! index are queried, and the graph is walked.
 
-use phoenix_storage_surrealdb::{MemoryRepository, StorageHealthRepository};
 use phoenix_storage_surrealdb::{
     MemoryRecord, RecallQuery, RunRecord, SurrealCoreStore, SurrealEngine, SurrealMemoryStore,
 };
+use phoenix_storage_surrealdb::{MemoryRepository, StorageHealthRepository};
 
 /// A record, with only the fields the tests care about filled in.
 fn record(
@@ -156,8 +156,12 @@ async fn duplicate_pruning_keeps_one_record_and_cleans_its_native_projections() 
             .await
             .expect("store native vector projection");
     }
-    let mut keeper =
-        phoenix_storage_surrealdb::MemoryRow::new("keeper", "semantic", "workspace", "different memory");
+    let mut keeper = phoenix_storage_surrealdb::MemoryRow::new(
+        "keeper",
+        "semantic",
+        "workspace",
+        "different memory",
+    );
     keeper.content_hash = Some("different-content-hash".into());
     repository
         .insert_memory_record(&keeper, &keeper.content)
@@ -584,7 +588,12 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
         .update_semantic_states(
             "workspace",
             &[
-                ("fact-1".into(), "contested".into(), "superseded".into(), Some("fact-2".into())),
+                (
+                    "fact-1".into(),
+                    "contested".into(),
+                    "superseded".into(),
+                    Some("fact-2".into()),
+                ),
                 ("fact-2".into(), "asserted".into(), "asserted".into(), None),
             ],
             &[phoenix_storage_surrealdb::SemanticConflictRow {
@@ -605,14 +614,27 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
         .list_semantic("workspace", 10)
         .await
         .expect("read reconciled semantic memories");
-    assert!(facts.iter().any(|fact| fact.id == "fact-1" && fact.state == "superseded"));
-    assert!(facts.iter().any(|fact| fact.id == "fact-1" && fact.superseded_by.as_deref() == Some("fact-2")));
-    assert!(facts.iter().any(|fact| fact.id == "fact-2" && fact.state == "asserted"));
-    let evidence = repository.list_semantic_conflicts("workspace", 10).await.expect("list semantic conflict evidence");
+    assert!(facts
+        .iter()
+        .any(|fact| fact.id == "fact-1" && fact.state == "superseded"));
+    assert!(facts
+        .iter()
+        .any(|fact| fact.id == "fact-1" && fact.superseded_by.as_deref() == Some("fact-2")));
+    assert!(facts
+        .iter()
+        .any(|fact| fact.id == "fact-2" && fact.state == "asserted"));
+    let evidence = repository
+        .list_semantic_conflicts("workspace", 10)
+        .await
+        .expect("list semantic conflict evidence");
     assert_eq!(evidence.len(), 1);
     assert_eq!(evidence[0].record_b, "fact-2");
     let other_owner = store.scoped_to("other-cognitive-owner");
-    assert!(other_owner.list_semantic_conflicts("workspace", 10).await.expect("other owner evidence view").is_empty());
+    assert!(other_owner
+        .list_semantic_conflicts("workspace", 10)
+        .await
+        .expect("other owner evidence view")
+        .is_empty());
     assert!(repository
         .update_semantic_states(
             "workspace",
@@ -628,8 +650,12 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
         .list_semantic("workspace", 10)
         .await
         .expect("read state after rejected stale reconciliation");
-    assert!(unchanged.iter().any(|fact| fact.id == "fact-1" && fact.state == "superseded"));
-    assert!(unchanged.iter().any(|fact| fact.id == "fact-2" && fact.state == "asserted"));
+    assert!(unchanged
+        .iter()
+        .any(|fact| fact.id == "fact-1" && fact.state == "superseded"));
+    assert!(unchanged
+        .iter()
+        .any(|fact| fact.id == "fact-2" && fact.state == "asserted"));
 
     repository
         .insert_procedural(&phoenix_storage_surrealdb::ProceduralRow {

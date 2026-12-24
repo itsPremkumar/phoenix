@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-desktop-hud"
+publish = false
 description = "Native desktop HUD overlay for Phoenix: guidance, annotations and local review"
 version.workspace = true
 edition.workspace = true

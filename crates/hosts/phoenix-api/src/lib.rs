@@ -1630,11 +1630,7 @@ async fn authenticate(
         match auth.resolve(&headers, &cookies).await {
             Ok(principal) => principal,
             Err(error) => {
-                if !is_credentialed
-                    || is_preflight
-                    || is_probe
-                    || is_public_auth_route(&path)
-                {
+                if !is_credentialed || is_preflight || is_probe || is_public_auth_route(&path) {
                     return next.run(request).await;
                 }
                 if credential_required {
@@ -1741,9 +1737,9 @@ async fn authenticate(
                             };
                             match legacy {
                                 Some(group) => {
-                                    request.extensions_mut().insert(
-                                        phoenix_api_kernel::AuthorizedGroupRoom(group),
-                                    );
+                                    request
+                                        .extensions_mut()
+                                        .insert(phoenix_api_kernel::AuthorizedGroupRoom(group));
                                 }
                                 None => {
                                     return api_error(StatusCode::NOT_FOUND, "group not found");
@@ -3538,8 +3534,7 @@ async fn request_run_cancellation_retrying(
         match agent.request_run_cancellation(run_id).await {
             Ok(()) => return Ok(()),
             Err(error) if attempt < ATTEMPTS && is_transient_run_event_conflict(&error) => {
-                tokio::time::sleep(std::time::Duration::from_millis(50 * u64::from(attempt)))
-                    .await;
+                tokio::time::sleep(std::time::Duration::from_millis(50 * u64::from(attempt))).await;
             }
             Err(error) => return Err(error),
         }
@@ -10559,7 +10554,10 @@ mod tests {
         assert_eq!(response.status(), StatusCode::CONFLICT);
         let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
         let body: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(body["detail"], "run is already settled in state `completed`");
+        assert_eq!(
+            body["detail"],
+            "run is already settled in state `completed`"
+        );
     }
 
     #[tokio::test]
@@ -10706,8 +10704,7 @@ mod tests {
         // A non-empty role table replaces the permissive default policy. An
         // owner with no grants must not read a run stream, exactly like the
         // sibling run routes.
-        config.auth.roles =
-            std::collections::BTreeMap::from([("owner".to_string(), Vec::new())]);
+        config.auth.roles = std::collections::BTreeMap::from([("owner".to_string(), Vec::new())]);
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let app = router(store.clone(), config, models, tools);
@@ -11441,8 +11438,7 @@ mod tests {
         )
         .await
         .expect("open isolated external database");
-        let store =
-            repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let bot = store
             .create_bot(phoenix_storage_surrealdb::BotSpec {
                 name: "settings-worker",
@@ -11627,11 +11623,15 @@ mod tests {
         assert!(roster["read_at"].is_string());
         assert!(roster["hidden_count"].is_number());
         assert!(roster["sections"].is_array());
-        let agents = roster["agents"].as_array().expect("the roster lists agents");
+        let agents = roster["agents"]
+            .as_array()
+            .expect("the roster lists agents");
         assert!(agents
             .iter()
             .any(|agent| agent["name"].as_str() == Some(bot.name.as_str())));
-        let legacy = roster["bots"].as_array().expect("the legacy projection is kept");
+        let legacy = roster["bots"]
+            .as_array()
+            .expect("the legacy projection is kept");
         assert!(legacy
             .iter()
             .any(|row| row["name"].as_str() == Some(bot.name.as_str())));

@@ -117,7 +117,12 @@ async fn engage_estop(
     Json(req): Json<EngageEstopRequest>,
 ) -> Response {
     let scope = req.scope.as_deref().unwrap_or(SCOPE_GLOBAL);
-    let Some(reason) = req.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) else {
+    let Some(reason) = req
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+    else {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": "an emergency stop needs a reason"})),
@@ -148,7 +153,11 @@ async fn release_estop(
 ) -> Response {
     match state
         .estop
-        .release(req.id.as_deref(), &principal.id.to_string(), req.note.as_deref())
+        .release(
+            req.id.as_deref(),
+            &principal.id.to_string(),
+            req.note.as_deref(),
+        )
         .await
     {
         Ok(Some(updated)) => {

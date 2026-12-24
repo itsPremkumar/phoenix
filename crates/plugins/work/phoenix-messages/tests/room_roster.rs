@@ -31,7 +31,9 @@ async fn the_roster_reports_busy_state_and_the_last_reply() {
         .await
         .expect("record the heartbeat");
     store
-        .save_message(&ChatMessage::new("reply-1", "alice", "the patch is clean", "bot_reply").in_room(&room))
+        .save_message(
+            &ChatMessage::new("reply-1", "alice", "the patch is clean", "bot_reply").in_room(&room),
+        )
         .await
         .expect("save the reply");
 
@@ -41,7 +43,10 @@ async fn the_roster_reports_busy_state_and_the_last_reply() {
         .find(|member| member.bot_name == "alice")
         .unwrap_or_else(|| panic!("alice must be on the roster: {presence:?}"));
     let value = serde_json::to_value(alice).expect("serialize the roster member");
-    assert_eq!(value["busy"], true, "a busy heartbeat must be reported: {value}");
+    assert_eq!(
+        value["busy"], true,
+        "a busy heartbeat must be reported: {value}"
+    );
     assert_eq!(value["current_task"], "reviewing the patch");
     assert_eq!(
         value["last_reply"]["message_id"], "reply-1",
@@ -69,7 +74,9 @@ async fn a_reply_beyond_the_newest_window_is_not_reported_as_last() {
         .await
         .expect("create the room");
     store
-        .save_message(&ChatMessage::new("reply-old", "alice", "an old answer", "bot_reply").in_room(&room))
+        .save_message(
+            &ChatMessage::new("reply-old", "alice", "an old answer", "bot_reply").in_room(&room),
+        )
         .await
         .expect("save the old reply");
     for index in 0..ROSTER_REPLY_WINDOW {

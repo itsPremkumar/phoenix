@@ -41,17 +41,10 @@ pub struct SettingsMenuRow {
 pub enum SettingsMenuAction {
     None,
     Cancel,
-    Change {
-        id: &'static str,
-        value: String,
-    },
-    PreviewTheme {
-        name: String,
-    },
+    Change { id: &'static str, value: String },
+    PreviewTheme { name: String },
     SubmenuClosed,
-    RestoreTheme {
-        name: String,
-    },
+    RestoreTheme { name: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

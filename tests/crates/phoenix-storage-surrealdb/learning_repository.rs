@@ -1,5 +1,5 @@
-use phoenix_storage_surrealdb::{FeedbackKind, StoredBelief, StoredDecision};
 use phoenix_storage_surrealdb::SurrealRepositories;
+use phoenix_storage_surrealdb::{FeedbackKind, StoredBelief, StoredDecision};
 
 #[tokio::test]
 async fn learning_feedback_decisions_and_beliefs_persist_and_update() {

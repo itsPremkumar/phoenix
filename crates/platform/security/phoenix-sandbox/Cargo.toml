@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-sandbox"
+publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -37,3 +38,5 @@ windows-sys = { version = "0.101", features = [
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+[lints]

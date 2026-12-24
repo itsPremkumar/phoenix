@@ -285,7 +285,8 @@ impl GoogleStreamState {
             let prompt_tokens = get("promptTokenCount");
             let cached_tokens = get("cachedContentTokenCount");
             let input = prompt_tokens.saturating_sub(cached_tokens);
-            let output_tokens = get("candidatesTokenCount").saturating_add(get("thoughtsTokenCount"));
+            let output_tokens =
+                get("candidatesTokenCount").saturating_add(get("thoughtsTokenCount"));
             // A usage object that omits totalTokenCount (or reports an explicit
             // zero) must not turn a billed response into a measured zero-token
             // response; the canonical helper sums the fully observed parts.
@@ -367,9 +368,17 @@ mod usage_equivalence_tests {
             "thoughtsTokenCount",
             "totalTokenCount",
         ];
-        for raw in [json!({}), json!({"unexpected": 1}), json!({"totalTokenCount": 0})] {
+        for raw in [
+            json!({}),
+            json!({"unexpected": 1}),
+            json!({"totalTokenCount": 0}),
+        ] {
             let legacy = raw.is_object() && fields.iter().any(|field| raw.get(*field).is_some());
-            assert_eq!(usage_guard::usage_has_any_field(&raw, &fields), legacy, "{raw}");
+            assert_eq!(
+                usage_guard::usage_has_any_field(&raw, &fields),
+                legacy,
+                "{raw}"
+            );
         }
     }
 }

@@ -2,7 +2,7 @@ use derive_builder::Builder;
 
 use crate::{indexing::EmbeddedField, querying};
 
-use super::{DEFAULT_TOP_K, DEFAULT_TOP_N, SearchFilter};
+use super::{SearchFilter, DEFAULT_TOP_K, DEFAULT_TOP_N};
 
 #[derive(Debug, Clone, Builder)]
 #[builder(setter(into))]

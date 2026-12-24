@@ -310,7 +310,8 @@ fn join_reader(reader: Option<PipeReader>, stream: &str) -> Vec<u8> {
 }
 
 fn write_payload(stdin: &mut impl Write, payload: &serde_json::Value) -> Result<(), HookError> {
-    let body = serde_json::to_vec(payload).map_err(|error| HookError::Payload(error.to_string()))?;
+    let body =
+        serde_json::to_vec(payload).map_err(|error| HookError::Payload(error.to_string()))?;
     stdin.write_all(&body)?;
     stdin.flush()?;
     Ok(())
@@ -568,7 +569,10 @@ mod tests {
 
     impl std::io::Write for FailingWriter {
         fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "closed"))
+            Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "closed",
+            ))
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())

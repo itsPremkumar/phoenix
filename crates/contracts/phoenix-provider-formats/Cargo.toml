@@ -29,3 +29,5 @@ env-lock = "1"
 test-case = "3"
 tempfile = "3"
 tokio-stream = "0.1"
+
+[lints]

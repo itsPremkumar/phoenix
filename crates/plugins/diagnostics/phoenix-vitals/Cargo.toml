@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-vitals"
+publish = false
 description = "Resource sampling for the always-on Phoenix service"
 version.workspace = true
 edition.workspace = true

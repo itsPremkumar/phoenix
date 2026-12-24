@@ -40,3 +40,5 @@ tracing.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
 url.workspace = true
+
+[lints]

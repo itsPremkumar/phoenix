@@ -107,19 +107,10 @@ pub struct HashedEdit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HashlineError {
     EmptyAnchor,
-    LineNotFound {
-        anchor: String,
-    },
-    AmbiguousAnchor {
-        anchor: String,
-        count: usize,
-    },
-    DuplicateAnchor {
-        anchor: String,
-    },
-    MalformedAnchor {
-        anchor: String,
-    },
+    LineNotFound { anchor: String },
+    AmbiguousAnchor { anchor: String, count: usize },
+    DuplicateAnchor { anchor: String },
+    MalformedAnchor { anchor: String },
 }
 
 impl fmt::Display for HashlineError {
@@ -268,7 +259,11 @@ pub fn apply_line_edits(content: &str, edits: &[LineEdit]) -> Result<HashedEdit,
     let mut out: Vec<String> = lines.iter().map(ToString::to_string).collect();
     let mut changes = Vec::with_capacity(changed_indices.len());
     for index in &changed_indices {
-        let replacement = replacements.get(*index).cloned().flatten().unwrap_or_default();
+        let replacement = replacements
+            .get(*index)
+            .cloned()
+            .flatten()
+            .unwrap_or_default();
         let before = lines.get(*index).copied().unwrap_or_default();
         changes.push(LineChange {
             number: index + 1,

@@ -112,8 +112,7 @@ pub const MAPPING_REPORT_FILE_ENV: &str = "PHOENIX_MAPPING_REPORT_FILE";
 pub const MAPPING_REPORT_RELATIVE: &str = "";
 
 fn mapping_report_path() -> Option<std::path::PathBuf> {
-    if let Some(path) = std::env::var_os(MAPPING_REPORT_FILE_ENV)
-        .filter(|value| !value.is_empty())
+    if let Some(path) = std::env::var_os(MAPPING_REPORT_FILE_ENV).filter(|value| !value.is_empty())
     {
         return Some(std::path::PathBuf::from(path));
     }
@@ -147,7 +146,10 @@ fn mapping_report_from_generated_catalog() -> serde_json::Value {
     };
     let mut all_mappings = serde_json::Map::new();
     for model in models {
-        let Some(id) = model.get("canonical_id").and_then(serde_json::Value::as_str) else {
+        let Some(id) = model
+            .get("canonical_id")
+            .and_then(serde_json::Value::as_str)
+        else {
             continue;
         };
         let Some((provider, name)) = id.split_once('/') else {
@@ -233,9 +235,7 @@ fn dotted_version_to_dash(name: &str) -> String {
             .checked_sub(1)
             .and_then(|previous| bytes.get(previous))
             .zip(bytes.get(i + 1))
-            .is_some_and(|(previous, next)| {
-                previous.is_ascii_digit() && next.is_ascii_digit()
-            });
+            .is_some_and(|(previous, next)| previous.is_ascii_digit() && next.is_ascii_digit());
         if b == b'.' && surrounded_by_digits {
             out.push('-');
         } else {

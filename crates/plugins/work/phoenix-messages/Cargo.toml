@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-messages"
+publish = false
 description = "Enterprise Multi-Agent Messaging, Real-time Group Chat, Direct Threads, and Reactive Activity Feeds Plugin"
 version.workspace = true
 edition.workspace = true
@@ -25,3 +26,5 @@ uuid = { workspace = true, features = ["v5"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
+
+[lints]

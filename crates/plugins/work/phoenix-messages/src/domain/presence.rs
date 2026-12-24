@@ -71,7 +71,12 @@ impl MemberPresence {
     }
 
     /// Apply one stored heartbeat row to this roster entry.
-    pub fn apply_heartbeat(&mut self, status: &str, note: Option<&str>, last_seen_at: DateTime<Utc>) {
+    pub fn apply_heartbeat(
+        &mut self,
+        status: &str,
+        note: Option<&str>,
+        last_seen_at: DateTime<Utc>,
+    ) {
         let word = status.trim().to_ascii_lowercase();
         self.status = PresenceState::parse(&word);
         self.current_task = note
@@ -80,9 +85,7 @@ impl MemberPresence {
             .map(str::to_owned);
         self.busy = self.status == PresenceState::Active
             && (self.current_task.is_some()
-                || BUSY_STATUS_WORDS
-                    .iter()
-                    .any(|busy| word.contains(*busy)));
+                || BUSY_STATUS_WORDS.iter().any(|busy| word.contains(*busy)));
         self.last_seen_at = last_seen_at;
     }
 }

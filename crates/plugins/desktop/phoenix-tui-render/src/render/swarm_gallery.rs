@@ -2,7 +2,7 @@ use ratatui::prelude::*;
 
 use crate::support::color::rgb;
 
-use crate::render::swarm_tiles::{SwarmGalleryConfig, SwarmTile, render_swarm_gallery};
+use crate::render::swarm_tiles::{render_swarm_gallery, SwarmGalleryConfig, SwarmTile};
 
 pub fn status_accent(status: &str) -> Color {
     match status {
@@ -916,7 +916,11 @@ pub fn render_swarm_strip_vertical(
             m.label.clone()
         };
         let marker = if focused {
-            if is_sel { "▸ " } else { "  " }
+            if is_sel {
+                "▸ "
+            } else {
+                "  "
+            }
         } else {
             ""
         };

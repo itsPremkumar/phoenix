@@ -66,10 +66,7 @@ pub fn is_phoenix_inference_sentinel(model: &Model, resolved_base_url: &str) -> 
 /// Bundled Phoenix Inference joins also require the OpenAI-compatible wire
 /// protocol and a public (non-private) model id (plan §2.4 Patch E).
 #[must_use]
-pub fn is_joinable_bundled_phoenix_inference_model(
-    model: &Model,
-    resolved_base_url: &str,
-) -> bool {
+pub fn is_joinable_bundled_phoenix_inference_model(model: &Model, resolved_base_url: &str) -> bool {
     model.provider == "phoenix-inference"
         && model.api == "openai-completions"
         && !is_private_phoenix_inference_model_id(&model.id)
@@ -761,14 +758,16 @@ mod tests {
     fn build_gates_on_coverage() {
         let compiled = transports::phoenix_inference_offline_entries();
         let ids: Vec<&str> = compiled.iter().map(|m| m.id.as_str()).take(60).collect();
-        let entries = parse_phoenix_inference_model_catalog(&payload(&ids), false).expect("entries");
+        let entries =
+            parse_phoenix_inference_model_catalog(&payload(&ids), false).expect("entries");
         let built = build_phoenix_inference_models(&compiled, &entries, false, None)
             .expect("coverage met (60 >= 55)");
         assert_eq!(built.len(), 60);
         assert!(built.iter().all(|m| m.provider == "phoenix-inference"));
 
         let thin: Vec<&str> = compiled.iter().map(|m| m.id.as_str()).take(5).collect();
-        let entries = parse_phoenix_inference_model_catalog(&payload(&thin), false).expect("entries");
+        let entries =
+            parse_phoenix_inference_model_catalog(&payload(&thin), false).expect("entries");
         assert!(
             build_phoenix_inference_models(&compiled, &entries, false, None).is_none(),
             "coverage gate rejects thin fetches"
@@ -804,7 +803,8 @@ mod tests {
             .unwrap()
             .push(wire_entry("anthropic/live-only-model", 2.0, 4.0));
         let entries = parse_phoenix_inference_model_catalog(&value, false).expect("entries");
-        let built = build_phoenix_inference_models(&compiled, &entries, false, None).expect("built");
+        let built =
+            build_phoenix_inference_models(&compiled, &entries, false, None).expect("built");
         let anthropic = built
             .iter()
             .find(|m| m.id == "anthropic/live-only-model")
@@ -946,9 +946,12 @@ mod tests {
             assert_eq!(controls.thinking_level_map, Some(toggle_map.clone()));
         }
 
-        let controls =
-            phoenix_inference_reasoning_controls(&declared_entry(Some(&["max_tokens"]), None, None))
-                .expect("reasoning-free route declares controls");
+        let controls = phoenix_inference_reasoning_controls(&declared_entry(
+            Some(&["max_tokens"]),
+            None,
+            None,
+        ))
+        .expect("reasoning-free route declares controls");
         assert!(!controls.supports_reasoning_effort);
         assert_eq!(controls.thinking_format, None);
         assert_eq!(controls.thinking_level_map, None);
@@ -1168,9 +1171,15 @@ mod tests {
         let mut private = template_model("internal/secret");
         private.base_url = PHOENIX_INFERENCE_BASE_URL_SENTINEL.into();
 
-        assert!(is_joinable_bundled_phoenix_inference_model(&sentinel, RESOLVED));
-        assert!(is_joinable_bundled_phoenix_inference_model(&resolved, RESOLVED));
-        assert!(!is_joinable_bundled_phoenix_inference_model(&foreign, RESOLVED));
+        assert!(is_joinable_bundled_phoenix_inference_model(
+            &sentinel, RESOLVED
+        ));
+        assert!(is_joinable_bundled_phoenix_inference_model(
+            &resolved, RESOLVED
+        ));
+        assert!(!is_joinable_bundled_phoenix_inference_model(
+            &foreign, RESOLVED
+        ));
         assert!(
             !is_joinable_bundled_phoenix_inference_model(&private, RESOLVED),
             "private ids are never joined from a bundled asset"

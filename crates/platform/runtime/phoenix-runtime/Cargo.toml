@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-runtime"
+publish = false
 description = "Application lifecycle, wiring, supervision and recovery, plus the roaming transport, self-update, installation context and build metadata (the former phoenix-roaming, phoenix-update-core, phoenix-install-context and phoenix-build-info crates)"
 version.workspace = true
 edition.workspace = true
@@ -47,3 +48,5 @@ tracing.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

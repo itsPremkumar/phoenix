@@ -17,17 +17,17 @@ pub struct RecipeStepState {
 /// resume would then repeat side effects that already ran.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecipeStepStateError {
-    Invalid {
-        run_id: String,
-        reason: String,
-    },
+    Invalid { run_id: String, reason: String },
 }
 
 impl std::fmt::Display for RecipeStepStateError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Invalid { run_id, reason } => {
-                write!(formatter, "recipe run `{run_id}` has unreadable step state: {reason}")
+                write!(
+                    formatter,
+                    "recipe run `{run_id}` has unreadable step state: {reason}"
+                )
             }
         }
     }

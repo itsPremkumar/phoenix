@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-link"
+publish = false
 description = "Phoenix Link - worldwide end-to-end-encrypted agent-to-agent messaging over public relays"
 version.workspace = true
 edition.workspace = true
@@ -23,3 +24,5 @@ anyhow.workspace = true
 # 0.45.7 was yanked upstream, so this tracks the newest 0.45 patch releases.
 nostr = { version = "=0.45.11", features = ["nip44", "nip59"] }
 nostr-sdk = "=0.45.7"
+
+[lints]

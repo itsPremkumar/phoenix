@@ -35,7 +35,10 @@ impl std::fmt::Debug for ResponsesStreamHooks {
         formatter
             .debug_struct("ResponsesStreamHooks")
             .field("request_service_tier", &self.request_service_tier)
-            .field("resolve_service_tier", &self.resolve_service_tier.as_ref().map(|_| ".."))
+            .field(
+                "resolve_service_tier",
+                &self.resolve_service_tier.as_ref().map(|_| ".."),
+            )
             .field(
                 "apply_service_tier_pricing",
                 &self.apply_service_tier_pricing.as_ref().map(|_| ".."),

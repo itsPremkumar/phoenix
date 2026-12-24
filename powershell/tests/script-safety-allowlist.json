@@ -34,12 +34,6 @@
     {
       "rule": "silently-continue",
       "file": "powershell/dev/dev-web.ps1",
-      "text": "$ProgressPreference = \"SilentlyContinue\"",
-      "reason": "Progress UI suppression only; it does not affect error handling."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/dev/dev-web.ps1",
       "text": "if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {",
       "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
     },
@@ -48,12 +42,6 @@
       "file": "powershell/entrypoints/install.ps1",
       "text": "Remove-Item $SetupExe -Force -ErrorAction SilentlyContinue",
       "reason": "Best-effort cleanup of a temporary file or fixture."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/entrypoints/install-surrealdb.ps1",
-      "text": "$ProgressPreference = 'SilentlyContinue'",
-      "reason": "Progress UI suppression only; it does not affect error handling."
     },
     {
       "rule": "silently-continue",
@@ -138,24 +126,6 @@
       "file": "powershell/runtime/tray.ps1",
       "text": "$readyUrl = if (Get-Command Get-PhoenixReadyUrl -ErrorAction SilentlyContinue) {",
       "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/runtime/tray.ps1",
-      "text": "Set-Content -LiteralPath (Join-Path $StateDir 'tray.stop') -Value (Get-Date -Format o) -ErrorAction SilentlyContinue",
-      "reason": "Best-effort stop marker; the tray still exits if the marker cannot be written."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/runtime/tray.ps1",
-      "text": "if ((Get-Content -LiteralPath $pidPath -ErrorAction SilentlyContinue) -eq $PID.ToString()) {",
-      "reason": "Read-only pid-file check during tray teardown."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/runtime/tray.ps1",
-      "text": "Remove-Item -LiteralPath $pidPath -ErrorAction SilentlyContinue",
-      "reason": "Best-effort cleanup of a temporary file or fixture."
     },
     {
       "rule": "silently-continue",
@@ -264,6 +234,24 @@
       "file": "scripts/integrity/pre-commit.ps1",
       "text": "$cargoBusy = @(Get-CimInstance Win32_Process -Filter \"Name='cargo.exe'\" -ErrorAction SilentlyContinue).Count -gt 0",
       "reason": "Best-effort cargo-busy probe; a failed probe means the optional fmt/clippy step is not skipped."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/runtime/container-engine.ps1",
+      "text": "if (Get-Command wsl -ErrorAction SilentlyContinue) { wsl -l -v } else { Write-Host '  WSL not available on this OS' }",
+      "reason": "WSL is optional. The caller reports its absence explicitly and continues with other container contexts."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/runtime/tray.ps1",
+      "text": "$script:shellPid = (Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1).Id",
+      "reason": "Explorer can be absent during desktop transitions. Tray startup records no shell PID and continues shell-icon verification."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/runtime/tray.ps1",
+      "text": "$shell = Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1",
+      "reason": "Explorer process details are optional context for the icon watchdog. The watchdog still checks and re-adds the icon without them."
     }
   ]
 }

@@ -11,7 +11,10 @@ use crate::storage::SuperagentRepository;
 #[derive(Debug)]
 pub enum IntakeOutcome {
     DeliveredToSubscribedTickets(Vec<String>),
-    ReadyForEval { trigger: Trigger, thread: Thread },
+    ReadyForEval {
+        trigger: Trigger,
+        thread: Thread,
+    },
     DuplicateDropped,
     Admitted {
         trigger: Trigger,

@@ -87,9 +87,8 @@ mod tests {
 
     #[test]
     fn a_chat_only_room_has_no_notices() {
-        let transcript = RoomTranscript::partition(vec![ChatMessage::new(
-            "m1", "operator", "hello", "note",
-        )]);
+        let transcript =
+            RoomTranscript::partition(vec![ChatMessage::new("m1", "operator", "hello", "note")]);
         assert_eq!(transcript.messages.len(), 1);
         assert!(transcript.notices.is_empty());
     }

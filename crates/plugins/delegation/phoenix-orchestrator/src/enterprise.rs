@@ -139,18 +139,9 @@ pub fn rfc_decision(rfc: &Rfc) -> RfcVerdict {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RfcVerdict {
-    Accepted {
-        yes: usize,
-        no: usize,
-    },
-    Rejected {
-        yes: usize,
-        no: usize,
-    },
-    Open {
-        yes: usize,
-        no: usize,
-    },
+    Accepted { yes: usize, no: usize },
+    Rejected { yes: usize, no: usize },
+    Open { yes: usize, no: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,16 +301,9 @@ impl ReleaseAttestation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReleaseCheck {
-    Attested {
-        signed_by: Vec<String>,
-    },
-    NotEnough {
-        have: usize,
-        need: usize,
-    },
-    Mismatch {
-        mismatched: Vec<String>,
-    },
+    Attested { signed_by: Vec<String> },
+    NotEnough { have: usize, need: usize },
+    Mismatch { mismatched: Vec<String> },
 }
 
 #[cfg(test)]

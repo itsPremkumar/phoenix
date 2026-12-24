@@ -269,7 +269,6 @@ mod tests {
 
     #[test]
     fn custom_message_entries_rejoin_and_decode() {
-
         let entry = |display: bool| FileEntry::CustomMessage {
             payload: phoenix_agent_types::session::CustomMessageEntry {
                 custom_type: "agent_message".to_string(),

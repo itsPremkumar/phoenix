@@ -1,7 +1,7 @@
 use ratatui::style::Color;
 
 use super::detect::PaletteMode;
-use super::ids::{ThemeId, parse_hex_rgb};
+use super::ids::{parse_hex_rgb, ThemeId};
 use super::rgb::*;
 use super::tokens::*;
 
@@ -1345,7 +1345,7 @@ pub fn hex_rgb_string(color: Color) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::palette::ids::{SELECTABLE_THEMES, normalize_theme_name};
+    use crate::palette::ids::{normalize_theme_name, SELECTABLE_THEMES};
 
     #[test]
     fn whale_refresh_keeps_theme_ids_and_default_compatibility() {

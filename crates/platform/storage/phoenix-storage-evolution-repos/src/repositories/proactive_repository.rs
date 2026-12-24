@@ -2305,7 +2305,12 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             .map_err(storage_error)
     }
 
-    async fn expire_candidate(&self, owner_id: &str, dedup_key: &str, reason: &str) -> Result<bool> {
+    async fn expire_candidate(
+        &self,
+        owner_id: &str,
+        dedup_key: &str,
+        reason: &str,
+    ) -> Result<bool> {
         let reason = reason.trim().to_owned();
         if reason.is_empty() || reason.len() > 2_000 {
             return Err(PhoenixError::Invalid(
@@ -3067,8 +3072,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             })).collect::<Vec<_>>(),
         });
         Ok(hex::encode(Sha256::digest(
-            serde_json::to_vec(&graph)
-                .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+            serde_json::to_vec(&graph).map_err(|error| PhoenixError::Storage(error.to_string()))?,
         )))
     }
 
@@ -3357,8 +3361,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             })).collect::<Vec<_>>(),
         });
         let actual_digest = hex::encode(Sha256::digest(
-            serde_json::to_vec(&graph)
-                .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+            serde_json::to_vec(&graph).map_err(|error| PhoenixError::Storage(error.to_string()))?,
         ));
         if actual_digest != approved.plan_digest || actual_digest != plan_digest {
             return Err(PhoenixError::Invalid(

@@ -164,7 +164,7 @@ mod tests {
                 { "type": "image" },
             ],
         });
-        let expected = (4_u64 + 4 + 7  + 17  + 4800).div_ceil(4);
+        let expected = (4_u64 + 4 + 7 + 17 + 4800).div_ceil(4);
         assert_eq!(estimate_tokens(&message), expected);
         assert_eq!(
             estimate_tokens(&json!({ "role": "assistant", "content": "12345678" })),

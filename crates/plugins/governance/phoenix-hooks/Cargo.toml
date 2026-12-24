@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-hooks"
+publish = false
 description = "Pre/post tool and turn hooks over the Phoenix plugin kernel"
 version.workspace = true
 edition.workspace = true
@@ -14,3 +15,5 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]

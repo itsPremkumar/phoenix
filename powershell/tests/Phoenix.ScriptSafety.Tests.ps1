@@ -7,6 +7,8 @@
 #   silently-continue `SilentlyContinue`, for example
 #                     `-ErrorAction SilentlyContinue`. A must-succeed step must
 #                     use `-ErrorAction Stop` (inside try/catch) instead.
+#                     `$ProgressPreference` only controls progress records and
+#                     is excluded from this rule.
 #
 # Every accepted hit must be listed with a reason in
 # script-safety-allowlist.json next to this file. New hits fail the test.
@@ -82,7 +84,8 @@ foreach ($file in $files) {
                 $hits += [pscustomobject]@{ rule = 'out-null-native'; file = $rel; line = $statement.Line; text = $first }
             }
         }
-        if ($first -match 'SilentlyContinue') {
+        $progressOnly = $statement.Text -match '^\$ProgressPreference\s*='
+        if ($first -match 'SilentlyContinue' -and -not $progressOnly) {
             $hits += [pscustomobject]@{ rule = 'silently-continue'; file = $rel; line = $statement.Line; text = $first }
         }
     }

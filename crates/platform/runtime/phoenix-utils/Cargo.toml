@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-utils"
+publish = false
 description = "Shared Phoenix utilities: absolute paths, home-dir resolution, critical-path attribution, rustls provider, async helpers, and the concurrency & scheduling engine (merged from the former phoenix-utils-* / phoenix-async-utils / phoenix-concurrency crates)"
 version.workspace = true
 # The absorbed path/async/critical-path/home-dir/rustls crates were edition 2024

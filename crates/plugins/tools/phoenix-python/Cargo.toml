@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-python"
+publish = false
 description = "Optional Python sidecar supervision and typed IPC client"
 version.workspace = true
 edition.workspace = true

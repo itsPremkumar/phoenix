@@ -156,9 +156,7 @@ mod parity_reexport_contract_tests {
             kernel_require_state,
             kernel_required_str,
             |message: &str| kernel_unavailable(message),
-            |profile: KernelErrorProfile, message: &str| {
-                kernel_unavailable_with(profile, message)
-            },
+            |profile: KernelErrorProfile, message: &str| kernel_unavailable_with(profile, message),
             |message: &str| kernel_unprocessable(message),
             kernel_validate_credential_reference,
         );

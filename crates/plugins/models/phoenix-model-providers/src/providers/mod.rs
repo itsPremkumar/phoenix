@@ -12,11 +12,11 @@ pub mod databricks_auth;
 pub mod databricks_v2;
 pub mod decision;
 pub mod google;
+pub use phoenix_provider_types::phoenix_mode::PhoenixMode;
 pub use phoenix_provider_types::{
     base, cache_semantics, canonical, context_limit, conversation, documents, errors, formats,
     images, json, model, permission, phoenix_mode, request_log, retry, thinking, utils,
 };
-pub use phoenix_provider_types::phoenix_mode::PhoenixMode;
 pub mod browser_live_transport;
 pub mod declarative;
 pub mod http_status;
@@ -29,9 +29,9 @@ pub mod ollama;
 pub mod openai;
 pub mod openai_compatible;
 pub mod openai_live;
-pub mod openai_realtime;
 #[cfg(feature = "live-websocket")]
 pub mod openai_live_voice_provider;
+pub mod openai_realtime;
 pub mod openrouter;
 pub mod openrouter_format;
 pub mod typesafe;

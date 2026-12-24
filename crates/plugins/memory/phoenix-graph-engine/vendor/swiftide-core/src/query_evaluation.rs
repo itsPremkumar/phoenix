@@ -1,4 +1,4 @@
-use crate::querying::{Query, states};
+use crate::querying::{states, Query};
 
 pub enum QueryEvaluation {
     RetrieveDocuments(Query<states::Retrieved>),

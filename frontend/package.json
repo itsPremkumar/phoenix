@@ -42,6 +42,7 @@
     "shots:legibility": "node scripts/ui-legibility-shots.mjs",
     "verify": "bun run typecheck && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra && bun run test:vitest && bun run check:dist && bun run check:bundle && bun run check:backend",
     "verify:release": "bun run verify && bun run test:e2e",
+    "verify:pre-push": "bun run typecheck && bun run lint:types && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra && bun run test:vitest && bun run check:dist && bun run check:bundle",
     "check:backend": "pwsh -NoProfile -ExecutionPolicy Bypass -File ../powershell/entrypoints/dev-backend.ps1 -Mode check -Once"
   },
   "overrides": {

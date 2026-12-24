@@ -2,15 +2,18 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage_surrealdb::{MessageRow, SearchQuery, SessionSearchRepository};
 use phoenix_storage_surrealdb::SurrealRepositories;
+use phoenix_storage_surrealdb::{MessageRow, SearchQuery, SessionSearchRepository};
 use phoenix_tools::ToolRegistry;
 use serde_json::Value;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn session_search_api_uses_owner_scoped_surreal_fulltext_repository() {
-    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .unwrap()
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let repositories = SurrealRepositories::open_isolated("local-user")
         .await
         .unwrap();

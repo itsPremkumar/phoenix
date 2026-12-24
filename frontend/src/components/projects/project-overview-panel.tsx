@@ -72,7 +72,7 @@ function OverviewBlock(props: { title: string; icon: React.ReactNode; children: 
 /** A measured number, or the honest "not reported" when the field was absent. */
 const Counter = (props: { label: string; value: number | null }) => (
   <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
-    <p className="text-[11px] text-muted-foreground">{props.label}</p>
+    <p className="text-xs text-muted-foreground">{props.label}</p>
     <p
       className={`text-sm font-semibold tabular-nums ${props.value === null ? "text-muted-foreground" : ""}`}
       title={props.value === null ? "The server did not report this value." : undefined}
@@ -103,7 +103,7 @@ const When = (props: { value: string; prefix?: string }) => {
 
 const Subhead = (props: { icon: React.ReactNode; title: string; right?: React.ReactNode }) => (
   <div className="flex items-center gap-1.5 flex-wrap">
-    <h3 className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+    <h3 className="text-xs font-semibold inline-flex items-center gap-1.5">
       {props.icon}
       {props.title}
     </h3>
@@ -116,8 +116,8 @@ function Failed(props: { label: string; section: DetailSection<unknown> }) {
   if (props.section.status !== "error") return null;
   return (
     <div className="rounded-lg border border-agent-status-error/40 bg-agent-status-error/5 px-2.5 py-2">
-      <p className="text-[11px] font-semibold text-agent-status-error">{props.label} could not be read</p>
-      <p className="text-[11px] text-agent-status-error/90 mt-0.5 break-words">{props.section.error}</p>
+      <p className="text-xs font-semibold text-agent-status-error">{props.label} could not be read</p>
+      <p className="text-xs text-agent-status-error/90 mt-0.5 break-words">{props.section.error}</p>
     </div>
   );
 }
@@ -138,25 +138,25 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
         <Counter label="failed" value={s.failed_tasks} />
         <Counter label="active agents" value={s.active_agents} />
         <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
-          <p className="text-[11px] text-muted-foreground">phase</p>
+          <p className="text-xs text-muted-foreground">phase</p>
           <p className="text-sm font-semibold truncate" title={s.phase || "The server reported no phase."}>
             {s.phase || <span className="text-muted-foreground font-normal">not reported</span>}
           </p>
         </div>
         <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
-          <p className="text-[11px] text-muted-foreground">state</p>
+          <p className="text-xs text-muted-foreground">state</p>
           <p className="text-sm font-semibold truncate" title={s.state || "The server reported no state word."}>
             {s.state || <span className="text-muted-foreground font-normal">not reported</span>}
           </p>
         </div>
         <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
-          <p className="text-[11px] text-muted-foreground">arch version</p>
+          <p className="text-xs text-muted-foreground">arch version</p>
           <p className="text-sm font-semibold font-mono truncate">
             {s.arch_version || <span className="text-muted-foreground font-normal">not reported</span>}
           </p>
         </div>
       </div>
-      <div className="text-[11px] space-y-1">
+      <div className="text-xs space-y-1">
         <p>
           <span className="text-muted-foreground">Goal: </span>
           {s.goal ? <span className="whitespace-pre-wrap">{s.goal}</span> : <span className="text-muted-foreground">none recorded</span>}
@@ -193,12 +193,12 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
       </div>
       {s.open_risks.length > 0 && (
         <div className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 px-2.5 py-2">
-          <p className="text-[11px] font-semibold text-agent-status-attention">
+          <p className="text-xs font-semibold text-agent-status-attention">
             Open risks ({s.open_risks.length})
           </p>
           <ul className="mt-1 space-y-0.5">
             {s.open_risks.map((risk) => (
-              <li key={risk} className="text-[11px] text-agent-status-attention/90">
+              <li key={risk} className="text-xs text-agent-status-attention/90">
                 {risk || <span className="italic text-muted-foreground">the server sent a risk with no text</span>}
               </li>
             ))}
@@ -214,7 +214,7 @@ function ConstitutionBlock(props: { section: DetailSection<ProjectConstitution> 
   if (section.status === "error") return <Failed label="Constitution" section={section} />;
   const c = section.data;
   return (
-    <div className="text-[11px] space-y-1">
+    <div className="text-xs space-y-1">
       {c.present === true ? (
         <p className="text-agent-status-online">A constitution is in place for this project.</p>
       ) : c.present === false ? (
@@ -229,18 +229,18 @@ function ConstitutionBlock(props: { section: DetailSection<ProjectConstitution> 
       )}
       {c.markdown ? (
         <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
-          <summary className="cursor-pointer text-[11px] font-medium">Show the constitution</summary>
-          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
+          <summary className="cursor-pointer text-xs font-medium">Show the constitution</summary>
+          <div className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-xs text-muted-foreground">
             {c.markdown}
-          </pre>
+          </div>
         </details>
       ) : null}
       {!c.markdown && c.template ? (
         <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
-          <summary className="cursor-pointer text-[11px] font-medium">Show the template</summary>
-          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
+          <summary className="cursor-pointer text-xs font-medium">Show the template</summary>
+          <div className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-xs text-muted-foreground">
             {c.template}
-          </pre>
+          </div>
         </details>
       ) : null}
     </div>
@@ -272,7 +272,7 @@ function PendingBlock(props: {
         {rows.map(([label, value]) => (
           <span
             key={label}
-            className={`rounded-full px-2 py-0.5 text-[11px] font-medium border ${
+            className={`rounded-full px-2 py-0.5 text-xs font-medium border ${
               value > 0 ? "border-border/70 bg-card text-foreground" : "border-border/40 bg-muted/40 text-muted-foreground"
             }`}
             title={label === "Decisions" && props.decisions.status !== "ok" ? "The decisions read failed, so this count is unknown." : undefined}
@@ -282,9 +282,9 @@ function PendingBlock(props: {
         ))}
       </div>
       {waiting === 0 ? (
-        <p className="text-[11px] text-muted-foreground">Nothing is waiting on you in this project.</p>
+        <p className="text-xs text-muted-foreground">Nothing is waiting on you in this project.</p>
       ) : (
-        <p className="text-[11px]">
+        <p className="text-xs">
           <span className="text-muted-foreground">Waiting on you: </span>
           {waiting} item{waiting === 1 ? "" : "s"}. Approvals and lock requests are actioned in the project’s live
           control view.
@@ -298,21 +298,21 @@ function DecisionsBlock(props: { section: DetailSection<ProjectDecision[]> }) {
   const { section } = props;
   if (section.status === "error") return <Failed label="Decisions" section={section} />;
   if (section.data.length === 0) {
-    return <p className="text-[11px] text-muted-foreground">No decisions recorded yet.</p>;
+    return <p className="text-xs text-muted-foreground">No decisions recorded yet.</p>;
   }
   return (
     <ul className="space-y-1.5">
       {section.data.map((d) => (
         <li key={d.id} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <p className="text-[11px] font-semibold">{d.title || <span className="text-muted-foreground">untitled decision</span>}</p>
+            <p className="text-xs font-semibold">{d.title || <span className="text-muted-foreground">untitled decision</span>}</p>
             {d.state ? <Badge tone={d.state === "accepted" || d.state === "approved" ? "green" : d.state === "rejected" ? "red" : "gray"}>{d.state}</Badge> : <Badge tone="gray">state not reported</Badge>}
           </div>
-          {d.body ? <p className="text-[11px] text-muted-foreground mt-0.5 whitespace-pre-wrap">{d.body}</p> : null}
+          {d.body ? <p className="text-xs text-muted-foreground mt-0.5 whitespace-pre-wrap">{d.body}</p> : null}
           {d.options.length > 0 ? (
-            <p className="text-[11px] text-muted-foreground mt-0.5">Options: {d.options.join(" · ")}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">Options: {d.options.join(" · ")}</p>
           ) : null}
-          <p className="text-[11px] text-muted-foreground mt-0.5">
+          <p className="text-xs text-muted-foreground mt-0.5">
             {d.made_by ? `by ${d.made_by} · ` : ""}
             <When value={d.created_at} />
             {d.decided_at ? (
@@ -332,26 +332,26 @@ function EventsBlock(props: { section: DetailSection<ProjectEvent[]> }) {
   const { section } = props;
   if (section.status === "error") return <Failed label="Activity" section={section} />;
   if (section.data.length === 0) {
-    return <p className="text-[11px] text-muted-foreground">No activity recorded yet.</p>;
+    return <p className="text-xs text-muted-foreground">No activity recorded yet.</p>;
   }
   return (
     <ol className="space-y-1">
       {section.data.map((e) => (
-        <li key={e.id} className="text-[11px]">
+        <li key={e.id} className="text-xs">
           <div className="flex items-baseline gap-2">
-            <span className="text-muted-foreground shrink-0 font-mono text-[11px]">
+            <span className="text-muted-foreground shrink-0 font-mono text-xs">
               <When value={e.created_at} />
             </span>
             <span className="font-medium shrink-0">{e.type || <span className="text-muted-foreground italic">untyped</span>}</span>
             {e.actor ? <span className="text-muted-foreground shrink-0">by {e.actor}</span> : null}
             {e.payload ? (
-              <span className="text-muted-foreground truncate min-w-0 font-mono text-[11px]" title={JSON.stringify(e.payload, null, 2)}>
+              <span className="text-muted-foreground truncate min-w-0 font-mono text-xs" title={JSON.stringify(e.payload, null, 2)}>
                 {JSON.stringify(e.payload)}
               </span>
             ) : null}
           </div>
           {e.message ? (
-            <p className="text-[11px] text-muted-foreground mt-0.5 whitespace-pre-wrap break-words">{e.message}</p>
+            <p className="text-xs text-muted-foreground mt-0.5 whitespace-pre-wrap break-words">{e.message}</p>
           ) : null}
         </li>
       ))}
@@ -418,7 +418,7 @@ export function ProjectOverviewPanel(props: {
   return (
     <section aria-labelledby={titleId} className="space-y-2.5">
       <div className="flex items-center gap-1.5 flex-wrap">
-        <h2 id={titleId} className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+        <h2 id={titleId} className="text-xs font-semibold inline-flex items-center gap-1.5">
           <ShieldCheck className="size-3.5 text-primary" />
           Project detail
         </h2>
@@ -443,7 +443,7 @@ export function ProjectOverviewPanel(props: {
         {!detail ? null : (
           <>
             {detail.partial && (
-              <p className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 px-2.5 py-1.5 text-[11px] text-agent-status-attention">
+              <p className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 px-2.5 py-1.5 text-xs text-agent-status-attention">
                 Partly unreadable: {failedSections.length} section{failedSections.length === 1 ? "" : "s"} did not answer (
                 {failedSections.join(", ")}). Everything else below is the server’s own data.
               </p>

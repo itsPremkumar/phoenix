@@ -53,6 +53,23 @@ metadata:
 - Use the installed `surreal` CLI's `--help` and pinned-version commands to
   verify available syntax. The upstream `surrealdb-cli` skill is a reference;
   it does not override Phoenix's external-only policy.
+- The blocking static SurrealQL gate is
+  `powershell/qa/gates/check-surrealql.ps1`. It uses the pinned official
+  `surreal validate` parser and the repository's narrow migration-marker
+  allowlist. Install the pinned CLI with
+  `powershell/entrypoints/install-surrealdb.ps1` when needed. Do not run the
+  validator against a live database.
+- The official SurrealQL LSP is advisory until its parser and schema model
+  match the pinned server and Phoenix migration format. LSP 0.6.4 reported 5
+  parser errors and 99 warnings on existing migrations, including
+  version-related diagnostics, so it does not currently form a reliable gate.
+- Do not follow older vendored SurrealKit instructions that call
+  `surrealkit check`. The current official 1.0 release candidate exposes
+  `surreal kit compile`, and Phoenix's marker-separated migration corpus does
+  not compile with it. SurrealKit's `test` flow synchronizes its schema before
+  running suites, which is outside Phoenix's single-migration-authority rule.
+  Keep SurrealKit research-only and never use `sync`, `rollout`, or `test` on
+  the canonical migration corpus.
 - For query or SurrealQL work, consult the installed upstream `surrealql`,
   `surrealql-functions`, `surrealql-performance`, and `surrealdb-docs` skills
   when relevant. Prefer official, version-matched documentation.

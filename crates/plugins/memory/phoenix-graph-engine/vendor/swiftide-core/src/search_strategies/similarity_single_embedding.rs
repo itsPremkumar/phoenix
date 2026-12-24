@@ -1,6 +1,6 @@
 use crate::querying;
 
-use super::{DEFAULT_TOP_K, SearchFilter};
+use super::{SearchFilter, DEFAULT_TOP_K};
 
 #[derive(Debug, Clone)]
 pub struct SimilaritySingleEmbedding<FILTER: SearchFilter = ()> {

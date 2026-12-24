@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-grounding"
+publish = false
 description = "Desktop grounding and verification model roles for Phoenix"
 version.workspace = true
 edition.workspace = true

@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-environments"
+publish = false
 description = "Execution environments: the local machine, containers and remote hosts"
 version.workspace = true
 edition.workspace = true
@@ -14,3 +15,5 @@ thiserror.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]

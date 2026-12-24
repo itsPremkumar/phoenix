@@ -2432,10 +2432,14 @@ async fn run_tick(
     let delta = TickDocDelta::between(&tick_base, &doc, tick_outcomes, verified);
     let saved = match state
         .store
-        .mutate_company_doc(&owner, &doc.company_id, |stored| -> phoenix_core::Result<()> {
-            delta.apply_to(stored);
-            Ok(())
-        })
+        .mutate_company_doc(
+            &owner,
+            &doc.company_id,
+            |stored| -> phoenix_core::Result<()> {
+                delta.apply_to(stored);
+                Ok(())
+            },
+        )
         .await
     {
         Ok((document, ())) => document,

@@ -53,7 +53,10 @@ async fn read_estop(State(state): State<AppState>) -> Response {
     match state.estop_repository().global_estop().await {
         Ok(Some(estop)) => Json(json!({"data": estop_json(&estop)})).into_response(),
         Ok(None) => Json(json!({"data": serde_json::Value::Null})).into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -80,7 +83,9 @@ async fn raise_estop(
             Json(json!({"data": estop_json(&estop)})),
         )
             .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 
@@ -91,7 +96,10 @@ async fn list_estops(State(state): State<AppState>, Query(query): Query<EstopQue
             "data": estops.iter().map(estop_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -111,6 +119,8 @@ async fn clear_estop(
             StatusCode::NOT_FOUND,
             "no sentinel with that identifier is holding",
         ),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }

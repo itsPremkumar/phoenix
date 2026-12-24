@@ -707,8 +707,14 @@ async fn project_threads(
         if page_len == 0 {
             break;
         }
-        let page_first = page.first().map(|thread| thread.id.clone()).unwrap_or_default();
-        let page_last = page.last().map(|thread| thread.id.clone()).unwrap_or_default();
+        let page_first = page
+            .first()
+            .map(|thread| thread.id.clone())
+            .unwrap_or_default();
+        let page_last = page
+            .last()
+            .map(|thread| thread.id.clone())
+            .unwrap_or_default();
         let boundary = format!("{page_first}:{page_last}");
         if page_len == 500 && boundary == previous_boundary {
             return api_error(
@@ -3192,7 +3198,12 @@ mod crew_envelope_tests {
         }
     }
 
-    fn lock(resource: &str, holder: &str, state: &str, released_at: Option<&str>) -> ProjectLockRow {
+    fn lock(
+        resource: &str,
+        holder: &str,
+        state: &str,
+        released_at: Option<&str>,
+    ) -> ProjectLockRow {
         ProjectLockRow {
             id: format!("lock-{resource}"),
             project_id: "p1".into(),
@@ -3342,7 +3353,10 @@ mod project_conversation_tests {
 
     #[test]
     fn only_a_non_empty_folder_is_a_project_key() {
-        assert_eq!(project_folder(&project(Some(" C:/work/demo "))), Some("C:/work/demo"));
+        assert_eq!(
+            project_folder(&project(Some(" C:/work/demo "))),
+            Some("C:/work/demo")
+        );
         assert_eq!(project_folder(&project(Some("   "))), None);
         assert_eq!(project_folder(&project(None)), None);
     }
@@ -3410,10 +3424,16 @@ mod project_conversation_tests {
             std::path::PathBuf::from("C:/allowed/two"),
         ];
         let folder = default_project_folder(&roots, "prj_1");
-        assert!(folder.is_some(), "a configured root yields a default folder");
+        assert!(
+            folder.is_some(),
+            "a configured root yields a default folder"
+        );
         if let Some(folder) = folder {
             let path = std::path::PathBuf::from(&folder);
-            assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("prj_1"));
+            assert_eq!(
+                path.file_name().and_then(|name| name.to_str()),
+                Some("prj_1")
+            );
             assert_eq!(
                 path.parent()
                     .and_then(|parent| parent.file_name())

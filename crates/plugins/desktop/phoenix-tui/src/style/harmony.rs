@@ -1,10 +1,10 @@
-use crate::style::palette::{ALL_ROLES, Palette, Role, to_hex};
+use crate::style::palette::{to_hex, Palette, Role, ALL_ROLES};
 
 mod generate;
 pub mod graph;
 mod measured;
 pub use generate::generate_from_seed;
-pub use graph::{Topology, adjacent_separation, hue_concentration};
+pub use graph::{adjacent_separation, hue_concentration, Topology};
 use measured::{neighbour_separation, visual_variety};
 
 #[derive(Debug, Clone, Copy, PartialEq)]

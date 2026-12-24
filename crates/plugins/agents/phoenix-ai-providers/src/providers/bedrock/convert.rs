@@ -44,7 +44,10 @@ pub(crate) fn supports_adaptive_thinking(model_id: &str, model_name: Option<&str
         })
 }
 
-pub(crate) fn supports_always_on_adaptive_thinking(model_id: &str, model_name: Option<&str>) -> bool {
+pub(crate) fn supports_always_on_adaptive_thinking(
+    model_id: &str,
+    model_name: Option<&str>,
+) -> bool {
     get_model_match_candidates(model_id, model_name)
         .iter()
         .any(|s| {
@@ -365,7 +368,10 @@ pub enum BedrockToolChoice {
     Tool { name: String },
 }
 
-pub(crate) fn map_thinking_level_to_effort(model: &Model, level: ModelThinkingLevel) -> &'static str {
+pub(crate) fn map_thinking_level_to_effort(
+    model: &Model,
+    level: ModelThinkingLevel,
+) -> &'static str {
     let effective = clamp_thinking_level(model, level);
     let mapped = model
         .thinking_level_map

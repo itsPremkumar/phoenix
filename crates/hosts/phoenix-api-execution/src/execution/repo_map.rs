@@ -36,7 +36,9 @@ async fn read_map(State(state): State<AppState>, Query(query): Query<MapQuery>) 
     }
     let map = match repo_map::build(&root, &roots, &limits) {
         Ok(map) => map,
-        Err(reason) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, reason),
+        Err(reason) => {
+            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, reason)
+        }
     };
     let top = query.top.unwrap_or(10).clamp(0, 100);
     Json(json!({

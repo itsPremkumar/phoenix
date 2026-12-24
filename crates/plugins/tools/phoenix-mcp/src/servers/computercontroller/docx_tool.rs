@@ -432,7 +432,7 @@ fn do_add_image(
     ))])
 }
 
-pub async fn docx_tool(
+pub(super) async fn docx_tool(
     path: &str,
     operation: &str,
     content: Option<&str>,

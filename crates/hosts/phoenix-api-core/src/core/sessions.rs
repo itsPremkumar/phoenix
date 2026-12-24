@@ -153,7 +153,10 @@ async fn list_messages(
                     Vec::new()
                 }
             } {
-                match repository.list_session_messages(&peer.session_id, limit).await {
+                match repository
+                    .list_session_messages(&peer.session_id, limit)
+                    .await
+                {
                     Ok(messages) => all.extend(messages),
                     Err(error) => {
                         failure = Some(error);

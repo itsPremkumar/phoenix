@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use metrics::{IntoLabels, Label, counter, describe_counter};
+use metrics::{counter, describe_counter, IntoLabels, Label};
 
 static METRICS_INIT: OnceLock<bool> = OnceLock::new();
 

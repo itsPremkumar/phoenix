@@ -1,21 +1,21 @@
 #![forbid(unsafe_code)]
 
 pub use phoenix_storage_artifacts::artifact;
+pub use phoenix_storage_artifacts::checkpoint;
 pub use phoenix_storage_attachments::*;
 pub use phoenix_storage_backup::*;
-pub use phoenix_storage_live::*;
-pub use phoenix_surreal_engine::*;
-pub use phoenix_storage_artifacts::checkpoint;
 pub use phoenix_storage_company_repos::company_project_recall;
 pub use phoenix_storage_continuity::continuity;
 pub use phoenix_storage_contracts::memory_substrate;
-pub use phoenix_storage_persistence::persistence;
-pub use phoenix_storage_memory_records::recall;
-pub use phoenix_storage_records::records;
 pub use phoenix_storage_facade::runtime;
-pub use phoenix_storage_schema::schema;
 pub use phoenix_storage_facade::support;
+pub use phoenix_storage_live::*;
+pub use phoenix_storage_memory_records::recall;
 pub use phoenix_storage_memory_records::working_memory;
+pub use phoenix_storage_persistence::persistence;
+pub use phoenix_storage_records::records;
+pub use phoenix_storage_schema::schema;
+pub use phoenix_surreal_engine::*;
 pub use repositories::agent_message_repository::SurrealAgentMessageRepository;
 pub use repositories::approval_repository::SurrealApprovalRepository;
 pub use repositories::artifacts::SurrealArtifactRepository;
@@ -100,9 +100,8 @@ pub mod plugin_state;
 pub use plugin_state::SurrealPluginStateStore;
 
 pub mod contracts {
-    pub use phoenix_storage_contracts::contracts::*;
-    pub use crate::compat::store;
     pub use self::store::{Repositories, Store};
+    pub use crate::compat::store;
     pub use crate::contracts_cron_repository::*;
     pub use crate::support::audit_recorder;
     pub use crate::support::audit_recorder::{AuditRecorder, AuditRecorderPlugin};
@@ -113,9 +112,10 @@ pub mod contracts {
         import_thread_from_repository, parse_export, render_html, render_markdown, ExportFormat,
         ExportedMessage, ExportedToolCall, ThreadExport, ThreadImportReport,
     };
+    pub use phoenix_storage_contracts::contracts::*;
 }
-pub use phoenix_storage_swarm_repos::delegation_repository;
 pub use delegation_repository::SurrealDelegationRepository;
+pub use phoenix_storage_swarm_repos::delegation_repository;
 pub use repositories::desktop_repository::SurrealDesktopRepository;
 pub mod repositories;
 pub use contracts::*;
@@ -125,12 +125,12 @@ pub use recall::{
     RecallWeights as HybridRecallWeights,
 };
 
+pub use repositories::unification::{
+    OperatorPrefRecord, PluginStateRecord, PromptHistoryRecord, ReadCursorRecord, SkillDocRecord,
+    SoulDocRecord, SurrealUnificationRepository,
+};
 pub use repositories::{
     automation, autopilot_repository, batch_repository, conversation, core, effects_repository,
     file_intents, graph_repository, job_repository, memory, proactive_repository,
     scheduled_repository, session_search, swarm_repository, unification, war_room_repository,
-};
-pub use repositories::unification::{
-    OperatorPrefRecord, PluginStateRecord, PromptHistoryRecord, ReadCursorRecord, SkillDocRecord,
-    SoulDocRecord, SurrealUnificationRepository,
 };

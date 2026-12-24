@@ -23,6 +23,7 @@ import {
   PATHS,
   SCRIPT_ROOT,
   SPEC,
+  canonicalSourceBytes,
   computeArtifacts,
   findCaseCollisions,
   formatCaseCollisions,
@@ -422,7 +423,7 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false, enforcePri
         add("E_HASH_MISMATCH", rel, "manifest source is missing");
         continue;
       }
-      const bytes = fs.readFileSync(file);
+      const bytes = canonicalSourceBytes(fs.readFileSync(file));
       if (bytes.length !== info.bytes || sha256Hex(bytes) !== info.sha256) {
         add("E_HASH_MISMATCH", rel, "manifest source hash mismatch");
       }

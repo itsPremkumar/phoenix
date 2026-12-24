@@ -3483,7 +3483,9 @@ impl crate::MemoryRepository for SurrealMemoryStore {
             let counts: Vec<TierCount> = self
                 .engine
                 .query_with(
-                    &format!("SELECT count() AS total FROM {table} WHERE owner_id = $owner GROUP ALL;"),
+                    &format!(
+                        "SELECT count() AS total FROM {table} WHERE owner_id = $owner GROUP ALL;"
+                    ),
                     vec![("owner", value(owner))],
                 )
                 .await?;

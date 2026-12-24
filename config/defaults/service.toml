@@ -198,7 +198,7 @@ stt_model = "whisper-1"
 # bool
 speech_local = false
 # String (directory containing stt/, tts/ and vad/ model folders)
-# speech_models_dir = "C:/models/speech"
+# speech_models_dir = "./models/speech"
 # i32 (CPU threads for local speech inference)
 speech_threads = 2
 
@@ -207,7 +207,7 @@ speech_threads = 2
 # bool
 ocr_local = false
 # String (directory containing det.onnx and rec.onnx)
-# ocr_models_dir = "C:/models/ocr"
+# ocr_models_dir = "./models/ocr"
 # i32 (CPU threads for local OCR inference)
 ocr_threads = 2
 

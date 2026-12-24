@@ -1,5 +1,5 @@
-use agent_client_protocol_schema::v1::McpServer;
 use agent_client_protocol::{JsonRpcRequest, JsonRpcResponse};
+use agent_client_protocol_schema::v1::McpServer;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

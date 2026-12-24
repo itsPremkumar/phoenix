@@ -172,8 +172,8 @@ a reviewed reason.
   output: {
     codeSplitting: {
       groups: [
-        { name: "react", test: /node_modules[\\/](?:react|react-dom|react-router|react-router-dom|scheduler)[\\/]/, priority: 20 },
-        { name: "icons", test: /node_modules[\\/]lucide-react[\\/]/, priority: 10 },
+        { name: "react", test: /node_modules(?:\/|\\)(?:react|react-dom|react-router|react-router-dom|scheduler)(?:\/|\\)/, priority: 20 },
+        { name: "icons", test: /node_modules(?:\/|\\)lucide-react(?:\/|\\)/, priority: 10 },
       ],
     },
   },

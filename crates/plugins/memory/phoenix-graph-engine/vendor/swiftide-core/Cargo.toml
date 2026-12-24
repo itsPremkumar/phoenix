@@ -13,6 +13,7 @@
 edition = "2024"
 rust-version = "1.97"
 name = "swiftide-core"
+publish = false
 version = "0.33.0"
 build = false
 autolib = false
@@ -245,3 +246,5 @@ unsafe_code = "forbid"
 level = "warn"
 priority = 0
 check-cfg = ["cfg(coverage,coverage_nightly)"]
+
+[lints]

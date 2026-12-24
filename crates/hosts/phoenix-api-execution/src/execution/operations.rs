@@ -110,9 +110,7 @@ async fn recent_run_events(
     // `list_events_after` rejects negative cursors. A run with no events or a
     // legacy negative seq must still yield an empty history, not a 500.
     let after = latest.saturating_sub(limit as i64).max(0);
-    repository
-        .list_events_after(run_id, after, limit)
-        .await
+    repository.list_events_after(run_id, after, limit).await
 }
 
 async fn usage_totals(
@@ -280,23 +278,19 @@ pub async fn store_credential_secret(
         ));
     }
     let context_provider = format!("credential-vault:{provider}");
-    let encrypted = crate::parity_compat::encrypt_channel_secret(
-        secret,
-        owner_id,
-        &context_provider,
-        &name,
-    )
-    .map_err(|error| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
-                "error": error,
-                "requirement": "PHOENIX_CREDENTIAL_KEY",
-                "category": "credential_encryption_unavailable",
-            })),
-        )
-            .into_response()
-    })?;
+    let encrypted =
+        crate::parity_compat::encrypt_channel_secret(secret, owner_id, &context_provider, &name)
+            .map_err(|error| {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({
+                        "error": error,
+                        "requirement": "PHOENIX_CREDENTIAL_KEY",
+                        "category": "credential_encryption_unavailable",
+                    })),
+                )
+                    .into_response()
+            })?;
     let credential_ref = format!("credref_{}", phoenix_core::MemoryId::new().simple());
     ledger
         .put_and_append_event(
@@ -361,18 +355,14 @@ pub async fn resolve_credential_ref(
     })?;
     let owner_id = phoenix_api_kernel::memory_owner_for_principal(principal);
     let context_provider = format!("credential-vault:{provider}");
-    let plaintext = crate::parity_compat::decrypt_channel_secret(
-        envelope,
-        &owner_id,
-        &context_provider,
-        name,
-    )
-    .map_err(|_| {
-        api_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "credential decryption failed; verify the configured key and stored record",
-        )
-    })?;
+    let plaintext =
+        crate::parity_compat::decrypt_channel_secret(envelope, &owner_id, &context_provider, name)
+            .map_err(|_| {
+                api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "credential decryption failed; verify the configured key and stored record",
+                )
+            })?;
     Ok(phoenix_security::Secret::new(plaintext))
 }
 
@@ -477,7 +467,10 @@ fn auth_readiness(
     } else if api_token {
         (true, "authentication is disabled; an API token is required")
     } else {
-        (false, "authentication is disabled and no API token is configured")
+        (
+            false,
+            "authentication is disabled and no API token is configured",
+        )
     }
 }
 
@@ -679,8 +672,7 @@ fn reliability_workload(run: &phoenix_storage_surrealdb::RunRow) -> Value {
 /// rows - `returned` and `truncated` say so. `success_rate` is `null` for an
 /// empty ledger: a rate over nothing is not a perfect score.
 fn reliability_matrix(runs: &[phoenix_storage_surrealdb::RunRow], ledger_truncated: bool) -> Value {
-    let mut counts: std::collections::BTreeMap<String, usize> =
-        std::collections::BTreeMap::new();
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     let mut completed = 0usize;
     let mut failed = 0usize;
     let mut cancelled = 0usize;
@@ -696,8 +688,8 @@ fn reliability_matrix(runs: &[phoenix_storage_surrealdb::RunRow], ledger_truncat
         }
     }
     let passed = counts.get("PASS").copied().unwrap_or(0);
-    let broken = counts.get("FAIL").copied().unwrap_or(0)
-        + counts.get("UNVERIFIED").copied().unwrap_or(0);
+    let broken =
+        counts.get("FAIL").copied().unwrap_or(0) + counts.get("UNVERIFIED").copied().unwrap_or(0);
     let returned = runs.len().min(RELIABILITY_WORKLOAD_ROWS);
     let workloads: Vec<Value> = runs
         .iter()
@@ -1723,8 +1715,7 @@ fn notification_scan_limit(
     page_limit: usize,
     filter: &phoenix_contracts::NotificationFilter,
 ) -> usize {
-    let filtered =
-        filter.unread_only || !filter.kinds.is_empty() || filter.min_priority.is_some();
+    let filtered = filter.unread_only || !filter.kinds.is_empty() || filter.min_priority.is_some();
     if filtered {
         NOTIFICATION_SCAN_LIMIT.max(page_limit)
     } else {
@@ -1737,10 +1728,7 @@ fn notification_page(
     filter: &phoenix_contracts::NotificationFilter,
     page_limit: usize,
 ) -> Vec<phoenix_contracts::NotificationRecord> {
-    let records = rows
-        .iter()
-        .map(notification_contract)
-        .collect::<Vec<_>>();
+    let records = rows.iter().map(notification_contract).collect::<Vec<_>>();
     let records = phoenix_contracts::sort_newest_first(records);
     let records = phoenix_contracts::filter_notifications(records, filter);
     records.into_iter().take(page_limit).collect()
@@ -2455,7 +2443,10 @@ mod feature_tests {
         // Neither: the listener is open, and the detail says exactly that.
         assert_eq!(
             auth_readiness(false, false, false),
-            (false, "authentication is disabled and no API token is configured")
+            (
+                false,
+                "authentication is disabled and no API token is configured"
+            )
         );
         // Registration never turns a healthy auth setup into a failure.
         assert!(auth_readiness(true, true, false).0);
@@ -2700,7 +2691,11 @@ mod tests {
             ));
         }
         for index in 0..8 {
-            rows.push(notification_row(&format!("info-{index}"), "info", &at(index)));
+            rows.push(notification_row(
+                &format!("info-{index}"),
+                "info",
+                &at(index),
+            ));
         }
         let filter = phoenix_contracts::NotificationFilter {
             kinds: vec!["info".to_string()],
@@ -2736,6 +2731,9 @@ mod tests {
             ..phoenix_contracts::NotificationFilter::default()
         };
         assert_eq!(notification_scan_limit(5, &unread), NOTIFICATION_SCAN_LIMIT);
-        assert_eq!(notification_scan_limit(5, &priority), NOTIFICATION_SCAN_LIMIT);
+        assert_eq!(
+            notification_scan_limit(5, &priority),
+            NOTIFICATION_SCAN_LIMIT
+        );
     }
 }

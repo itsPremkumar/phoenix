@@ -4074,9 +4074,7 @@ mod tests {
             .await
             .expect_err("a genuinely unknown group still errors");
         assert!(
-            error
-                .to_string()
-                .contains("unknown migration group 9999/0"),
+            error.to_string().contains("unknown migration group 9999/0"),
             "{error}"
         );
     }

@@ -3,7 +3,9 @@
 /// Returns [`serde_json::Error`] when the input is not valid JSON even after
 /// truncation and control-character repair.
 pub fn safely_parse_json(s: &str) -> Result<serde_json::Value, serde_json::Error> {
-    if let Ok(value) = serde_json::from_str(s) { Ok(value) } else {
+    if let Ok(value) = serde_json::from_str(s) {
+        Ok(value)
+    } else {
         for candidate in [
             repair_truncated_json(s),
             json_escape_control_chars_in_string(s),
@@ -73,18 +75,16 @@ pub fn json_escape_control_chars_in_string(s: &str) -> String {
     let mut r = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
-            '\u{0000}'..='\u{001F}' => {
-                match c {
-                    '\u{0008}' => r.push_str("\\b"),
-                    '\u{000C}' => r.push_str("\\f"),
-                    '\n' => r.push_str("\\n"),
-                    '\r' => r.push_str("\\r"),
-                    '\t' => r.push_str("\\t"),
-                    _ => {
-                        let _ = write!(r, "\\u{:04x}", u32::from(c));
-                    }
+            '\u{0000}'..='\u{001F}' => match c {
+                '\u{0008}' => r.push_str("\\b"),
+                '\u{000C}' => r.push_str("\\f"),
+                '\n' => r.push_str("\\n"),
+                '\r' => r.push_str("\\r"),
+                '\t' => r.push_str("\\t"),
+                _ => {
+                    let _ = write!(r, "\\u{:04x}", u32::from(c));
                 }
-            }
+            },
             _ => r.push(c),
         }
     }
@@ -281,7 +281,10 @@ mod tests {
         let truncated_json = r#"{"key": "unclosed_string","nested": {"items": [1, 2, 3"#;
         let result = safely_parse_json(truncated_json).unwrap();
         assert_eq!(result.get("key").unwrap(), "unclosed_string");
-        assert_eq!(result.get("nested").unwrap().get("items").unwrap(), &json!([1, 2, 3]));
+        assert_eq!(
+            result.get("nested").unwrap().get("items").unwrap(),
+            &json!([1, 2, 3])
+        );
 
         let dangling_escape_json = String::from(r#"{"path":"abc\"#);
         let result = safely_parse_json(&dangling_escape_json).unwrap();

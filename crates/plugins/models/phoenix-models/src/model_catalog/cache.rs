@@ -109,7 +109,10 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
     }
 
     pub fn get(&self, scope: &str) -> Option<T> {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if state.scope.as_deref() == Some(scope) {
             return state
                 .snapshot
@@ -140,7 +143,10 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
     }
 
     pub fn clear(&self, scope: &str) {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if state.scope.as_deref() != Some(scope) {
             return;
         }
@@ -161,7 +167,10 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
             return cached;
         }
         let gate = {
-            let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let coalesced = state
                 .pending
                 .clone()
@@ -197,7 +206,10 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
         };
         let result = self.drive_refresh(scope, &opts, previous, generation).await;
         {
-            let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if state
                 .pending
                 .as_ref()
@@ -214,7 +226,10 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
     }
 
     fn is_current(&self, scope: &str, generation: u64, opts: &RefreshOptions) -> bool {
-        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.scope.as_deref() == Some(scope)
             && state.generation == generation
             && opts.is_current.as_ref().is_none_or(|check| check())
@@ -281,7 +296,10 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
         if !self.is_current(scope, generation, opts) {
             return None;
         }
-        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state
             .snapshot
             .as_ref()
@@ -290,7 +308,10 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
 
     fn store_snapshot(&self, scope: &str, snapshot: &Snapshot<T>) {
         {
-            let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if state.scope.as_deref() != Some(scope) {
                 return;
             }
@@ -320,7 +341,8 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
     }
 
     fn read_snapshot(&self, path: &Path, scope: &str) -> Result<Snapshot<T>, String> {
-        let bytes = read_cache_bytes(path).ok_or_else(|| "catalog cache entry missing".to_string())?;
+        let bytes =
+            read_cache_bytes(path).ok_or_else(|| "catalog cache entry missing".to_string())?;
         let stored: SnapshotFile =
             serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
         if stored.url.as_str() != self.url.as_ref() || stored.scope != scope {
@@ -348,7 +370,11 @@ impl<T: Clone + Send + Sync + 'static> Drop for SettleOnDrop<'_, T> {
             return;
         }
         {
-            let mut state = self.cache.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self
+                .cache
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if state
                 .pending
                 .as_ref()
@@ -391,8 +417,8 @@ pub fn set_model_catalog_cache_backend(backend: Arc<dyn ModelCatalogCacheBackend
     let _ = CATALOG_CACHE_BACKEND.set(backend);
 }
 
-fn memory_catalog_cache(
-) -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<u8>>> {
+fn memory_catalog_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<u8>>>
+{
     MEMORY_CATALOG_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -410,9 +436,7 @@ fn write_cache_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(backend) = CATALOG_CACHE_BACKEND.get() {
         return backend.set(&path.to_string_lossy(), bytes);
     }
-    let mut map = memory_catalog_cache()
-        .lock()
-        .map_err(|e| e.to_string())?;
+    let mut map = memory_catalog_cache().lock().map_err(|e| e.to_string())?;
     map.insert(path.to_path_buf(), bytes.to_vec());
     Ok(())
 }

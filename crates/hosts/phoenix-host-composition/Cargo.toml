@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-host-composition"
+publish = false
 description = "Phoenix host composition root: assembles the linked plugin host, tool policy and tool registry from operator configuration"
 version.workspace = true
 edition.workspace = true
@@ -24,10 +25,12 @@ computer = ["phoenix-tools/computer"]
 desktop = [
     "phoenix-tools/desktop",
     "dep:phoenix-api-kernel",
+    "dep:phoenix-computer-use",
     "dep:phoenix-desktop-control",
     "dep:phoenix-desktop-hud",
     "dep:phoenix-desktop-native",
     "dep:phoenix-desktop-types",
+    "dep:phoenix-grounding",
     "phoenix-mcp/computer-controller",
 ]
 multimodal = ["phoenix-tools/multimodal"]
@@ -49,10 +52,12 @@ phoenix-company-workspace.workspace = true
 phoenix-link.workspace = true
 phoenix-config.workspace = true
 phoenix-mcp = { workspace = true, optional = true }
+phoenix-computer-use = { workspace = true, optional = true }
 phoenix-desktop-control = { workspace = true, optional = true }
 phoenix-desktop-hud = { workspace = true, optional = true }
 phoenix-desktop-native = { workspace = true, optional = true }
 phoenix-desktop-types = { workspace = true, optional = true }
+phoenix-grounding = { workspace = true, optional = true }
 
 phoenix-utils.workspace = true
 phoenix-core.workspace = true
@@ -103,3 +108,5 @@ tempfile.workspace = true
 # Wave 2: exercise the plugin's real axum router and a recording SDK backend.
 tower.workspace = true
 tokio-util.workspace = true
+
+[lints]

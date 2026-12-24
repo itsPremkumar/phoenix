@@ -4,7 +4,7 @@
 //! only owns the vocabulary both transports share, so the stdio and HTTP
 //! handlers can migrate onto it one profile at a time.
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// The 19 methods advertised by the ACP stdio transport.
 pub const ACP_METHODS: &[&str] = crate::protocol::SUPPORTED_METHODS;
@@ -728,10 +728,8 @@ mod tests {
                 serde_json::from_str(include_str!("golden/a2a_capabilities.json"))
                     .expect("golden JSON parses")
             }
-            "alpha_peer_card" => {
-                serde_json::from_str(include_str!("golden/alpha_peer_card.json"))
-                    .expect("golden JSON parses")
-            }
+            "alpha_peer_card" => serde_json::from_str(include_str!("golden/alpha_peer_card.json"))
+                .expect("golden JSON parses"),
             "methods_acp_stdio" => {
                 serde_json::from_str(include_str!("golden/methods_acp_stdio.json"))
                     .expect("golden JSON parses")
@@ -740,24 +738,28 @@ mod tests {
                 serde_json::from_str(include_str!("golden/methods_a2a_http.json"))
                     .expect("golden JSON parses")
             }
-            "error_codes" => {
-                serde_json::from_str(include_str!("golden/error_codes.json"))
-                    .expect("golden JSON parses")
-            }
+            "error_codes" => serde_json::from_str(include_str!("golden/error_codes.json"))
+                .expect("golden JSON parses"),
             other => panic!("unknown golden fixture {other}"),
         }
     }
 
     #[test]
     fn card_factories_match_their_golden_json_snapshots() {
-        assert_eq!(AgentCardView::AcpInitialize.to_value(), golden("acp_initialize"));
+        assert_eq!(
+            AgentCardView::AcpInitialize.to_value(),
+            golden("acp_initialize")
+        );
         assert_eq!(AgentCardView::A2aCard.to_value(), golden("a2a_card"));
         assert_eq!(AgentCardView::A2aWrapped.to_value(), golden("a2a_wrapped"));
         assert_eq!(
             AgentCardView::A2aCapabilities.to_value(),
             golden("a2a_capabilities")
         );
-        assert_eq!(AgentCardView::AlphaPeerCard.to_value(), golden("alpha_peer_card"));
+        assert_eq!(
+            AgentCardView::AlphaPeerCard.to_value(),
+            golden("alpha_peer_card")
+        );
     }
 
     #[test]
@@ -836,6 +838,9 @@ mod tests {
             flags::from_settings(&flat, WireProfile::A2aHttp),
             Some(true)
         );
-        assert_eq!(flags::from_settings(&serde_json::json!({}), WireProfile::AcpStdio), None);
+        assert_eq!(
+            flags::from_settings(&serde_json::json!({}), WireProfile::AcpStdio),
+            None
+        );
     }
 }

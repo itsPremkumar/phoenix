@@ -305,7 +305,9 @@ async fn run_stream(
                                     .partial_json
                                     .push(StreamingJsonAccumulator::default());
                                 writer.push(AssistantMessageEvent::TextStart {
-                                    content_index: content_index_u64(output.content.len().saturating_sub(1)),
+                                    content_index: content_index_u64(
+                                        output.content.len().saturating_sub(1),
+                                    ),
                                     partial: output.clone(),
                                 });
                             }
@@ -323,7 +325,9 @@ async fn run_stream(
                                     .partial_json
                                     .push(StreamingJsonAccumulator::default());
                                 writer.push(AssistantMessageEvent::ThinkingStart {
-                                    content_index: content_index_u64(output.content.len().saturating_sub(1)),
+                                    content_index: content_index_u64(
+                                        output.content.len().saturating_sub(1),
+                                    ),
                                     partial: output.clone(),
                                 });
                             }
@@ -347,7 +351,9 @@ async fn run_stream(
                                     .partial_json
                                     .push(StreamingJsonAccumulator::default());
                                 writer.push(AssistantMessageEvent::ThinkingStart {
-                                    content_index: content_index_u64(output.content.len().saturating_sub(1)),
+                                    content_index: content_index_u64(
+                                        output.content.len().saturating_sub(1),
+                                    ),
                                     partial: output.clone(),
                                 });
                             }
@@ -386,7 +392,9 @@ async fn run_stream(
                                     .partial_json
                                     .push(StreamingJsonAccumulator::default());
                                 writer.push(AssistantMessageEvent::ToolcallStart {
-                                    content_index: content_index_u64(output.content.len().saturating_sub(1)),
+                                    content_index: content_index_u64(
+                                        output.content.len().saturating_sub(1),
+                                    ),
                                     partial: output.clone(),
                                 });
                             }

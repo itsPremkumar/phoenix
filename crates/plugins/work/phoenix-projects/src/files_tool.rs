@@ -69,11 +69,7 @@ impl ProjectFilesTool {
         PathJail::new(self.roots.iter().cloned()).map_err(|error| error.to_string())
     }
 
-    async fn project_folder(
-        &self,
-        jail: &PathJail,
-        project_id: &str,
-    ) -> Result<PathBuf, String> {
+    async fn project_folder(&self, jail: &PathJail, project_id: &str) -> Result<PathBuf, String> {
         let project = self
             .service
             .get_project(&self.owner_id, project_id)
@@ -217,7 +213,9 @@ impl ProjectFilesTool {
                 match jail.resolve_for_write(&target) {
                     Ok(resolved) => match std::fs::create_dir_all(&resolved) {
                         Ok(()) => ToolOutput::ok(format!("Created folder '{}'", target.display())),
-                        Err(error) => ToolOutput::error(format!("Failed to create folder: {error}")),
+                        Err(error) => {
+                            ToolOutput::error(format!("Failed to create folder: {error}"))
+                        }
                     },
                     Err(error) => ToolOutput::error(format!("Path refused: {error}")),
                 }
@@ -230,13 +228,15 @@ impl ProjectFilesTool {
                     return ToolOutput::error("to_path is required for move action");
                 };
                 let destination = folder.join(to_path.trim());
-                let (resolved_from, resolved_to) =
-                    match (jail.resolve_existing(&target), jail.resolve_for_write(&destination)) {
-                        (Ok(from), Ok(to)) => (from, to),
-                        (Err(error), _) | (_, Err(error)) => {
-                            return ToolOutput::error(format!("Path refused: {error}"))
-                        }
-                    };
+                let (resolved_from, resolved_to) = match (
+                    jail.resolve_existing(&target),
+                    jail.resolve_for_write(&destination),
+                ) {
+                    (Ok(from), Ok(to)) => (from, to),
+                    (Err(error), _) | (_, Err(error)) => {
+                        return ToolOutput::error(format!("Path refused: {error}"))
+                    }
+                };
                 match std::fs::rename(&resolved_from, &resolved_to) {
                     Ok(()) => ToolOutput::ok(format!(
                         "Moved '{}' to '{}'",
@@ -248,7 +248,9 @@ impl ProjectFilesTool {
             }
             "delete" => {
                 if self.read_only {
-                    return ToolOutput::error("this installation is read_only: deletes are refused");
+                    return ToolOutput::error(
+                        "this installation is read_only: deletes are refused",
+                    );
                 }
                 let resolved = match jail.resolve_existing(&target) {
                     Ok(resolved) => resolved,

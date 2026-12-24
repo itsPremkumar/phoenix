@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use phoenix_storage_surrealdb::{
     WorkflowPlanApprovalOutcome, WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow,
     WorkflowRunEventRow, WorkflowRunRow, WorkflowRunUpdate, WorkflowTriggerRow,
-    WorkflowWorktreeRow,
+    WorkflowWorktreeRow, WORKFLOW_TRIGGER_PAGE_MAX,
 };
 
 use phoenix_api_kernel::{
@@ -32,6 +32,9 @@ const WORKFLOW_LIST_HARD_CAP: usize = 10_000;
 
 /// The page size of the workflow list endpoint.
 const WORKFLOW_LIST_PAGE: usize = 500;
+
+/// Default number of workflow triggers returned by one API page.
+const WORKFLOW_TRIGGER_PAGE_DEFAULT: usize = 200;
 
 /// The next read window for a list that is filtered after it is read.
 ///
@@ -180,6 +183,14 @@ pub struct StartRun {
 pub struct RunsQuery {
     #[serde(default)]
     pub workflow_id: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WorkflowTriggersQuery {
+    #[serde(default)]
+    pub cursor: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
 }
@@ -1503,7 +1514,11 @@ async fn release_worktree(
     }
 }
 
-async fn list_triggers(State(state): State<AppState>, principal: Principal) -> Response {
+async fn list_triggers(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<WorkflowTriggersQuery>,
+) -> Response {
     if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
         return response;
     }
@@ -1511,15 +1526,23 @@ async fn list_triggers(State(state): State<AppState>, principal: Principal) -> R
         Ok(ids) => ids,
         Err(response) => return response,
     };
-    match state.workflows().list_workflow_triggers(None).await {
-        Ok(triggers) => {
-            let accessible = triggers
-                .into_iter()
-                .filter(|trigger| accessible_ids.contains(&trigger.workflow_id))
-                .collect::<Vec<_>>();
-            json_list_response(&accessible, trigger_json)
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    let mut workflow_ids = accessible_ids.into_iter().collect::<Vec<_>>();
+    workflow_ids.sort_unstable();
+    let limit = query
+        .limit
+        .unwrap_or(WORKFLOW_TRIGGER_PAGE_DEFAULT)
+        .clamp(1, WORKFLOW_TRIGGER_PAGE_MAX);
+    match state
+        .workflows()
+        .list_workflow_triggers_page(
+            Some(workflow_ids.as_slice()),
+            query.cursor.as_deref(),
+            limit,
+        )
+        .await
+    {
+        Ok(page) => json_paginated_list_response(&page.triggers, page.next_cursor, trigger_json),
+        Err(error) => workflow_trigger_page_error(error),
     }
 }
 
@@ -1591,7 +1614,11 @@ fn trigger_is_due(due_at: Option<&str>, now: &str) -> Result<bool, chrono::Parse
     }
 }
 
-async fn due_triggers(State(state): State<AppState>, principal: Principal) -> Response {
+async fn due_triggers(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<WorkflowTriggersQuery>,
+) -> Response {
     if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
         return response;
     }
@@ -1599,13 +1626,27 @@ async fn due_triggers(State(state): State<AppState>, principal: Principal) -> Re
         Ok(ids) => ids,
         Err(response) => return response,
     };
-    let triggers = match state.workflows().list_workflow_triggers(None).await {
-        Ok(triggers) => triggers,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    let mut workflow_ids = accessible_ids.iter().cloned().collect::<Vec<_>>();
+    workflow_ids.sort_unstable();
+    let limit = query
+        .limit
+        .unwrap_or(WORKFLOW_TRIGGER_PAGE_DEFAULT)
+        .clamp(1, WORKFLOW_TRIGGER_PAGE_MAX);
+    let page = match state
+        .workflows()
+        .list_workflow_triggers_page(
+            Some(workflow_ids.as_slice()),
+            query.cursor.as_deref(),
+            limit,
+        )
+        .await
+    {
+        Ok(page) => page,
+        Err(error) => return workflow_trigger_page_error(error),
     };
     let now = chrono::Utc::now().to_rfc3339();
     let mut due = Vec::new();
-    for trigger in &triggers {
+    for trigger in &page.triggers {
         if !accessible_ids.contains(&trigger.workflow_id) {
             continue;
         }
@@ -1625,7 +1666,7 @@ async fn due_triggers(State(state): State<AppState>, principal: Principal) -> Re
             due.push(trigger);
         }
     }
-    json_list_response(&due, |trigger| trigger_json(*trigger))
+    json_paginated_list_response(&due, page.next_cursor, |trigger| trigger_json(*trigger))
 }
 
 async fn get_trigger(
@@ -1896,9 +1937,9 @@ async fn system_registries(State(state): State<AppState>, principal: Principal) 
         Ok(workflows) => workflows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let triggers = match state.workflows().list_workflow_triggers(None).await {
-        Ok(triggers) => triggers,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    let trigger_count = match count_workflow_triggers(&state).await {
+        Ok(count) => count,
+        Err(response) => return response,
     };
     let runs = match state.workflows().list_workflow_runs(None, 1000).await {
         Ok(runs) => runs,
@@ -1906,12 +1947,40 @@ async fn system_registries(State(state): State<AppState>, principal: Principal) 
     };
     Json(json!({
         "workflows": workflows.len(),
-        "triggers": triggers.len(),
+        "triggers": trigger_count,
         "runs": runs.len(),
         // The repository serves at most this many rows per list call.
         "runs_limit": 1000,
     }))
     .into_response()
+}
+
+async fn count_workflow_triggers(state: &AppState) -> Result<usize, Response> {
+    let mut count = 0usize;
+    let mut cursor: Option<String> = None;
+    loop {
+        let page = state
+            .workflows()
+            .list_workflow_triggers_page(None, cursor.as_deref(), WORKFLOW_TRIGGER_PAGE_MAX)
+            .await
+            .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        count = count.checked_add(page.triggers.len()).ok_or_else(|| {
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "workflow trigger count exceeded the supported range",
+            )
+        })?;
+        let Some(next_cursor) = page.next_cursor else {
+            return Ok(count);
+        };
+        if cursor.as_deref() == Some(next_cursor.as_str()) {
+            return Err(api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "workflow trigger pagination returned a repeated cursor",
+            ));
+        }
+        cursor = Some(next_cursor);
+    }
 }
 
 async fn dynamic_execute(
@@ -2240,6 +2309,25 @@ fn json_list_response<T>(rows: &[T], serialize: impl Fn(&T) -> Result<Value, Str
         Ok(data) => Json(json!({"data": data})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
     }
+}
+
+fn json_paginated_list_response<T>(
+    rows: &[T],
+    next_cursor: Option<String>,
+    serialize: impl Fn(&T) -> Result<Value, String>,
+) -> Response {
+    match rows.iter().map(serialize).collect::<Result<Vec<_>, _>>() {
+        Ok(data) => Json(json!({"data": data, "next_cursor": next_cursor})).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
+}
+
+fn workflow_trigger_page_error(error: PhoenixError) -> Response {
+    let status = match &error {
+        PhoenixError::Invalid(_) => StatusCode::BAD_REQUEST,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    api_error(status, error.to_string())
 }
 
 fn created_json_response(value: Result<Value, String>) -> Response {

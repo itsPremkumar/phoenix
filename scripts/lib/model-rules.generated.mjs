@@ -1,9 +1,9 @@
 // GENERATED FILE - DO NOT EDIT.
 // Produced by scripts/generate-model-rules.mjs from
-// config/spec/model-config-invariants.json (SHA-256: dd11fff0c4625bb48b101db9b23556b00ae4575a6c59e52706022a78985c28b5).
+// config/spec/model-config-invariants.json (SHA-256: 6a2449ab95db5124531b3db5b6003cbebc10f95ddf570e989fc5fda1cdb1de0a).
 // Regenerate with `node scripts/generate-model-rules.mjs`; CI enforces --check.
 
-export const SPEC_SHA256 = "dd11fff0c4625bb48b101db9b23556b00ae4575a6c59e52706022a78985c28b5";
+export const SPEC_SHA256 = "6a2449ab95db5124531b3db5b6003cbebc10f95ddf570e989fc5fda1cdb1de0a";
 export const ENV_NAME_PATTERN = "^[A-Z0-9][A-Z0-9_]*$";
 export const PROVIDER_ID_PATTERN = "^[a-z0-9][a-z0-9_.-]*$";
 export const CAPABILITY_STATES = [

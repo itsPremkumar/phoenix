@@ -5,7 +5,7 @@
 # Phoenix
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Rust 1.99.1](https://img.shields.io/badge/rust-1.100.1-orange.svg)](config/versions.json)
+[![Rust 1.100.1](https://img.shields.io/badge/rust-1.100.1-orange.svg)](config/versions.json)
 [![SurrealDB 4.1.0](https://img.shields.io/badge/SurrealDB-4.1.0-ff00a8.svg)](config/versions.json)
 [![Plugin crates](https://img.shields.io/badge/plugin_crates-88-blue.svg)](crates/plugins)
 

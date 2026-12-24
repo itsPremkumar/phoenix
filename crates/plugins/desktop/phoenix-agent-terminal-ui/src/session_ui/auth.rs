@@ -19,7 +19,6 @@ pub(super) struct PendingModelSignIn {
 }
 
 impl SessionUi {
-
     pub(crate) async fn open_provider_auth(
         &mut self,
         kind: AuthSelectorKind,

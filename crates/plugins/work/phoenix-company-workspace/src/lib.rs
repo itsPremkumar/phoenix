@@ -74,15 +74,9 @@ pub enum WorkspaceError {
     #[error("member {0} is unknown in this company")]
     UnknownMember(String),
     #[error("column {column} is at its WIP limit of {limit}")]
-    WipLimit {
-        column: String,
-        limit: usize,
-    },
+    WipLimit { column: String, limit: usize },
     #[error("card {card} is blocked by {blockers:?}")]
-    Blocked {
-        card: String,
-        blockers: Vec<String>,
-    },
+    Blocked { card: String, blockers: Vec<String> },
     #[error("automation rule {0} is unknown")]
     UnknownRule(String),
     #[error("invalid request: {0}")]
@@ -369,13 +363,19 @@ impl CompanyWorkspace {
         &self,
         repo: Arc<dyn phoenix_storage_surrealdb::ProjectRepository>,
     ) -> &Self {
-        let mut slot = self.project_repo.lock().unwrap_or_else(|error| error.into_inner());
+        let mut slot = self
+            .project_repo
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         *slot = Some(repo);
         self
     }
 
     pub fn with_kanban(&self, repo: Arc<dyn phoenix_kanban::KanbanRepository>) -> &Self {
-        let mut slot = self.kanban_repo.lock().unwrap_or_else(|error| error.into_inner());
+        let mut slot = self
+            .kanban_repo
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         *slot = Some(repo.clone());
         let mut service = self
             .kanban_service
@@ -402,8 +402,14 @@ impl CompanyWorkspace {
         groups: Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>,
         messages: Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>,
     ) -> &Self {
-        *self.group_repo.lock().unwrap_or_else(|error| error.into_inner()) = Some(groups);
-        *self.message_repo.lock().unwrap_or_else(|error| error.into_inner()) = Some(messages);
+        *self
+            .group_repo
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(groups);
+        *self
+            .message_repo
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(messages);
         self
     }
 
@@ -595,9 +601,10 @@ impl CompanyWorkspace {
             .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            let board = state.boards.entry(company_id.to_string()).or_insert_with(|| {
-                KanbanBoard::new(board_id.clone(), company_id.to_string())
-            });
+            let board = state
+                .boards
+                .entry(company_id.to_string())
+                .or_insert_with(|| KanbanBoard::new(board_id.clone(), company_id.to_string()));
             board.cards = authoritative;
         }
         self.recalculate_workload(company_id);
@@ -702,7 +709,9 @@ impl CompanyWorkspace {
         let Some(room) = room else {
             return Ok(());
         };
-        let group = self.ensure_group_row(groups.as_ref(), company_id, &room).await?;
+        let group = self
+            .ensure_group_row(groups.as_ref(), company_id, &room)
+            .await?;
         if messages
             .get_owner_message(&message.id)
             .await
@@ -775,7 +784,8 @@ impl CompanyWorkspace {
                 if entry.messages.iter().any(|m| m.id == row.id) {
                     continue;
                 }
-                let msg = if let Ok(mut parsed) = serde_json::from_str::<ChatMessage>(&row.payload) {
+                let msg = if let Ok(mut parsed) = serde_json::from_str::<ChatMessage>(&row.payload)
+                {
                     if parsed.id.is_empty() {
                         parsed.id = row.id.clone();
                     }
@@ -817,7 +827,10 @@ impl CompanyWorkspace {
     }
 
     pub fn with_profiles(&self, service: Arc<phoenix_bot::BotService>) -> &Self {
-        let mut profiles = self.profiles.lock().unwrap_or_else(|error| error.into_inner());
+        let mut profiles = self
+            .profiles
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         *profiles = Some(service);
         self
     }
@@ -1166,9 +1179,7 @@ impl CompanyWorkspace {
             .map_err(storage)?;
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            state
-                .companies
-                .insert(company_id.clone(), company.clone());
+            state.companies.insert(company_id.clone(), company.clone());
             state
                 .audit
                 .entry(company_id.clone())
@@ -1206,9 +1217,9 @@ impl CompanyWorkspace {
             state.bots.remove(&company_id);
             state.projects.remove(&company_id);
             state.rooms.remove(&company_id);
-            state.sessions.retain(|_id, session| {
-                session.company_id.as_str() != company_id.as_str()
-            });
+            state
+                .sessions
+                .retain(|_id, session| session.company_id.as_str() != company_id.as_str());
             state.wip.remove(&company_id);
             state.policies.remove(&company_id);
             state.members.remove(&company_id);
@@ -1479,7 +1490,11 @@ impl CompanyWorkspace {
             state
                 .projects
                 .get(company_id)
-                .and_then(|projects| projects.iter().find(|project| Some(&project.id) == request.project_id.as_ref()))
+                .and_then(|projects| {
+                    projects
+                        .iter()
+                        .find(|project| Some(&project.id) == request.project_id.as_ref())
+                })
                 .map(|project| project.name.clone())
         };
 
@@ -1696,7 +1711,13 @@ impl CompanyWorkspace {
                 .await
                 .map_err(Self::kanban_error)?;
             self.refresh_board_projection(company_id).await;
-            self.push_audit(company_id, SYSTEM, "card.assigned", card_id, Some(bot_id.to_string()));
+            self.push_audit(
+                company_id,
+                SYSTEM,
+                "card.assigned",
+                card_id,
+                Some(bot_id.to_string()),
+            );
             return Ok(assigned);
         }
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
@@ -2035,7 +2056,10 @@ impl CompanyWorkspace {
 
     pub async fn ensure_profiles(&self, company_id: &str) -> Result<(), WorkspaceError> {
         let service = {
-            let profiles = self.profiles.lock().unwrap_or_else(|error| error.into_inner());
+            let profiles = self
+                .profiles
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             profiles.clone()
         };
         let Some(service) = service else {
@@ -2692,35 +2716,37 @@ impl WorkspaceTool {
                     Ok(company) => company,
                     Err(error) => return ToolOutput::error(error.to_string()),
                 };
-                match self.workspace.create_card(
-                    &resolved.company_id,
-                    NewCard {
-                        title: title.to_string(),
-                        description: arguments
-                            .get("summary")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        project_id: arguments
-                            .get("project")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        assignee: arguments
-                            .get("assignee")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        status: arguments
-                            .get("status")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        priority: arguments
-                            .get("priority")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                    },
-                )
-                .await
+                match self
+                    .workspace
+                    .create_card(
+                        &resolved.company_id,
+                        NewCard {
+                            title: title.to_string(),
+                            description: arguments
+                                .get("summary")
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
+                            project_id: arguments
+                                .get("project")
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
+                            assignee: arguments
+                                .get("assignee")
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
+                            status: arguments
+                                .get("status")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            priority: arguments
+                                .get("priority")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                        },
+                    )
+                    .await
                 {
                     Ok(card) => Ok(json!({"card": card})),
                     Err(error) => Err(error),
@@ -3461,7 +3487,10 @@ impl CompanyWorkspace {
             return Err(WorkspaceError::Invalid("a card cannot block itself".into()));
         }
         if let Some(service) = self.kanban_service() {
-            let existing = service.get_card(card_id).await.map_err(Self::kanban_error)?;
+            let existing = service
+                .get_card(card_id)
+                .await
+                .map_err(Self::kanban_error)?;
             let mut dependencies = existing.dependencies.clone();
             if !dependencies.iter().any(|entry| entry == blocker_id) {
                 dependencies.push(blocker_id.to_string());
@@ -4020,7 +4049,9 @@ mod tests {
             .sync_board_with_store(&company.company_id)
             .await
             .unwrap();
-        let board = restarted_workspace.board(&company.company_id, None).unwrap();
+        let board = restarted_workspace
+            .board(&company.company_id, None)
+            .unwrap();
         assert!(
             board.cards.iter().any(|card| card.id == created.id),
             "the card persists across a restart"
@@ -4129,7 +4160,9 @@ mod tests {
     #[async_trait::async_trait]
     impl phoenix_kanban::KanbanRepository for FailingProjectionRepo {
         async fn get_board(&self, _board_id: &str) -> phoenix_core::Result<KanbanBoard> {
-            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+            Err(phoenix_core::PhoenixError::Storage(
+                "projection read failed".into(),
+            ))
         }
 
         async fn list_cards(
@@ -4138,27 +4171,42 @@ mod tests {
             _status: Option<&str>,
             _assignee: Option<&str>,
         ) -> phoenix_core::Result<Vec<KanbanCard>> {
-            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+            Err(phoenix_core::PhoenixError::Storage(
+                "projection read failed".into(),
+            ))
         }
 
         async fn get_card(&self, _card_id: &str) -> phoenix_core::Result<Option<KanbanCard>> {
-            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+            Err(phoenix_core::PhoenixError::Storage(
+                "projection read failed".into(),
+            ))
         }
 
         async fn save_card(&self, _board_id: &str, _card: &KanbanCard) -> phoenix_core::Result<()> {
-            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+            Err(phoenix_core::PhoenixError::Storage(
+                "projection read failed".into(),
+            ))
         }
 
         async fn delete_card(&self, _card_id: &str) -> phoenix_core::Result<()> {
-            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+            Err(phoenix_core::PhoenixError::Storage(
+                "projection read failed".into(),
+            ))
         }
 
         async fn log_event(&self, _event: &phoenix_kanban::BoardEvent) -> phoenix_core::Result<()> {
-            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+            Err(phoenix_core::PhoenixError::Storage(
+                "projection read failed".into(),
+            ))
         }
 
-        async fn list_events(&self, _limit: usize) -> phoenix_core::Result<Vec<phoenix_kanban::BoardEvent>> {
-            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+        async fn list_events(
+            &self,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_kanban::BoardEvent>> {
+            Err(phoenix_core::PhoenixError::Storage(
+                "projection read failed".into(),
+            ))
         }
     }
 
@@ -4216,7 +4264,10 @@ mod tests {
     }
 
     fn set_wip(workspace: &CompanyWorkspace, company_id: &str, limits: &[(&str, usize)]) {
-        let mut state = workspace.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = workspace
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let target = state.wip.entry(company_id.to_string()).or_default();
         for (column, limit) in limits {
             target.insert((*column).to_string(), *limit);
@@ -4227,7 +4278,10 @@ mod tests {
     async fn wip_create_parity_is_strict_and_done_exempt() {
         let (workspace, company_id) = standalone_workspace().await;
         {
-            let mut state = workspace.state.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = workspace
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             state.boards.get_mut(&company_id).unwrap().cards.clear();
         }
         set_wip(&workspace, &company_id, &[("backlog", 1), ("done", 0)]);
@@ -4244,10 +4298,13 @@ mod tests {
             matches!(rejected, WorkspaceError::WipLimit { ref column, limit } if column.as_str() == "backlog" && limit == 1),
             "a full column refuses the next create: {rejected}"
         );
-        assert!(workspace
-            .create_card(&company_id, new_card("done", "done"))
-            .await
-            .is_ok(), "Done is exempt from the create WIP limit");
+        assert!(
+            workspace
+                .create_card(&company_id, new_card("done", "done"))
+                .await
+                .is_ok(),
+            "Done is exempt from the create WIP limit"
+        );
 
         // The helper behind the future canonical store reproduces the same
         // admission rule for the workspace-compatible profile.
@@ -4255,14 +4312,22 @@ mod tests {
         assert!(hooks.check_wip_create);
         assert!(hooks.wip_done_exempt);
         assert!(!phoenix_kanban::wip_allows(1, 1, false, false));
-        assert!(phoenix_kanban::wip_allows(1, 0, hooks.wip_done_exempt, false));
+        assert!(phoenix_kanban::wip_allows(
+            1,
+            0,
+            hooks.wip_done_exempt,
+            false
+        ));
     }
 
     #[tokio::test]
     async fn wip_move_parity_exempts_done_and_excludes_the_moving_card() {
         let (workspace, company_id) = standalone_workspace().await;
         {
-            let mut state = workspace.state.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = workspace
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             state.boards.get_mut(&company_id).unwrap().cards.clear();
         }
         set_wip(
@@ -4288,26 +4353,45 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(rejected, WorkspaceError::WipLimit { .. }));
-        assert!(workspace
-            .move_card(&company_id, &first.id, CardStatus::InProgress)
-            .await
-            .is_ok(), "a same-column move does not consume a second slot");
-        assert!(workspace
-            .move_card(&company_id, &second.id, CardStatus::Done)
-            .await
-            .is_ok(), "Done is exempt even with a zero limit");
+        assert!(
+            workspace
+                .move_card(&company_id, &first.id, CardStatus::InProgress)
+                .await
+                .is_ok(),
+            "a same-column move does not consume a second slot"
+        );
+        assert!(
+            workspace
+                .move_card(&company_id, &second.id, CardStatus::Done)
+                .await
+                .is_ok(),
+            "Done is exempt even with a zero limit"
+        );
 
         let hooks = phoenix_kanban::StorePolicyHooks::workspace_compatible();
         assert!(!phoenix_kanban::wip_allows(1, 1, false, false));
-        assert!(phoenix_kanban::wip_allows(1, 1, false, hooks.wip_exclude_self));
-        assert!(phoenix_kanban::wip_allows(9, 1, hooks.wip_done_exempt, false));
+        assert!(phoenix_kanban::wip_allows(
+            1,
+            1,
+            false,
+            hooks.wip_exclude_self
+        ));
+        assert!(phoenix_kanban::wip_allows(
+            9,
+            1,
+            hooks.wip_done_exempt,
+            false
+        ));
     }
 
     #[tokio::test]
     async fn dependency_gate_parity_workspace_checks_every_status() {
         let (workspace, company_id) = standalone_workspace().await;
         let (_, target) = {
-            let mut state = workspace.state.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = workspace
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             let board = state.boards.get_mut(&company_id).unwrap();
             let blocker = board.cards[0].id.clone();
             let target = board.cards[1].id.clone();
@@ -4334,14 +4418,20 @@ mod tests {
         );
 
         {
-            let mut state = workspace.state.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = workspace
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             let board = state.boards.get_mut(&company_id).unwrap();
             board.cards[0].status = CardStatus::Done;
         }
-        assert!(workspace
-            .move_card(&company_id, &target, CardStatus::Backlog)
-            .await
-            .is_ok(), "a Done dependency unblocks the move");
+        assert!(
+            workspace
+                .move_card(&company_id, &target, CardStatus::Backlog)
+                .await
+                .is_ok(),
+            "a Done dependency unblocks the move"
+        );
     }
 
     #[test]

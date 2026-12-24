@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-kanban"
+publish = false
 description = "Kanban board and task lifecycle tool plugin for Phoenix"
 version.workspace = true
 edition.workspace = true
@@ -26,3 +27,5 @@ uuid.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

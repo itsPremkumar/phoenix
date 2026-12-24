@@ -1,6 +1,7 @@
 [package]
 name = "phoenix-mcp"
-description = "Model Context Protocol client over stdio JSON-RPC, plus the bundled MCP servers (autovisualiser, computer controller, memory, tutorial) and server guidance — the former phoenix-mcp-servers and phoenix-mcp-guidance crates"
+publish = false
+description = "Model Context Protocol client over stdio JSON-RPC, plus the bundled MCP servers (autovisualiser, computer controller, memory, tutorial) and server guidance â€” the former phoenix-mcp-servers and phoenix-mcp-guidance crates"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

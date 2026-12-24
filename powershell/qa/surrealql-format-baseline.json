@@ -46,6 +46,17 @@
     { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0109_permissions_hardening.surql", "status": "unformatted" },
     { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0110_schema_typing.surql", "status": "unparseable" },
     { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0111_search_text_defaults.surql", "status": "unformatted" },
-    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0112_memory_fact_schemafull.surql", "status": "unparseable" }
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0112_memory_fact_schemafull.surql", "status": "unparseable" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0114_subagent_tables.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0115_swarm_tables.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0116_evolution_decision_audit.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0117_reapply_deferred_schema_ddl.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0118_plan_revision_unique.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0119_desktop_embodiment.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0120_desktop_record_privacy_backfill.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0121_remove_unused_computed_fields.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0122_subagent_batch_cancelled_counter.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0123_run_lease.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0126_bot_learning.surql", "status": "unformatted" }
   ]
 }
