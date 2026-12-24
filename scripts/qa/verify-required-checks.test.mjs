@@ -22,6 +22,7 @@ test("required check list includes security scan jobs", () => {
 test("required check list includes workflow and dependency review gates", () => {
   assert.ok(REQUIRED_CHECKS.includes("Actionlint / workflow lint"));
   assert.ok(REQUIRED_CHECKS.includes("Dependency review"));
+  assert.ok(REQUIRED_CHECKS.includes("Build image and scan for vulnerabilities"));
 });
 
 test("required check list includes existing blocking workflow jobs", () => {

@@ -41,6 +41,7 @@ All run on pull requests and pushes to `main` unless noted. The **Required check
 | `CodeQL (JavaScript/TypeScript)` | Security scan / CodeQL (JavaScript/TypeScript) | `.github/workflows/security-scan.yml` | JavaScript/TypeScript code scanning alerts |
 | `Actionlint / workflow lint` | Actionlint / workflow lint | `.github/workflows/actionlint.yml` | GitHub workflow YAML/action expression correctness |
 | `Dependency review` | Dependency review / Dependency review | `.github/workflows/dependency-review.yml` | PR dependency vulnerability/license policy |
+| `Build image and scan for vulnerabilities` | Container scan / Build image and scan for vulnerabilities | `.github/workflows/container-scan.yml` | Container image HIGH/CRITICAL vulnerabilities (Trivy) |
 
 ## Release checks
 

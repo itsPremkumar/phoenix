@@ -26,6 +26,7 @@ export const REQUIRED_CHECKS = [
   "CodeQL (JavaScript/TypeScript)",
   "Actionlint / workflow lint",
   "Dependency review",
+  "Build image and scan for vulnerabilities",
 ];
 
 export function parseArgs(argv) {
