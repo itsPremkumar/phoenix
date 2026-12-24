@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Phoenix Formal Verification & Quality Engineering Engine
 //!
 //! # Overview

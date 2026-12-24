@@ -210,7 +210,7 @@ function checkConfigBypasses() {
     let findingLine = null;
     for (let index = 0; index < lines.length && findingLine === null; index += 1) {
       const line = lines[index];
-      const setting = /\b(?:CARGO_BUILD_WARNINGS|build\.warnings|warnings)\s*[:=]\s*["']?(?:allow|warn)\b|\bclippy::(?:all|pedantic|nursery|restriction)\s*=\s*["']?allow\b/i.test(line);
+      const setting = /\b(?:CARGO_BUILD_WARNINGS|build\.warnings|warnings)\s*[:=]\s*["']?(?:allow|warn)\b|\b(?:clippy::(?:all|pedantic|nursery|restriction)|unsafe_code)\s*=\s*["']?(?:allow|warn)\b/i.test(line);
       const rustFlagsAssignment = /\b(?:RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|rustflags)\s*[:=]/i.test(line);
       let compilerArgs = rustFlagsAssignment ? line : "";
       if (rustFlagsAssignment && /\[/.test(line) && !/\]/.test(line)) {

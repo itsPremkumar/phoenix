@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub use phoenix_agent_eye as agent_eye;
 pub use phoenix_browser::browser;
 pub use phoenix_graph_engine::codeintel::ast_grep;

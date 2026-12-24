@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use std::collections::VecDeque;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

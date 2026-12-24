@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![allow(unused_imports, dead_code)]
 
 pub use phoenix_superagent_core::a2a;

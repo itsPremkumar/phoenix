@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Phoenix Formal Verification Engine - Core.
 //!
 //! Core verification orchestration for Phoenix. This module provides the
