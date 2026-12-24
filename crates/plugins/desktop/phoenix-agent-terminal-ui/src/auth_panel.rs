@@ -22,7 +22,7 @@ use render::verification_code;
 
 mod picker;
 
-use picker::{PickerSegment, PhoenixTeamPicker};
+use picker::{PhoenixTeamPicker, PickerSegment};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhoenixTeamOption {
@@ -59,8 +59,13 @@ enum PanelSurface {
 }
 
 pub enum AuthPanelRequest {
-    Progress { message: String, chatter: bool },
-    Waiting { message: String },
+    Progress {
+        message: String,
+        chatter: bool,
+    },
+    Waiting {
+        message: String,
+    },
     AuthUrl {
         url: String,
         instructions: Option<String>,
@@ -81,7 +86,9 @@ pub enum AuthPanelRequest {
         provider: String,
         outcome: ProviderAuthOutcome,
     },
-    McpSettled { note: String },
+    McpSettled {
+        note: String,
+    },
     TracesSettled {
         outcome: TraceLoginOutcome,
         gen: u64,

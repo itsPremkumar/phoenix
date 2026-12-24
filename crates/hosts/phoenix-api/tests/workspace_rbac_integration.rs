@@ -19,10 +19,11 @@ use support::{cookie, request};
 const PASSWORD: &str = "Isolated-Viewer-2026!";
 
 async fn application(root: &std::path::Path) -> Router {
-    let repositories =
-        phoenix_storage_surrealdb::SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-            .await
-            .unwrap();
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+    )
+    .await
+    .unwrap();
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let mut config = phoenix_config::Config::default();
     config.auth.enabled = true;
@@ -149,9 +150,7 @@ async fn viewer_can_still_read_workspace_files() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let body: Value = serde_json::from_slice(
-        &to_bytes(response.into_body(), 32 * 1024).await.unwrap(),
-    )
-    .unwrap();
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 32 * 1024).await.unwrap()).unwrap();
     assert_eq!(body["content"], "readable\n");
 }

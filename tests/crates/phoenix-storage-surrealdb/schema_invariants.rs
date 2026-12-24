@@ -141,7 +141,14 @@ async fn evolution_and_notification_repositories_round_trip() {
         .await
         .expect("stage update");
     evolution
-        .finish_evolution_experiment("exp-1", "completed", "completed", Some(0.5), Some(0.7), None)
+        .finish_evolution_experiment(
+            "exp-1",
+            "completed",
+            "completed",
+            Some(0.5),
+            Some(0.7),
+            None,
+        )
         .await
         .expect("finish experiment");
     let finished = evolution

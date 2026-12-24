@@ -11,30 +11,20 @@ pub enum CapabilityViolation {
         "filesystem capability denied: {} of {path} is outside the mandate's fs scope",
         if *.write { "write" } else { "read" }
     )]
-    Fs {
-        path: String,
-        write: bool,
-    },
+    Fs { path: String, write: bool },
     #[error(
         "network egress denied by the mandate's net allowlist: {host}{}",
         port_suffix(*.port)
     )]
-    Net {
-        host: String,
-        port: Option<u16>,
-    },
+    Net { host: String, port: Option<u16> },
     #[error("shell command denied by the mandate's shell policy: {command}")]
-    Shell {
-        command: String,
-    },
+    Shell { command: String },
     #[error("SCM capability denied: {action}")]
     Scm { action: String },
     #[error("named secret reference is not authorized by the mandate")]
     Secret,
     #[error("mandate budget exceeded: {dimension}")]
-    Budget {
-        dimension: String,
-    },
+    Budget { dimension: String },
 }
 
 fn port_suffix(port: Option<u16>) -> String {

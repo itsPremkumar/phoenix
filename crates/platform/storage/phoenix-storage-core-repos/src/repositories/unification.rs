@@ -117,11 +117,18 @@ pub fn content_hash(input: &str) -> String {
 
 pub fn deterministic_embedding_384(text: &str) -> Vec<f32> {
     let mut vec = vec![0.0_f32; 384];
-    for token in text.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()) {
+    for token in text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+    {
         let lower = token.to_ascii_lowercase();
         let digest = Sha256::digest(lower.as_bytes());
         let bucket = u16::from_le_bytes([digest[0], digest[1]]) as usize % 384;
-        let sign = if digest[2] & 1 == 0 { 1.0_f32 } else { -1.0_f32 };
+        let sign = if digest[2] & 1 == 0 {
+            1.0_f32
+        } else {
+            -1.0_f32
+        };
         vec[bucket] += sign;
     }
     let norm: f32 = vec.iter().map(|v| v * v).sum::<f32>().sqrt();
@@ -223,9 +230,7 @@ impl SurrealUnificationRepository {
         let mut response = self
             .engine
             .db()
-            .query(
-                "DELETE skill_doc WHERE owner_id = $owner_id AND slug = $slug RETURN BEFORE;",
-            )
+            .query("DELETE skill_doc WHERE owner_id = $owner_id AND slug = $slug RETURN BEFORE;")
             .bind(("owner_id", value(owner_id)))
             .bind(("slug", value(slug)))
             .await

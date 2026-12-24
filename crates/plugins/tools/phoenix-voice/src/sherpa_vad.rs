@@ -55,12 +55,13 @@ impl SherpaVad {
             sample_rate,
             ..VadModelConfig::default()
         };
-        let vad = VoiceActivityDetector::create(&config, BUFFER_SIZE_IN_SECONDS).ok_or_else(
-            || VoiceError::EngineInit {
-                engine: ENGINE.into(),
-                reason: "sherpa-onnx refused the VAD configuration".into(),
-            },
-        )?;
+        let vad =
+            VoiceActivityDetector::create(&config, BUFFER_SIZE_IN_SECONDS).ok_or_else(|| {
+                VoiceError::EngineInit {
+                    engine: ENGINE.into(),
+                    reason: "sherpa-onnx refused the VAD configuration".into(),
+                }
+            })?;
         Ok(Self { vad })
     }
 

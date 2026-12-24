@@ -342,14 +342,11 @@ async fn analytics(State(state): State<AppState>) -> Response {
     let mut tallies = tallies_by_room(stance_counts);
     let mut measurements = Vec::with_capacity(rooms.len());
     for room in &rooms {
-        let duration_seconds = room
-            .closed_at
-            .as_deref()
-            .and_then(|closed_at| {
-                let started = chrono::DateTime::parse_from_rfc3339(&room.created_at).ok()?;
-                let finished = chrono::DateTime::parse_from_rfc3339(closed_at).ok()?;
-                Some((finished - started).num_milliseconds() as f64 / 1000.0)
-            });
+        let duration_seconds = room.closed_at.as_deref().and_then(|closed_at| {
+            let started = chrono::DateTime::parse_from_rfc3339(&room.created_at).ok()?;
+            let finished = chrono::DateTime::parse_from_rfc3339(closed_at).ok()?;
+            Some((finished - started).num_milliseconds() as f64 / 1000.0)
+        });
         measurements.push(RoomMeasurement {
             state: room.state.clone(),
             policy: room.policy.clone(),

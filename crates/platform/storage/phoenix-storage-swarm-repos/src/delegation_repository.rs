@@ -236,10 +236,8 @@ impl DelegationRepository for SurrealDelegationRepository {
             )
             .await
             .map_err(storage_error)?;
-        let mut records: Vec<DelegationRecord> = rows
-            .into_iter()
-            .map(RouteRow::into_record)
-            .collect();
+        let mut records: Vec<DelegationRecord> =
+            rows.into_iter().map(RouteRow::into_record).collect();
         records.reverse();
         Ok(records)
     }

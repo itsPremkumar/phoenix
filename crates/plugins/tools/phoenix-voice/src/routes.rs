@@ -147,9 +147,7 @@ impl VoiceTickets {
             .get(header::ORIGIN)
             .and_then(|value| value.to_str().ok())
             .ok_or(TicketRejected)?;
-        self.consume(&token, origin)
-            .map(Some)
-            .ok_or(TicketRejected)
+        self.consume(&token, origin).map(Some).ok_or(TicketRejected)
     }
 }
 

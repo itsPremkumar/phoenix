@@ -16,15 +16,9 @@ pub const SELF_RUN_MIN_BUDGET_PERCENT: u64 = 25;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DelegationDecision {
     SelfRun,
-    Subagent {
-        max_children: usize,
-    },
-    Swarm {
-        workers: usize,
-    },
-    CouncilReview {
-        reviewers: usize,
-    },
+    Subagent { max_children: usize },
+    Swarm { workers: usize },
+    CouncilReview { reviewers: usize },
 }
 
 pub fn plan(
@@ -107,17 +101,9 @@ impl DelegationHandles {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DelegationExecution {
     SelfRun,
-    Delegated {
-        rung: &'static str,
-        run_id: String,
-    },
-    AlreadyDelegated {
-        run_id: String,
-    },
-    Degraded {
-        rung: &'static str,
-        reason: String,
-    },
+    Delegated { rung: &'static str, run_id: String },
+    AlreadyDelegated { run_id: String },
+    Degraded { rung: &'static str, reason: String },
 }
 
 impl DelegationHandles {

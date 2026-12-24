@@ -1093,8 +1093,8 @@ mod tests {
     }
 
     #[test]
-    fn the_launcher_restarts_the_store_in_a_bounded_loop(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn the_launcher_restarts_the_store_in_a_bounded_loop() -> Result<(), Box<dyn std::error::Error>>
+    {
         let dir = tempfile::tempdir()?;
         let store = launcher_store(dir.path(), None);
         store.write_launcher()?;

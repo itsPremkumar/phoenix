@@ -262,9 +262,7 @@ impl CommandCatalog {
     pub fn load(path: &Path) -> Result<Self, CommandError> {
         let metadata = match std::fs::metadata(path) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::empty())
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self::empty()),
             Err(error) => {
                 return Err(CommandError::Parse(format!(
                     "the command file could not be inspected: {error}"
@@ -447,9 +445,11 @@ mod tests {
         let error = CommandCatalog::load(Path::new("invalid\0commands.toml"))
             .expect_err("a failed metadata probe is not evidence of an empty catalog");
         assert!(matches!(error, CommandError::Parse(_)));
-        assert!(CommandCatalog::load(Path::new("definitely-missing-commands.toml"))
-            .unwrap()
-            .is_empty());
+        assert!(
+            CommandCatalog::load(Path::new("definitely-missing-commands.toml"))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

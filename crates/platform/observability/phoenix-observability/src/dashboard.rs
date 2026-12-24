@@ -18,7 +18,10 @@ pub enum SessionCategory {
 }
 
 impl SessionCategory {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -247,7 +250,10 @@ impl UsagePeriod {
         })
     }
 
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -258,7 +264,10 @@ impl UsagePeriod {
         }
     }
 
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn start(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         match self {
@@ -320,7 +329,11 @@ pub fn cache_efficiency(input_tokens: i64, cached_input_tokens: i64) -> f64 {
     if input_tokens <= 0 {
         return 0.0;
     }
-    #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "token counts have no exact integer-to-f64 conversion; the ratio is clamped to 0..=1")]
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::as_conversions,
+        reason = "token counts have no exact integer-to-f64 conversion; the ratio is clamped to 0..=1"
+    )]
     let share = cached_input_tokens as f64 / input_tokens as f64;
     share.clamp(0.0, 1.0)
 }

@@ -302,9 +302,18 @@ mod tests {
         assert_eq!(cfg.schema_version, 1);
         assert_eq!(cfg.models.len(), 1);
         assert_eq!(cfg.aliases["chat"], "openai/gpt-4o-mini");
-        assert_eq!(cfg.models[0].cost_per_million.tiers[0].above_input_tokens, 200_000);
-        assert_eq!(cfg.models[0].capabilities.text_input, CapabilityLevel::Supported);
-        assert_eq!(cfg.models[0].capabilities.vision, CapabilityLevel::Unsupported);
+        assert_eq!(
+            cfg.models[0].cost_per_million.tiers[0].above_input_tokens,
+            200_000
+        );
+        assert_eq!(
+            cfg.models[0].capabilities.text_input,
+            CapabilityLevel::Supported
+        );
+        assert_eq!(
+            cfg.models[0].capabilities.vision,
+            CapabilityLevel::Unsupported
+        );
         assert!(cfg.models[0].enabled);
     }
 
@@ -326,7 +335,10 @@ mod tests {
             "cost_per_million": { "input": 0.0, "output": 0.0 },
             "family": "gpt-4o"
         }));
-        assert!(result.is_err(), "substring-pricing keys must be rejected by deny_unknown_fields");
+        assert!(
+            result.is_err(),
+            "substring-pricing keys must be rejected by deny_unknown_fields"
+        );
     }
 
     #[test]
@@ -352,7 +364,10 @@ mod tests {
         }))
         .expect("documented provider shape must parse");
 
-        assert_eq!(providers.providers[0].wire_protocol, WireProtocol::OpenAiCompatible);
+        assert_eq!(
+            providers.providers[0].wire_protocol,
+            WireProtocol::OpenAiCompatible
+        );
         assert_eq!(providers.providers[0].auth_type, AuthType::ApiKey);
         assert!(providers.providers[0].enabled);
         assert_eq!(providers.providers[0].display_name, "");
@@ -364,8 +379,14 @@ mod tests {
         // serialized spelling is the documented one.
         let alt: WireProtocol = serde_json::from_str("\"open_ai_compatible\"").unwrap();
         assert_eq!(alt, WireProtocol::OpenAiCompatible);
-        assert_eq!(serde_json::to_string(&WireProtocol::OpenAiCompatible).unwrap(), "\"openai_compatible\"");
-        assert_eq!(serde_json::to_string(&AuthType::OAuthDeviceCode).unwrap(), "\"oauth_device_code\"");
+        assert_eq!(
+            serde_json::to_string(&WireProtocol::OpenAiCompatible).unwrap(),
+            "\"openai_compatible\""
+        );
+        assert_eq!(
+            serde_json::to_string(&AuthType::OAuthDeviceCode).unwrap(),
+            "\"oauth_device_code\""
+        );
     }
 
     #[test]
@@ -380,7 +401,10 @@ mod tests {
             WireProtocol::Vertex,
         ] {
             let encoded = serde_json::to_string(&protocol).unwrap();
-            assert_eq!(serde_json::from_str::<WireProtocol>(&encoded).unwrap(), protocol);
+            assert_eq!(
+                serde_json::from_str::<WireProtocol>(&encoded).unwrap(),
+                protocol
+            );
         }
         for auth in [
             AuthType::ApiKey,
@@ -424,7 +448,10 @@ mod tests {
         }))
         .expect("documented operator shape must parse");
 
-        assert_eq!(cfg.profiles["default"].models["fast"].max_output_tokens, Some(512));
+        assert_eq!(
+            cfg.profiles["default"].models["fast"].max_output_tokens,
+            Some(512)
+        );
         assert_eq!(cfg.profiles["default"].judge_model, None);
         assert_eq!(cfg.defaults.budget.step_limit, Some(40));
     }
@@ -464,7 +491,8 @@ mod tests {
             }
         }));
 
-        let providers = parsed.expect("the tracked authority shape must parse through the typed schema");
+        let providers =
+            parsed.expect("the tracked authority shape must parse through the typed schema");
         assert_eq!(
             providers.providers[0].extra_env,
             vec!["CLOUDFLARE_ACCOUNT_ID"]
@@ -474,7 +502,10 @@ mod tests {
             vec!["cloudflare-ai-gateway", "cloudflare-workers-ai"]
         );
         let value = serde_json::to_value(&providers).unwrap();
-        assert_eq!(value["providers"][0]["extra_env"][0], "CLOUDFLARE_ACCOUNT_ID");
+        assert_eq!(
+            value["providers"][0]["extra_env"][0],
+            "CLOUDFLARE_ACCOUNT_ID"
+        );
         assert_eq!(
             value["shared_env"]["CLOUDFLARE_API_KEY"][1],
             "cloudflare-workers-ai"

@@ -38,10 +38,7 @@ mod tests {
                 "PHOENIX_INTERNAL_DAEMON_WORKER_TOKEN".to_string(),
                 "secret-token".to_string(),
             ),
-            (
-                "PHOENIX_INTERNAL_".to_string(),
-                "bare-prefix".to_string(),
-            ),
+            ("PHOENIX_INTERNAL_".to_string(), "bare-prefix".to_string()),
         ]);
         assert_eq!(
             env,

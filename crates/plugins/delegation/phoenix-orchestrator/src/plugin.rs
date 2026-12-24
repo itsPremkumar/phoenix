@@ -99,7 +99,10 @@ mod tests {
             .expect("the fail-closed verifier builds");
         let manifest = plugin.manifest();
         assert_eq!(manifest.id, "phoenix.verifier.acceptance");
-        assert_eq!(manifest.capabilities, vec!["verifier.acceptance".to_string()]);
+        assert_eq!(
+            manifest.capabilities,
+            vec!["verifier.acceptance".to_string()]
+        );
         assert!(manifest.requested_permissions.contains("services.register"));
         // No HTTP route has ever been registered by this plugin; only the
         // verifier seam and service are provided.

@@ -2,7 +2,7 @@ use ratatui::style::Color;
 
 use super::detect::PaletteMode;
 use super::ids::ThemeId;
-use super::themes::{GRAYSCALE_UI_THEME, LIGHT_UI_THEME, SOLARIZED_LIGHT_UI_THEME, UiTheme};
+use super::themes::{UiTheme, GRAYSCALE_UI_THEME, LIGHT_UI_THEME, SOLARIZED_LIGHT_UI_THEME};
 use super::tokens::*;
 
 #[must_use]

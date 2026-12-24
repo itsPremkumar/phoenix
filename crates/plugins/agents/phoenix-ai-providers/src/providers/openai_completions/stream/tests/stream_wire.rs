@@ -38,10 +38,7 @@ async fn serve_sse_capturing_head(
     (addr, head_rx)
 }
 
-async fn stream_capture_head(
-    model: Value,
-    headers: Option<HashMap<String, String>>,
-) -> String {
+async fn stream_capture_head(model: Value, headers: Option<HashMap<String, String>>) -> String {
     let (addr, head_rx) = serve_sse_capturing_head(tier_sse()).await;
     let mut model = model;
     model["baseUrl"] = json!(format!("http://{addr}"));

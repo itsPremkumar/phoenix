@@ -32,10 +32,7 @@ fn skills_error_response(error: phoenix_core::PhoenixError) -> Response {
     // A non-facade error is a real server/storage fault. Never recurse here:
     // the previous unconditional self-call overflowed the stack and aborted
     // the whole server on any ordinary storage error in a skills handler.
-    phoenix_api_kernel::api_error(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        &error.public_message(),
-    )
+    phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
 }
 
 pub fn router(state: AppState) -> Router<AppState> {
@@ -205,9 +202,10 @@ pub struct SkillsListQuery {
 impl SkillsListQuery {
     fn bounds(&self) -> (usize, usize) {
         (
-            self.limit
-                .unwrap_or(SKILL_PAGE)
-                .clamp(1, phoenix_storage_surrealdb::capability_ledger::MAX_LIST_LIMIT),
+            self.limit.unwrap_or(SKILL_PAGE).clamp(
+                1,
+                phoenix_storage_surrealdb::capability_ledger::MAX_LIST_LIMIT,
+            ),
             self.offset.unwrap_or(0),
         )
     }
@@ -419,15 +417,12 @@ async fn update_skill(
     if let Some(requested) = body.get("enabled").and_then(Value::as_bool) {
         let is_installed = match state.skills().get_skill(&skill_name).await {
             Ok(row) => row.is_some(),
-            Err(error) => { return skills_error_response(error) }
+            Err(error) => return skills_error_response(error),
         };
         let result = if requested && !is_installed {
             let path = discovered_skill.and_then(|skill| skill.path.to_str());
             let desc = description.unwrap_or("");
-            state
-                .skills()
-                .register_skill(&skill_name, desc, path)
-                .await
+            state.skills().register_skill(&skill_name, desc, path).await
         } else if !requested && is_installed {
             state.skills().remove_skill(&skill_name).await.map(|_| ())
         } else {
@@ -447,7 +442,10 @@ async fn update_skill(
     .into_response()
 }
 
-async fn reload(State(state): State<AppState>, principal: phoenix_security::identity::Principal) -> Response {
+async fn reload(
+    State(state): State<AppState>,
+    principal: phoenix_security::identity::Principal,
+) -> Response {
     let discovered = discover(&state);
     let installed = match state.skills().list_skills(usize::MAX, 0).await {
         Ok(rows) => rows,
@@ -487,9 +485,9 @@ async fn reload(State(state): State<AppState>, principal: phoenix_security::iden
 
 async fn curator_status(State(state): State<AppState>) -> Response {
     let tiers = match state.skills().list_skill_tiers(SKILL_PAGE, 0).await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
+        Ok(rows) => rows,
+        Err(error) => return skills_error_response(error),
+    };
     let log = state
         .skills()
         .list_skill_curator_log(50)
@@ -505,13 +503,13 @@ async fn curator_status(State(state): State<AppState>) -> Response {
 async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     let discovered = discover(&state);
     let installed = match state.skills().list_skills(SKILL_PAGE, 0).await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
+        Ok(rows) => rows,
+        Err(error) => return skills_error_response(error),
+    };
     let usage = match state.skills().list_skill_usage(SKILL_PAGE, 0).await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
+        Ok(rows) => rows,
+        Err(error) => return skills_error_response(error),
+    };
     let mut names: Vec<String> = discovered
         .iter()
         .filter(|skill| skill.source != phoenix_skills::SkillSource::Bundled)
@@ -767,18 +765,21 @@ async fn retrieve(
     }
     let discovered = discover(&state);
     let tiers = match state.skills().list_skill_tiers(limit, 0).await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
+        Ok(rows) => rows,
+        Err(error) => return skills_error_response(error),
+    };
     let installed = match state.skills().list_skills(limit, 0).await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
+        Ok(rows) => rows,
+        Err(error) => return skills_error_response(error),
+    };
     for skill in &discovered {
         if data.len() >= limit {
             break;
         }
-        if data.iter().any(|item| item.get("name").and_then(Value::as_str) == Some(skill.name.as_str())) {
+        if data
+            .iter()
+            .any(|item| item.get("name").and_then(Value::as_str) == Some(skill.name.as_str()))
+        {
             continue;
         }
         if needle.is_empty()
@@ -802,7 +803,10 @@ async fn retrieve(
     }
     if data.len() < limit {
         for row in &installed {
-            if data.iter().any(|item| item.get("name").and_then(Value::as_str) == Some(row.name.as_str())) {
+            if data
+                .iter()
+                .any(|item| item.get("name").and_then(Value::as_str) == Some(row.name.as_str()))
+            {
                 continue;
             }
             if discovered.iter().any(|skill| skill.name == row.name) {
@@ -839,9 +843,9 @@ async fn list_tiers(
 ) -> Response {
     let (limit, offset) = query.bounds();
     let tiers = match state.skills().list_skill_tiers(limit, offset).await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
+        Ok(rows) => rows,
+        Err(error) => return skills_error_response(error),
+    };
     Json(json!({"data": tiers.iter().map(tier_json).collect::<Vec<_>>()})).into_response()
 }
 
@@ -857,9 +861,9 @@ async fn quarantined_tiers(
         .list_skill_tiers_by_tier(SkillTier::Quarantined, limit, offset)
         .await
     {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
+        Ok(rows) => rows,
+        Err(error) => return skills_error_response(error),
+    };
     let data = tiers.iter().map(tier_json).collect::<Vec<_>>();
     Json(json!({"data": data})).into_response()
 }
@@ -898,15 +902,12 @@ async fn graduate(State(state): State<AppState>, Path(skill_name): Path<String>)
     }
 }
 
-async fn usage(
-    State(state): State<AppState>,
-    Query(query): Query<SkillsListQuery>,
-) -> Response {
+async fn usage(State(state): State<AppState>, Query(query): Query<SkillsListQuery>) -> Response {
     let (limit, offset) = query.bounds();
     let usage = match state.skills().list_skill_usage(limit, offset).await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
+        Ok(rows) => rows,
+        Err(error) => return skills_error_response(error),
+    };
     Json(json!({
         "data": usage.iter().map(|entry| json!({
             "skill_name": entry.skill_name,
@@ -923,9 +924,9 @@ async fn list_custom(
 ) -> Response {
     let (limit, offset) = query.bounds();
     let installed = match state.skills().list_skills(limit, offset).await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
+        Ok(rows) => rows,
+        Err(error) => return skills_error_response(error),
+    };
     let data = installed
         .iter()
         .map(|row| {
@@ -1653,8 +1654,7 @@ mod tests {
         let mut ledger = scripted_ledger("spro_1").await;
         ledger.fail_review = Some("simulated store failure".into());
 
-        let response =
-            evaluate_proposal(&ledger, "spro_1", &json!({"verdict": "promising"})).await;
+        let response = evaluate_proposal(&ledger, "spro_1", &json!({"verdict": "promising"})).await;
         let status = response.status();
         let body = body_json(response).await?;
         assert_ne!(

@@ -40,14 +40,8 @@ fn content_index_u64(index: usize) -> u64 {
 /// `reported.unwrap_or(input + output + cached)` expression is testable.
 fn responses_total(usage: &Value, input: u64, output: u64, cached: u64) -> u64 {
     let reported = usage.get("total_tokens").and_then(Value::as_u64);
-    usage_guard::reported_total_or_sum(
-        reported,
-        Some(input),
-        Some(output),
-        Some(cached),
-        Some(0),
-    )
-    .unwrap_or(0)
+    usage_guard::reported_total_or_sum(reported, Some(input), Some(output), Some(cached), Some(0))
+        .unwrap_or(0)
 }
 
 pub struct ResponsesStreamProcessor<'a> {
@@ -329,7 +323,8 @@ impl<'a> ResponsesStreamProcessor<'a> {
         if !append {
             return;
         }
-        if let Some(AssistantContent::Thinking(block)) = self.output.content.get_mut(content_index) {
+        if let Some(AssistantContent::Thinking(block)) = self.output.content.get_mut(content_index)
+        {
             block.thinking.push_str(delta);
         }
         self.writer.push(AssistantMessageEvent::ThinkingDelta {
@@ -364,7 +359,8 @@ impl<'a> ResponsesStreamProcessor<'a> {
                 }
             }
         }
-        if let Some(AssistantContent::Thinking(block)) = self.output.content.get_mut(content_index) {
+        if let Some(AssistantContent::Thinking(block)) = self.output.content.get_mut(content_index)
+        {
             block.thinking.push_str("\n\n");
         }
         self.writer.push(AssistantMessageEvent::ThinkingDelta {
@@ -388,7 +384,8 @@ impl<'a> ResponsesStreamProcessor<'a> {
         if self.block_kind(content_index) != Some("thinking") {
             return;
         }
-        if let Some(AssistantContent::Thinking(block)) = self.output.content.get_mut(content_index) {
+        if let Some(AssistantContent::Thinking(block)) = self.output.content.get_mut(content_index)
+        {
             block.thinking.push_str(delta);
         }
         self.writer.push(AssistantMessageEvent::ThinkingDelta {
@@ -510,11 +507,7 @@ impl<'a> ResponsesStreamProcessor<'a> {
         });
     }
 
-    fn handle_function_call_arguments_delta(
-        &mut self,
-        event: &Value,
-        output_index: Option<u64>,
-    ) {
+    fn handle_function_call_arguments_delta(&mut self, event: &Value, output_index: Option<u64>) {
         let delta = event
             .get("delta")
             .and_then(|value| value.as_str())
@@ -643,7 +636,8 @@ impl<'a> ResponsesStreamProcessor<'a> {
                 _ => String::new(),
             }
         };
-        if let Some(AssistantContent::Thinking(block)) = self.output.content.get_mut(content_index) {
+        if let Some(AssistantContent::Thinking(block)) = self.output.content.get_mut(content_index)
+        {
             block.thinking.clone_from(&final_text);
             block.thinking_signature = Some(item.to_string());
         }
@@ -667,16 +661,18 @@ impl<'a> ResponsesStreamProcessor<'a> {
             .map_or_else(String::new, |parts| {
                 parts
                     .iter()
-                    .map(|part| match part.get("type").and_then(|value| value.as_str()) {
-                        Some("output_text") => part
-                            .get("text")
-                            .and_then(|value| value.as_str())
-                            .unwrap_or(""),
-                        _ => part
-                            .get("refusal")
-                            .and_then(|value| value.as_str())
-                            .unwrap_or(""),
-                    })
+                    .map(
+                        |part| match part.get("type").and_then(|value| value.as_str()) {
+                            Some("output_text") => part
+                                .get("text")
+                                .and_then(|value| value.as_str())
+                                .unwrap_or(""),
+                            _ => part
+                                .get("refusal")
+                                .and_then(|value| value.as_str())
+                                .unwrap_or(""),
+                        },
+                    )
                     .collect::<String>()
             });
         let signature = encode_text_signature_v1(
@@ -1055,12 +1051,19 @@ mod usage_equivalence_tests {
                 .and_then(Value::as_u64)
                 .unwrap_or(0)
                 .saturating_sub(cached);
-            let output = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+            let output = usage
+                .get("output_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
             let legacy = usage
                 .get("total_tokens")
                 .and_then(Value::as_u64)
                 .unwrap_or_else(|| input.saturating_add(output).saturating_add(cached));
-            assert_eq!(responses_total(&usage, input, output, cached), legacy, "{usage}");
+            assert_eq!(
+                responses_total(&usage, input, output, cached),
+                legacy,
+                "{usage}"
+            );
         }
     }
 }

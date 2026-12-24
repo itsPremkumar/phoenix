@@ -22,11 +22,7 @@ fn packaged_runtime_uses_manifest_version() {
     )
     .expect("create runtime package manifest");
 
-    let context = InstallContext::from_exe(
-        cfg!(target_os = "macos"),
-        Some(&executable),
-         None,
-    );
+    let context = InstallContext::from_exe(cfg!(target_os = "macos"), Some(&executable), None);
 
     assert_eq!(
         BuildInfo::resolve(&context, BUILD_COMMIT),
@@ -40,11 +36,7 @@ fn packaged_runtime_uses_manifest_version() {
 
 #[test]
 fn unpackaged_runtime_uses_build_commit() {
-    let context = InstallContext::from_exe(
-        cfg!(target_os = "macos"),
-         None,
-         None,
-    );
+    let context = InstallContext::from_exe(cfg!(target_os = "macos"), None, None);
 
     assert_eq!(
         BuildInfo::resolve(&context, BUILD_COMMIT),
@@ -66,11 +58,7 @@ fn legacy_package_without_version_uses_build_commit() {
     fs::write(package.path().join("codex-package.json"), "{}")
         .expect("create legacy runtime package manifest");
 
-    let context = InstallContext::from_exe(
-        cfg!(target_os = "macos"),
-        Some(&executable),
-         None,
-    );
+    let context = InstallContext::from_exe(cfg!(target_os = "macos"), Some(&executable), None);
 
     assert_eq!(
         BuildInfo::resolve(&context, BUILD_COMMIT),
@@ -95,11 +83,7 @@ fn invalid_package_version_uses_build_commit() {
     )
     .expect("create runtime package manifest");
 
-    let context = InstallContext::from_exe(
-        cfg!(target_os = "macos"),
-        Some(&executable),
-         None,
-    );
+    let context = InstallContext::from_exe(cfg!(target_os = "macos"), Some(&executable), None);
 
     assert_eq!(
         BuildInfo::resolve(&context, BUILD_COMMIT),

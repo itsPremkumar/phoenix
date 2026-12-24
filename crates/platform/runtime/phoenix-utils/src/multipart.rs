@@ -35,12 +35,15 @@ mod tests {
 
     #[test]
     fn fields_only_body_frames_every_field() {
-        let (content_type, body) =
-            multipart_body("b1", &[("model", "m"), ("prompt", "p")], None);
+        let (content_type, body) = multipart_body("b1", &[("model", "m"), ("prompt", "p")], None);
         assert_eq!(content_type, "multipart/form-data; boundary=b1");
         let text = String::from_utf8(body).unwrap();
-        assert!(text.starts_with("--b1\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nm\r\n"));
-        assert!(text.contains("--b1\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\np\r\n"));
+        assert!(
+            text.starts_with("--b1\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nm\r\n")
+        );
+        assert!(
+            text.contains("--b1\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\np\r\n")
+        );
         assert!(text.ends_with("--b1--\r\n"));
     }
 
@@ -53,9 +56,8 @@ mod tests {
         );
         assert_eq!(content_type, "multipart/form-data; boundary=b2");
         let text = String::from_utf8(body).unwrap();
-        assert!(text.contains(
-            "Content-Disposition: form-data; name=\"image\"; filename=\"pic.png\"\r\n"
-        ));
+        assert!(text
+            .contains("Content-Disposition: form-data; name=\"image\"; filename=\"pic.png\"\r\n"));
         assert!(text.contains("Content-Type: image/png\r\n\r\n"));
         assert!(text.ends_with("png-bytes\r\n--b2--\r\n"));
     }

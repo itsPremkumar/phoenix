@@ -1223,7 +1223,10 @@ mod threadless_contract_tests {
         for absent in [json!({}), json!({"thread_id": null})] {
             let minted = requested_thread_id(&absent).expect("an absent id mints a fresh one");
             assert_eq!(
-                minted.to_string().parse::<ThreadId>().expect("the minted id is a ThreadId"),
+                minted
+                    .to_string()
+                    .parse::<ThreadId>()
+                    .expect("the minted id is a ThreadId"),
                 minted,
                 "a minted id must itself be a valid thread id"
             );

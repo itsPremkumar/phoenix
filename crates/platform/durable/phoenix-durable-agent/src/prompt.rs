@@ -71,8 +71,7 @@ pub fn assemble(
                     messages.push(Message::new(Role::User, text.clone()));
                 }
             }
-            EntryData::System { .. } | EntryData::Reset { .. } => {
-            }
+            EntryData::System { .. } | EntryData::Reset { .. } => {}
         }
     }
     messages

@@ -118,8 +118,12 @@ pub enum AuthSelectorAction {
         provider: ProviderRow,
         api_key: Option<String>,
     },
-    LoginError { message: String },
-    Logout { provider: ProviderRow },
+    LoginError {
+        message: String,
+    },
+    Logout {
+        provider: ProviderRow,
+    },
 }
 
 enum Mode {

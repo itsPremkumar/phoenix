@@ -467,10 +467,7 @@ impl ModelConfig {
     }
 
     #[must_use]
-    pub fn request_param<T: for<'de> Deserialize<'de>>(
-        &self,
-        request_key: &str,
-    ) -> Option<T> {
+    pub fn request_param<T: for<'de> Deserialize<'de>>(&self, request_key: &str) -> Option<T> {
         self.request_params
             .as_ref()
             .and_then(|params| params.get(request_key))
@@ -847,10 +844,7 @@ mod tests {
         fn serializes_supports_vision_only_when_some() {
             let config = ModelConfig::new("gpt-4o").with_vision_support(true);
             let serialized = serde_json::to_value(&config).unwrap();
-            assert_eq!(
-                serialized.get("supports_vision"),
-                Some(&Value::Bool(true))
-            );
+            assert_eq!(serialized.get("supports_vision"), Some(&Value::Bool(true)));
 
             let config = ModelConfig::new("deepseek-v4");
             let serialized = serde_json::to_value(&config).unwrap();
@@ -1038,7 +1032,8 @@ mod tests {
             assert!(ModelConfig::new("gemini-3-pro").is_reasoning_model());
             assert!(ModelConfig::new("glm-5.3").is_reasoning_model());
             assert!(
-                ModelConfig::new("data_workflow_tools.phoenix.phoenix-glm-5-3").is_reasoning_model()
+                ModelConfig::new("data_workflow_tools.phoenix.phoenix-glm-5-3")
+                    .is_reasoning_model()
             );
             assert!(!ModelConfig::new("glm-5.30").is_reasoning_model());
             assert!(!ModelConfig::new("glm_5_3_models.prod.llama-3").is_reasoning_model());

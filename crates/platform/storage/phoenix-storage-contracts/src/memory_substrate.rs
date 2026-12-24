@@ -2813,10 +2813,7 @@ impl MemorySubstrate {
         probed.into_iter().map(decode_record).collect()
     }
 
-    pub async fn list_records(
-        &self,
-        query: RecordQuery<'_>,
-    ) -> SurrealResult<Vec<MemoryRecord>> {
+    pub async fn list_records(&self, query: RecordQuery<'_>) -> SurrealResult<Vec<MemoryRecord>> {
         let RecordQuery {
             owner,
             workspace,

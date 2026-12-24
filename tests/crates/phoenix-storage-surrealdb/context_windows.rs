@@ -1,5 +1,7 @@
 use chrono::Utc;
-use phoenix_storage_surrealdb::{ContextWindowMessageRow, ContextWindowRepository, ContextWindowRow};
+use phoenix_storage_surrealdb::{
+    ContextWindowMessageRow, ContextWindowRepository, ContextWindowRow,
+};
 use phoenix_storage_surrealdb::{
     SurrealContextWindowRepository, SurrealCoreStore, SurrealEngine, ThreadRecord,
 };

@@ -1,9 +1,9 @@
 use axum::http::StatusCode;
 use axum::{
-    Json, Router,
     extract::State,
     response::{IntoResponse, Response},
     routing::{get, post},
+    Json, Router,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -26,7 +26,8 @@ pub struct ConcurrencyApiState {
 
 impl std::fmt::Debug for ConcurrencyApiState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ConcurrencyApiState").finish_non_exhaustive()
+        f.debug_struct("ConcurrencyApiState")
+            .finish_non_exhaustive()
     }
 }
 

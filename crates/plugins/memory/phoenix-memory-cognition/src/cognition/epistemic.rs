@@ -136,7 +136,9 @@ impl EpistemicService {
         // unknown with an explicit basis; the numeric fallback only fills a
         // legacy non-nullable column and is never presented as measurement.
         let honest = ScoredConfidence::from_option(request.confidence);
-        let confidence = honest.value.unwrap_or(crate::confidence::legacy_value::BELIEF);
+        let confidence = honest
+            .value
+            .unwrap_or(crate::confidence::legacy_value::BELIEF);
         let now = chrono::Utc::now().to_rfc3339();
 
         if let Some(subject) = &request.subject {
@@ -616,7 +618,10 @@ mod tests {
 
         let belief = sample_basis(honest.basis);
         let wire = serde_json::to_value(&belief).unwrap();
-        assert_eq!(wire["confidence_basis"], json!(confidence::basis::UNMEASURED));
+        assert_eq!(
+            wire["confidence_basis"],
+            json!(confidence::basis::UNMEASURED)
+        );
         assert_ne!(wire["confidence_basis"], json!("measured"));
         assert_eq!(wire["confidence"], json!(confidence::legacy_value::BELIEF));
     }
@@ -632,10 +637,8 @@ mod tests {
 
     #[test]
     fn the_belief_ledger_discloses_the_basis_alongside_the_number() {
-        let block = EpistemicService::ledger_block(
-            &[sample_basis(confidence::basis::UNMEASURED)],
-            4096,
-        );
+        let block =
+            EpistemicService::ledger_block(&[sample_basis(confidence::basis::UNMEASURED)], 4096);
         assert!(
             block.contains("basis unmeasured"),
             "a heuristic number must not be shown without its basis: {block:?}"

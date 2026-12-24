@@ -233,8 +233,7 @@ impl crate::ProactiveCandidateRepository for Store {
         owner_id: &str,
         candidate_id: &str,
         board_card_id: &str,
-    ) -> phoenix_core::Result<Option<crate::proactive_candidates::ProactiveCandidateEvent>>
-    {
+    ) -> phoenix_core::Result<Option<crate::proactive_candidates::ProactiveCandidateEvent>> {
         self.repositories
             .proactive_candidates
             .record_dispatch(owner_id, candidate_id, board_card_id)

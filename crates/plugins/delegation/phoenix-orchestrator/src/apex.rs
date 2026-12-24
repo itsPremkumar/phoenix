@@ -6,23 +6,11 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Refusal {
     EmergencyStop,
-    TerminalState {
-        subject: String,
-        state: String,
-    },
-    ApprovalRequired {
-        action: String,
-    },
-    NotAllowed {
-        action: String,
-    },
-    BudgetExhausted {
-        budget: usize,
-    },
-    LockHeld {
-        lock: String,
-        holder: String,
-    },
+    TerminalState { subject: String, state: String },
+    ApprovalRequired { action: String },
+    NotAllowed { action: String },
+    BudgetExhausted { budget: usize },
+    LockHeld { lock: String, holder: String },
 }
 
 impl Refusal {

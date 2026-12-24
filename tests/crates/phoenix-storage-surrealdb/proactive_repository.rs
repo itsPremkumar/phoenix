@@ -4,7 +4,8 @@ use phoenix_storage_surrealdb::{
 };
 use phoenix_storage_surrealdb::{SurrealEngine, SurrealProactiveCandidateRepository};
 
-async fn test_repository() -> Result<(SurrealEngine, SurrealProactiveCandidateRepository), Box<dyn std::error::Error>> {
+async fn test_repository(
+) -> Result<(SurrealEngine, SurrealProactiveCandidateRepository), Box<dyn std::error::Error>> {
     let store = SurrealEngine::open_isolated().await?;
     let repository = SurrealProactiveCandidateRepository::new(store.clone());
     Ok((store, repository))
@@ -30,15 +31,12 @@ fn input(owner: &str, dedup_key: &str, project_id: Option<&str>) -> ProactiveCan
 }
 
 #[tokio::test]
-async fn candidates_are_project_filtered_and_expire_by_signature() -> Result<(), Box<dyn std::error::Error>> {
+async fn candidates_are_project_filtered_and_expire_by_signature(
+) -> Result<(), Box<dyn std::error::Error>> {
     let (store, repo) = test_repository().await?;
     let owner = "owner-scope";
-    repo.upsert(&input(owner, "sig-a", Some("proj-a")))
-        .await
-        ?;
-    repo.upsert(&input(owner, "sig-b", Some("proj-b")))
-        .await
-        ?;
+    repo.upsert(&input(owner, "sig-a", Some("proj-a"))).await?;
+    repo.upsert(&input(owner, "sig-b", Some("proj-b"))).await?;
     repo.upsert(&input(owner, "sig-c", None)).await?;
 
     assert_eq!(repo.list(owner, None, None, 50).await?.len(), 3);
@@ -48,28 +46,34 @@ async fn candidates_are_project_filtered_and_expire_by_signature() -> Result<(),
         .ok_or_else(|| std::io::Error::other("project A candidate was not listed"))?;
     assert_eq!(project_a.len(), 1);
     assert_eq!(first_project_candidate.dedup_key, "sig-a");
-    assert_eq!(first_project_candidate.project_id.as_deref(), Some("proj-a"));
+    assert_eq!(
+        first_project_candidate.project_id.as_deref(),
+        Some("proj-a")
+    );
 
-    assert!(repo
-        .expire_candidate(owner, "sig-a", "condition_resolved")
-        .await
-        ?);
-    assert!(!repo
-        .expire_candidate(owner, "sig-a", "condition_resolved")
-        .await
-        ?);
+    assert!(
+        repo.expire_candidate(owner, "sig-a", "condition_resolved")
+            .await?
+    );
+    assert!(
+        !repo
+            .expire_candidate(owner, "sig-a", "condition_resolved")
+            .await?
+    );
     let expired = repo
         .get(owner, &first_project_candidate.id)
         .await?
         .ok_or_else(|| std::io::Error::other("expired candidate was not found"))?;
     assert_eq!(expired.status, "expired");
-    assert_eq!(expired.decision_reason.as_deref(), Some("condition_resolved"));
+    assert_eq!(
+        expired.decision_reason.as_deref(),
+        Some("condition_resolved")
+    );
 
     // An accepted candidate is not silently expired.
     let accepted = repo
         .list(owner, None, Some("proj-b"), 50)
-        .await
-        ?
+        .await?
         .into_iter()
         .next()
         .ok_or_else(|| std::io::Error::other("project B candidate was not listed"))?;
@@ -80,18 +84,18 @@ async fn candidates_are_project_filtered_and_expire_by_signature() -> Result<(),
         None,
         None,
     )
-    .await
-    ?;
-    assert!(!repo
-        .expire_candidate(owner, "sig-b", "condition_resolved")
-        .await?);
+    .await?;
+    assert!(
+        !repo
+            .expire_candidate(owner, "sig-b", "condition_resolved")
+            .await?
+    );
 
     // A snoozed candidate is still unactioned: it expires when its condition
     // resolves, and the expiry event records the status it came from.
     let snoozed = repo
         .list(owner, Some("proposed"), None, 50)
-        .await
-        ?
+        .await?
         .into_iter()
         .find(|candidate| candidate.dedup_key == "sig-c")
         .ok_or_else(|| std::io::Error::other("sig-c candidate was not listed"))?;
@@ -103,12 +107,11 @@ async fn candidates_are_project_filtered_and_expire_by_signature() -> Result<(),
         None,
         Some(&snoozed_until),
     )
-    .await
-    ?;
-    assert!(repo
-        .expire_candidate(owner, "sig-c", "condition_resolved")
-        .await
-        ?);
+    .await?;
+    assert!(
+        repo.expire_candidate(owner, "sig-c", "condition_resolved")
+            .await?
+    );
     let expired_snoozed = repo
         .get(owner, &snoozed.id)
         .await?
@@ -120,8 +123,7 @@ async fn candidates_are_project_filtered_and_expire_by_signature() -> Result<(),
     );
     let expiry_event = repo
         .events(owner, &snoozed.id, 20)
-        .await
-        ?
+        .await?
         .into_iter()
         .find(|event| event.event_type == "expired")
         .ok_or_else(|| std::io::Error::other("the expiry event was not audited"))?;
@@ -132,7 +134,8 @@ async fn candidates_are_project_filtered_and_expire_by_signature() -> Result<(),
 }
 
 #[tokio::test]
-async fn undispatched_accepted_candidates_ignore_the_dispatched_backlog() -> Result<(), Box<dyn std::error::Error>> {
+async fn undispatched_accepted_candidates_ignore_the_dispatched_backlog(
+) -> Result<(), Box<dyn std::error::Error>> {
     let (store, repo) = test_repository().await?;
     let owner = "owner-dispatch-query";
     let mut busy_input = input(owner, "sig-busy", None);
@@ -147,14 +150,12 @@ async fn undispatched_accepted_candidates_ignore_the_dispatched_backlog() -> Res
     waiting_input.risk = 0.9;
     let busy = repo
         .upsert(&busy_input)
-        .await
-        ?
+        .await?
         .candidate
         .ok_or_else(|| std::io::Error::other("busy candidate was not created"))?;
     let waiting = repo
         .upsert(&waiting_input)
-        .await
-        ?
+        .await?
         .candidate
         .ok_or_else(|| std::io::Error::other("waiting candidate was not created"))?;
     repo.decide(
@@ -164,8 +165,7 @@ async fn undispatched_accepted_candidates_ignore_the_dispatched_backlog() -> Res
         None,
         None,
     )
-    .await
-    ?;
+    .await?;
     repo.decide(
         owner,
         &waiting.id,
@@ -173,20 +173,15 @@ async fn undispatched_accepted_candidates_ignore_the_dispatched_backlog() -> Res
         None,
         None,
     )
-    .await
-    ?;
+    .await?;
     assert!(repo
         .record_dispatch(owner, &busy.id, "pcard_busy")
-        .await
-        ?
+        .await?
         .is_some());
 
     // A priority-ordered window of one only sees the already-dispatched row,
     // which is exactly the starvation the dedicated query must avoid.
-    let window = repo
-        .list(owner, Some("accepted"), None, 1)
-        .await
-        ?;
+    let window = repo.list(owner, Some("accepted"), None, 1).await?;
     assert_eq!(window.len(), 1);
     let first_window_candidate = window
         .first()
@@ -224,37 +219,21 @@ fn candidate_input(owner_id: &str) -> ProactiveCandidateInput {
 }
 
 #[tokio::test]
-async fn proactive_candidate_schema_persists_owner_scoped_records_and_events() -> Result<(), Box<dyn std::error::Error>> {
+async fn proactive_candidate_schema_persists_owner_scoped_records_and_events(
+) -> Result<(), Box<dyn std::error::Error>> {
     let engine = SurrealEngine::open_isolated().await?;
     let repository = SurrealProactiveCandidateRepository::new(engine);
-    assert_eq!(
-        repository
-            .process_pending_signals(10)
-            .await
-            ?,
-        0
-    );
+    assert_eq!(repository.process_pending_signals(10).await?, 0);
     let created = repository
         .upsert(&candidate_input("owner-a"))
-        .await
-        ?
+        .await?
         .candidate
         .ok_or_else(|| std::io::Error::other("candidate was not created"))?;
 
     assert_eq!(created.owner_id, "owner-a");
+    assert_eq!(repository.get("owner-b", &created.id).await?, None);
     assert_eq!(
-        repository
-            .get("owner-b", &created.id)
-            .await
-            ?,
-        None
-    );
-    assert_eq!(
-        repository
-            .events("owner-a", &created.id, 20)
-            .await
-            ?
-            .len(),
+        repository.events("owner-a", &created.id, 20).await?.len(),
         1
     );
     repository
@@ -265,14 +244,9 @@ async fn proactive_candidate_schema_persists_owner_scoped_records_and_events() -
             Some("not relevant"),
             None,
         )
-        .await
-        ?;
+        .await?;
     assert_eq!(
-        repository
-            .events("owner-a", &created.id, 20)
-            .await
-            ?
-            .len(),
+        repository.events("owner-a", &created.id, 20).await?.len(),
         2
     );
     Ok(())

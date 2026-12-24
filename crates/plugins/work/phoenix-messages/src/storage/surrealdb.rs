@@ -166,7 +166,9 @@ impl SurrealMessagesStore {
     }
 
     fn policy_document(mode: RoomMode, category: Option<&str>, existing: Option<&str>) -> String {
-        let mut policy = existing.map(Self::policy_value).unwrap_or_else(|| json!({}));
+        let mut policy = existing
+            .map(Self::policy_value)
+            .unwrap_or_else(|| json!({}));
         if let Some(object) = policy.as_object_mut() {
             object.insert(
                 "phoenix_messages".into(),
@@ -300,7 +302,9 @@ impl SurrealMessagesStore {
         if write == RoomWrite::Upsert {
             for member in current {
                 if !room.members.contains(&member.bot_name) {
-                    store.remove_group_member(&group.id, &member.bot_name).await?;
+                    store
+                        .remove_group_member(&group.id, &member.bot_name)
+                        .await?;
                 }
             }
         }
@@ -661,9 +665,7 @@ impl MessagesPluginRepository for SurrealMessagesStore {
     async fn list_activity(&self, room: &str, limit: usize) -> Result<Vec<RoomActivity>> {
         self.migrate_once().await?;
         let (group_id, store) = self.room_scope(room).await?;
-        let rows = store
-            .list_group_activity(&group_id, None, limit)
-            .await?;
+        let rows = store.list_group_activity(&group_id, None, limit).await?;
         Ok(rows
             .into_iter()
             .map(|row| RoomActivity {

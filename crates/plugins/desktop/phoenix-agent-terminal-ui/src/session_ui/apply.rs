@@ -331,14 +331,14 @@ impl SessionUi {
                 messages,
             } => {
                 if active_session_id == self.active_session_id {
-                    let outcome = match self.stream_snapshot.as_mut() {
-                        Some(stream) => {
-                            stream.chunk(&active_session_id, &snapshot_id, index, &messages)
-                        }
-                        None => Err(
-                            "the daemon sent a snapshot chunk before its begin frame".to_string()
-                        ),
-                    };
+                    let outcome =
+                        match self.stream_snapshot.as_mut() {
+                            Some(stream) => {
+                                stream.chunk(&active_session_id, &snapshot_id, index, &messages)
+                            }
+                            None => Err("the daemon sent a snapshot chunk before its begin frame"
+                                .to_string()),
+                        };
                     if let Err(error) = outcome {
                         self.stream_snapshot = None;
                         self.note_as(

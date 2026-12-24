@@ -2,16 +2,16 @@
 //! Remaining parity route modules moved from phoenix-api.
 
 pub use phoenix_api_kernel::*;
-pub use phoenix_api_shared_helpers::parity_helpers::*;
 pub use phoenix_api_parity_ext::goals_ext;
+pub use phoenix_api_shared_helpers::parity_helpers::*;
 
 pub mod routes {
-    pub use phoenix_api_shared_helpers::parity_helpers as parity;
-    pub use phoenix_api_kernel::{iso_now, require_ledger, api_error_json};
     pub use phoenix_api_cognitive::cognitive::agent_memory;
-    pub use phoenix_api_integrations::command_handlers;
-    pub use phoenix_api_execution::execution::{operations, projects};
     pub use phoenix_api_core::core::policy;
+    pub use phoenix_api_execution::execution::{operations, projects};
+    pub use phoenix_api_integrations::command_handlers;
+    pub use phoenix_api_kernel::{api_error_json, iso_now, require_ledger};
+    pub use phoenix_api_shared_helpers::parity_helpers as parity;
     pub mod browser {
         pub use phoenix_api_kernel::require_permission;
     }

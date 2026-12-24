@@ -38,11 +38,9 @@ impl Fixture {
     async fn open() -> Result<Fixture, Box<dyn std::error::Error>> {
         let surreal = SurrealConfig::isolated_for_tests()?;
         let database = surreal.database.clone();
-        let repositories = SurrealRepositories::open(
-            &surreal,
-            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-        )
-        .await?;
+        let repositories =
+            SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await?;
         let store = Arc::new(
             SurrealBotStore::new(repositories.bots.clone())
                 .with_config(repositories.bot_config.clone())
@@ -201,7 +199,8 @@ async fn bot_plugin_list_scoped_to_principal() -> Result<(), Box<dyn std::error:
 }
 
 #[tokio::test]
-async fn bot_plugin_patch_other_principals_bot_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+async fn bot_plugin_patch_other_principals_bot_is_refused() -> Result<(), Box<dyn std::error::Error>>
+{
     let fixture = Fixture::open().await?;
     let alice = caller("alice@ownership.fixture");
     let bob = caller("bob@ownership.fixture");
@@ -263,20 +262,14 @@ async fn bot_get_other_principals_bot_is_not_found() -> Result<(), Box<dyn std::
 }
 
 #[tokio::test]
-async fn bot_delete_other_principals_bot_is_refused_and_row_survives() -> Result<(), Box<dyn std::error::Error>> {
+async fn bot_delete_other_principals_bot_is_refused_and_row_survives(
+) -> Result<(), Box<dyn std::error::Error>> {
     let fixture = Fixture::open().await?;
     let alice = caller("alice@ownership.fixture");
     let bob = caller("bob@ownership.fixture");
     let id = bot_id(&create_bot(&fixture.app, &alice, "alice-delete-target").await?)?;
 
-    let refused = request(
-        &fixture.app,
-        "DELETE",
-        &format!("/{id}"),
-        None,
-        Some(&bob),
-    )
-    .await?;
+    let refused = request(&fixture.app, "DELETE", &format!("/{id}"), None, Some(&bob)).await?;
     assert_eq!(
         refused.status(),
         StatusCode::NOT_FOUND,
@@ -306,7 +299,8 @@ async fn bot_delete_other_principals_bot_is_refused_and_row_survives() -> Result
 }
 
 #[tokio::test]
-async fn bot_settings_write_other_principals_bot_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+async fn bot_settings_write_other_principals_bot_is_refused(
+) -> Result<(), Box<dyn std::error::Error>> {
     let fixture = Fixture::open().await?;
     let alice = caller("alice@ownership.fixture");
     let bob = caller("bob@ownership.fixture");
@@ -350,7 +344,8 @@ async fn bot_settings_write_other_principals_bot_is_refused() -> Result<(), Box<
 }
 
 #[tokio::test]
-async fn bot_inbox_read_other_principals_bot_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+async fn bot_inbox_read_other_principals_bot_is_refused() -> Result<(), Box<dyn std::error::Error>>
+{
     let fixture = Fixture::open().await?;
     let alice = caller("alice@ownership.fixture");
     let bob = caller("bob@ownership.fixture");

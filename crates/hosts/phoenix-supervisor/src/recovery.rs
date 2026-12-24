@@ -514,9 +514,8 @@ mod tests {
     #[test]
     fn a_wired_checkpoint_reports_success() {
         let dir = tempfile::tempdir().expect("a temporary directory");
-        let checkpoint = CheckpointAdapter::new(|| async {
-            Result::<(), phoenix_core::PhoenixError>::Ok(())
-        });
+        let checkpoint =
+            CheckpointAdapter::new(|| async { Result::<(), phoenix_core::PhoenixError>::Ok(()) });
         let outcome = futures_executor(
             recovery(dir.path())
                 .with_checkpoint(checkpoint)

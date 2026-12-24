@@ -22,7 +22,9 @@ pub(crate) enum EffortCommandOutcome {
         requested: String,
         levels: Vec<String>,
     },
-    Apply { level: String },
+    Apply {
+        level: String,
+    },
 }
 
 pub(crate) fn effort_command(

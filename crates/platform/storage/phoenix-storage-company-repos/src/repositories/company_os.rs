@@ -103,12 +103,10 @@ impl SurrealCompanyOsRepository {
                 "Company OS record index does not match its requested owner and id".into(),
             ));
         }
-        let mut document: CompanyDoc =
-            serde_json::from_str(&record.payload)
-                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        let declared: serde_json::Value =
-            serde_json::from_str(&record.payload)
-                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        let mut document: CompanyDoc = serde_json::from_str(&record.payload)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        let declared: serde_json::Value = serde_json::from_str(&record.payload)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let owner_repaired = adopt_indexed_scope(
             &declared,
             "owner_id",
@@ -153,10 +151,7 @@ impl SurrealCompanyOsRepository {
                 vec![
                     ("id", crate::engine::value(record.id.clone())),
                     ("payload", crate::engine::value(payload)),
-                    (
-                        "expected",
-                        crate::engine::value(record.payload.clone()),
-                    ),
+                    ("expected", crate::engine::value(record.payload.clone())),
                 ],
             )
             .await
@@ -207,10 +202,7 @@ impl SurrealCompanyOsRepository {
                         "company_id",
                         crate::engine::value(record.company_id.clone()),
                     ),
-                    (
-                        "expected",
-                        crate::engine::value(record.payload.clone()),
-                    ),
+                    ("expected", crate::engine::value(record.payload.clone())),
                 ],
             )
             .await
@@ -664,7 +656,8 @@ mod tests {
         repaired.company_id = "co-repair".into();
 
         // A concurrent writer saves a newer payload after that read.
-        let newer = r#"{"company_id":"co-repair","owner_id":"repair-owner","name":"Newer","revision":1}"#;
+        let newer =
+            r#"{"company_id":"co-repair","owner_id":"repair-owner","name":"Newer","revision":1}"#;
         engine
             .execute_with(
                 "UPDATE phoenix_company_document:repair SET payload = $payload;",
@@ -809,9 +802,11 @@ mod tests {
         // `updated_at` values descend, so neither insertion order nor a
         // timestamp order can produce the expected listing: only the
         // defined, stable `company_id` column does.
-        for (record, company_id, updated_at) in
-            [("order_a", "zeta", "r1"), ("order_b", "alpha", "r3"), ("order_c", "mu", "r2")]
-        {
+        for (record, company_id, updated_at) in [
+            ("order_a", "zeta", "r1"),
+            ("order_b", "alpha", "r3"),
+            ("order_c", "mu", "r2"),
+        ] {
             engine
                 .execute_with(
                     &format!(

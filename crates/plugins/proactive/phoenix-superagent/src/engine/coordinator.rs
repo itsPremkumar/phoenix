@@ -107,13 +107,9 @@ enum EffectExecution {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResumeOutcome {
-    Resumed {
-        assignment_id: String,
-    },
+    Resumed { assignment_id: String },
     Queued,
-    Revoked {
-        reason: RevocationReason,
-    },
+    Revoked { reason: RevocationReason },
     NotOpen,
     AlreadyRunning,
 }
@@ -2030,9 +2026,7 @@ impl SuperagentCoordinator {
             return self.defer_effect(effects, row).await;
         };
         match outbox.get_receipt(&row.key).await {
-            Ok(None) => {
-                self.complete_effect(effects, row).await
-            }
+            Ok(None) => self.complete_effect(effects, row).await,
             Ok(Some(receipt)) => match receipt.status {
                 ReceiptStatus::Pending => {
                     info!(

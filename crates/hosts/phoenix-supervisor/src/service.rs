@@ -228,9 +228,13 @@ fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
     ));
     contents.push_str("\n");
     contents.push_str("The scheduled task starts the supervisor at every logon.\n");
-    contents.push_str("PREREQUISITE: this user-scope task needs an interactive logon; after a reboot\n");
+    contents.push_str(
+        "PREREQUISITE: this user-scope task needs an interactive logon; after a reboot\n",
+    );
     contents.push_str("Phoenix stays down until someone logs on. Install with --system (or set\n");
-    contents.push_str("service.scope = \"system\") for a session-0 ONSTART task that needs no login.\n");
+    contents.push_str(
+        "service.scope = \"system\") for a session-0 ONSTART task that needs no login.\n",
+    );
     contents.push_str("To start it now:\n");
     contents.push_str(&format!("schtasks /Run /TN \"{}\"\n", spec.label));
     contents.push_str("\nTo remove it:\n");
@@ -546,7 +550,8 @@ mod tests {
 
     #[test]
     fn the_user_task_states_its_interactive_logon_prerequisite() {
-        let registration = render_task_scheduler(&spec(vec!["service", "run"], "com.phoenix.agent"));
+        let registration =
+            render_task_scheduler(&spec(vec!["service", "run"], "com.phoenix.agent"));
         assert!(
             registration.contents.contains("ONLOGON"),
             "the user task still uses ONLOGON: {}",

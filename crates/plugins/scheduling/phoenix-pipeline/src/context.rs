@@ -8,12 +8,8 @@ pub const TURN_ABORTED_MARKER: &str = "<turn_aborted>";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookOutcome {
     Continue,
-    Veto {
-        reason: String,
-    },
-    Replace {
-        value: Value,
-    },
+    Veto { reason: String },
+    Replace { value: Value },
 }
 
 impl HookOutcome {

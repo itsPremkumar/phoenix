@@ -179,11 +179,7 @@ impl PlanTarget {
     pub fn segments(&self) -> Vec<String> {
         match &self.path_segments {
             Some(segments) => segments.clone(),
-            None => self
-                .path
-                .split('.')
-                .map(ToString::to_string)
-                .collect(),
+            None => self.path.split('.').map(ToString::to_string).collect(),
         }
     }
 

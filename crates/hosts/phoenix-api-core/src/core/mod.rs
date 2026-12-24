@@ -7,8 +7,8 @@ pub mod threads;
 pub mod unification;
 pub mod usage;
 
-use phoenix_api_kernel::AppState;
 use axum::Router;
+use phoenix_api_kernel::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()

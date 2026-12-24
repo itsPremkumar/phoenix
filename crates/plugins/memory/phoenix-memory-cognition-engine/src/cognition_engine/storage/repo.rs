@@ -1857,7 +1857,6 @@ fn blackboard_from_row(row: BlackboardRow) -> BlackboardRecord {
 }
 
 impl CognitionRepo {
-
     pub async fn upsert_skill(
         &self,
         owner: &OwnerScope,
@@ -2432,9 +2431,8 @@ impl CognitionRepo {
         owner: &OwnerScope,
         swarm_id: &str,
     ) -> CognitionResult<phoenix_storage_surrealdb::live_hub::LiveSubscription> {
-        let mut filter = phoenix_storage_surrealdb::live_hub::LiveScopeFilter::for_owner(
-            owner.owner_id.clone(),
-        );
+        let mut filter =
+            phoenix_storage_surrealdb::live_hub::LiveScopeFilter::for_owner(owner.owner_id.clone());
         filter.swarm_id = Some(swarm_id.to_string());
         phoenix_storage_surrealdb::live_hub::subscribe_table_live(
             &self.engine,

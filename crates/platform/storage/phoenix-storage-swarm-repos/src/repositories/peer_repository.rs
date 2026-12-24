@@ -108,8 +108,9 @@ fn decrypt_peer_bearer_with_key(
         PhoenixError::Internal("could not initialize peer bearer decryption".into())
     })?;
     let aad = format!("phoenix-peer-bearer:v1:{owner_id}:{peer_id}");
-    let nonce_arr = Nonce::try_from(&nonce[..])
-        .map_err(|_| PhoenixError::Invalid("encrypted peer bearer nonce has an invalid length".into()))?;
+    let nonce_arr = Nonce::try_from(&nonce[..]).map_err(|_| {
+        PhoenixError::Invalid("encrypted peer bearer nonce has an invalid length".into())
+    })?;
     let plaintext = cipher
         .decrypt(
             &nonce_arr,

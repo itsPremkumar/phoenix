@@ -410,10 +410,7 @@ impl MessageContentBlock {
                 let filtered_content: Vec<ContentBlock> = result
                     .content
                     .iter()
-                    .filter(|c| {
-                        content_audience(c)
-                            .is_none_or(|roles| roles.contains(audience))
-                    })
+                    .filter(|c| content_audience(c).is_none_or(|roles| roles.contains(audience)))
                     .cloned()
                     .collect();
 
@@ -1440,9 +1437,33 @@ mod document_tests {
         );
 
         let json = serde_json::to_value(&message).unwrap();
-        assert_eq!(json.get("content").unwrap().get(0).unwrap().get("type").unwrap(), "document");
-        assert_eq!(json.get("content").unwrap().get(0).unwrap().get("mimeType").unwrap(), "application/pdf");
-        assert_eq!(json.get("content").unwrap().get(0).unwrap().get("name").unwrap(), "q3-report.pdf");
+        assert_eq!(
+            json.get("content")
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .get("type")
+                .unwrap(),
+            "document"
+        );
+        assert_eq!(
+            json.get("content")
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .get("mimeType")
+                .unwrap(),
+            "application/pdf"
+        );
+        assert_eq!(
+            json.get("content")
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .get("name")
+                .unwrap(),
+            "q3-report.pdf"
+        );
 
         let restored: Message = serde_json::from_value(json).unwrap();
         assert_eq!(restored, message);
@@ -1487,7 +1508,12 @@ mod tests {
             message.error_kind(),
             Some(MessageErrorKind::CreditsExhausted)
         );
-        let notification = message.content.first().unwrap().as_system_notification().unwrap();
+        let notification = message
+            .content
+            .first()
+            .unwrap()
+            .as_system_notification()
+            .unwrap();
         assert_eq!(
             notification.notification_type,
             SystemNotificationType::CreditsExhausted
@@ -1702,7 +1728,8 @@ mod tests {
 
         let json = serde_json::to_string(&message).unwrap();
         let deserialized: Message = serde_json::from_str(&json).unwrap();
-        let MessageContentBlock::ToolResponse(response) = &deserialized.content.first().unwrap() else {
+        let MessageContentBlock::ToolResponse(response) = &deserialized.content.first().unwrap()
+        else {
             panic!("expected tool response");
         };
         let result = response.tool_result.as_ref().unwrap();
@@ -1779,15 +1806,48 @@ mod tests {
         let content = &value.get("content").unwrap();
 
         assert_eq!(content.get(0).unwrap().get("type").unwrap(), "text");
-        assert_eq!(content.get(0).unwrap().get("text").unwrap(), "Hello, I'll help you with that.");
+        assert_eq!(
+            content.get(0).unwrap().get("text").unwrap(),
+            "Hello, I'll help you with that."
+        );
 
         assert_eq!(content.get(1).unwrap().get("type").unwrap(), "toolRequest");
         assert_eq!(content.get(1).unwrap().get("id").unwrap(), "tool123");
 
-        assert_eq!(content.get(1).unwrap().get("toolCall").unwrap().get("status").unwrap(), "success");
-        assert_eq!(content.get(1).unwrap().get("toolCall").unwrap().get("value").unwrap().get("name").unwrap(), "test_tool");
         assert_eq!(
-            content.get(1).unwrap().get("toolCall").unwrap().get("value").unwrap().get("arguments").unwrap().get("param").unwrap(),
+            content
+                .get(1)
+                .unwrap()
+                .get("toolCall")
+                .unwrap()
+                .get("status")
+                .unwrap(),
+            "success"
+        );
+        assert_eq!(
+            content
+                .get(1)
+                .unwrap()
+                .get("toolCall")
+                .unwrap()
+                .get("value")
+                .unwrap()
+                .get("name")
+                .unwrap(),
+            "test_tool"
+        );
+        assert_eq!(
+            content
+                .get(1)
+                .unwrap()
+                .get("toolCall")
+                .unwrap()
+                .get("value")
+                .unwrap()
+                .get("arguments")
+                .unwrap()
+                .get("param")
+                .unwrap(),
             "value"
         );
     }
@@ -1808,7 +1868,13 @@ mod tests {
 
         let value: Value = serde_json::from_str(&json_str).unwrap();
 
-        let tool_call = &value.get("content").unwrap().get(0).unwrap().get("toolCall").unwrap();
+        let tool_call = &value
+            .get("content")
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .get("toolCall")
+            .unwrap();
         assert_eq!(tool_call["status"], "error");
         assert_eq!(tool_call["error"], "-32603: Something went wrong");
     }
@@ -2226,9 +2292,22 @@ mod tests {
         let json_str = serde_json::to_string(&message).unwrap();
         let value: Value = serde_json::from_str(&json_str).unwrap();
 
-        assert_eq!(value.get("metadata").unwrap().get("userVisible").unwrap(), false);
-        assert_eq!(value.get("metadata").unwrap().get("agentVisible").unwrap(), true);
-        assert_eq!(value.get("metadata").unwrap().get("outputTokenLimitReached").unwrap(), true);
+        assert_eq!(
+            value.get("metadata").unwrap().get("userVisible").unwrap(),
+            false
+        );
+        assert_eq!(
+            value.get("metadata").unwrap().get("agentVisible").unwrap(),
+            true
+        );
+        assert_eq!(
+            value
+                .get("metadata")
+                .unwrap()
+                .get("outputTokenLimitReached")
+                .unwrap(),
+            true
+        );
     }
 
     #[test]
@@ -2453,7 +2532,8 @@ mod tests {
             let message: Message = serde_json::from_str(&json)
                 .unwrap_or_else(|e| panic!("{}: parse failed: {}", tc.name, e));
 
-            let MessageContentBlock::ToolRequest(request) = &message.content.first().unwrap() else {
+            let MessageContentBlock::ToolRequest(request) = &message.content.first().unwrap()
+            else {
                 panic!("{}: expected ToolRequest content", tc.name);
             };
 

@@ -809,7 +809,9 @@ mod tests {
                 ..ChannelConfig::default()
             },
         );
-        let stored = manager.config("fake").expect("the channel stays registered");
+        let stored = manager
+            .config("fake")
+            .expect("the channel stays registered");
         assert!(
             stored.allowed_users.is_empty() && stored.allowed_chats.is_empty(),
             "an explicit empty allowlist must replace the old one, not merge: {stored:?}"

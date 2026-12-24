@@ -256,7 +256,10 @@ impl CompanyWorkspace {
             .await
             .map_err(WorkspaceError::Storage)?;
         if !deleted {
-            tracing::warn!(company = company_id, "workspace snapshot to forget was absent");
+            tracing::warn!(
+                company = company_id,
+                "workspace snapshot to forget was absent"
+            );
         }
         if let Some(raw) = store
             .get(INDEX_KEY)

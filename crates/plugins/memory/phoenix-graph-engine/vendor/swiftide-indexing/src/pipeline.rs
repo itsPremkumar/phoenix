@@ -1,13 +1,13 @@
 use anyhow::Result;
 use futures_util::{StreamExt, TryFutureExt, TryStreamExt};
 use swiftide_core::{
-    BatchableTransformer, ChunkerTransformer, Loader, NodeCache, Persist, SimplePrompt,
-    Transformer, WithBatchIndexingDefaults, WithIndexingDefaults,
     indexing::{Chunk, IndexingDefaults},
     statistics::StatsCollector,
+    BatchableTransformer, ChunkerTransformer, Loader, NodeCache, Persist, SimplePrompt,
+    Transformer, WithBatchIndexingDefaults, WithIndexingDefaults,
 };
 use tokio::{
-    sync::{Mutex, mpsc},
+    sync::{mpsc, Mutex},
     task,
 };
 use tracing::Instrument;
@@ -321,8 +321,8 @@ impl<T: Chunk> Pipeline<T> {
     pub fn then_in_batch<Output: Chunk>(
         self,
         mut transformer: impl BatchableTransformer<Input = T, Output = Output>
-        + WithBatchIndexingDefaults
-        + 'static,
+            + WithBatchIndexingDefaults
+            + 'static,
     ) -> Pipeline<Output> {
         let concurrency = transformer.concurrency().unwrap_or(self.concurrency);
 
@@ -1130,7 +1130,6 @@ mod tests {
         assert_eq!(initial_stats.nodes_stored, 0);
 
         pipeline.run().await.unwrap();
-
     }
 
     #[test_log::test(tokio::test)]

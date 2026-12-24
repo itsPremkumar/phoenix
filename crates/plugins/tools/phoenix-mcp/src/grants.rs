@@ -116,10 +116,7 @@ impl McpRegistry {
     pub async fn refresh_granted(&self, grants: &McpGrants) -> (McpExposure, Vec<String>) {
         let mut warnings = Vec::new();
         for server_id in grants.server_ids() {
-            self.stale
-                .lock()
-                .await
-                .insert(server_id.to_string(), true);
+            self.stale.lock().await.insert(server_id.to_string(), true);
             if let Err(error) = self.tools(server_id).await {
                 warnings.push(format!(
                     "mcp server `{server_id}` could not be refreshed: {error}"

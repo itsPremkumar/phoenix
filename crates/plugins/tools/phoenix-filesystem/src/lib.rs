@@ -64,10 +64,10 @@ impl FilesystemPlugin {
         let Ok(canonical) = path.canonicalize() else {
             return false;
         };
-        self.config
-            .roots
-            .iter()
-            .any(|root| root.canonicalize().is_ok_and(|canon_root| canonical.starts_with(canon_root)))
+        self.config.roots.iter().any(|root| {
+            root.canonicalize()
+                .is_ok_and(|canon_root| canonical.starts_with(canon_root))
+        })
     }
 }
 

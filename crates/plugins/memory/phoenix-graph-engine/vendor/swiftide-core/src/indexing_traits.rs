@@ -1,7 +1,7 @@
-use crate::Embeddings;
 use crate::node::{Chunk, Node};
+use crate::Embeddings;
 use crate::{
-    SparseEmbeddings, indexing_defaults::IndexingDefaults, indexing_stream::IndexingStream,
+    indexing_defaults::IndexingDefaults, indexing_stream::IndexingStream, SparseEmbeddings,
 };
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ pub use dyn_clone::DynClone;
 #[cfg(feature = "test-utils")]
 #[doc(hidden)]
 use mockall::{mock, predicate::str};
-use schemars::{JsonSchema, schema_for};
+use schemars::{schema_for, JsonSchema};
 use serde::de::DeserializeOwned;
 
 #[async_trait]

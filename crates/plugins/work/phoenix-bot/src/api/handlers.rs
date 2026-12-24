@@ -155,10 +155,7 @@ fn resolved_bot(
 }
 
 /// Resolve a route's id-or-name to the canonical bot.
-async fn require_bot(
-    service: &BotService,
-    id_or_name: &str,
-) -> Result<BotProfile, BotRouteError> {
+async fn require_bot(service: &BotService, id_or_name: &str) -> Result<BotProfile, BotRouteError> {
     resolved_bot(service.get_bot(id_or_name).await, id_or_name)
 }
 
@@ -213,8 +210,9 @@ pub(crate) async fn create_bot(
     }
     match caller.service.create_bot(request).await {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => BotRouteError::Internal(format!("failed to create the bot: {err}"))
-            .into_response(),
+        Err(err) => {
+            BotRouteError::Internal(format!("failed to create the bot: {err}")).into_response()
+        }
     }
 }
 
@@ -274,7 +272,11 @@ pub(crate) async fn patch_bot(
     if let Err(error) = validate_bot_patch(&patch) {
         return BotRouteError::BadRequest(error).into_response();
     }
-    match caller.service.patch_bot(&bot.id, patch, &caller.owner).await {
+    match caller
+        .service
+        .patch_bot(&bot.id, patch, &caller.owner)
+        .await
+    {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
         Err(err) => BotRouteError::Internal(format!("failed to update bot '{}': {err}", bot.name))
             .into_response(),
@@ -334,7 +336,11 @@ pub(crate) async fn pause_bot(
         Ok(bot) => bot,
         Err(error) => return error.into_response(),
     };
-    match caller.service.pause_bot(&bot.id, &reason, &caller.owner).await {
+    match caller
+        .service
+        .pause_bot(&bot.id, &reason, &caller.owner)
+        .await
+    {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
         Err(err) => BotRouteError::Internal(format!("failed to pause bot '{}': {err}", bot.name))
             .into_response(),
@@ -996,7 +1002,10 @@ mod tests {
             if self.fail_reads {
                 return Err("the bot store is unavailable".to_string());
             }
-            Ok((id_or_name == self.bot.id || id_or_name == self.bot.name).then(|| self.bot.clone()))
+            Ok(
+                (id_or_name == self.bot.id || id_or_name == self.bot.name)
+                    .then(|| self.bot.clone()),
+            )
         }
 
         async fn list_bots(

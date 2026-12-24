@@ -140,13 +140,8 @@ impl CompanyProjectGraphStore {
                         row.id
                     ))
                 })?;
-            self.index_company_document(
-                key,
-                &row.owner_id,
-                &row.payload,
-                &embed_fn(&row.payload),
-            )
-            .await?;
+            self.index_company_document(key, &row.owner_id, &row.payload, &embed_fn(&row.payload))
+                .await?;
         }
         Ok(count)
     }
@@ -519,8 +514,7 @@ impl CompanyProjectGraphStore {
                     let mut malformed: Option<String> = None;
                     for batch in batches {
                         for change in batch.changes {
-                            if let Some(doc) =
-                                change.get("update").or_else(|| change.get("create"))
+                            if let Some(doc) = change.get("update").or_else(|| change.get("create"))
                             {
                                 let key = company_document_key(doc);
                                 let owner = doc.get("owner_id").and_then(|v| v.as_str());
@@ -801,7 +795,9 @@ impl CompanyProjectGraphStore {
         aliases: &[String],
         embedding: Option<&[f32]>,
     ) -> SurrealResult<(String, &'static str)> {
-        let candidates = self.resolve_graph_entities(owner_id, canonical_name, 10).await?;
+        let candidates = self
+            .resolve_graph_entities(owner_id, canonical_name, 10)
+            .await?;
         let norm_new = canonical_name.trim().to_ascii_lowercase();
         let norm_tokens: std::collections::BTreeSet<&str> = norm_new
             .split(|c: char| !c.is_alphanumeric())
@@ -895,7 +891,10 @@ impl CompanyProjectGraphStore {
                             ("etype", value(entity_type.to_string())),
                             ("aliases", value(aliases.to_vec())),
                             ("search_text", value(search_text)),
-                            ("emb", crate::engine::optional(embedding.map(|e| e.to_vec()))),
+                            (
+                                "emb",
+                                crate::engine::optional(embedding.map(|e| e.to_vec())),
+                            ),
                             ("target", value(target)),
                             ("score", value(score)),
                         ],
@@ -932,7 +931,10 @@ impl CompanyProjectGraphStore {
                     ("etype", value(entity_type.to_string())),
                     ("aliases", value(aliases.to_vec())),
                     ("search_text", value(search_text)),
-                    ("emb", crate::engine::optional(embedding.map(|e| e.to_vec()))),
+                    (
+                        "emb",
+                        crate::engine::optional(embedding.map(|e| e.to_vec())),
+                    ),
                 ],
             )
             .await?;
@@ -971,10 +973,7 @@ impl CompanyProjectGraphStore {
                 .query_with(
                     "SELECT <string>in AS src, <string>out AS dst FROM linked_to \
                      WHERE owner_id = $owner AND (in = $sid OR out = $sid) LIMIT 64;",
-                    vec![
-                        ("owner", value(owner_id.to_string())),
-                        ("sid", value(sid)),
-                    ],
+                    vec![("owner", value(owner_id.to_string())), ("sid", value(sid))],
                 )
                 .await
                 .unwrap_or_default();
@@ -1037,8 +1036,9 @@ mod tests {
     // at an isolated namespace on an external test server. Missing config is
     // a hard failure, never a skip or a weakened assertion.
     fn external_test_config(namespace: &str) -> SurrealConfig {
-        let url = std::env::var("PHOENIX_TEST_SURREAL_ENDPOINT")
-            .expect("set PHOENIX_TEST_SURREAL_ENDPOINT to an isolated test SurrealDB ws:// endpoint");
+        let url = std::env::var("PHOENIX_TEST_SURREAL_ENDPOINT").expect(
+            "set PHOENIX_TEST_SURREAL_ENDPOINT to an isolated test SurrealDB ws:// endpoint",
+        );
         SurrealConfig {
             endpoint: crate::config::SurrealEndpoint::Remote { url },
             namespace: format!("phoenix_test_{namespace}"),
@@ -1232,9 +1232,7 @@ mod tests {
         );
 
         let rows: Vec<serde_json::Value> = engine
-            .query(
-                "SELECT id, search_text FROM phoenix_company_document ORDER BY id;",
-            )
+            .query("SELECT id, search_text FROM phoenix_company_document ORDER BY id;")
             .await
             .unwrap();
         assert_eq!(rows.len(), 2);
@@ -1253,9 +1251,7 @@ mod tests {
             .await
             .unwrap();
         let rows: Vec<serde_json::Value> = engine
-            .query(
-                "SELECT id, search_text FROM phoenix_company_document ORDER BY id;",
-            )
+            .query("SELECT id, search_text FROM phoenix_company_document ORDER BY id;")
             .await
             .unwrap();
         assert_eq!(rows[0]["search_text"], serde_json::json!("alpha revised"));
@@ -1286,9 +1282,7 @@ mod tests {
             .await
             .unwrap();
         let rows: Vec<serde_json::Value> = engine
-            .query(
-                "SELECT id, search_text FROM phoenix_company_document ORDER BY id;",
-            )
+            .query("SELECT id, search_text FROM phoenix_company_document ORDER BY id;")
             .await
             .unwrap();
         assert_eq!(rows.len(), 1, "the deleted document must not reappear");
@@ -1324,20 +1318,16 @@ mod tests {
             .unwrap();
 
         let outcome = store
-            .sync_company_doc_changefeed(
-                "company_doc_gap",
-                100,
-                embed,
-                std::future::pending(),
-            )
+            .sync_company_doc_changefeed("company_doc_gap", 100, embed, std::future::pending())
             .await
             .unwrap();
-        assert!(outcome.full_pass_ran, "the gap must be recovered: {outcome:?}");
+        assert!(
+            outcome.full_pass_ran,
+            "the gap must be recovered: {outcome:?}"
+        );
 
         let rows: Vec<serde_json::Value> = engine
-            .query(
-                "SELECT id, search_text FROM phoenix_company_document ORDER BY id;",
-            )
+            .query("SELECT id, search_text FROM phoenix_company_document ORDER BY id;")
             .await
             .unwrap();
         assert_eq!(rows.len(), 2);

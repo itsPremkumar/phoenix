@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use phoenix_storage_surrealdb::EvolutionRepository;
 use phoenix_storage_surrealdb::contracts::{EvolutionCandidateSpec, EvolutionEvaluationSpec};
+use phoenix_storage_surrealdb::EvolutionRepository;
 
 use crate::candidate::{Candidate, CandidateState};
 use crate::config::{EvolutionTarget, TargetKind};
@@ -601,8 +601,13 @@ mod tests {
         // One isolated external database, reused across the simulated restart.
         let config = SurrealConfig::isolated_for_tests().unwrap();
         {
-            let repositories = SurrealRepositories::open(&config, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
-            let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)));
+            let repositories =
+                SurrealRepositories::open(&config, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                    .await
+                    .unwrap();
+            let registry = CandidateRegistry::new(Arc::new(
+                repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+            ));
             registry
                 .create_experiment("exp-1", &target, "{}", None, None)
                 .await
@@ -614,8 +619,13 @@ mod tests {
             drop(registry);
             repositories.engine.shutdown().await.unwrap();
         }
-        let repositories = SurrealRepositories::open(&config, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
-        let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)));
+        let repositories =
+            SurrealRepositories::open(&config, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await
+                .unwrap();
+        let registry = CandidateRegistry::new(Arc::new(
+            repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        ));
         let record = registry.experiment("exp-1").await.unwrap().unwrap();
         assert_eq!(record.target.name, "release");
         let versions = registry.versions(&target).await.unwrap();

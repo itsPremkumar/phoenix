@@ -34,11 +34,9 @@ pub fn is_openai_responses_model(model_name: &str) -> bool {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     // See `extract_reasoning_effort`: the pattern is constant and valid, and a
     // failure degrades to the conservative "not a responses model" answer.
-    RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[-/])(?:o\d+(?:$|-)|gpt-(?:5|6)(?:$|[-.]))").ok()
-    })
-    .as_ref()
-    .is_some_and(|re| re.is_match(model_name))
+    RE.get_or_init(|| Regex::new(r"(?i)(?:^|[-/])(?:o\d+(?:$|-)|gpt-(?:5|6)(?:$|[-.]))").ok())
+        .as_ref()
+        .is_some_and(|re| re.is_match(model_name))
 }
 
 #[must_use]

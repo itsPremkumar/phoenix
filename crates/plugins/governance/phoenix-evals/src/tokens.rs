@@ -89,9 +89,7 @@ pub fn check(runs: &[TokenUsage]) -> TokenReport {
 }
 
 pub fn estimate_tokens(chars: usize) -> TokenAccount {
-    TokenAccount::estimated(
-        phoenix_agent_types::usage::estimate_tokens_from_chars(chars) as u64,
-    )
+    TokenAccount::estimated(phoenix_agent_types::usage::estimate_tokens_from_chars(chars) as u64)
 }
 
 #[cfg(test)]

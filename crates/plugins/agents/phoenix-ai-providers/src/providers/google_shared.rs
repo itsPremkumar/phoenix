@@ -332,9 +332,8 @@ pub fn convert_messages(model: &Model, context: &Context) -> Vec<Value> {
                                 .any(|part| part.get("functionResponse").is_some())
                         });
                     if is_user && has_function_response {
-                        if let Some(parts) = last
-                            .get_mut("parts")
-                            .and_then(|value| value.as_array_mut())
+                        if let Some(parts) =
+                            last.get_mut("parts").and_then(|value| value.as_array_mut())
                         {
                             parts.push(function_response_part);
                         }
@@ -375,10 +374,7 @@ const JSON_SCHEMA_META_DECLARATIONS: [&str; 7] = [
     "$defs",
 ];
 
-fn tool_result_images(
-    tool_result: &crate::types::ToolResultMessage,
-    model: &Model,
-) -> Vec<Value> {
+fn tool_result_images(tool_result: &crate::types::ToolResultMessage, model: &Model) -> Vec<Value> {
     use crate::types::UserOrToolContent;
     if !model.supports_image_input() {
         return Vec::new();

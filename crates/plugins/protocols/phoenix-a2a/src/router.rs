@@ -5,10 +5,10 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use phoenix_acp::{AcpCore, CoreRoute, WireProfile};
 use crate::{
     AcpAgent, AgentCard, Dispatch, Error, Request, Response, JSONRPC_VERSION, PROTOCOL_VERSION,
 };
+use phoenix_acp::{AcpCore, CoreRoute, WireProfile};
 
 #[derive(Debug)]
 pub struct CollaborationApiState {
@@ -131,7 +131,9 @@ fn dispatch_core(state: &CollaborationApiState, payload: &Value) -> Value {
         CoreRoute::ElicitationOutbound => {
             return error_response(
                 id,
-                Error::invalid_params("elicitation is sent by the agent, not requested by the client"),
+                Error::invalid_params(
+                    "elicitation is sent by the agent, not requested by the client",
+                ),
             );
         }
         _ => {}
@@ -223,7 +225,10 @@ mod tests {
             .expect("a response")
             .0;
         assert_eq!(unknown["error"]["code"], json!(-32601));
-        assert_eq!(unknown["error"]["message"], json!("Method 'nope' not implemented"));
+        assert_eq!(
+            unknown["error"]["message"],
+            json!("Method 'nope' not implemented")
+        );
         phoenix_acp::flags::clear_use_core(WireProfile::A2aHttp);
     }
 
@@ -266,7 +271,10 @@ mod tests {
             &state,
             &json!({"jsonrpc":"2.0","id":4,"method":"session/load","params":{}}),
         );
-        assert_eq!(refused["error"]["code"], json!(AcpCore::new(WireProfile::A2aHttp).refused_code()));
+        assert_eq!(
+            refused["error"]["code"],
+            json!(AcpCore::new(WireProfile::A2aHttp).refused_code())
+        );
 
         let no_session = dispatch_core(
             &state,
@@ -274,10 +282,16 @@ mod tests {
         );
         assert_eq!(no_session["error"]["code"], json!(-32002));
 
-        let terminal = dispatch_core(&state, &json!({"jsonrpc":"2.0","id":6,"method":"terminal/create"}));
+        let terminal = dispatch_core(
+            &state,
+            &json!({"jsonrpc":"2.0","id":6,"method":"terminal/create"}),
+        );
         assert_eq!(terminal["error"]["code"], json!(-32602));
 
-        let elicitation = dispatch_core(&state, &json!({"jsonrpc":"2.0","id":7,"method":"elicitation/create"}));
+        let elicitation = dispatch_core(
+            &state,
+            &json!({"jsonrpc":"2.0","id":7,"method":"elicitation/create"}),
+        );
         assert_eq!(elicitation["error"]["code"], json!(-32602));
     }
 

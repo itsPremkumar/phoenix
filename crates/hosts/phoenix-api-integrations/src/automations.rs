@@ -92,15 +92,17 @@ fn parse_schedule(value: &Value) -> Result<Schedule, String> {
     // CLI already follow: `every_seconds` alone means "start this interval now".
     let mut value = value.clone();
     if let Some(object) = value.as_object_mut() {
-        if object.get("kind").and_then(Value::as_str) == Some("every") && !object.contains_key("anchor") {
+        if object.get("kind").and_then(Value::as_str) == Some("every")
+            && !object.contains_key("anchor")
+        {
             object.insert(
                 "anchor".into(),
                 Value::String(chrono::Utc::now().to_rfc3339()),
             );
         }
     }
-    let schedule: Schedule = serde_json::from_value(value)
-        .map_err(|error| format!("invalid schedule: {error}"))?;
+    let schedule: Schedule =
+        serde_json::from_value(value).map_err(|error| format!("invalid schedule: {error}"))?;
     schedule.validate().map_err(|error| error.to_string())?;
     Ok(schedule)
 }

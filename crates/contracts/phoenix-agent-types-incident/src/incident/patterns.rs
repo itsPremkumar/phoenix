@@ -26,24 +26,20 @@ pub(super) static WORKER_SOCKET: LazyLock<Pattern> = LazyLock::new(|| {
     Pattern::new(r"^(?:phoenix-agent-)?worker-[0-9a-f]+-([0-9a-f]{12})(?:\.sock)?$")
 });
 
-pub(super) static STDERR_FORWARD: LazyLock<Pattern> = LazyLock::new(|| {
-    Pattern::new(r"^Session worker ([0-9a-f]{12}) stderr: ?([\s\S]*)$")
-});
+pub(super) static STDERR_FORWARD: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new(r"^Session worker ([0-9a-f]{12}) stderr: ?([\s\S]*)$"));
 
-pub(super) static SUPERVISOR_LISTENING: LazyLock<Pattern> = LazyLock::new(|| {
-    Pattern::new(r"^Phoenix daemon supervisor \S+ listening on \S+$")
-});
+pub(super) static SUPERVISOR_LISTENING: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new(r"^Phoenix daemon supervisor \S+ listening on \S+$"));
 
 pub(super) static WORKER_LISTENING: LazyLock<Pattern> =
     LazyLock::new(|| Pattern::new(r"^Phoenix daemon listening on \S+$"));
 
-pub(super) static CRASH_LINE: LazyLock<Pattern> = LazyLock::new(|| {
-    Pattern::new(r"^(?:uncaught exception|unhandled rejection): (.+)$")
-});
+pub(super) static CRASH_LINE: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new(r"^(?:uncaught exception|unhandled rejection): (.+)$"));
 
-pub(super) static CRASH_PREFIX: LazyLock<Pattern> = LazyLock::new(|| {
-    Pattern::new(r"^(?:uncaught exception|unhandled rejection): ")
-});
+pub(super) static CRASH_PREFIX: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new(r"^(?:uncaught exception|unhandled rejection): "));
 
 pub(super) static SHUTDOWN_EXIT: LazyLock<Pattern> = LazyLock::new(|| {
     Pattern::new(r"^shutting down \(exit (\d+)\); closing (\d+) active session\(s\)$")
@@ -53,7 +49,9 @@ pub(super) static SIGNAL_SHUTDOWN: LazyLock<Pattern> =
     LazyLock::new(|| Pattern::new(r"^received (\S+); shutting down$"));
 
 pub(super) static STOP_REQUESTED: LazyLock<Pattern> = LazyLock::new(|| {
-    Pattern::new(r"^shutdown command received over socket; (\d+) active session\(s\) will be closed$")
+    Pattern::new(
+        r"^shutdown command received over socket; (\d+) active session\(s\) will be closed$",
+    )
 });
 
 pub(super) static PASSIVATED: LazyLock<Pattern> = LazyLock::new(|| {

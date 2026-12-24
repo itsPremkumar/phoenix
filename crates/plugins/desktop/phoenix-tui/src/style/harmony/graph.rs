@@ -1,5 +1,5 @@
 use crate::style::harmony::Oklab;
-use crate::style::palette::{ALL_ROLES, Palette, Role};
+use crate::style::palette::{Palette, Role, ALL_ROLES};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodeWeight {
@@ -120,7 +120,11 @@ pub fn area_chroma(palette: &Palette, topology: &Topology) -> f32 {
         chroma += Oklab::from_rgb(palette.rgb(node.role)).chroma() * node.cells as f32;
         weight += node.cells as f32;
     }
-    if weight <= 0.0 { 0.0 } else { chroma / weight }
+    if weight <= 0.0 {
+        0.0
+    } else {
+        chroma / weight
+    }
 }
 
 pub fn adjacent_separation(

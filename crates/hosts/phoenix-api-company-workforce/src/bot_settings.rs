@@ -68,9 +68,7 @@ fn settings_error(error: BotSettingsError) -> Response {
         ),
         BotSettingsError::InvalidValue(message) => api_error(StatusCode::BAD_REQUEST, message),
         BotSettingsError::Conflict(message) => api_error(StatusCode::CONFLICT, message),
-        BotSettingsError::Storage(message) => {
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, message)
-        }
+        BotSettingsError::Storage(message) => api_error(StatusCode::INTERNAL_SERVER_ERROR, message),
     }
 }
 

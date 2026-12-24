@@ -79,7 +79,8 @@ fn card_has_skill(card: &Value, skill: &str) -> bool {
     list_matches(card.get("skills"), skill)
         || list_matches(card.get("capabilities"), skill)
         || list_matches(
-            card.get("capabilities").and_then(|value| value.get("skills")),
+            card.get("capabilities")
+                .and_then(|value| value.get("skills")),
             skill,
         )
 }
@@ -136,10 +137,7 @@ async fn register_card(State(state): State<AppState>, Json(body): Json<Value>) -
         )
             .into_response();
     }
-    let mut card = body
-        .get("card")
-        .cloned()
-        .unwrap_or_else(|| body.clone());
+    let mut card = body.get("card").cloned().unwrap_or_else(|| body.clone());
     if let Value::Object(fields) = &mut card {
         fields
             .entry("agent_id".to_string())
@@ -150,7 +148,11 @@ async fn register_card(State(state): State<AppState>, Json(body): Json<Value>) -
         .write()
         .await
         .insert(agent_id.clone(), card.clone());
-    (StatusCode::CREATED, Json(json!({"status": "registered", "card": card}))).into_response()
+    (
+        StatusCode::CREATED,
+        Json(json!({"status": "registered", "card": card})),
+    )
+        .into_response()
 }
 
 async fn delegate(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
@@ -161,10 +163,7 @@ async fn delegate(State(state): State<AppState>, Json(body): Json<Value>) -> Res
         .or_else(|| body.get("task_objective"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let capability = body
-        .get("capability")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let capability = body.get("capability").and_then(Value::as_str).unwrap_or("");
     let agent_id = body
         .get("agent_id")
         .or_else(|| body.get("target_agent_id"))
@@ -205,10 +204,9 @@ async fn delegate(State(state): State<AppState>, Json(body): Json<Value>) -> Res
                     .iter()
                     .any(|skill| skill.eq_ignore_ascii_case(&capability));
                 let role_hit = bot.role.eq_ignore_ascii_case(&capability);
-                let capability_hit = capabilities
-                    .iter()
-                    .any(|entry| entry.contains(&capability));
-                let score = (skill_hit as usize) * 4 + (role_hit as usize) * 2 + capability_hit as usize;
+                let capability_hit = capabilities.iter().any(|entry| entry.contains(&capability));
+                let score =
+                    (skill_hit as usize) * 4 + (role_hit as usize) * 2 + capability_hit as usize;
                 (score, bot)
             })
             .max_by_key(|(score, _)| *score);
@@ -322,10 +320,22 @@ mod tests {
             "skills": ["Research", {"id": "summarize", "name": "Summarizer"}],
             "capabilities": {"skills": ["translate"], "toolsets": ["web"]},
         });
-        assert!(card_has_skill(&card, "research"), "string skills match case-insensitively");
-        assert!(card_has_skill(&card, "summarize"), "a skill object matches by id");
-        assert!(card_has_skill(&card, "Summarizer"), "a skill object matches by name");
-        assert!(card_has_skill(&card, "translate"), "capabilities.skills is searched");
+        assert!(
+            card_has_skill(&card, "research"),
+            "string skills match case-insensitively"
+        );
+        assert!(
+            card_has_skill(&card, "summarize"),
+            "a skill object matches by id"
+        );
+        assert!(
+            card_has_skill(&card, "Summarizer"),
+            "a skill object matches by name"
+        );
+        assert!(
+            card_has_skill(&card, "translate"),
+            "capabilities.skills is searched"
+        );
         assert!(!card_has_skill(&card, "web"), "toolsets are not skills");
         assert!(!card_has_skill(&card, "missing"));
     }

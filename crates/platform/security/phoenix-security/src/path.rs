@@ -524,10 +524,7 @@ fn natural_cmp_inner(left: &str, right: &str) -> Ordering {
             (Some(_), None) => return Ordering::Greater,
             (Some(left_byte), Some(right_byte)) => {
                 if left_byte.is_ascii_digit() && right_byte.is_ascii_digit() {
-                    let left_run_len = left
-                        .iter()
-                        .take_while(|byte| byte.is_ascii_digit())
-                        .count();
+                    let left_run_len = left.iter().take_while(|byte| byte.is_ascii_digit()).count();
                     let right_run_len = right
                         .iter()
                         .take_while(|byte| byte.is_ascii_digit())
@@ -537,7 +534,8 @@ fn natural_cmp_inner(left: &str, right: &str) -> Ordering {
                     let left_zeros = left_run.iter().take_while(|byte| **byte == b'0').count();
                     let right_zeros = right_run.iter().take_while(|byte| **byte == b'0').count();
 
-                    let ordering = (left_run.len() - left_zeros).cmp(&(right_run.len() - right_zeros));
+                    let ordering =
+                        (left_run.len() - left_zeros).cmp(&(right_run.len() - right_zeros));
                     if ordering != Ordering::Equal {
                         return ordering;
                     }

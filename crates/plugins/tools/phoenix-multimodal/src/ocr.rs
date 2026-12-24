@@ -68,8 +68,12 @@ pub enum LocalOcrOutcome {
         engine: &'static str,
         rows: Vec<Value>,
     },
-    Exhausted { rows: Vec<Value> },
-    NotInstalled { rows: Vec<Value> },
+    Exhausted {
+        rows: Vec<Value>,
+    },
+    NotInstalled {
+        rows: Vec<Value>,
+    },
 }
 
 impl LocalOcrOutcome {

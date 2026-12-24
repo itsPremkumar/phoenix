@@ -241,7 +241,9 @@ impl OpenAiRealtimeCodec {
         frame: &AudioFrame,
         session_sample_rate: u32,
     ) -> Result<Value, LiveFrameError> {
-        frame.validate(session_sample_rate).map_err(invalid_request)?;
+        frame
+            .validate(session_sample_rate)
+            .map_err(invalid_request)?;
         if frame.sample_rate != Self::PCM_SAMPLE_RATE {
             return Err(LiveFrameError::UnsupportedValue {
                 field: "sample_rate",
@@ -302,9 +304,8 @@ impl OpenAiRealtimeCodec {
     /// object or a known event is missing required fields, and
     /// [`LiveFrameError::UnknownEvent`] for an unrecognized event type.
     pub fn decode_text(&self, text: &str) -> Result<FrameEvent, LiveFrameError> {
-        let event: Value = serde_json::from_str(text).map_err(|error| {
-            LiveFrameError::Malformed(format!("event is not JSON: {error}"))
-        })?;
+        let event: Value = serde_json::from_str(text)
+            .map_err(|error| LiveFrameError::Malformed(format!("event is not JSON: {error}")))?;
         self.decode(&event)
     }
 
@@ -323,10 +324,9 @@ impl OpenAiRealtimeCodec {
         let object = event
             .as_object()
             .ok_or_else(|| LiveFrameError::Malformed("event is not a JSON object".into()))?;
-        let event_type = object
-            .get("type")
-            .and_then(Value::as_str)
-            .ok_or_else(|| LiveFrameError::Malformed("event is missing string field `type`".into()))?;
+        let event_type = object.get("type").and_then(Value::as_str).ok_or_else(|| {
+            LiveFrameError::Malformed("event is missing string field `type`".into())
+        })?;
         match event_type {
             "response.created" => Ok(FrameEvent::ResponseStarted {
                 response_id: required_str(event.pointer("/response/id"), "response.id")?,
@@ -361,12 +361,10 @@ impl OpenAiRealtimeCodec {
                 text: required_str(event.get("text"), "text")?,
                 r#final: true,
             }),
-            "conversation.item.input_audio_transcription.delta" => {
-                Ok(FrameEvent::UserTranscript {
-                    text: required_str(event.get("delta"), "delta")?,
-                    r#final: false,
-                })
-            }
+            "conversation.item.input_audio_transcription.delta" => Ok(FrameEvent::UserTranscript {
+                text: required_str(event.get("delta"), "delta")?,
+                r#final: false,
+            }),
             "conversation.item.input_audio_transcription.completed" => {
                 Ok(FrameEvent::UserTranscript {
                     text: required_str(event.get("transcript"), "transcript")?,
@@ -560,7 +558,10 @@ impl LiveVoiceProvider for OpenAiRealtimeLiveProvider {
     }
 
     fn events(&self) -> Box<dyn LiveEventSource> {
-        let generation = self.generation.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        let generation = self
+            .generation
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
         Box::new(OpenAiRealtimeEventSource {
             codec: self.codec,
             generation,
@@ -660,20 +661,14 @@ impl LiveEventSource for OpenAiRealtimeEventSource {
 
 /// Opens the production WebSocket transport.
 #[cfg(feature = "live-websocket")]
-async fn open_transport(
-    endpoint: &str,
-    api_key: &str,
-) -> Result<TransportHandle, LiveFrameError> {
+async fn open_transport(endpoint: &str, api_key: &str) -> Result<TransportHandle, LiveFrameError> {
     let transport = WebSocketFrameTransport::connect(endpoint, api_key).await?;
     Ok(Arc::new(transport))
 }
 
 /// Reports the missing transport feature.
 #[cfg(not(feature = "live-websocket"))]
-async fn open_transport(
-    endpoint: &str,
-    _api_key: &str,
-) -> Result<TransportHandle, LiveFrameError> {
+async fn open_transport(endpoint: &str, _api_key: &str) -> Result<TransportHandle, LiveFrameError> {
     Err(LiveFrameError::InvalidRequest(format!(
         "cannot open {endpoint}: the `live-websocket` feature is disabled"
     )))
@@ -716,12 +711,11 @@ impl WebSocketFrameTransport {
         let mut request = endpoint.into_client_request().map_err(|error| {
             LiveFrameError::Transport(format!("invalid WebSocket endpoint: {error}"))
         })?;
-        let authorization = HeaderValue::from_str(&format!("Bearer {api_key}")).map_err(
-            |error| LiveFrameError::Transport(format!("invalid authorization header: {error}")),
-        )?;
-        request
-            .headers_mut()
-            .insert(AUTHORIZATION, authorization);
+        let authorization =
+            HeaderValue::from_str(&format!("Bearer {api_key}")).map_err(|error| {
+                LiveFrameError::Transport(format!("invalid authorization header: {error}"))
+            })?;
+        request.headers_mut().insert(AUTHORIZATION, authorization);
         let (socket, _response) =
             tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(request))
                 .await
@@ -755,9 +749,11 @@ impl FrameTransport for WebSocketFrameTransport {
             match stream.next().await {
                 Some(Ok(Message::Text(text))) => return Ok(Some(text.to_string())),
                 Some(Ok(Message::Binary(bytes))) => {
-                    return String::from_utf8(bytes.to_vec()).map(Some).map_err(|error| {
-                        LiveFrameError::Transport(format!("binary frame is not UTF-8: {error}"))
-                    });
+                    return String::from_utf8(bytes.to_vec())
+                        .map(Some)
+                        .map_err(|error| {
+                            LiveFrameError::Transport(format!("binary frame is not UTF-8: {error}"))
+                        });
                 }
                 Some(Ok(Message::Close(_))) | None => return Ok(None),
                 Some(Ok(_)) => {}
@@ -1306,8 +1302,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn close_is_idempotent_and_refuses_later_events(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn close_is_idempotent_and_refuses_later_events() -> Result<(), Box<dyn std::error::Error>>
+    {
         let (provider, transport) = scripted_provider()?;
         provider.connect(config()).await?;
         transport.push_incoming(
@@ -1335,8 +1331,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn malformed_provider_events_surface_as_errors(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn malformed_provider_events_surface_as_errors() -> Result<(), Box<dyn std::error::Error>>
+    {
         let (provider, transport) = scripted_provider()?;
         provider.connect(config()).await?;
         transport.push_incoming(r#"{"type":"future.event"}"#);

@@ -97,9 +97,8 @@ impl RetryConfig {
         let capped_delay_ms = std::cmp::min(base_delay_ms, self.max_interval_ms);
 
         let jitter_factor_to_avoid_thundering_herd = 0.8 + (rand::random::<f64>() * 0.4);
-        let jitter_delay_ms = millis_from_f64(
-            u64_as_f64(capped_delay_ms) * jitter_factor_to_avoid_thundering_herd,
-        );
+        let jitter_delay_ms =
+            millis_from_f64(u64_as_f64(capped_delay_ms) * jitter_factor_to_avoid_thundering_herd);
 
         // Jitter BEFORE the cap: jittering the already-capped delay pushed the
         // sleep up to max_interval_ms * 1.2, so the cap was not an upper bound.

@@ -90,9 +90,8 @@ fn describe_paths(paths: &[PathBuf]) -> String {
 fn parse_catalog(path: &Path) -> Result<VoiceCatalog, VoiceCatalogError> {
     let raw = std::fs::read_to_string(path)
         .map_err(|error| VoiceCatalogError(format!("cannot read {}: {error}", path.display())))?;
-    serde_json::from_str(&raw).map_err(|error| {
-        VoiceCatalogError(format!("invalid JSON in {}: {error}", path.display()))
-    })
+    serde_json::from_str(&raw)
+        .map_err(|error| VoiceCatalogError(format!("invalid JSON in {}: {error}", path.display())))
 }
 
 /// Pure load core. Tests pass explicit paths/roots so they never touch the
@@ -217,7 +216,10 @@ pub enum SttEngine {
 
 impl SttEngine {
     #[must_use]
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     pub fn as_str(&self) -> &'static str {
         match self {
             SttEngine::OpenAiCompatible => "openai_compatible",
@@ -241,7 +243,10 @@ impl SttEngine {
     }
 
     #[must_use]
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     pub fn default_base_url(&self) -> &'static str {
         match self {
             SttEngine::OpenAiCompatible => "https://api.openai.com/v1",
@@ -264,7 +269,10 @@ pub enum TtsEngine {
 
 impl TtsEngine {
     #[must_use]
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     pub fn as_str(&self) -> &'static str {
         match self {
             TtsEngine::OpenAiCompatible => "openai_compatible",
@@ -286,7 +294,10 @@ impl TtsEngine {
     }
 
     #[must_use]
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     pub fn default_base_url(&self) -> &'static str {
         match self {
             TtsEngine::OpenAiCompatible => "https://api.openai.com/v1",
@@ -814,7 +825,11 @@ pub struct SttChain {
 
 impl std::fmt::Debug for SttChain {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let names: Vec<&'static str> = self.engines.iter().map(|(engine, _)| engine.name()).collect();
+        let names: Vec<&'static str> = self
+            .engines
+            .iter()
+            .map(|(engine, _)| engine.name())
+            .collect();
         f.debug_struct("SttChain").field("engines", &names).finish()
     }
 }
@@ -873,7 +888,11 @@ pub struct TtsChain {
 
 impl std::fmt::Debug for TtsChain {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let names: Vec<&'static str> = self.engines.iter().map(|(engine, _)| engine.name()).collect();
+        let names: Vec<&'static str> = self
+            .engines
+            .iter()
+            .map(|(engine, _)| engine.name())
+            .collect();
         f.debug_struct("TtsChain").field("engines", &names).finish()
     }
 }
@@ -970,12 +989,18 @@ impl LocalSpeech {
         stt_model: Option<&str>,
         tts_voice: Option<&str>,
     ) -> Result<Self, VoiceError> {
-        let stt_files = models.stt.as_ref().ok_or_else(|| VoiceError::ModelMissing {
-            path: sherpa_models::STT_DIR.into(),
-        })?;
-        let tts_files = models.tts.as_ref().ok_or_else(|| VoiceError::ModelMissing {
-            path: sherpa_models::TTS_DIR.into(),
-        })?;
+        let stt_files = models
+            .stt
+            .as_ref()
+            .ok_or_else(|| VoiceError::ModelMissing {
+                path: sherpa_models::STT_DIR.into(),
+            })?;
+        let tts_files = models
+            .tts
+            .as_ref()
+            .ok_or_else(|| VoiceError::ModelMissing {
+                path: sherpa_models::TTS_DIR.into(),
+            })?;
         let catalog = voice_catalog().map_err(|error| VoiceError::EngineInit {
             engine: "sherpa".into(),
             reason: error.to_string(),
@@ -983,19 +1008,27 @@ impl LocalSpeech {
         let stt_model = stt_model
             .map(str::to_string)
             .filter(|model| !model.trim().is_empty())
-            .unwrap_or_else(|| catalog_default(&catalog.stt_models, SttEngine::Sherpa.as_str()).to_string());
+            .unwrap_or_else(|| {
+                catalog_default(&catalog.stt_models, SttEngine::Sherpa.as_str()).to_string()
+            });
         let tts_voice = tts_voice
             .map(str::to_string)
             .filter(|voice| !voice.trim().is_empty())
-            .unwrap_or_else(|| catalog_default(&catalog.tts_voices, TtsEngine::Sherpa.as_str()).to_string());
+            .unwrap_or_else(|| {
+                catalog_default(&catalog.tts_voices, TtsEngine::Sherpa.as_str()).to_string()
+            });
         Ok(Self {
-            transcriber: std::sync::Arc::new(sherpa_stt::SherpaTranscriber::new(stt_files, threads)?),
+            transcriber: std::sync::Arc::new(sherpa_stt::SherpaTranscriber::new(
+                stt_files, threads,
+            )?),
             stt_config: SttConfig {
                 engine: SttEngine::Sherpa,
                 model: stt_model,
                 ..SttConfig::default()
             },
-            synthesizer: std::sync::Arc::new(sherpa_tts::SherpaSynthesizer::new(tts_files, threads)?),
+            synthesizer: std::sync::Arc::new(sherpa_tts::SherpaSynthesizer::new(
+                tts_files, threads,
+            )?),
             tts_config: TtsConfig {
                 engine: TtsEngine::Sherpa,
                 voice: tts_voice,
@@ -1033,8 +1066,7 @@ mod tests {
         for name in ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"] {
             std::fs::write(stt.join(name), b"x").expect("write model file");
         }
-        let files = sherpa_models::resolve_speech_models(dir.path(), true, false)
-            .expect("resolve");
+        let files = sherpa_models::resolve_speech_models(dir.path(), true, false).expect("resolve");
         assert_eq!(
             files.stt.expect("stt files").encoder,
             stt.join("encoder.onnx")
@@ -1092,12 +1124,7 @@ mod tests {
     #[test]
     fn a_missing_vad_model_is_a_typed_error() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let result = sherpa_vad::SherpaVad::new(
-            &dir.path().join("missing.onnx"),
-            16_000,
-            0.5,
-            0.5,
-        );
+        let result = sherpa_vad::SherpaVad::new(&dir.path().join("missing.onnx"), 16_000, 0.5, 0.5);
         assert!(
             matches!(result, Err(VoiceError::ModelMissing { .. })),
             "an unconfigured VAD model must fail closed"
@@ -1187,14 +1214,20 @@ mod tests {
         let error = load_with(Some(missing.clone()), Vec::new()).expect_err("must fail closed");
         let message = error.to_string();
         assert!(message.contains("voice model catalog"), "{message}");
-        assert!(message.contains(&missing.display().to_string()), "{message}");
+        assert!(
+            message.contains(&missing.display().to_string()),
+            "{message}"
+        );
 
         // With no override, the relative path is searched under each root and
         // each candidate appears in the error.
         let expected = dir.path().join(VOICE_MODELS_RELATIVE);
         let error = load_with(None, vec![dir.path().to_path_buf()]).expect_err("must fail closed");
         let message = error.to_string();
-        assert!(message.contains(&expected.display().to_string()), "{message}");
+        assert!(
+            message.contains(&expected.display().to_string()),
+            "{message}"
+        );
     }
 
     #[test]
@@ -1247,7 +1280,10 @@ mod tests {
             .transcribe(&audio, &config)
             .await
             .expect_err("an empty model must fail closed");
-        assert!(matches!(error, VoiceError::MissingModel { .. }), "{error:?}");
+        assert!(
+            matches!(error, VoiceError::MissingModel { .. }),
+            "{error:?}"
+        );
 
         let local = LocalWhisperTranscriber::new();
         let config = SttConfig {
@@ -1260,7 +1296,10 @@ mod tests {
             .transcribe(&audio, &config)
             .await
             .expect_err("a blank model must fail closed");
-        assert!(matches!(error, VoiceError::MissingModel { .. }), "{error:?}");
+        assert!(
+            matches!(error, VoiceError::MissingModel { .. }),
+            "{error:?}"
+        );
     }
 
     /// T7 fail-closed boundary: an empty TTS model or voice is refused before
@@ -1282,7 +1321,10 @@ mod tests {
             .synthesize("hello", &output, &config)
             .await
             .expect_err("an empty model must fail closed");
-        assert!(matches!(error, VoiceError::MissingModel { .. }), "{error:?}");
+        assert!(
+            matches!(error, VoiceError::MissingModel { .. }),
+            "{error:?}"
+        );
 
         let config = TtsConfig {
             engine: TtsEngine::OpenAiCompatible,
@@ -1295,7 +1337,10 @@ mod tests {
             .synthesize("hello", &output, &config)
             .await
             .expect_err("an empty voice must fail closed");
-        assert!(matches!(error, VoiceError::MissingVoice { .. }), "{error:?}");
+        assert!(
+            matches!(error, VoiceError::MissingVoice { .. }),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]

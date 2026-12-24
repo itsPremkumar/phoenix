@@ -51,8 +51,9 @@ pub struct CrashLoop {
 
 impl CrashLoop {
     pub fn cooldown_deadline(&self, cooldown_seconds: u64) -> DateTime<Utc> {
-        self.cooldown_until
-            .unwrap_or_else(|| self.detected_at + chrono::Duration::seconds(cooldown_seconds as i64))
+        self.cooldown_until.unwrap_or_else(|| {
+            self.detected_at + chrono::Duration::seconds(cooldown_seconds as i64)
+        })
     }
 }
 
@@ -222,7 +223,11 @@ impl SupervisorJournal {
         true
     }
 
-    pub fn clear_crash_loop_if_expired(&mut self, now: DateTime<Utc>, cooldown_seconds: u64) -> bool {
+    pub fn clear_crash_loop_if_expired(
+        &mut self,
+        now: DateTime<Utc>,
+        cooldown_seconds: u64,
+    ) -> bool {
         let expired = self
             .crash_loop
             .as_ref()
@@ -395,7 +400,9 @@ mod tests {
         let mut journal = journal();
         let now = Utc::now();
         record_failures(&mut journal, now, 3);
-        journal.detect_crash_loop(now, 2, 300, 600).expect("a crash loop");
+        journal
+            .detect_crash_loop(now, 2, 300, 600)
+            .expect("a crash loop");
         assert!(journal.mark_crash_loop_recovered(now));
         assert!(
             journal.crash_loop.is_some(),
@@ -445,7 +452,10 @@ mod tests {
         journal.engage_kill_switch(now, "crash loop", chrono::Duration::seconds(600), false);
         let engagement = journal.kill_switch.as_ref().expect("an engagement");
         assert_eq!(engagement.reason, "crash loop");
-        assert_eq!(engagement.release_after, now + chrono::Duration::seconds(600));
+        assert_eq!(
+            engagement.release_after,
+            now + chrono::Duration::seconds(600)
+        );
         assert!(!engagement.operator_pinned);
         journal.record_kill_switch_health(now, 3);
         assert_eq!(journal.kill_switch.as_ref().unwrap().healthy_streak, 3);

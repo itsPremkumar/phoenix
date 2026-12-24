@@ -1,6 +1,6 @@
-use crate::computer::{ElementAction, Observation};
 #[cfg(windows)]
 use crate::computer::ObservedElement;
+use crate::computer::{ElementAction, Observation};
 
 #[cfg(windows)]
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
@@ -48,8 +48,13 @@ pub fn capture(
             }
             let mut title = [0u16; 512];
             // SAFETY: `title` is a writable 512-element buffer and `window` is valid.
-            let length =
-                unsafe { GetWindowTextW(window, title.as_mut_ptr(), i32::try_from(title.len()).unwrap_or(i32::MAX)) };
+            let length = unsafe {
+                GetWindowTextW(
+                    window,
+                    title.as_mut_ptr(),
+                    i32::try_from(title.len()).unwrap_or(i32::MAX),
+                )
+            };
             if length <= 0 {
                 return 1;
             }
@@ -161,7 +166,9 @@ fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
     // Convert RGBA rows to the 24-bit BGR rows (padded to four bytes) that
     // `bmp_bytes` writes.
     let mut pixels = Vec::new();
-    let stride = usize::try_from(width).unwrap_or(usize::MAX).saturating_mul(4);
+    let stride = usize::try_from(width)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(4);
     for row in image.as_raw().chunks_exact(stride) {
         for pixel in row.chunks_exact(4) {
             let [red, green, blue, _] = *pixel else {
@@ -185,8 +192,9 @@ fn bmp_bytes(pixels: &[u8], width: u32, height: u32) -> Vec<u8> {
         .saturating_mul(3)
         .div_ceil(4)
         .saturating_mul(4);
-    let image_size = u32::try_from(row.saturating_mul(usize::try_from(height).unwrap_or(usize::MAX)))
-        .unwrap_or(u32::MAX);
+    let image_size =
+        u32::try_from(row.saturating_mul(usize::try_from(height).unwrap_or(usize::MAX)))
+            .unwrap_or(u32::MAX);
     let header_size = 14u32 + 40u32;
     let mut file = Vec::with_capacity(
         usize::try_from(header_size)

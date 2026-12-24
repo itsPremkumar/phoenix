@@ -138,7 +138,8 @@ fn civil_from_unix(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe.div_euclid(1460) + doe.div_euclid(36_524) - doe.div_euclid(146_096)).div_euclid(365);
+    let yoe = (doe - doe.div_euclid(1460) + doe.div_euclid(36_524) - doe.div_euclid(146_096))
+        .div_euclid(365);
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe.div_euclid(4) - yoe.div_euclid(100));
     let mp = (5 * doy + 2).div_euclid(153);
@@ -323,11 +324,7 @@ pub(crate) fn resolve_endpoint(model: &Model, options: &BedrockOptions) -> (Stri
 
     if use_explicit_endpoint && !model.base_url.is_empty() {
         let region = configured_region
-            .or_else(|| {
-                get_standard_bedrock_endpoint_region(
-                    &model.base_url,
-                )
-            })
+            .or_else(|| get_standard_bedrock_endpoint_region(&model.base_url))
             .or_else(|| {
                 env_region_or_profile(env, phoenix_agent_types::platform::home_dir().as_deref())
             })

@@ -1,15 +1,20 @@
 use std::ffi::c_void;
 use std::ptr;
 
+use super::no_proxy_matches_origin;
+use super::parse_proxy_list;
 use super::ParsedProxyListDecision;
 use super::RequestOrigin;
 use super::RouteFailureClass;
 use super::SystemProxyDecision;
-use super::no_proxy_matches_origin;
-use super::parse_proxy_list;
+use windows_sys::core::PWSTR;
+use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows_sys::Win32::Foundation::FALSE;
-use windows_sys::Win32::Foundation::GlobalFree;
+use windows_sys::Win32::Networking::WinHttp::WinHttpCloseHandle;
+use windows_sys::Win32::Networking::WinHttp::WinHttpGetIEProxyConfigForCurrentUser;
+use windows_sys::Win32::Networking::WinHttp::WinHttpGetProxyForUrl;
+use windows_sys::Win32::Networking::WinHttp::WinHttpOpen;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_AUTODETECTION_FAILED;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_BAD_AUTO_PROXY_SCRIPT;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_CANNOT_CONNECT;
@@ -20,8 +25,8 @@ use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_NAME_NOT_RESOLVED;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_SCRIPT_EXECUTION_ERROR;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_SECURE_CERT_CN_INVALID;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_SECURE_CERT_DATE_INVALID;
-use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_SECURE_CERT_REV_FAILED;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_SECURE_CERT_REVOKED;
+use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_SECURE_CERT_REV_FAILED;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_SECURE_CERT_WRONG_USAGE;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_SECURE_CHANNEL_ERROR;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_SECURE_FAILURE;
@@ -36,11 +41,6 @@ use windows_sys::Win32::Networking::WinHttp::WINHTTP_ACCESS_TYPE_NO_PROXY;
 use windows_sys::Win32::Networking::WinHttp::WINHTTP_AUTOPROXY_OPTIONS;
 use windows_sys::Win32::Networking::WinHttp::WINHTTP_CURRENT_USER_IE_PROXY_CONFIG;
 use windows_sys::Win32::Networking::WinHttp::WINHTTP_PROXY_INFO;
-use windows_sys::Win32::Networking::WinHttp::WinHttpCloseHandle;
-use windows_sys::Win32::Networking::WinHttp::WinHttpGetIEProxyConfigForCurrentUser;
-use windows_sys::Win32::Networking::WinHttp::WinHttpGetProxyForUrl;
-use windows_sys::Win32::Networking::WinHttp::WinHttpOpen;
-use windows_sys::core::PWSTR;
 
 fn resolve_with_winhttp_options(
     request_url: &str,

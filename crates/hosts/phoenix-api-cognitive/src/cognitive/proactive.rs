@@ -545,12 +545,14 @@ async fn owner(
     state: &AppState,
     principal: &phoenix_security::identity::Principal,
 ) -> Result<String, Response> {
-    phoenix_api_kernel::resolve_owner(state, principal).await.ok_or_else(|| {
-        api_error(
-            StatusCode::FORBIDDEN,
-            "a user owner is required for the proactive inbox",
-        )
-    })
+    phoenix_api_kernel::resolve_owner(state, principal)
+        .await
+        .ok_or_else(|| {
+            api_error(
+                StatusCode::FORBIDDEN,
+                "a user owner is required for the proactive inbox",
+            )
+        })
 }
 
 async fn list(

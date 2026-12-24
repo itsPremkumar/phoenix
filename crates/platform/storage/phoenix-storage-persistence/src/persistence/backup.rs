@@ -186,10 +186,18 @@ mod tests {
         let mut expected_tables = manifest.surrealdb_tables.clone();
         expected_tables.sort();
         assert_eq!(
-            canonical.row_counts.tables.keys().cloned().collect::<Vec<_>>(),
+            canonical
+                .row_counts
+                .tables
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
             expected_tables
         );
-        assert!(!canonical.row_counts.captured, "no row counts were captured");
+        assert!(
+            !canonical.row_counts.captured,
+            "no row counts were captured"
+        );
     }
 
     #[test]
@@ -203,7 +211,10 @@ mod tests {
 
         let decoded: phoenix_storage_backup::backup::BackupManifest =
             serde_json::from_str(&encoded).expect("decode");
-        assert_eq!(decoded, canonical, "canonical wire fields round-trip losslessly");
+        assert_eq!(
+            decoded, canonical,
+            "canonical wire fields round-trip losslessly"
+        );
 
         let restored = BackupManifest::try_from(&decoded).expect("round trip");
         assert_eq!(restored.checksum_sha256, manifest.checksum_sha256);

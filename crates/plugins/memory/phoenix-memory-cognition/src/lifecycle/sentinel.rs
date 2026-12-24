@@ -252,9 +252,7 @@ mod tests {
         // real definition is restored (the 0111 backfill only rewrote
         // documents that contained `NONE`).
         engine
-            .execute(
-                "DEFINE FIELD OVERWRITE search_text ON memory_item TYPE string;",
-            )
+            .execute("DEFINE FIELD OVERWRITE search_text ON memory_item TYPE string;")
             .await
             .expect("suspend the computed document");
         engine
@@ -323,4 +321,3 @@ mod tests {
         assert_eq!(health.orphaned_index, 0);
     }
 }
-

@@ -290,8 +290,7 @@ pub(crate) async fn parse_error_response(
                 Some((friendly, body_retry_after_ms)) => {
                     message = friendly;
                     if let Some(body_retry_after_ms) = body_retry_after_ms {
-                        retry_after_ms =
-                            Some(retry_after_ms.unwrap_or(0).max(body_retry_after_ms));
+                        retry_after_ms = Some(retry_after_ms.unwrap_or(0).max(body_retry_after_ms));
                     }
                 }
                 None => {
@@ -439,7 +438,10 @@ fn normalize_codex_status(status: &Value) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn get_codex_service_tier_cost_multiplier(model_id: &str, service_tier: Option<&str>) -> f64 {
+pub(crate) fn get_codex_service_tier_cost_multiplier(
+    model_id: &str,
+    service_tier: Option<&str>,
+) -> f64 {
     match service_tier {
         Some("flex") => 0.5,
         Some("priority") => {

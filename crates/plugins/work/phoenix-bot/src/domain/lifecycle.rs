@@ -35,9 +35,9 @@ pub fn transition_plan(
             (Active, true) => Ok(vec![BotVerb::Resume]),
             (Sleeping, false) => Ok(vec![BotVerb::Wake]),
             (Sleeping, true) => Ok(vec![BotVerb::Resume, BotVerb::Wake]),
-            (Suspended, _) => Err(
-                "the bot repository has no operation that clears the `suspended` state".into(),
-            ),
+            (Suspended, _) => {
+                Err("the bot repository has no operation that clears the `suspended` state".into())
+            }
             (Archived, _) => Err("an archived bot cannot be reactivated".into()),
         },
         Sleeping => match (state, paused) {

@@ -100,8 +100,12 @@ fn strip_wrappers(mut line: &str) -> (&str, u8) {
         if let Some(rest) = line.strip_prefix('[')
             && let Some((tag, tail)) = rest.split_once(']')
             && !tag.is_empty()
-            && tag.chars().all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
-            && !tag.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            && tag
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
+            && !tag
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         {
             line = tail;
             continue;

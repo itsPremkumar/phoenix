@@ -7,12 +7,11 @@ pub use phoenix_storage_core_repos::*;
 
 pub mod repositories {
     pub use phoenix_storage_contracts::repositories::common;
-    pub mod proactive_repository;
+    pub mod assessment;
     pub mod evolution_repository;
     pub mod learning_repository;
-    pub mod assessment;
-    pub mod scorecard_repository;
     pub mod overnight;
     pub mod plan_evolution;
+    pub mod proactive_repository;
+    pub mod scorecard_repository;
 }
-

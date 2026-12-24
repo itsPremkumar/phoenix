@@ -97,7 +97,10 @@ async fn list_goal_assessments(
     {
         Ok(rows) => Json(json!({"data": rows.iter().map(assessment_json).collect::<Vec<_>>()}))
             .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -138,7 +141,9 @@ async fn create_goal_assessment(
             Json(json!({"data": assessment_json(&row)})),
         )
             .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 
@@ -158,14 +163,22 @@ async fn list_assessment_iterations(
             "goal assessments require SurrealDB storage",
         );
     };
-    let repository = repository.scoped_to(&phoenix_api_kernel::memory_owner_for_principal(&principal));
+    let repository =
+        repository.scoped_to(&phoenix_api_kernel::memory_owner_for_principal(&principal));
     match repository
         .goal_assessment_belongs_to(goal_id, &assessment_id)
         .await
     {
         Ok(true) => {}
-        Ok(false) => return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "goal assessment not found"),
-        Err(error) => return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, &error.public_message()),
+        Ok(false) => {
+            return phoenix_api_kernel::api_error(
+                StatusCode::NOT_FOUND,
+                "goal assessment not found",
+            )
+        }
+        Err(error) => {
+            return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, &error.public_message())
+        }
     }
     match repository
         .list_goal_assessment_iterations(&assessment_id, query.limit.unwrap_or(100).clamp(1, 100))
@@ -203,14 +216,22 @@ async fn record_assessment_iteration(
             "goal assessments require SurrealDB storage",
         );
     };
-    let repository = repository.scoped_to(&phoenix_api_kernel::memory_owner_for_principal(&principal));
+    let repository =
+        repository.scoped_to(&phoenix_api_kernel::memory_owner_for_principal(&principal));
     match repository
         .goal_assessment_belongs_to(goal_id, &assessment_id)
         .await
     {
         Ok(true) => {}
-        Ok(false) => return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "goal assessment not found"),
-        Err(error) => return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, &error.public_message()),
+        Ok(false) => {
+            return phoenix_api_kernel::api_error(
+                StatusCode::NOT_FOUND,
+                "goal assessment not found",
+            )
+        }
+        Err(error) => {
+            return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, &error.public_message())
+        }
     }
     match repository
         .record_goal_assessment_iteration(&assessment_id, body.value, &body.evidence)
@@ -221,7 +242,9 @@ async fn record_assessment_iteration(
             Json(json!({"data": assessment_iteration_json(&row)})),
         )
             .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 
@@ -284,10 +307,9 @@ async fn goal_contract(
         Ok(id) => id,
         Err(_) => return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
     };
-    let repository = state
-        .goal_contract_repository
-        .as_ref()
-        .map(|repository| repository.scoped_to(&phoenix_api_kernel::memory_owner_for_principal(&principal)));
+    let repository = state.goal_contract_repository.as_ref().map(|repository| {
+        repository.scoped_to(&phoenix_api_kernel::memory_owner_for_principal(&principal))
+    });
     let contracts = match if let Some(repository) = &repository {
         repository.list_goal_contracts(goal_id).await
     } else {
@@ -295,7 +317,10 @@ async fn goal_contract(
     } {
         Ok(contracts) => contracts,
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &error.public_message(),
+            );
         }
     };
     let integrity = match if let Some(repository) = &repository {
@@ -305,7 +330,10 @@ async fn goal_contract(
     } {
         Ok(integrity) => integrity,
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &error.public_message(),
+            );
         }
     };
     Json(json!({
@@ -348,7 +376,9 @@ async fn set_goal_contract(
             Json(json!({"data": contract_json(&contract)})),
         )
             .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 
@@ -359,7 +389,10 @@ async fn list_jobs(State(state): State<AppState>, Query(query): Query<JobQuery>)
             "data": jobs.iter().map(job_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -367,14 +400,18 @@ async fn create_job(State(state): State<AppState>, Json(body): Json<JobRequest>)
     let run_id = match body.run_id.as_deref() {
         Some(raw) => match raw.parse::<RunId>() {
             Ok(id) => Some(id),
-            Err(_) => return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+            Err(_) => {
+                return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid run id")
+            }
         },
         None => None,
     };
     let thread_id = match body.thread_id.as_deref() {
         Some(raw) => match raw.parse::<phoenix_core::ThreadId>() {
             Ok(id) => Some(id),
-            Err(_) => return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+            Err(_) => {
+                return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "invalid thread id")
+            }
         },
         None => None,
     };
@@ -384,7 +421,9 @@ async fn create_job(State(state): State<AppState>, Json(body): Json<JobRequest>)
         .await
     {
         Ok(job) => (StatusCode::CREATED, Json(json!({"data": job_json(&job)}))).into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 
@@ -400,7 +439,9 @@ async fn update_job(
     {
         Ok(true) => Json(json!({"updated": true})).into_response(),
         Ok(false) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "job not found"),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 
@@ -414,7 +455,10 @@ async fn list_deliveries(State(state): State<AppState>, Path(raw_id): Path<Strin
             "data": deliveries.iter().map(delivery_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -449,7 +493,9 @@ async fn record_delivery(
             )
                 .into_response()
         }
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 

@@ -375,9 +375,7 @@ mod tests {
         WorkerReport {
             outcome: WorkerOutcome::Ready,
             summary: "I completed everything".into(),
-            evidence: Some(
-                json!({"passed":true,"run_id":RunId::new().to_string()}).to_string(),
-            ),
+            evidence: Some(json!({"passed":true,"run_id":RunId::new().to_string()}).to_string()),
             progress: Some(1.0),
         }
     }
@@ -399,7 +397,10 @@ mod tests {
             evidence["ticket_execution"]["checked_criteria"].as_u64(),
             Some(DURABLE_RECEIPT_CHECKS as u64)
         );
-        assert_eq!(evidence["ticket_execution"]["evidence"]["verified_by"], "durable_run_receipt");
+        assert_eq!(
+            evidence["ticket_execution"]["evidence"]["verified_by"],
+            "durable_run_receipt"
+        );
         assert_eq!(evidence["signal_kind"], "run_failed");
         assert_eq!(store.loads.load(Ordering::Relaxed), 1);
     }
@@ -484,7 +485,9 @@ mod tests {
     #[tokio::test]
     async fn preflight_allows_execution_when_a_receipt_provider_is_configured() {
         let store = Arc::new(FakeReceiptStore::default());
-        assert!(preflight_ticket(&verifier(&store), &ticket()).await.is_none());
+        assert!(preflight_ticket(&verifier(&store), &ticket())
+            .await
+            .is_none());
         assert_eq!(store.loads.load(Ordering::Relaxed), 0);
     }
 

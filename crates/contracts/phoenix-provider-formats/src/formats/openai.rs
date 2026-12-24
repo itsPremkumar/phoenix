@@ -367,67 +367,65 @@ pub fn format_messages_with_options(
                             });
                     }
                 },
-                MessageContentBlock::ToolResponse(response) => {
-                    match &response.tool_result {
-                        Ok(result) => {
-                            let mut tool_content = Vec::new();
+                MessageContentBlock::ToolResponse(response) => match &response.tool_result {
+                    Ok(result) => {
+                        let mut tool_content = Vec::new();
 
-                            for content in result.content.iter() {
-                                match content {
-                                    ContentBlock::Image(image) => {
-                                        if options.supports_vision {
-                                            tool_content.push(ContentBlock::text("This tool result included an image that is uploaded in the next message."));
+                        for content in result.content.iter() {
+                            match content {
+                                ContentBlock::Image(image) => {
+                                    if options.supports_vision {
+                                        tool_content.push(ContentBlock::text("This tool result included an image that is uploaded in the next message."));
 
-                                            pending_image_messages.push(OpenAiMessage {
-                                                role: "user".to_string(),
-                                                content: Some(json!([convert_image(
-                                                    &image.clone(),
-                                                    *image_format
-                                                )])),
-                                                ..Default::default()
-                                            });
-                                        } else {
-                                            tool_content.push(ContentBlock::text("This tool result included an image that was omitted as the model does not support vision."));
-                                        }
-                                    }
-                                    ContentBlock::Resource(resource) => {
-                                        let text = extract_text_from_resource(&resource.resource);
-                                        tool_content.push(ContentBlock::text(text));
-                                    }
-                                    _ => {
-                                        tool_content.push(content.clone());
+                                        pending_image_messages.push(OpenAiMessage {
+                                            role: "user".to_string(),
+                                            content: Some(json!([convert_image(
+                                                &image.clone(),
+                                                *image_format
+                                            )])),
+                                            ..Default::default()
+                                        });
+                                    } else {
+                                        tool_content.push(ContentBlock::text("This tool result included an image that was omitted as the model does not support vision."));
                                     }
                                 }
+                                ContentBlock::Resource(resource) => {
+                                    let text = extract_text_from_resource(&resource.resource);
+                                    tool_content.push(ContentBlock::text(text));
+                                }
+                                _ => {
+                                    tool_content.push(content.clone());
+                                }
                             }
-                            let tool_response_content: Value = json!(tool_content
-                                .iter()
-                                .map(|content| match content {
-                                    ContentBlock::Text(text) => text.text.clone(),
-                                    _ => String::new(),
-                                })
-                                .collect::<Vec<String>>()
-                                .join(" "));
+                        }
+                        let tool_response_content: Value = json!(tool_content
+                            .iter()
+                            .map(|content| match content {
+                                ContentBlock::Text(text) => text.text.clone(),
+                                _ => String::new(),
+                            })
+                            .collect::<Vec<String>>()
+                            .join(" "));
 
-                            output.push(OpenAiMessage {
-                                role: "tool".to_string(),
-                                content: Some(tool_response_content),
-                                tool_call_id: Some(response.id.clone()),
-                                ..Default::default()
-                            });
-                        }
-                        Err(e) => {
-                            output.push(OpenAiMessage {
-                                role: "tool".to_string(),
-                                content: Some(json!(format!(
-                                    "The tool call returned the following error:\n{}",
-                                    e
-                                ))),
-                                tool_call_id: Some(response.id.clone()),
-                                ..Default::default()
-                            });
-                        }
+                        output.push(OpenAiMessage {
+                            role: "tool".to_string(),
+                            content: Some(tool_response_content),
+                            tool_call_id: Some(response.id.clone()),
+                            ..Default::default()
+                        });
                     }
-                }
+                    Err(e) => {
+                        output.push(OpenAiMessage {
+                            role: "tool".to_string(),
+                            content: Some(json!(format!(
+                                "The tool call returned the following error:\n{}",
+                                e
+                            ))),
+                            tool_call_id: Some(response.id.clone()),
+                            ..Default::default()
+                        });
+                    }
+                },
                 MessageContentBlock::ToolConfirmationRequest(_) => {}
                 MessageContentBlock::ActionRequired(_) => {}
                 MessageContentBlock::Image(image) => {
@@ -1743,7 +1741,6 @@ pub fn create_request_for_model_with_options(
     Ok(payload)
 }
 
-
 pub fn is_openai_responses_model(model_name: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
@@ -1759,7 +1756,6 @@ pub fn supports_xai_reasoning_effort(model_name: &str) -> bool {
         || model_name.starts_with("grok-4.3")
         || model_name.starts_with("grok-3-mini")
 }
-
 
 pub fn xai_reasoning_effort_for_thinking(
     model_name: &str,
@@ -2233,9 +2229,7 @@ mod tests {
         let temp_dir = tempfile::tempdir()?;
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47,
-            0x0D, 0x0A, 0x1A, 0x0A,
-            0x00, 0x00, 0x00, 0x0D,
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data)?;
         let png_path_str = png_path.to_str().unwrap();
@@ -2294,9 +2288,7 @@ mod tests {
         let temp_dir = tempfile::tempdir()?;
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47,
-            0x0D, 0x0A, 0x1A, 0x0A,
-            0x00, 0x00, 0x00, 0x0D,
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data)?;
         let png_path_str = png_path.to_str().unwrap();
@@ -2332,9 +2324,7 @@ mod tests {
         let temp_dir = tempfile::tempdir()?;
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47,
-            0x0D, 0x0A, 0x1A, 0x0A,
-            0x00, 0x00, 0x00, 0x0D,
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data)?;
         let png_path_str = png_path.to_str().unwrap();
@@ -2617,7 +2607,10 @@ mod tests {
             }
         });
 
-        crate::formats::test_support::assert_response_to_message_text(&response, &response_to_message)
+        crate::formats::test_support::assert_response_to_message_text(
+            &response,
+            &response_to_message,
+        )
     }
 
     #[test]
@@ -2713,7 +2706,10 @@ mod tests {
     #[test]
     fn test_response_to_message_valid_toolrequest() -> anyhow::Result<()> {
         let response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
-        crate::formats::test_support::assert_response_to_message_valid_toolrequest(&response, &response_to_message)
+        crate::formats::test_support::assert_response_to_message_valid_toolrequest(
+            &response,
+            &response_to_message,
+        )
     }
 
     #[test]

@@ -117,7 +117,10 @@ impl SkillLibrary {
         }
     }
 
-    #[expect(clippy::unnecessary_wraps, reason = "public API; dropping Option ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "public API; dropping Option ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn user_root(&self) -> Option<&Path> {
         Some(self.user_root.as_path())

@@ -12,7 +12,10 @@ pub enum CommitmentStatus {
 }
 
 impl CommitmentStatus {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -45,7 +48,10 @@ pub enum Urgency {
 }
 
 impl Urgency {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -117,7 +123,10 @@ pub enum ResolutionPath {
 }
 
 impl ResolutionPath {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -236,9 +245,7 @@ impl Commitment {
             status: document
                 .get("status")
                 .map_or(CommitmentStatus::Open, CommitmentStatus::parse),
-            urgency: document
-                .get("urgency")
-                .map_or(Urgency::Low, Urgency::parse),
+            urgency: document.get("urgency").map_or(Urgency::Low, Urgency::parse),
             due: document.get("due").map(str::to_string),
             stale_after: document.get("stale_after").map(str::to_string),
             owner: document.get("owner").map(str::to_string),
@@ -260,7 +267,10 @@ pub enum DebtSeverity {
 }
 
 impl DebtSeverity {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -291,7 +301,10 @@ pub enum DebtCategory {
 }
 
 impl DebtCategory {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -393,7 +406,10 @@ pub enum Relevance {
 }
 
 impl Relevance {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {

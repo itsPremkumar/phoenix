@@ -79,7 +79,10 @@ enum PaneBarrier {
         baseline: usize,
         deadline: Instant,
     },
-    Gone { needle: String, deadline: Instant },
+    Gone {
+        needle: String,
+        deadline: Instant,
+    },
 }
 
 async fn drive_onboarding_pane(

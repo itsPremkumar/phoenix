@@ -176,12 +176,10 @@ pub fn parse(html: &str) -> Node {
             let content_end = find_case_insensitive(&bytes, index, &closing).unwrap_or(bytes.len());
             let content: String = bytes[index..content_end].iter().collect();
             index = match find_case_insensitive(&bytes, index, &closing) {
-                Some(position) => {
-                    match skip_to(&bytes, position, ">") {
-                        Some(end) => end + 1,
-                        None => bytes.len(),
-                    }
-                }
+                Some(position) => match skip_to(&bytes, position, ">") {
+                    Some(end) => end + 1,
+                    None => bytes.len(),
+                },
                 None => bytes.len(),
             };
             let node = Node {

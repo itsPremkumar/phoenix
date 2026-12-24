@@ -21,7 +21,10 @@ pub fn require_state(
     phoenix_api_kernel::parity_helpers::require_state(record, allowed)
 }
 
-pub fn required_str(body: &serde_json::Value, field: &str) -> Result<String, axum::response::Response> {
+pub fn required_str(
+    body: &serde_json::Value,
+    field: &str,
+) -> Result<String, axum::response::Response> {
     phoenix_api_kernel::parity_helpers::required_str(body, field)
 }
 
@@ -35,7 +38,8 @@ pub async fn mutate_with_state<F>(
 where
     F: FnMut(&mut serde_json::Value) -> Result<(), axum::response::Response>,
 {
-    phoenix_api_kernel::parity_helpers::mutate_with_state(ledger, collection, id, next_state, apply).await
+    phoenix_api_kernel::parity_helpers::mutate_with_state(ledger, collection, id, next_state, apply)
+        .await
 }
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -80,8 +84,7 @@ pub mod routes {
 // crate and are copied verbatim below until they are promoted to the kernel.
 // ---------------------------------------------------------------------------
 pub use phoenix_api_kernel::parity_helpers::{
-    bad, conflict, created, event_json, ledger_for, map_error, new_id, not_found, ok,
-    unprocessable,
+    bad, conflict, created, event_json, ledger_for, map_error, new_id, not_found, ok, unprocessable,
 };
 
 pub fn record_json(record: &LedgerRecord) -> Value {
@@ -202,7 +205,12 @@ mod reexport_contract_tests {
                 "at": "2026-11-28T00:00:00Z"
             })
         );
-        let mut keys = value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        let mut keys = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
         keys.sort();
         assert_eq!(
             keys,

@@ -105,7 +105,7 @@ fn find_cycle<'a>(p: &'a PlanProposal, ids: &HashSet<&'a str>) -> Option<Vec<Str
             EdgeKind::DependsOn | EdgeKind::Blocks => {
                 adj.entry(e.from.as_str()).or_default().push(e.to.as_str());
             }
-            EdgeKind::Enables => {  }
+            EdgeKind::Enables => {}
         }
     }
 
@@ -145,7 +145,7 @@ fn dfs<'a>(
                         return Some(path);
                     }
                 }
-                _ => {  }
+                _ => {}
             }
         }
     }

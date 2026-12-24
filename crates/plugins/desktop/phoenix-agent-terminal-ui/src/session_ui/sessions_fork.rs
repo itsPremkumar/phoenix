@@ -7,7 +7,6 @@ use super::{
 use phoenix_agent_types::daemon::DaemonSessionLifecycle;
 
 impl SessionUi {
-
     pub(super) async fn open_tree_selector(
         &mut self,
         view: &mut AgentView,

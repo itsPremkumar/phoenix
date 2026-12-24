@@ -166,7 +166,10 @@ impl SpendLedger {
         Self::default()
     }
 
-    #[expect(clippy::unused_self, reason = "public API; removing the receiver ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::unused_self,
+        reason = "public API; removing the receiver ripples across the workspace and is tracked as a follow-up"
+    )]
     pub fn charge(
         &self,
         policy: &CostPolicy,

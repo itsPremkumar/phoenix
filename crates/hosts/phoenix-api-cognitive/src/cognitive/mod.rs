@@ -9,9 +9,9 @@ pub mod memory;
 pub mod plan_mode;
 pub mod proactive;
 
-use phoenix_api_kernel::AppState;
 use async_trait::async_trait;
 use axum::Router;
+use phoenix_api_kernel::AppState;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
 #[derive(Default)]

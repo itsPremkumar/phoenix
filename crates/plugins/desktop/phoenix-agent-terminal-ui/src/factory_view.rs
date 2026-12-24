@@ -245,12 +245,8 @@ fn parse_run(run: &Value) -> Option<FactoryRunSnapshot> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FactoryViewAction {
     None,
-    Stop {
-        run_id: String,
-    },
-    Resume {
-        run_id: String,
-    },
+    Stop { run_id: String },
+    Resume { run_id: String },
     Close,
 }
 

@@ -1,8 +1,8 @@
 use phoenix_storage_surrealdb::companies::CompanyFigureRow;
-use phoenix_storage_surrealdb::{CompanyDoc, CompanyOsRepository, CompanyTickRecord};
 use phoenix_storage_surrealdb::{
     runtime::SurrealRepositories, SurrealCompanyOsRepository, SurrealEngine,
 };
+use phoenix_storage_surrealdb::{CompanyDoc, CompanyOsRepository, CompanyTickRecord};
 
 #[tokio::test]
 async fn company_documents_and_append_only_ticks_use_owner_scoped_surreal_records() {

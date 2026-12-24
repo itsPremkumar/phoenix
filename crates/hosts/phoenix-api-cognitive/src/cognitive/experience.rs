@@ -118,7 +118,10 @@ async fn add_experience(
     let id = row.id.clone();
     match state.memory.repository().insert_experience(&row).await {
         Ok(()) => Json(json!({"id": id, "applicable": false})).into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -139,7 +142,10 @@ async fn record_outcome(
             }
             Json(json!({"ok": true})).into_response()
         }
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -157,7 +163,10 @@ async fn retire_experiences(
         .await
     {
         Ok(retired) => Json(json!({"retired": retired})).into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 

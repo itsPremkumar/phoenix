@@ -665,9 +665,9 @@ impl ModelRouter {
                     .await?;
                     if self.scoped_budget.is_some()
                         && !scoped_budget::cost_is_free(&desc)
-                        && response.usage.map_or(true, |u| {
-                            u.input_tokens == 0 && u.output_tokens == 0
-                        })
+                        && response
+                            .usage
+                            .map_or(true, |u| u.input_tokens == 0 && u.output_tokens == 0)
                     {
                         return Err(PhoenixError::BudgetExhausted("priced provider omitted measured token usage; further capped execution is refused".into()));
                     }

@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 // R2.2: registry estimation uses the canonical cost engine directly
 // (phoenix-agent-ai still re-exports the same module for legacy callers).
-use phoenix_provider_contracts::cost::{CostInput, CostMath, CostRates, TokenCounts};
 use phoenix_core::{
     Capabilities, CapabilitySource, CapabilityState, ModelDescriptor, Pricing, ProviderKind, Usage,
 };
+use phoenix_provider_contracts::cost::{CostInput, CostMath, CostRates, TokenCounts};
 
 use crate::adapters::{adapter_capabilities, AdapterConfig};
 use crate::provider::ChatProvider;
@@ -399,9 +399,7 @@ fn narrower(
 ) -> CapabilityState {
     match evidence {
         CapabilityState::Unsupported => CapabilityState::Unsupported,
-        CapabilityState::Supported
-            if !configured && claimed == CapabilityState::NotVerified =>
-        {
+        CapabilityState::Supported if !configured && claimed == CapabilityState::NotVerified => {
             CapabilityState::Supported
         }
         _ => claimed,

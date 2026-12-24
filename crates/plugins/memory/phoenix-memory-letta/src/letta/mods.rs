@@ -387,7 +387,7 @@ pub fn install(manifest: &ModManifest, source: ModSource, path: &str) -> Install
             .iter()
             .map(|capability| capability.as_str().to_string())
             .collect(),
-        source: source,
+        source,
         path: path.to_string(),
         enabled: true,
         manifest: serde_json::to_value(manifest).unwrap_or(serde_json::Value::Null),

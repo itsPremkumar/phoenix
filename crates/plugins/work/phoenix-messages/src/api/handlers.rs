@@ -130,10 +130,7 @@ pub async fn get_plugin_info() -> Response {
     .into_response()
 }
 
-pub async fn list_groups(
-    State(state): State<MessagesApiState>,
-    caller: Caller,
-) -> Response {
+pub async fn list_groups(State(state): State<MessagesApiState>, caller: Caller) -> Response {
     let service = scoped_service(&state, &caller.0);
     match service.list_rooms().await {
         Ok(rooms) => Json(json!({

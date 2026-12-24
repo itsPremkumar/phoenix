@@ -37,8 +37,7 @@ pub trait ArtifactRepository: Send + Sync {
     ) -> Result<BrainFileRow>;
     async fn list_brain_files(&self) -> Result<Vec<BrainFileRow>>;
     async fn delete_brain_file(&self, name: &str) -> Result<bool>;
-    async fn create_brain_proposal(&self, proposal: NewBrainProposal)
-        -> Result<BrainProposalRow>;
+    async fn create_brain_proposal(&self, proposal: NewBrainProposal) -> Result<BrainProposalRow>;
     async fn list_brain_proposals(
         &self,
         status: Option<&str>,

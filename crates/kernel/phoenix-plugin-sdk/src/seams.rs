@@ -164,7 +164,10 @@ impl SeamRegistry {
     ///
     /// Returns an error when the seam is unknown or has no provider.
     pub fn resolve(&self, seam: &str) -> Result<SeamBinding, PluginError> {
-        let state = self.state.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let definition = state
             .definitions
             .get(seam)
@@ -210,7 +213,10 @@ impl SeamRegistry {
     }
 
     pub fn inventory(&self) -> Vec<SeamStatus> {
-        let state = self.state.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state
             .definitions
             .values()

@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use crate::library::{LibraryError, SkillLibrary};
 use crate::trust::SkillTrustPolicy;
-use crate::{discover_skills_in, default_skill_dirs, Skill, SkillError, SkillRoot, SkillSource};
+use crate::{default_skill_dirs, discover_skills_in, Skill, SkillError, SkillRoot, SkillSource};
 
 /// Directory under a skills root holding one workspace per bot.
 ///
@@ -226,10 +226,7 @@ impl BotSkillWorkspace {
     /// # Errors
     ///
     /// Returns an error when the proposal is unknown or cannot be approved.
-    pub fn approve(
-        &self,
-        proposal_id: &str,
-    ) -> Result<crate::library::ManagedSkill, LibraryError> {
+    pub fn approve(&self, proposal_id: &str) -> Result<crate::library::ManagedSkill, LibraryError> {
         self.library().approve_pending(proposal_id)
     }
 
@@ -262,11 +259,7 @@ impl BotSkillWorkspace {
 #[must_use]
 pub fn bot_skills_base(workspace_root: Option<&Path>) -> Option<PathBuf> {
     match workspace_root {
-        Some(root) => Some(
-            root.join(".phoenix")
-                .join("skills")
-                .join(BOT_SKILLS_DIR),
-        ),
+        Some(root) => Some(root.join(".phoenix").join("skills").join(BOT_SKILLS_DIR)),
         None => default_skill_dirs(None)
             .into_iter()
             .next()

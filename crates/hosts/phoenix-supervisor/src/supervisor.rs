@@ -2280,8 +2280,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stop_file_abandons_a_slow_datastore_open(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn a_stop_file_abandons_a_slow_datastore_open() -> Result<(), Box<dyn std::error::Error>>
+    {
         let dir = tempfile::tempdir()?;
         let mut supervisor = Supervisor::new(supervisor_config(
             dir.path(),
@@ -2311,8 +2311,8 @@ mod tests {
         // created on the test's own runtime; `Store::new` would build the
         // connection on a temporary runtime that is gone by the first query.
         let owner = "supervisor-test";
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner)
-            .await?;
+        let repositories =
+            phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner).await?;
         let store = std::sync::Arc::new(repositories.store_for_owner(owner));
         store
             .set_kill_switch(true, Some("crash loop"), "supervisor")

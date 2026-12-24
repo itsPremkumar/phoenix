@@ -2025,7 +2025,11 @@ fn parse_anthropic_usage(v: &Value) -> Option<Usage> {
 fn parse_gemini_usage(v: &Value) -> Option<Usage> {
     if !usage_object_has_counts(
         v,
-        &["promptTokenCount", "candidatesTokenCount", "totalTokenCount"],
+        &[
+            "promptTokenCount",
+            "candidatesTokenCount",
+            "totalTokenCount",
+        ],
     ) {
         return None;
     }
@@ -2741,9 +2745,7 @@ mod tests {
 
     /// Flattens a provider error into its parts for assertions; a different
     /// class yields values the assertions below reject with a readable diff.
-    fn provider_parts(
-        error: &phoenix_core::PhoenixError,
-    ) -> (String, String, Option<u16>, bool) {
+    fn provider_parts(error: &phoenix_core::PhoenixError) -> (String, String, Option<u16>, bool) {
         match error {
             phoenix_core::PhoenixError::Provider {
                 provider,
@@ -2762,8 +2764,13 @@ mod tests {
 
     #[test]
     fn provider_http_errors_name_the_provider_and_collapse_html_challenges() {
-        let unauthorized =
-            http_error("kenari", false, 401, "missing authorization", &Redactor::new());
+        let unauthorized = http_error(
+            "kenari",
+            false,
+            401,
+            "missing authorization",
+            &Redactor::new(),
+        );
         let (provider, message, status, retryable) = provider_parts(&unauthorized);
         assert_eq!(provider, "kenari");
         assert_eq!(status, Some(401));
@@ -2785,7 +2792,10 @@ mod tests {
         let (_, message, status, _) = provider_parts(&html);
         assert_eq!(status, Some(403));
         assert!(message.contains("Cloudflare challenge"), "{message}");
-        assert!(!message.contains("<html"), "markup must not leak: {message}");
+        assert!(
+            !message.contains("<html"),
+            "markup must not leak: {message}"
+        );
 
         let limited = http_error(
             "kilo",

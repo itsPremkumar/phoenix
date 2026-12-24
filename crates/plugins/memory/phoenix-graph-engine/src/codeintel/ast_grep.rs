@@ -14,24 +14,12 @@ pub const LANGUAGES: &[crate::codeintel::code_index::Language] = &[
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Pattern {
-    Call {
-        function: Option<String>,
-    },
-    MethodCall {
-        method: Option<String>,
-    },
-    FunctionDef {
-        name: Option<String>,
-    },
-    Import {
-        module: Option<String>,
-    },
-    If {
-        condition: Option<String>,
-    },
-    Assignment {
-        name: Option<String>,
-    },
+    Call { function: Option<String> },
+    MethodCall { method: Option<String> },
+    FunctionDef { name: Option<String> },
+    Import { module: Option<String> },
+    If { condition: Option<String> },
+    Assignment { name: Option<String> },
 }
 
 impl Pattern {

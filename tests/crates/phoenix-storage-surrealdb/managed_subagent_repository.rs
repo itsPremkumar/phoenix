@@ -99,7 +99,12 @@ async fn managed_subagents_are_addressable_by_their_canonical_id() {
     assert_eq!(other.get_by_id("msub_x").await.unwrap(), None);
     assert!(!other.set_result_by_id("msub_x", "stolen").await.unwrap());
     assert_eq!(
-        repository.get_by_id("msub_x").await.unwrap().unwrap().result,
+        repository
+            .get_by_id("msub_x")
+            .await
+            .unwrap()
+            .unwrap()
+            .result,
         "done"
     );
 }

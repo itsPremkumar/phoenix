@@ -445,7 +445,10 @@ pub struct Usage {
     /// provider parsing sites should set it to `true`; synthesized zeros must
     /// never be presented as measurements.
     #[serde(default)]
-    #[expect(clippy::struct_field_names, reason = "public wire type read across the workspace; the rename is tracked as a follow-up")]
+    #[expect(
+        clippy::struct_field_names,
+        reason = "public wire type read across the workspace; the rename is tracked as a follow-up"
+    )]
     pub usage_reported: bool,
 }
 

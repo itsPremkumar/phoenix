@@ -124,9 +124,9 @@ async fn capture_reminder(
     Json(body): Json<ReminderRequest>,
 ) -> Response {
     let scope = body.scope.unwrap_or_else(|| "workspace".to_string());
-    let source_id = body.source_id.unwrap_or_else(|| {
-        format!("intent:{}", body.intent.trim())
-    });
+    let source_id = body
+        .source_id
+        .unwrap_or_else(|| format!("intent:{}", body.intent.trim()));
     match state
         .store
         .capture_reminder(&scope, &body.intent, body.due_at.as_deref(), &source_id)
@@ -144,7 +144,9 @@ async fn capture_reminder(
             )
                 .into_response()
         }
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 
@@ -230,7 +232,9 @@ async fn record_utility(
             }),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
     }
 }
 

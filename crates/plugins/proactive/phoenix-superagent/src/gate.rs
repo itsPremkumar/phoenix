@@ -101,16 +101,9 @@ impl fmt::Display for GateCode {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Admission {
-    Explicit {
-        basis: Basis,
-    },
-    Inferred {
-        basis: Basis,
-        rules: Vec<String>,
-    },
-    NotAdmitted {
-        code: GateCode,
-    },
+    Explicit { basis: Basis },
+    Inferred { basis: Basis, rules: Vec<String> },
+    NotAdmitted { code: GateCode },
 }
 
 impl Admission {

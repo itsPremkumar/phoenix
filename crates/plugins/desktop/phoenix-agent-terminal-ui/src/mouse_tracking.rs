@@ -23,7 +23,6 @@ pub(crate) fn disable(out: &mut Stdout) -> Result<()> {
 }
 
 fn write_enable(out: &mut Stdout) -> Result<()> {
-
     out.write_all(b"\x1b[?1002h\x1b[?1003h\x1b[?1006h")?;
     out.flush()?;
     Ok(())

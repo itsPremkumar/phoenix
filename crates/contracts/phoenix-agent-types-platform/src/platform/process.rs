@@ -214,7 +214,10 @@ extern "C" fn swallow_sigint(_signal: libc::c_int) {}
 /// Returns an error when the `SIGINT` disposition cannot be changed.
 pub fn ignore_sigint_for_suspend() -> anyhow::Result<()> {
     let handler: extern "C" fn(libc::c_int) = swallow_sigint;
-    #[expect(clippy::as_conversions, reason = "signal requires an integer handler; no safe fn-pointer conversion exists and transmute is forbidden")]
+    #[expect(
+        clippy::as_conversions,
+        reason = "signal requires an integer handler; no safe fn-pointer conversion exists and transmute is forbidden"
+    )]
     let handler = handler as libc::sighandler_t;
     set_sigint_disposition(handler)
         .map_err(|error| anyhow::anyhow!("ignoring SIGINT for suspend failed: {error}"))
@@ -554,7 +557,9 @@ mod winapi {
             // Open denied: the process exists but is protected.
             assert!(matches!(
                 liveness_outcome(
-                    Some(std::io::Error::from_raw_os_error(super::ERROR_ACCESS_DENIED)),
+                    Some(std::io::Error::from_raw_os_error(
+                        super::ERROR_ACCESS_DENIED
+                    )),
                     Ok(0)
                 ),
                 Ok(true)
@@ -565,9 +570,7 @@ mod winapi {
                 Ok(false)
             ));
             // Exit-code query failure surfaces as an error.
-            assert!(
-                liveness_outcome(None, Err(std::io::Error::other("query failed"))).is_err()
-            );
+            assert!(liveness_outcome(None, Err(std::io::Error::other("query failed"))).is_err());
             // Successful query: the STILL_ACTIVE sentinel means alive, any
             // other exit code means dead.
             assert!(matches!(liveness_outcome(None, Ok(STILL_ACTIVE)), Ok(true)));

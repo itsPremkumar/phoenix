@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, btree_map::IntoValues};
+use std::collections::{btree_map::IntoValues, BTreeMap};
 
 use serde::Deserializer;
 

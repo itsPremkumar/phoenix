@@ -18,7 +18,7 @@ const RESPONDER_PEER_REFRESH: Duration = Duration::from_secs(30);
 const MAX_RESPONDER_TRACKED_PEERS: usize = 512;
 const MAX_PERSISTED_PEERS: usize = 500;
 
-pub use phoenix_api_kernel::{DISCOVERY_PORT, MDNS_SERVICE_TYPE, PeerDiscoveryRuntime};
+pub use phoenix_api_kernel::{PeerDiscoveryRuntime, DISCOVERY_PORT, MDNS_SERVICE_TYPE};
 
 pub fn start_mdns(state: crate::AppState) {
     let runtime = state.peer_discovery_runtime.clone();
@@ -797,7 +797,6 @@ fn bounded_string_list(value: Option<&Value>, max_items: usize, max_length: usiz
         .map(str::to_owned)
         .collect()
 }
-
 
 #[cfg(test)]
 mod tests {

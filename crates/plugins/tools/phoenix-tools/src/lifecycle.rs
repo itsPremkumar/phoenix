@@ -111,9 +111,15 @@ pub enum ToolCallResult {
         output: ToolOutput,
         patch_delta: Option<AppliedPatch>,
     },
-    Aborted { output: ToolOutput },
-    Denied { reason: String },
-    ApprovalRequired { reason: String },
+    Aborted {
+        output: ToolOutput,
+    },
+    Denied {
+        reason: String,
+    },
+    ApprovalRequired {
+        reason: String,
+    },
     ApprovalDenied,
 }
 

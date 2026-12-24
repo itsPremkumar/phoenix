@@ -257,10 +257,7 @@ pub(crate) fn convert_messages(
                                 || block_type == "tool_result"
                             {
                                 if let Some(object) = last_block.as_object_mut() {
-                                    object.insert(
-                                        "cache_control".into(),
-                                        cache_control.to_json(),
-                                    );
+                                    object.insert("cache_control".into(), cache_control.to_json());
                                 }
                             }
                         }

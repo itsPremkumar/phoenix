@@ -32,7 +32,11 @@ impl Default for AppOptions {
 pub fn load_theme(name: &str) -> Theme {
     let mode = crate::theme::detect_color_mode();
     let known = ["phoenix", "dark", "light"];
-    let name = if known.contains(&name) { name } else { "phoenix" };
+    let name = if known.contains(&name) {
+        name
+    } else {
+        "phoenix"
+    };
     Theme::builtin(name, mode)
 }
 

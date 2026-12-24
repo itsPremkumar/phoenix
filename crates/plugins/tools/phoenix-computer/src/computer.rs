@@ -36,25 +36,12 @@ impl Observation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ElementAction {
-    Hover {
-        index: usize,
-    },
-    Click {
-        index: usize,
-    },
-    RightClick {
-        index: usize,
-    },
-    Focus {
-        index: usize,
-    },
-    PasteClipboard {
-        index: usize,
-    },
-    Scroll {
-        index: usize,
-        notches: i32,
-    },
+    Hover { index: usize },
+    Click { index: usize },
+    RightClick { index: usize },
+    Focus { index: usize },
+    PasteClipboard { index: usize },
+    Scroll { index: usize, notches: i32 },
 }
 
 impl ElementAction {
@@ -87,18 +74,10 @@ impl ElementAction {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DispatchRefusal {
     NotEnabled,
-    StaleSentinel {
-        carried: String,
-    },
-    ElementGone {
-        index: usize,
-    },
-    NotActionable {
-        index: usize,
-    },
-    Disallowed {
-        reason: String,
-    },
+    StaleSentinel { carried: String },
+    ElementGone { index: usize },
+    NotActionable { index: usize },
+    Disallowed { reason: String },
 }
 
 impl DispatchRefusal {

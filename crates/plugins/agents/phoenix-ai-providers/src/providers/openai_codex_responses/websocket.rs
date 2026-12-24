@@ -166,10 +166,7 @@ async fn spawn_connection_worker(
         request.headers_mut().insert(name, value);
     }
 
-    if signal
-        .as_ref()
-        .is_some_and(CancellationToken::is_cancelled)
-    {
+    if signal.as_ref().is_some_and(CancellationToken::is_cancelled) {
         return Err(CodexStreamError::Aborted);
     }
 
@@ -345,10 +342,7 @@ impl AcquiredConnection {
         body: &Value,
         signal: Option<CancellationToken>,
     ) -> Result<mpsc::Receiver<WorkerEvent>, CodexStreamError> {
-        if signal
-            .as_ref()
-            .is_some_and(CancellationToken::is_cancelled)
-        {
+        if signal.as_ref().is_some_and(CancellationToken::is_cancelled) {
             return Err(CodexStreamError::Aborted);
         }
         let mut request = body.clone();

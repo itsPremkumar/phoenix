@@ -384,7 +384,11 @@ pub fn render_core(context: &BrainContext) -> String {
         parts.push(format!("--- {} ---\n{}", soul.name, soul.read_for_prompt()));
     }
     if let Some(agents) = agents {
-        parts.push(format!("--- {} ---\n{}", agents.name, agents.read_for_prompt()));
+        parts.push(format!(
+            "--- {} ---\n{}",
+            agents.name,
+            agents.read_for_prompt()
+        ));
     }
     parts.join("\n\n")
 }
@@ -606,8 +610,6 @@ pub fn is_surreal_soul_file(name: &str) -> bool {
     name.eq_ignore_ascii_case("SOUL.md") || name.eq_ignore_ascii_case("USER.md")
 }
 
-
-
 pub async fn load_soul_from_surreal(
     repo: &phoenix_storage_surrealdb::SurrealUnificationRepository,
     owner_id: &str,
@@ -780,6 +782,4 @@ mod tests {
         assert!(prompt.contains("262144-byte limit"));
         let _ = fs::remove_dir_all(&root);
     }
-
-
 }

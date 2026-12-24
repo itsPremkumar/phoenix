@@ -97,7 +97,10 @@ async fn list_experts(State(state): State<AppState>, Query(query): Query<PanelQu
     let panel = match panel_service.snapshot().await {
         Ok(panel) => panel,
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &error.public_message(),
+            )
         }
     };
     let data = json!({
@@ -124,7 +127,10 @@ async fn add_expert(State(state): State<AppState>, Json(body): Json<ExpertReques
         Err(phoenix_core::PhoenixError::Invalid(reason)) => {
             phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &reason)
         }
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -140,8 +146,13 @@ async fn remove_expert(
         Ok(Some(panel)) => {
             Json(json!({"data": {"removed": id, "experts": panel.experts}})).into_response()
         }
-        Ok(None) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no expert with that identifier"),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Ok(None) => {
+            phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no expert with that identifier")
+        }
+        Err(error) => phoenix_api_kernel::api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.public_message(),
+        ),
     }
 }
 
@@ -153,7 +164,10 @@ async fn route_task(State(state): State<AppState>, Json(body): Json<RouteRequest
     let routing = match service.route(&body.task).await {
         Ok(routing) => routing,
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &error.public_message(),
+            )
         }
     };
     Json(json!({
@@ -299,7 +313,9 @@ async fn search_ast(State(state): State<AppState>, Json(body): Json<SearchReques
             .await
             {
                 Ok(changed) => changed,
-                Err(reason) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, reason),
+                Err(reason) => {
+                    return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, reason)
+                }
             };
             Json(json!({"data": {"pattern": pattern.describe(), "changed": changed}}))
                 .into_response()
@@ -307,7 +323,9 @@ async fn search_ast(State(state): State<AppState>, Json(body): Json<SearchReques
         None => {
             let matches = match read_matches_off_executor(target, pattern.clone(), limits).await {
                 Ok(matches) => matches,
-                Err(reason) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, reason),
+                Err(reason) => {
+                    return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, reason)
+                }
             };
             Json(json!({"data": {"pattern": pattern.describe(), "matches": matches}}))
                 .into_response()
@@ -329,7 +347,9 @@ async fn rewrite_tree_off_executor(
     .await
     {
         Ok(result) => result,
-        Err(error) => Err(format!("the ast-grep rewrite task could not be joined: {error}")),
+        Err(error) => Err(format!(
+            "the ast-grep rewrite task could not be joined: {error}"
+        )),
     }
 }
 
@@ -342,7 +362,9 @@ async fn read_matches_off_executor(
 ) -> Result<Vec<serde_json::Value>, String> {
     match tokio::task::spawn_blocking(move || read_matches(&target, &pattern, &limits)).await {
         Ok(result) => result,
-        Err(error) => Err(format!("the ast-grep search task could not be joined: {error}")),
+        Err(error) => Err(format!(
+            "the ast-grep search task could not be joined: {error}"
+        )),
     }
 }
 
@@ -455,10 +477,9 @@ mod tests {
         let limits = ast_grep::SearchLimits::default();
         let synchronous =
             read_matches(workspace.path(), &pattern, &limits).expect("synchronous search");
-        let offloaded =
-            read_matches_off_executor(workspace.path().to_path_buf(), pattern, limits)
-                .await
-                .expect("offloaded search");
+        let offloaded = read_matches_off_executor(workspace.path().to_path_buf(), pattern, limits)
+            .await
+            .expect("offloaded search");
         assert_eq!(offloaded, synchronous);
         assert!(!synchronous.is_empty());
         for found in &synchronous {
@@ -494,13 +515,9 @@ mod tests {
         }
         let pattern = ast_grep::parse_pattern("call compute($$$ARGS)").expect("pattern");
         let limits = ast_grep::SearchLimits::default();
-        let synchronous = ast_grep::rewrite_tree(
-            synchronous_workspace.path(),
-            &pattern,
-            "compute()",
-            &limits,
-        )
-        .expect("synchronous rewrite");
+        let synchronous =
+            ast_grep::rewrite_tree(synchronous_workspace.path(), &pattern, "compute()", &limits)
+                .expect("synchronous rewrite");
         let offloaded = rewrite_tree_off_executor(
             offloaded_workspace.path().to_path_buf(),
             pattern,
@@ -514,8 +531,8 @@ mod tests {
         for file in ["src/main.rs", "src/other.rs"] {
             let left = std::fs::read_to_string(synchronous_workspace.path().join(file))
                 .expect("synchronous file");
-            let right =
-                std::fs::read_to_string(offloaded_workspace.path().join(file)).expect("offloaded file");
+            let right = std::fs::read_to_string(offloaded_workspace.path().join(file))
+                .expect("offloaded file");
             assert_eq!(left, right);
         }
     }

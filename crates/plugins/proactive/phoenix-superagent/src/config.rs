@@ -273,8 +273,7 @@ impl ExecutionConfig {
                 return Err("bot/model selections must contain 1..=256 non-control bytes".into());
             }
         }
-        if self.completion_policy == CompletionPolicy::Measured
-            && self.completion_checks.is_empty()
+        if self.completion_policy == CompletionPolicy::Measured && self.completion_checks.is_empty()
         {
             return Err(
                 "measured completion requires at least one completion check (or set completion_policy = \"attested\")"
@@ -386,10 +385,8 @@ mod tests {
         assert!(execution.completion_checks.is_empty());
         execution.validate().unwrap();
 
-        let measured: ExecutionConfig = serde_json::from_str(
-            r#"{"completion_policy":"measured"}"#,
-        )
-        .unwrap();
+        let measured: ExecutionConfig =
+            serde_json::from_str(r#"{"completion_policy":"measured"}"#).unwrap();
         assert!(measured.validate().is_err());
 
         let with_check: ExecutionConfig = serde_json::from_str(

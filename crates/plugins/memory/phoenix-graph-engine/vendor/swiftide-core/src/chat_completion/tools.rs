@@ -334,7 +334,7 @@ pub fn canonicalize_json(value: JsonValue) -> JsonValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
     use std::collections::{BTreeSet, HashSet};
     use std::hash::{DefaultHasher, Hash, Hasher};
 

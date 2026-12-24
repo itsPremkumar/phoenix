@@ -297,9 +297,7 @@ fn next_version(revisions: &[LearningRevision], skill: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BotLearningLedger, BotLedgerError, ProposalEvaluation, ProposalState,
-    };
+    use super::{BotLearningLedger, BotLedgerError, ProposalEvaluation, ProposalState};
 
     fn evaluation(score: f64, passed: bool) -> ProposalEvaluation {
         ProposalEvaluation {

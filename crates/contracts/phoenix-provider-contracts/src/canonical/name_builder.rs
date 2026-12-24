@@ -1,5 +1,5 @@
-use std::sync::LazyLock;
 use regex::Regex;
+use std::sync::LazyLock;
 
 static NORMALIZE_VERSION_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"-(\d)-(\d)(-|@|$)").ok());
@@ -306,9 +306,10 @@ fn extract_provider_prefix(model: &str) -> Option<(&'static str, &str)> {
 }
 
 pub fn strip_version_suffix(model: &str) -> String {
-    let mut result = NORMALIZE_VERSION_RE
-        .as_ref()
-        .map_or_else(|| model.to_string(), |re| re.replace_all(model, "-$1.$2$3").to_string());
+    let mut result = NORMALIZE_VERSION_RE.as_ref().map_or_else(
+        || model.to_string(),
+        |re| re.replace_all(model, "-$1.$2$3").to_string(),
+    );
 
     let mut changed = true;
     while changed {
@@ -326,7 +327,12 @@ pub fn strip_version_suffix(model: &str) -> String {
 mod tests {
     use super::*;
 
-    fn check(r: &super::super::CanonicalModelRegistry, provider: &str, model: &str, expected: &str) {
+    fn check(
+        r: &super::super::CanonicalModelRegistry,
+        provider: &str,
+        model: &str,
+        expected: &str,
+    ) {
         assert_eq!(
             map_to_canonical_model(provider, model, r),
             Some(expected.to_string()),
@@ -338,7 +344,12 @@ mod tests {
     fn test_map_to_canonical_model() {
         let r = super::super::CanonicalModelRegistry::bundled().unwrap();
 
-        check(&r, "anthropic", "claude-sonnet-4-5-20250929", "anthropic/claude-sonnet-4.5");
+        check(
+            &r,
+            "anthropic",
+            "claude-sonnet-4-5-20250929",
+            "anthropic/claude-sonnet-4.5",
+        );
         check(&r, "openai", "gpt-4o-latest", "openai/gpt-4o");
         check(&r, "xai_oauth", "grok-4.5", "x-ai/grok-4.5");
         check(&r, "openai", "gpt-4-turbo-2024-04-09", "openai/gpt-4-turbo");
@@ -346,21 +357,76 @@ mod tests {
         check(&r, "opencode_go", "kimi-k3", "opencode-go/kimi-k3");
         check(&r, "opencode_zen", "kimi-k3", "opencode/kimi-k3");
 
-        check(&r, "openrouter", "anthropic/claude-sonnet-4.5", "openrouter/anthropic/claude-sonnet-4.5");
+        check(
+            &r,
+            "openrouter",
+            "anthropic/claude-sonnet-4.5",
+            "openrouter/anthropic/claude-sonnet-4.5",
+        );
 
-        check(&r, "databricks", "claude-sonnet-4-5", "anthropic/claude-sonnet-4.5");
-        check(&r, "databricks", "claude-sonnet-4-5-20250929", "anthropic/claude-sonnet-4.5");
-        check(&r, "databricks", "claude-sonnet-4-5-latest", "anthropic/claude-sonnet-4.5");
+        check(
+            &r,
+            "databricks",
+            "claude-sonnet-4-5",
+            "anthropic/claude-sonnet-4.5",
+        );
+        check(
+            &r,
+            "databricks",
+            "claude-sonnet-4-5-20250929",
+            "anthropic/claude-sonnet-4.5",
+        );
+        check(
+            &r,
+            "databricks",
+            "claude-sonnet-4-5-latest",
+            "anthropic/claude-sonnet-4.5",
+        );
 
-        check(&r, "databricks", "claude-sonnet-4-5", "anthropic/claude-sonnet-4.5");
+        check(
+            &r,
+            "databricks",
+            "claude-sonnet-4-5",
+            "anthropic/claude-sonnet-4.5",
+        );
 
-        check(&r, "databricks", "raml-claude-opus-4-5", "anthropic/claude-opus-4.5");
+        check(
+            &r,
+            "databricks",
+            "raml-claude-opus-4-5",
+            "anthropic/claude-opus-4.5",
+        );
 
-        check(&r, "databricks", "claude-sonnet-4-5-bedrock", "anthropic/claude-sonnet-4.5");
-        check(&r, "databricks", "phoenix-claude-sonnet-4-5-bedrock", "anthropic/claude-sonnet-4.5");
-        check(&r, "bedrock", "claude-sonnet-4-5", "anthropic/claude-sonnet-4.5");
-        check(&r, "aws_bedrock", "global.anthropic.claude-sonnet-5", "amazon-bedrock/global.anthropic.claude-sonnet-5");
-        check(&r, "anthropic", "claude-sonnet-5", "anthropic/claude-sonnet-5");
+        check(
+            &r,
+            "databricks",
+            "claude-sonnet-4-5-bedrock",
+            "anthropic/claude-sonnet-4.5",
+        );
+        check(
+            &r,
+            "databricks",
+            "phoenix-claude-sonnet-4-5-bedrock",
+            "anthropic/claude-sonnet-4.5",
+        );
+        check(
+            &r,
+            "bedrock",
+            "claude-sonnet-4-5",
+            "anthropic/claude-sonnet-4.5",
+        );
+        check(
+            &r,
+            "aws_bedrock",
+            "global.anthropic.claude-sonnet-5",
+            "amazon-bedrock/global.anthropic.claude-sonnet-5",
+        );
+        check(
+            &r,
+            "anthropic",
+            "claude-sonnet-5",
+            "anthropic/claude-sonnet-5",
+        );
 
         check(&r, "databricks", "gpt-4o", "openai/gpt-4o");
         check(&r, "databricks", "gpt-4o-2024-11-20", "openai/gpt-4o");
@@ -372,55 +438,170 @@ mod tests {
 
         check(&r, "databricks", "phoenix-o1", "openai/o1");
         check(&r, "databricks", "kphoenix-o3", "openai/o3");
-        check(&r, "databricks", "headless-phoenix-o3-mini", "openai/o3-mini");
+        check(
+            &r,
+            "databricks",
+            "headless-phoenix-o3-mini",
+            "openai/o3-mini",
+        );
 
-        check(&r, "databricks", "gemini-2-5-flash", "google/gemini-2.5-flash");
+        check(
+            &r,
+            "databricks",
+            "gemini-2-5-flash",
+            "google/gemini-2.5-flash",
+        );
 
-        check(&r, "databricks", "meta-llama-3-3-70b-instruct", "meta-llama/llama-3.3-70b-instruct");
+        check(
+            &r,
+            "databricks",
+            "meta-llama-3-3-70b-instruct",
+            "meta-llama/llama-3.3-70b-instruct",
+        );
 
         check(&r, "databricks", "codestral", "mistralai/codestral");
         check(&r, "databricks", "ministral-3b", "mistralai/ministral-3b");
 
-        check(&r, "databricks", "databricks-deepseek-v4-flash", "deepseek/deepseek-v4-flash");
-        check(&r, "databricks", "deepseek-v4-pro", "deepseek/deepseek-v4-pro");
+        check(
+            &r,
+            "databricks",
+            "databricks-deepseek-v4-flash",
+            "deepseek/deepseek-v4-flash",
+        );
+        check(
+            &r,
+            "databricks",
+            "deepseek-v4-pro",
+            "deepseek/deepseek-v4-pro",
+        );
 
         check(&r, "databricks", "grok-4.3", "x-ai/grok-4.3");
         check(&r, "databricks", "databricks-grok-4.3", "x-ai/grok-4.3");
         check(&r, "databricks", "kphoenix-grok-4.3", "x-ai/grok-4.3");
 
-        check(&r, "databricks", "command-r-plus-08-2024", "cohere/command-r-plus-08");
-        check(&r, "databricks", "phoenix-command-r-08-2024", "cohere/command-r-08");
+        check(
+            &r,
+            "databricks",
+            "command-r-plus-08-2024",
+            "cohere/command-r-plus-08",
+        );
+        check(
+            &r,
+            "databricks",
+            "phoenix-command-r-08-2024",
+            "cohere/command-r-08",
+        );
 
-        check(&r, "databricks", "anthropic-claude-sonnet-4-5", "anthropic/claude-sonnet-4.5");
+        check(
+            &r,
+            "databricks",
+            "anthropic-claude-sonnet-4-5",
+            "anthropic/claude-sonnet-4.5",
+        );
         check(&r, "databricks", "openai-gpt-4o", "openai/gpt-4o");
-        check(&r, "databricks", "google-gemini-2-5-flash", "google/gemini-2.5-flash");
-        check(&r, "databricks", "mistralai-codestral", "mistralai/codestral");
-        check(&r, "databricks", "deepseek-deepseek-v4-flash", "deepseek/deepseek-v4-flash");
+        check(
+            &r,
+            "databricks",
+            "google-gemini-2-5-flash",
+            "google/gemini-2.5-flash",
+        );
+        check(
+            &r,
+            "databricks",
+            "mistralai-codestral",
+            "mistralai/codestral",
+        );
+        check(
+            &r,
+            "databricks",
+            "deepseek-deepseek-v4-flash",
+            "deepseek/deepseek-v4-flash",
+        );
         check(&r, "databricks", "x-ai-grok-4.3", "x-ai/grok-4.3");
 
         check(&r, "zhipu", "glm-4.7", "zhipuai/glm-4.7");
         check(&r, "zhipu", "glm-5", "zhipuai/glm-5");
 
-        check(&r, "kimi_code", "kimi-for-coding", "kimi-code-plan-cn/kimi-for-coding");
-        check(&r, "kimi_code", "kimi-for-coding-highspeed", "kimi-code-plan-cn/kimi-for-coding-highspeed");
+        check(
+            &r,
+            "kimi_code",
+            "kimi-for-coding",
+            "kimi-code-plan-cn/kimi-for-coding",
+        );
+        check(
+            &r,
+            "kimi_code",
+            "kimi-for-coding-highspeed",
+            "kimi-code-plan-cn/kimi-for-coding-highspeed",
+        );
         check(&r, "kimi_code", "k3", "kimi-code-plan-cn/k3");
 
-        check(&r, "gcp_vertex_ai", "gemini-2.5-flash", "google-vertex/gemini-2.5-flash");
-        check(&r, "gcp_vertex_ai", "gemini-2.5-pro", "google-vertex/gemini-2.5-pro");
-        check(&r, "gcp_vertex_ai", "claude-sonnet-4@20250514", "google-vertex/claude-sonnet-4");
-        check(&r, "gcp_vertex_ai", "claude-sonnet-4-5@20250929", "google-vertex/claude-sonnet-4.5");
-        check(&r, "gcp_vertex_ai", "claude-opus-4-5@20251101", "google-vertex/claude-opus-4.5");
-        check(&r, "gcp_vertex_ai", "claude-haiku-4-5@20251001", "google-vertex/claude-haiku-4.5");
+        check(
+            &r,
+            "gcp_vertex_ai",
+            "gemini-2.5-flash",
+            "google-vertex/gemini-2.5-flash",
+        );
+        check(
+            &r,
+            "gcp_vertex_ai",
+            "gemini-2.5-pro",
+            "google-vertex/gemini-2.5-pro",
+        );
+        check(
+            &r,
+            "gcp_vertex_ai",
+            "claude-sonnet-4@20250514",
+            "google-vertex/claude-sonnet-4",
+        );
+        check(
+            &r,
+            "gcp_vertex_ai",
+            "claude-sonnet-4-5@20250929",
+            "google-vertex/claude-sonnet-4.5",
+        );
+        check(
+            &r,
+            "gcp_vertex_ai",
+            "claude-opus-4-5@20251101",
+            "google-vertex/claude-opus-4.5",
+        );
+        check(
+            &r,
+            "gcp_vertex_ai",
+            "claude-haiku-4-5@20251001",
+            "google-vertex/claude-haiku-4.5",
+        );
     }
 
     #[test]
     fn test_databricks_native_open_weight_ids_resolve() {
         let r = super::super::CanonicalModelRegistry::bundled().unwrap();
 
-        check(&r, "databricks_v2", "databricks-gpt-oss-120b", "databricks/databricks-gpt-oss-120b");
-        check(&r, "databricks_v2", "databricks-gpt-oss-20b", "databricks/databricks-gpt-oss-20b");
-        check(&r, "databricks", "databricks-gpt-oss-120b", "databricks/databricks-gpt-oss-120b");
+        check(
+            &r,
+            "databricks_v2",
+            "databricks-gpt-oss-120b",
+            "databricks/databricks-gpt-oss-120b",
+        );
+        check(
+            &r,
+            "databricks_v2",
+            "databricks-gpt-oss-20b",
+            "databricks/databricks-gpt-oss-20b",
+        );
+        check(
+            &r,
+            "databricks",
+            "databricks-gpt-oss-120b",
+            "databricks/databricks-gpt-oss-120b",
+        );
 
-        check(&r, "databricks", "databricks-claude-opus-4-7", "anthropic/claude-opus-4.7");
+        check(
+            &r,
+            "databricks",
+            "databricks-claude-opus-4-7",
+            "anthropic/claude-opus-4.7",
+        );
     }
 }

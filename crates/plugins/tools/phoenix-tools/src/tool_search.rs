@@ -345,7 +345,10 @@ mod tests {
     #[test]
     fn natural_phrasing_finds_a_snake_case_tool() {
         let results = search(&catalogue(), "web search", 4);
-        assert_eq!(results.first().map(|spec| spec.name.as_str()), Some("web_search"));
+        assert_eq!(
+            results.first().map(|spec| spec.name.as_str()),
+            Some("web_search")
+        );
     }
 
     #[test]

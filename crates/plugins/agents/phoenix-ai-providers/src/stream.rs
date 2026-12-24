@@ -21,15 +21,17 @@ pub fn estimated_input_tokens(context: &Context) -> u64 {
     const TOOL_ENVELOPE_CHARS: u64 = 48;
     let mut chars = context.system_prompt.as_deref().map_or(0, char_count);
     for tool in context.tools.iter().flatten() {
-        chars = chars.saturating_add(serde_json::to_string(tool).map_or(0, |json| {
-            TOOL_ENVELOPE_CHARS + char_count(&json)
-        }));
+        chars = chars.saturating_add(
+            serde_json::to_string(tool).map_or(0, |json| TOOL_ENVELOPE_CHARS + char_count(&json)),
+        );
     }
     for message in &context.messages {
         chars = chars.saturating_add(match message {
             crate::types::Message::User(user) => match &user.content {
                 crate::types::UserMessageContent::Text(text) => char_count(text),
-                crate::types::UserMessageContent::Blocks(blocks) => user_content_block_chars(blocks),
+                crate::types::UserMessageContent::Blocks(blocks) => {
+                    user_content_block_chars(blocks)
+                }
             },
             crate::types::Message::Assistant(assistant) => assistant
                 .content
@@ -246,8 +248,7 @@ mod tests {
             ..Default::default()
         };
         clamp_output_budget(&model, &context, Some(&mut options));
-        let room =
-            1_000u64.saturating_sub((3_000 + 48 + char_count(&serialized)).div_ceil(4));
+        let room = 1_000u64.saturating_sub((3_000 + 48 + char_count(&serialized)).div_ceil(4));
         assert_eq!(options.max_tokens, Some(room));
         assert!(room > 0 && room < 250);
     }
@@ -322,7 +323,10 @@ mod tests {
                 ..Default::default()
             }),
         );
-        assert!(result.is_err(), "a zero output budget must not be sent to a provider");
+        assert!(
+            result.is_err(),
+            "a zero output budget must not be sent to a provider"
+        );
         let Err(error) = result else {
             return;
         };

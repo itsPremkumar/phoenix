@@ -229,10 +229,15 @@ mod tests {
         let catalog = ResolvedCatalog::from_configs(&models(), &providers());
         assert_eq!(catalog.len(), 1);
         assert_eq!(catalog.resolve_alias("chat"), Some("openai/gpt-4o-mini"));
-        assert_eq!(catalog.resolve_alias("openai/gpt-4o-mini"), Some("openai/gpt-4o-mini"));
+        assert_eq!(
+            catalog.resolve_alias("openai/gpt-4o-mini"),
+            Some("openai/gpt-4o-mini")
+        );
         assert_eq!(catalog.resolve_alias("unknown"), None);
 
-        let model = catalog.model_for("chat").expect("alias must resolve to a model");
+        let model = catalog
+            .model_for("chat")
+            .expect("alias must resolve to a model");
         assert_eq!(model.canonical_id, "openai/gpt-4o-mini");
         assert!(catalog.model_by_id("openai/gpt-4o-mini").is_some());
         assert!(catalog.model_for("unknown").is_none());
@@ -244,7 +249,10 @@ mod tests {
         let by_id = catalog.provider_by_id("openrouter").expect("provider id");
         let by_alias = catalog.provider_for("or").expect("provider alias");
         assert_eq!(by_id.id, by_alias.id);
-        assert_eq!(by_id.wire_protocol, crate::schema::WireProtocol::OpenAiCompatible);
+        assert_eq!(
+            by_id.wire_protocol,
+            crate::schema::WireProtocol::OpenAiCompatible
+        );
         assert!(catalog.provider_for("unknown").is_none());
     }
 
@@ -310,7 +318,9 @@ mod tests {
     #[test]
     fn unresolvable_aliases_are_skipped_by_infallible_constructor() {
         let mut bad_models = models();
-        bad_models.aliases.insert("broken".into(), "not/a/model".into());
+        bad_models
+            .aliases
+            .insert("broken".into(), "not/a/model".into());
         let catalog = ResolvedCatalog::from_configs(&bad_models, &providers());
         assert_eq!(catalog.resolve_alias("broken"), None);
     }

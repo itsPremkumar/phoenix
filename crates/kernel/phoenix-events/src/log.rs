@@ -19,13 +19,19 @@ impl EventCursor {
         Self(sequence)
     }
 
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn sequence(&self) -> u64 {
         self.0
     }
 
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn next(&self) -> Self {
         Self(self.0 + 1)
@@ -63,9 +69,7 @@ pub enum RuntimeEventKind {
     SideEffectAccounted,
     RunResumed,
     RunCancelled,
-    Failed {
-        category: FailureCategory,
-    },
+    Failed { category: FailureCategory },
     Other,
 }
 

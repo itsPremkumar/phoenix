@@ -87,7 +87,10 @@ async fn a_paused_room_takes_no_work_and_posts_an_honest_notice() {
     let room = format!("paused-room-{}", uuid::Uuid::now_v7().simple());
     let mut room_view = GroupRoom::new(&room, vec!["alice".into()]);
     room_view.status = RoomStatus::Paused;
-    store.create_room(&room_view).await.expect("create the room");
+    store
+        .create_room(&room_view)
+        .await
+        .expect("create the room");
 
     service
         .post_message(&room, params("@alice please answer"))
@@ -175,7 +178,8 @@ async fn a_role_mention_dispatches_its_holders_and_previews() {
     .await
     .expect("open the isolated SurrealDB test store");
     let handle = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
-    let store: Arc<dyn MessagesPluginRepository> = Arc::new(SurrealMessagesStore::new(handle.clone()));
+    let store: Arc<dyn MessagesPluginRepository> =
+        Arc::new(SurrealMessagesStore::new(handle.clone()));
     let (handler, dispatched) = counting_handler();
     let service = MessagesService::new(store.clone()).with_mention_handler(handler);
     let room = format!("role-room-{}", uuid::Uuid::now_v7().simple());

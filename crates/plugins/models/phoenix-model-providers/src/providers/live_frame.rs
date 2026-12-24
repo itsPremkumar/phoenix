@@ -727,8 +727,8 @@ mod tests {
     }
 
     #[test]
-    fn a_late_done_for_the_previous_turn_keeps_the_current_turn()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_late_done_for_the_previous_turn_keeps_the_current_turn(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut session = connected_session()?;
         session.pop();
         session.route(FrameEvent::ResponseStarted {
@@ -775,8 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn interrupt_drops_pending_output_and_reports_once()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn interrupt_drops_pending_output_and_reports_once() -> Result<(), Box<dyn std::error::Error>> {
         let mut session = connected_session()?;
         session.pop();
         session.route(FrameEvent::ResponseStarted {
@@ -833,8 +832,8 @@ mod tests {
     }
 
     #[test]
-    fn oversized_turn_output_is_split_at_the_contract_limit()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn oversized_turn_output_is_split_at_the_contract_limit(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut session = connected_session()?;
         session.pop();
         session.route(FrameEvent::ResponseStarted {
@@ -872,5 +871,4 @@ mod tests {
         assert_eq!(pcm16_samples(&[0xff, 0xff]), vec![-1]);
         assert!(pcm16_samples(&[]).is_empty());
     }
-
 }

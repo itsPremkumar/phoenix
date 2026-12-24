@@ -3,19 +3,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ArtifactKind {
-    Widget {
-        title: String,
-    },
-    Svg {
-        title: String,
-    },
+    Widget { title: String },
+    Svg { title: String },
     Math,
-    Table {
-        columns: usize,
-    },
-    ReactComponent {
-        name: String,
-    },
+    Table { columns: usize },
+    ReactComponent { name: String },
 }
 
 impl ArtifactKind {
@@ -33,29 +25,14 @@ impl ArtifactKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum VerificationFailure {
-    TooLarge {
-        bytes: usize,
-        limit: usize,
-    },
+    TooLarge { bytes: usize, limit: usize },
     Empty,
-    Structure {
-        reason: String,
-    },
-    Script {
-        reason: String,
-    },
-    Math {
-        reason: String,
-    },
-    Table {
-        reason: String,
-    },
-    Component {
-        reason: String,
-    },
-    Render {
-        detail: String,
-    },
+    Structure { reason: String },
+    Script { reason: String },
+    Math { reason: String },
+    Table { reason: String },
+    Component { reason: String },
+    Render { detail: String },
 }
 
 impl VerificationFailure {
@@ -93,10 +70,7 @@ impl Default for ArtifactLimits {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Verification {
-    Passed {
-        bytes: usize,
-        notes: Vec<String>,
-    },
+    Passed { bytes: usize, notes: Vec<String> },
     Failed(VerificationFailure),
 }
 

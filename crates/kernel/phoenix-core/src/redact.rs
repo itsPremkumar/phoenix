@@ -261,8 +261,24 @@ const BUILTIN_SANITIZATION_SECRET_TOKEN_PREFIXES: &[&str] =
     &["sk-", "sk_", "ghp_", "gho_", "xoxb-", "xoxp-", "pk-"];
 
 const BUILTIN_SANITIZATION_CREDENTIAL_VALUE_PREFIXES: &[&str] = &[
-    "sk-ant-", "AKIA", "ASIA", "AIza", "ghp_", "gho_", "ghu_", "ghs_", "ghr_",
-    "github_pat_", "glpat-", "xoxa-", "xoxb-", "xoxp-", "xoxr-", "xoxs-", "npm_", "ya29.",
+    "sk-ant-",
+    "AKIA",
+    "ASIA",
+    "AIza",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "glpat-",
+    "xoxa-",
+    "xoxb-",
+    "xoxp-",
+    "xoxr-",
+    "xoxs-",
+    "npm_",
+    "ya29.",
 ];
 
 const BUILTIN_SANITIZATION_BARE_OPAQUE_TOKEN_PREFIXES: &[&str] =
@@ -433,10 +449,9 @@ impl ResolvedConfig {
             scan_secret_field_names: BUILTIN_SCAN_SECRET_FIELD_NAMES.to_vec(),
             security_sensitive_keys: BUILTIN_SECURITY_SENSITIVE_KEYS.to_vec(),
             sanitization_sensitive_key_hints: BUILTIN_SANITIZATION_SENSITIVE_KEY_HINTS.to_vec(),
-            sanitization_secret_token_prefixes: BUILTIN_SANITIZATION_SECRET_TOKEN_PREFIXES
+            sanitization_secret_token_prefixes: BUILTIN_SANITIZATION_SECRET_TOKEN_PREFIXES.to_vec(),
+            sanitization_credential_value_prefixes: BUILTIN_SANITIZATION_CREDENTIAL_VALUE_PREFIXES
                 .to_vec(),
-            sanitization_credential_value_prefixes:
-                BUILTIN_SANITIZATION_CREDENTIAL_VALUE_PREFIXES.to_vec(),
             sanitization_bare_opaque_token_prefixes:
                 BUILTIN_SANITIZATION_BARE_OPAQUE_TOKEN_PREFIXES.to_vec(),
             brain_sensitive_keys: BUILTIN_BRAIN_SENSITIVE_KEYS.to_vec(),
@@ -676,8 +691,12 @@ mod tests {
     fn brain_agent_prefix_length_table_is_preserved() {
         let table = key_prefix_min_lengths();
         assert_eq!(table.first().copied(), Some(("sk-proj-", 20)));
-        assert!(table.iter().any(|&(prefix, len)| prefix == "sk-or-v1-" && len == 20));
-        assert!(table.iter().any(|&(prefix, len)| prefix == "AKIA" && len == 12));
+        assert!(table
+            .iter()
+            .any(|&(prefix, len)| prefix == "sk-or-v1-" && len == 20));
+        assert!(table
+            .iter()
+            .any(|&(prefix, len)| prefix == "AKIA" && len == 12));
     }
 
     /// Guards against the JSON file drifting from the offline fallbacks. When

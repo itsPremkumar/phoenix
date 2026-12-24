@@ -316,7 +316,11 @@ impl PhoenixTool for KanbanServiceTool {
                     Ok(card) => ToolOutput::ok(format!(
                         "Dependencies of '{}' set: {}",
                         card.title,
-                        if card.dependencies.is_empty() { "none".to_string() } else { card.dependencies.join(", ") }
+                        if card.dependencies.is_empty() {
+                            "none".to_string()
+                        } else {
+                            card.dependencies.join(", ")
+                        }
                     )),
                     Err(err) => ToolOutput::error(format!("Failed to set dependencies: {err}")),
                 }
@@ -336,7 +340,10 @@ impl PhoenixTool for KanbanServiceTool {
                 let Some(title) = arguments["title"].as_str() else {
                     return ToolOutput::error("title is required for recurring_set");
                 };
-                let trigger = arguments.get("trigger").cloned().unwrap_or(json!({"every_seconds": 86400}));
+                let trigger = arguments
+                    .get("trigger")
+                    .cloned()
+                    .unwrap_or(json!({"every_seconds": 86400}));
                 let def = crate::domain::RecurringCardDef {
                     id: format!("rec-{}", uuid::Uuid::new_v4()),
                     board_id: board_id.to_string(),
@@ -373,38 +380,31 @@ impl PhoenixTool for KanbanServiceTool {
                         def.title
                     ))
                     .with_structured(json!({ "definition": def })),
-                    Err(err) => {
-                        ToolOutput::error(format!("Failed to set recurring card: {err}"))
-                    }
+                    Err(err) => ToolOutput::error(format!("Failed to set recurring card: {err}")),
                 }
             }
-            "recurring_list" => {
-                match self.service.recurring_definitions(board_id).await {
-                    Ok(defs) => {
-                        let now = chrono::Utc::now();
-                        let rows: Vec<Value> = defs
-                            .iter()
-                            .map(|def| {
-                                let (due, reason) =
-                                    crate::services::KanbanService::recurring_is_due(def, now);
-                                let mut value =
-                                    serde_json::to_value(def).unwrap_or(Value::Null);
-                                value["due"] = json!(due);
-                                value["due_reason"] = json!(reason);
-                                value
-                            })
-                            .collect();
-                        ToolOutput::ok(format!(
-                            "Found {} recurring card definition(s) on board '{board_id}'",
-                            rows.len()
-                        ))
-                        .with_structured(json!({ "recurring": rows }))
-                    }
-                    Err(err) => {
-                        ToolOutput::error(format!("Failed to list recurring cards: {err}"))
-                    }
+            "recurring_list" => match self.service.recurring_definitions(board_id).await {
+                Ok(defs) => {
+                    let now = chrono::Utc::now();
+                    let rows: Vec<Value> = defs
+                        .iter()
+                        .map(|def| {
+                            let (due, reason) =
+                                crate::services::KanbanService::recurring_is_due(def, now);
+                            let mut value = serde_json::to_value(def).unwrap_or(Value::Null);
+                            value["due"] = json!(due);
+                            value["due_reason"] = json!(reason);
+                            value
+                        })
+                        .collect();
+                    ToolOutput::ok(format!(
+                        "Found {} recurring card definition(s) on board '{board_id}'",
+                        rows.len()
+                    ))
+                    .with_structured(json!({ "recurring": rows }))
                 }
-            }
+                Err(err) => ToolOutput::error(format!("Failed to list recurring cards: {err}")),
+            },
             "recurring_instantiate" => {
                 let Some(def_id) = arguments["def_id"].as_str() else {
                     return ToolOutput::error("def_id is required for recurring_instantiate");
@@ -419,9 +419,7 @@ impl PhoenixTool for KanbanServiceTool {
                         card.title, card.id
                     ))
                     .with_structured(serde_json::to_value(card).unwrap_or_default()),
-                    Err(err) => {
-                        ToolOutput::error(format!("Failed to instantiate: {err}"))
-                    }
+                    Err(err) => ToolOutput::error(format!("Failed to instantiate: {err}")),
                 }
             }
             "wip_set" => {
@@ -509,19 +507,22 @@ mod plugin_format_tests {
         let namespace = format!("/api/plugins/{}/v1", KanbanPlugin::ID);
         assert_eq!(namespace, "/api/plugins/phoenix.kanban.core/v1");
         // The activation path registers exactly this required contribution.
-        let contribution = ApiRouteContribution::new_required(
-            KanbanPlugin::ID,
-            namespace.clone(),
-            (),
-        )
-        .expect("the Kanban surface stays a valid required route");
+        let contribution =
+            ApiRouteContribution::new_required(KanbanPlugin::ID, namespace.clone(), ())
+                .expect("the Kanban surface stays a valid required route");
         assert_eq!(contribution.plugin_id(), KanbanPlugin::ID);
         assert_eq!(contribution.namespace(), namespace);
         assert!(contribution.required());
         assert!(manifest.requested_permissions.contains("services.register"));
         assert!(manifest.requested_permissions.contains("tools.register"));
         assert!(manifest.requested_permissions.contains("routes.register"));
-        assert!(manifest.capabilities.iter().any(|capability| capability == "kanban.card.create"));
-        assert!(manifest.capabilities.iter().any(|capability| capability == "kanban.card.move"));
+        assert!(manifest
+            .capabilities
+            .iter()
+            .any(|capability| capability == "kanban.card.create"));
+        assert!(manifest
+            .capabilities
+            .iter()
+            .any(|capability| capability == "kanban.card.move"));
     }
 }

@@ -11,7 +11,9 @@ use phoenix_storage_surrealdb::{SurrealCapabilityLedger, SurrealEngine};
 use serde_json::json;
 
 async fn ledger(owner: &str) -> SurrealCapabilityLedger {
-    let engine = SurrealEngine::open_isolated().await.expect("isolated engine");
+    let engine = SurrealEngine::open_isolated()
+        .await
+        .expect("isolated engine");
     SurrealCapabilityLedger::new(engine, owner)
 }
 
@@ -19,18 +21,31 @@ async fn ledger(owner: &str) -> SurrealCapabilityLedger {
 async fn put_get_and_list_round_trip() {
     let ledger = ledger("owner-a").await;
     let created = ledger
-        .put("completion_scope", "scope-1", "draft", json!({"title": "ship it"}), Some(0))
+        .put(
+            "completion_scope",
+            "scope-1",
+            "draft",
+            json!({"title": "ship it"}),
+            Some(0),
+        )
         .await
         .expect("create");
     assert_eq!(created.version, 1);
     assert_eq!(created.state, "draft");
     assert_eq!(created.body["title"], json!("ship it"));
 
-    let fetched = ledger.get("completion_scope", "scope-1").await.expect("get").expect("present");
+    let fetched = ledger
+        .get("completion_scope", "scope-1")
+        .await
+        .expect("get")
+        .expect("present");
     assert_eq!(fetched.record_id, "scope-1");
     assert_eq!(fetched.owner_id, "owner-a");
 
-    let listed = ledger.list("completion_scope", None, 10).await.expect("list");
+    let listed = ledger
+        .list("completion_scope", None, 10)
+        .await
+        .expect("list");
     assert_eq!(listed.len(), 1);
 }
 
@@ -39,15 +54,33 @@ async fn thread_filtered_list_is_owner_scoped_and_filters_before_limit() {
     let owner_a = ledger("owner-a").await;
     let owner_b = owner_a.scoped_to("owner-b");
     owner_a
-        .put("thread_subagent_batch", "batch-other", "queued", json!({"thread_id":"thread-b"}), Some(0))
+        .put(
+            "thread_subagent_batch",
+            "batch-other",
+            "queued",
+            json!({"thread_id":"thread-b"}),
+            Some(0),
+        )
         .await
         .expect("create other thread batch");
     owner_a
-        .put("thread_subagent_batch", "batch-target", "queued", json!({"thread_id":"thread-a"}), Some(0))
+        .put(
+            "thread_subagent_batch",
+            "batch-target",
+            "queued",
+            json!({"thread_id":"thread-a"}),
+            Some(0),
+        )
         .await
         .expect("create target thread batch");
     owner_b
-        .put("thread_subagent_batch", "batch-private", "queued", json!({"thread_id":"thread-a"}), Some(0))
+        .put(
+            "thread_subagent_batch",
+            "batch-private",
+            "queued",
+            json!({"thread_id":"thread-a"}),
+            Some(0),
+        )
         .await
         .expect("create private batch");
 
@@ -71,15 +104,33 @@ async fn recovery_scan_is_state_filtered_paginated_and_returns_owner_identity() 
     let owner_a = ledger("owner-a").await;
     let owner_b = owner_a.scoped_to("owner-b");
     owner_a
-        .put("thread_subagent_batch", "batch-a", "queued", json!({"thread_id":"thread-a"}), Some(0))
+        .put(
+            "thread_subagent_batch",
+            "batch-a",
+            "queued",
+            json!({"thread_id":"thread-a"}),
+            Some(0),
+        )
         .await
         .expect("create owner a batch");
     owner_b
-        .put("thread_subagent_batch", "batch-b", "queued", json!({"thread_id":"thread-b"}), Some(0))
+        .put(
+            "thread_subagent_batch",
+            "batch-b",
+            "queued",
+            json!({"thread_id":"thread-b"}),
+            Some(0),
+        )
         .await
         .expect("create owner b batch");
     owner_b
-        .put("thread_subagent_batch", "batch-done", "completed", json!({"thread_id":"thread-c"}), Some(0))
+        .put(
+            "thread_subagent_batch",
+            "batch-done",
+            "completed",
+            json!({"thread_id":"thread-c"}),
+            Some(0),
+        )
         .await
         .expect("create completed batch");
 
@@ -94,7 +145,10 @@ async fn recovery_scan_is_state_filtered_paginated_and_returns_owner_identity() 
     assert_eq!(first.len(), 1);
     assert_eq!(second.len(), 1);
     assert_ne!(first[0].owner_id, second[0].owner_id);
-    assert!(first.iter().chain(second.iter()).all(|row| row.state == "queued"));
+    assert!(first
+        .iter()
+        .chain(second.iter())
+        .all(|row| row.state == "queued"));
 }
 
 #[tokio::test]
@@ -106,10 +160,22 @@ async fn owners_cannot_see_each_others_records() {
         .await
         .expect("create as a");
 
-    assert!(owner_b.get("mission", "m-1").await.expect("get as b").is_none());
-    assert!(owner_b.list("mission", None, 10).await.expect("list as b").is_empty());
+    assert!(owner_b
+        .get("mission", "m-1")
+        .await
+        .expect("get as b")
+        .is_none());
+    assert!(owner_b
+        .list("mission", None, 10)
+        .await
+        .expect("list as b")
+        .is_empty());
     assert!(!owner_b.delete("mission", "m-1").await.expect("delete as b"));
-    assert!(owner_a.get("mission", "m-1").await.expect("still there").is_some());
+    assert!(owner_a
+        .get("mission", "m-1")
+        .await
+        .expect("still there")
+        .is_some());
 }
 
 #[tokio::test]
@@ -122,14 +188,31 @@ async fn stale_version_is_rejected() {
 
     // A write that claims the wrong version must fail rather than overwrite.
     let conflict = ledger
-        .put("harness_bundle", "b-1", "promoted", json!({"n": 2}), Some(7))
+        .put(
+            "harness_bundle",
+            "b-1",
+            "promoted",
+            json!({"n": 2}),
+            Some(7),
+        )
         .await;
-    let message = conflict.expect_err("stale version must be refused").to_string();
-    assert!(message.contains("version_conflict"), "unexpected error: {message}");
+    let message = conflict
+        .expect_err("stale version must be refused")
+        .to_string();
+    assert!(
+        message.contains("version_conflict"),
+        "unexpected error: {message}"
+    );
 
     // The correct version succeeds and advances the record.
     let updated = ledger
-        .put("harness_bundle", "b-1", "promoted", json!({"n": 2}), Some(1))
+        .put(
+            "harness_bundle",
+            "b-1",
+            "promoted",
+            json!({"n": 2}),
+            Some(1),
+        )
         .await
         .expect("update");
     assert_eq!(updated.version, 2);
@@ -140,20 +223,37 @@ async fn stale_version_is_rejected() {
 async fn journal_sequence_is_monotonic_per_record() {
     let ledger = ledger("owner-a").await;
     ledger
-        .put("company_board", "board", "active", json!({"cards": []}), Some(0))
+        .put(
+            "company_board",
+            "board",
+            "active",
+            json!({"cards": []}),
+            Some(0),
+        )
         .await
         .expect("create");
 
     for expected in 1..=3u64 {
         let event = ledger
-            .append_event("company_board", "board", "card_created", json!({"n": expected}))
+            .append_event(
+                "company_board",
+                "board",
+                "card_created",
+                json!({"n": expected}),
+            )
             .await
             .expect("append");
         assert_eq!(event.seq, expected);
     }
     // A different record starts its own sequence.
     ledger
-        .put("company_board", "board-2", "active", json!({"cards": []}), Some(0))
+        .put(
+            "company_board",
+            "board-2",
+            "active",
+            json!({"cards": []}),
+            Some(0),
+        )
         .await
         .expect("create second");
     let other = ledger
@@ -162,10 +262,19 @@ async fn journal_sequence_is_monotonic_per_record() {
         .expect("append second");
     assert_eq!(other.seq, 1);
 
-    let events = ledger.events("company_board", "board", 0, 10).await.expect("events");
+    let events = ledger
+        .events("company_board", "board", 0, 10)
+        .await
+        .expect("events");
     assert_eq!(events.len(), 3);
-    assert_eq!(events.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![1, 2, 3]);
-    let after = ledger.events("company_board", "board", 2, 10).await.expect("events after");
+    assert_eq!(
+        events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    let after = ledger
+        .events("company_board", "board", 2, 10)
+        .await
+        .expect("events after");
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].seq, 3);
 }
@@ -222,7 +331,16 @@ async fn multimodal_execution_history_records_owner_scoped_lifecycle_events() {
 #[tokio::test]
 async fn collection_and_id_validation_rejects_unsafe_names() {
     let ledger = ledger("owner-a").await;
-    assert!(ledger.put("Bad Name", "x", "s", json!({}), Some(0)).await.is_err());
-    assert!(ledger.put("good", "../escape", "s", json!({}), Some(0)).await.is_err());
-    assert!(ledger.put("good", "", "s", json!({}), Some(0)).await.is_err());
+    assert!(ledger
+        .put("Bad Name", "x", "s", json!({}), Some(0))
+        .await
+        .is_err());
+    assert!(ledger
+        .put("good", "../escape", "s", json!({}), Some(0))
+        .await
+        .is_err());
+    assert!(ledger
+        .put("good", "", "s", json!({}), Some(0))
+        .await
+        .is_err());
 }

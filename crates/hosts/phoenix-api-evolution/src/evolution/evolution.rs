@@ -358,10 +358,7 @@ async fn get_config(State(state): State<AppState>) -> Response {
 
 /// Real generation counts from the evolution registry/scheduler. The plugin
 /// router has no host state, so this API surface exposes the same numbers.
-async fn get_generations_summary(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> Response {
+async fn get_generations_summary(State(state): State<AppState>, principal: Principal) -> Response {
     const EXPERIMENT_LIMIT: usize = 200;
     match service(&state, &principal)
         .generations_summary(EXPERIMENT_LIMIT)
@@ -859,9 +856,12 @@ mod tests {
 
     #[test]
     fn an_operator_can_review_an_evolution_decision() {
-        let actor = reviewer(&RbacPolicy::default_policy(), &principal_with(Role::Operator))
-            .ok()
-            .expect("an operator holds the approval permission");
+        let actor = reviewer(
+            &RbacPolicy::default_policy(),
+            &principal_with(Role::Operator),
+        )
+        .ok()
+        .expect("an operator holds the approval permission");
         assert_eq!(actor.role, Role::Operator);
     }
 
@@ -899,9 +899,12 @@ mod tests {
         assert_eq!(reject.candidate_id.as_deref(), Some("cand-2"));
         assert_eq!(reject.reason.as_deref(), Some("regressed"));
 
-        let actor = reviewer(&RbacPolicy::default_policy(), &principal_with(Role::Operator))
-            .ok()
-            .expect("the reviewer comes from the principal");
+        let actor = reviewer(
+            &RbacPolicy::default_policy(),
+            &principal_with(Role::Operator),
+        )
+        .ok()
+        .expect("the reviewer comes from the principal");
         assert!(!actor.id.contains("attacker"));
         assert_eq!(actor.role, Role::Operator);
     }

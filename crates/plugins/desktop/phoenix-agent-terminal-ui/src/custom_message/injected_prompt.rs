@@ -16,13 +16,19 @@ pub struct InjectedPromptRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum InjectedPromptKind {
-    Heartbeat { schedule: Option<String> },
+    Heartbeat {
+        schedule: Option<String>,
+    },
     Goal {
         kind: Option<String>,
         objective: Option<String>,
     },
-    KernelRestored { restored: bool },
-    PythonSkillsUnavailable { skills: Vec<String> },
+    KernelRestored {
+        restored: bool,
+    },
+    PythonSkillsUnavailable {
+        skills: Vec<String>,
+    },
 }
 
 pub(crate) fn injected_prompt_row(

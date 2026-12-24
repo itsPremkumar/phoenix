@@ -49,8 +49,7 @@ pub(crate) const SESSION_FORMAT_SERVICE: &str = "session.format";
 
 pub(crate) const SUBAGENT_EXTENSION_REGISTRY_PLUGIN_ID: &str =
     "phoenix.subagents.extension_registry";
-pub(crate) const SUBAGENT_EXTENSION_REGISTRY_SERVICE: &str =
-    "phoenix.subagents.extension_registry";
+pub(crate) const SUBAGENT_EXTENSION_REGISTRY_SERVICE: &str = "phoenix.subagents.extension_registry";
 
 pub(crate) const SUBAGENT_STORE_PLUGIN_ID: &str = "phoenix.subagents.storage.surreal";
 pub(crate) const SUBAGENT_RUN_STORE_SERVICE: &str = "phoenix.subagents.run_store";
@@ -86,7 +85,12 @@ pub(crate) const SURFACE: &[(&str, &str, &str, bool)] = &[
         "service",
         true,
     ),
-    (FILESYSTEM_PLUGIN_ID, FILESYSTEM_PLUGIN_ID, "plugin_id", false),
+    (
+        FILESYSTEM_PLUGIN_ID,
+        FILESYSTEM_PLUGIN_ID,
+        "plugin_id",
+        false,
+    ),
     (GOALS_PLUGIN_ID, GOALS_PLUGIN_ROUTE, "route", false),
     (LETTA_PLUGIN_ID, LETTA_SERVICE, "service", false),
     (LINK_PLUGIN_ID, LINK_PLUGIN_ID, "plugin_id", false),

@@ -150,10 +150,7 @@ pub(crate) async fn send_h2(options: H2RequestOptions) -> Result<H2Response, Pro
         connection,
     } = options;
 
-    if signal
-        .as_ref()
-        .is_some_and(CancellationToken::is_cancelled)
-    {
+    if signal.as_ref().is_some_and(CancellationToken::is_cancelled) {
         return Err(ProviderError::Aborted);
     }
 
@@ -354,13 +351,8 @@ mod h2_wire_tests {
         loop {
             let mut header = [0u8; 9];
             socket.read_exact(&mut header).await.unwrap();
-            let length = usize::try_from(u32::from_be_bytes([
-                0,
-                header[0],
-                header[1],
-                header[2],
-            ]))
-            .unwrap_or(0);
+            let length = usize::try_from(u32::from_be_bytes([0, header[0], header[1], header[2]]))
+                .unwrap_or(0);
             let ftype = header[3];
             let flags = header[4];
             let mut payload = vec![0u8; length];

@@ -2860,14 +2860,13 @@ async fn export_results(
 mod tests {
     use super::{
         batch_is_finished, batch_submission_digest, batch_submission_digest_with_profile,
-        batch_submission_matches, cancel_pending_item, classify_start_failure,
-        command_batch_title, configured_batch_concurrency, derive_batch_state,
-        derived_batch_status, effective_live_window, effective_requested_concurrency,
-        evaluate_auto_test_receipt, evaluate_batch_acceptance_records, export_filename,
-        keyed_batch_id, live_batch_item_ids, plan_batch_cancel, prepare_item_retry,
-        public_batch_item, public_batch_summary, recover_expired_lease,
-        requeue_capacity_denied_item, reset_failed_item_for_retry, retryable_worker_error,
-        set_acceptance_outcome, total_acceptance_bytes, truncate_chars,
+        batch_submission_matches, cancel_pending_item, classify_start_failure, command_batch_title,
+        configured_batch_concurrency, derive_batch_state, derived_batch_status,
+        effective_live_window, effective_requested_concurrency, evaluate_auto_test_receipt,
+        evaluate_batch_acceptance_records, export_filename, keyed_batch_id, live_batch_item_ids,
+        plan_batch_cancel, prepare_item_retry, public_batch_item, public_batch_summary,
+        recover_expired_lease, requeue_capacity_denied_item, reset_failed_item_for_retry,
+        retryable_worker_error, set_acceptance_outcome, total_acceptance_bytes, truncate_chars,
         valid_acceptance_criteria, valid_batch_limit, valid_item_page, CancelRunPlan,
         CreateBatchItem, RetryRefusal, StartFailure,
     };

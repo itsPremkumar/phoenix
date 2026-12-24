@@ -278,7 +278,9 @@ fn the_masked_field_renders_bullets_never_the_secret() {
 fn the_team_picker_renders_the_ts_rows() {
     let (mut panel, _answer) = mount_teams(vec![acme(), beta()], Some("team-beta"));
     let rows = frame_text(&mut panel);
-    assert!(rows.iter().any(|row| row.contains("Select a Phoenix Team:")));
+    assert!(rows
+        .iter()
+        .any(|row| row.contains("Select a Phoenix Team:")));
     assert!(rows
         .iter()
         .any(|row| { row.contains("Choose which account pays for Phoenix Inference usage.") }));
@@ -495,7 +497,9 @@ fn the_session_chrome_is_the_ts_inline_panel() {
     let rows = frame_text(&mut panel);
     assert_eq!(rows[2], "", "the startContent blank opens the body");
     assert!(
-        !rows.iter().any(|row| row == " Login to Phoenix Inference  "),
+        !rows
+            .iter()
+            .any(|row| row == " Login to Phoenix Inference  "),
         "no 2-space raw title rides the panel"
     );
     assert!(

@@ -373,7 +373,9 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
                                 package.granted_permissions.join(", ")
                             }
                         ),
-                        Err(error) => println!("  could not enable the plugin package {id}: {error}"),
+                        Err(error) => {
+                            println!("  could not enable the plugin package {id}: {error}")
+                        }
                     }
                 }
             }

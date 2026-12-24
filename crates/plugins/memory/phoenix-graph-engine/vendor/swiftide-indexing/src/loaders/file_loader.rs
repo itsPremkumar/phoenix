@@ -5,8 +5,8 @@ use std::{
 
 use anyhow::Context as _;
 use ignore::{DirEntry, Walk};
-use swiftide_core::{Loader, indexing::IndexingStream, indexing::TextNode};
-use tracing::{Span, debug_span, instrument};
+use swiftide_core::{indexing::IndexingStream, indexing::TextNode, Loader};
+use tracing::{debug_span, instrument, Span};
 
 #[derive(Clone, Debug)]
 pub struct FileLoader {

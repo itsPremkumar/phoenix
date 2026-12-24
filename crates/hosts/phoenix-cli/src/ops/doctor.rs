@@ -829,13 +829,11 @@ async fn check_plugin_registry(config: Option<&Config>) -> DoctorCheck {
             .remediation("Start the shared SurrealDB service, then rerun `phoenix doctor`.");
         }
     };
-    let state_store = std::sync::Arc::new(
-        phoenix_storage_surrealdb::SurrealPluginStateStore::new(
-            store.repositories().unification.clone(),
-            phoenix_config::local_owner_scope(),
-            tokio::runtime::Handle::current(),
-        ),
-    );
+    let state_store = std::sync::Arc::new(phoenix_storage_surrealdb::SurrealPluginStateStore::new(
+        store.repositories().unification.clone(),
+        phoenix_config::local_owner_scope(),
+        tokio::runtime::Handle::current(),
+    ));
     let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root(), state_store);
     let mut check = DoctorCheck::new("plugins.registry", "plugins", CheckStatus::Ok, "")
         .detail(format!("registry: {}", registry.root().display()));

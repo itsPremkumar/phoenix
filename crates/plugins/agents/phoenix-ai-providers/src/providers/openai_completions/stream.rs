@@ -262,7 +262,10 @@ fn handle_chunk(
     };
 
     if !chunk.get("usage").is_some_and(Value::is_object) {
-        if let Some(usage) = choice.get("usage").filter(|usage| usage_has_token_fields(usage)) {
+        if let Some(usage) = choice
+            .get("usage")
+            .filter(|usage| usage_has_token_fields(usage))
+        {
             state.output.usage = parse_chunk_usage(usage, model, cache_write_cost);
         }
     }
@@ -771,7 +774,9 @@ mod tests {
         assert!(!usage_has_token_fields(&json!({"unrecognized": 7})));
         assert!(!usage_has_token_fields(&Value::Null));
         assert!(usage_has_token_fields(&json!({"total_tokens": 12})));
-        assert!(usage_has_token_fields(&json!({"prompt_tokens": 3, "completion_tokens": 4})));
+        assert!(usage_has_token_fields(
+            &json!({"prompt_tokens": 3, "completion_tokens": 4})
+        ));
     }
 
     #[test]

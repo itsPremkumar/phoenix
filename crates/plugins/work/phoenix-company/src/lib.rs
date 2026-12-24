@@ -160,9 +160,7 @@ impl PhoenixTool for CompanyManageTool {
                 };
                 match self.service.delete_company(company_id).await {
                     Ok(true) => ToolOutput::ok(format!("Deleted company '{company_id}'")),
-                    Ok(false) => {
-                        ToolOutput::error(format!("Company '{company_id}' not found"))
-                    }
+                    Ok(false) => ToolOutput::error(format!("Company '{company_id}' not found")),
                     Err(err) => ToolOutput::error(format!("Failed to delete company: {err}")),
                 }
             }

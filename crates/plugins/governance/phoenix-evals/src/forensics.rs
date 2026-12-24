@@ -103,7 +103,11 @@ pub fn analyse(evidence: &Evidence) -> ForensicsReport {
     let total_cached: u64 = evidence.usage.iter().map(|row| row.cached_tokens).sum();
     // AL-06: only priced rows contribute to the sum; unknown cost is counted
     // and disclosed instead of being folded in as a measured zero.
-    let total_cost: u64 = evidence.usage.iter().filter_map(|row| row.cost_micros).sum();
+    let total_cost: u64 = evidence
+        .usage
+        .iter()
+        .filter_map(|row| row.cost_micros)
+        .sum();
     let unpriced: usize = evidence
         .usage
         .iter()

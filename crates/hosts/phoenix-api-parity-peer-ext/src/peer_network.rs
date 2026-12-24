@@ -2552,10 +2552,7 @@ mod peer_turn_tests {
             .await
             .expect("the first turn is admitted");
         let second = PeerAgentTurnGuard::acquire(std::sync::Arc::clone(&admission), 1).await;
-        assert!(
-            second.is_err(),
-            "a turn beyond capacity must be refused"
-        );
+        assert!(second.is_err(), "a turn beyond capacity must be refused");
         drop(first);
         assert_eq!(*admission.lock().await, 0);
     }

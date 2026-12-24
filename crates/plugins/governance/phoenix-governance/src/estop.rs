@@ -101,7 +101,12 @@ impl EstopController {
 
     /// Raise a persisted stop for `scope` (`global` or `owner`) on behalf of
     /// the authenticated operator.
-    pub async fn engage(&self, scope: &str, reason: &str, operator_id: &str) -> Result<EstopStatus> {
+    pub async fn engage(
+        &self,
+        scope: &str,
+        reason: &str,
+        operator_id: &str,
+    ) -> Result<EstopStatus> {
         let scope = scope.trim();
         if scope != SCOPE_GLOBAL && scope != SCOPE_OWNER {
             return Err(PhoenixError::Invalid(format!(
@@ -329,4 +334,3 @@ mod tests {
             .is_none());
     }
 }
-

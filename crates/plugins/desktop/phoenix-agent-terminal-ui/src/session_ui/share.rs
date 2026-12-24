@@ -26,7 +26,6 @@ pub(super) enum TracesLoginIntent {
 }
 
 impl SessionUi {
-
     pub(super) fn spawn_update(&mut self, view: &mut AgentView) {
         let Some(update) = self.update_commands.clone() else {
             self.note("/update is not available in this client yet", view);
@@ -111,28 +110,26 @@ impl SessionUi {
                 self.enable_traces(&traces, session_file.as_deref(), view)
                     .await?;
             }
-            "preview" => {
-                match traces.0.preview(session_file.as_deref()).await {
-                    crate::traces::TracePreviewOutcome::Ready(info) => {
-                        let rows = crate::traces::preview_block(&info);
-                        self.open_info_panel(view, None, InfoContent::Rows(rows));
-                        self.track_menu_opened("traces", "command");
-                    }
-                    crate::traces::TracePreviewOutcome::NoSessionFile => {
-                        self.note(
+            "preview" => match traces.0.preview(session_file.as_deref()).await {
+                crate::traces::TracePreviewOutcome::Ready(info) => {
+                    let rows = crate::traces::preview_block(&info);
+                    self.open_info_panel(view, None, InfoContent::Rows(rows));
+                    self.track_menu_opened("traces", "command");
+                }
+                crate::traces::TracePreviewOutcome::NoSessionFile => {
+                    self.note(
                             "Trace preview is unavailable until the current session has a persisted assistant response.",
                             view,
                         );
-                    }
-                    crate::traces::TracePreviewOutcome::EmptySession => {
-                        self.note("The current trace is empty.", view);
-                    }
-                    crate::traces::TracePreviewOutcome::Invalid { message }
-                    | crate::traces::TracePreviewOutcome::Failed { message } => {
-                        self.note(&format!("Trace preview failed: {message}."), view);
-                    }
                 }
-            }
+                crate::traces::TracePreviewOutcome::EmptySession => {
+                    self.note("The current trace is empty.", view);
+                }
+                crate::traces::TracePreviewOutcome::Invalid { message }
+                | crate::traces::TracePreviewOutcome::Failed { message } => {
+                    self.note(&format!("Trace preview failed: {message}."), view);
+                }
+            },
             "upload" | "upload-current" => {
                 let credential = traces.0.credential().await;
                 if credential.is_none() {

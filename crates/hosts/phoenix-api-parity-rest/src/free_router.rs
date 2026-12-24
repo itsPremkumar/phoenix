@@ -63,7 +63,9 @@ pub enum FreeRouterUnavailable {
         count: usize,
         retry_after_seconds: f64,
     },
-    ModelNotOffered { model: String },
+    ModelNotOffered {
+        model: String,
+    },
     NoDiscovery,
 }
 
@@ -1055,13 +1057,20 @@ auth_type = "api_key"
     #[test]
     fn an_unset_key_is_not_a_keyless_declaration() {
         let gateways = keyless_gateways(
-            vec![provider("keyed"), provider("keyless"), provider("unprofiled")],
+            vec![
+                provider("keyed"),
+                provider("keyless"),
+                provider("unprofiled"),
+            ],
             &profiles(),
             [],
         );
         assert_eq!(
             gateways,
-            vec![("keyless".to_string(), "https://keyless.example/v1".to_string())],
+            vec![(
+                "keyless".to_string(),
+                "https://keyless.example/v1".to_string()
+            )],
             "only the declared keyless provider may be offered to the free router"
         );
     }
@@ -1072,15 +1081,27 @@ auth_type = "api_key"
             vec![provider("keyless")],
             &profiles(),
             [
-                ("keyless".to_string(), "https://keyless.example/v1".to_string()),
-                ("vireonix".to_string(), "https://vireonix.example/v1".to_string()),
+                (
+                    "keyless".to_string(),
+                    "https://keyless.example/v1".to_string(),
+                ),
+                (
+                    "vireonix".to_string(),
+                    "https://vireonix.example/v1".to_string(),
+                ),
             ],
         );
         assert_eq!(
             gateways,
             vec![
-                ("keyless".to_string(), "https://keyless.example/v1".to_string()),
-                ("vireonix".to_string(), "https://vireonix.example/v1".to_string()),
+                (
+                    "keyless".to_string(),
+                    "https://keyless.example/v1".to_string()
+                ),
+                (
+                    "vireonix".to_string(),
+                    "https://vireonix.example/v1".to_string()
+                ),
             ]
         );
     }

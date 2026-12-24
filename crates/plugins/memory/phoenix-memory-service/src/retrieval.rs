@@ -97,8 +97,6 @@ impl Reranker for TrustReranker {
 
 pub use phoenix_memory_types::embedder::{embedder_for, HashingEmbedder, NullEmbedder};
 
-
-
 pub fn match_expression(query: &str) -> Option<String> {
     let terms: Vec<String> = query
         .split(|character: char| !character.is_alphanumeric())

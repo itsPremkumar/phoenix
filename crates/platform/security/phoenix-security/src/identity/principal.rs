@@ -90,21 +90,9 @@ macro_rules! id_type {
     };
 }
 
-id_type!(
-    UserId,
-    "usr",
-    "user"
-);
-id_type!(
-    SessionId,
-    "ses",
-    "session"
-);
-id_type!(
-    TokenId,
-    "pat",
-    "token"
-);
+id_type!(UserId, "usr", "user");
+id_type!(SessionId, "ses", "session");
+id_type!(TokenId, "pat", "token");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

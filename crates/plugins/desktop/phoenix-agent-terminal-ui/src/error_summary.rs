@@ -179,7 +179,9 @@ mod tests {
     #[test]
     fn inline_login_recovery_keeps_the_normal_error_paths() {
         assert_eq!(
-            format_inline_login_recovery_message("Authentication failed for \"phoenix-inference\"."),
+            format_inline_login_recovery_message(
+                "Authentication failed for \"phoenix-inference\"."
+            ),
             None
         );
         assert_eq!(

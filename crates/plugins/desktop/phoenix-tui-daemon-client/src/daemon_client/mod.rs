@@ -55,9 +55,17 @@ pub enum DaemonClientEvent {
         active_session_id: String,
         reason: String,
     },
-    DirectLinkLost { active_session_id: String },
-    SessionListItem { session: Value, request_id: String },
-    SessionListProgress { loaded: u64, total: u64 },
+    DirectLinkLost {
+        active_session_id: String,
+    },
+    SessionListItem {
+        session: Value,
+        request_id: String,
+    },
+    SessionListProgress {
+        loaded: u64,
+        total: u64,
+    },
     DaemonClosing {
         reason: String,
         update: Option<DaemonClosingUpdate>,
@@ -122,7 +130,9 @@ pub enum DaemonClientEvent {
         error: String,
     },
     /// The daemon detached the session from this client.
-    SessionDetached { active_session_id: String },
+    SessionDetached {
+        active_session_id: String,
+    },
 }
 
 pub(crate) fn client_event_from_value(value: &Value) -> Option<DaemonClientEvent> {
@@ -266,7 +276,10 @@ pub(crate) fn client_event_from_value(value: &Value) -> Option<DaemonClientEvent
         "session_snapshot_chunk" => Some(DaemonClientEvent::SnapshotChunk {
             active_session_id: frame_session_id(value),
             snapshot_id: frame_string(value, "snapshotId"),
-            index: value.get("index").and_then(Value::as_u64).unwrap_or_default(),
+            index: value
+                .get("index")
+                .and_then(Value::as_u64)
+                .unwrap_or_default(),
             messages: value
                 .get("messages")
                 .and_then(Value::as_array)

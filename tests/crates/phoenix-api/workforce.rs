@@ -68,8 +68,7 @@ impl Client {
                             "password": "correct horse battery staple"
                         })
                         .to_string(),
-                    ))
-                    ?,
+                    ))?,
             )
             .await?;
         let login = app
@@ -83,16 +82,14 @@ impl Client {
                             "password": "correct horse battery staple"
                         })
                         .to_string(),
-                    ))
-                    ?,
+                    ))?,
             )
             .await?;
         let cookie = login
             .headers()
             .get(header::SET_COOKIE)
             .ok_or_else(|| std::io::Error::other("login response did not set a cookie"))?
-            .to_str()
-            ?
+            .to_str()?
             .split(';')
             .next()
             .ok_or_else(|| std::io::Error::other("login cookie was empty"))?
@@ -182,7 +179,8 @@ async fn create_bot(client: &Client, name: &str) -> String {
 }
 
 #[tokio::test]
-async fn a_declared_capability_is_requested_and_never_granted() -> Result<(), Box<dyn std::error::Error>> {
+async fn a_declared_capability_is_requested_and_never_granted(
+) -> Result<(), Box<dyn std::error::Error>> {
     let (client, _store) = Client::new().await?;
     let bot_id = create_bot(&client, "alpha").await;
 
@@ -321,7 +319,8 @@ async fn a_routine_is_created_and_removed() -> Result<(), Box<dyn std::error::Er
 }
 
 #[tokio::test]
-async fn the_organisation_chart_groups_bots_by_department() -> Result<(), Box<dyn std::error::Error>> {
+async fn the_organisation_chart_groups_bots_by_department() -> Result<(), Box<dyn std::error::Error>>
+{
     let (client, _store) = Client::new().await?;
     create_bot(&client, "alpha").await;
     create_bot(&client, "beta").await;
@@ -341,7 +340,8 @@ async fn the_organisation_chart_groups_bots_by_department() -> Result<(), Box<dy
 }
 
 #[tokio::test]
-async fn a_bot_can_be_cloned_and_the_clone_is_independent() -> Result<(), Box<dyn std::error::Error>> {
+async fn a_bot_can_be_cloned_and_the_clone_is_independent() -> Result<(), Box<dyn std::error::Error>>
+{
     let (client, _store) = Client::new().await?;
     let bot_id = create_bot(&client, "alpha").await;
 
@@ -381,7 +381,8 @@ async fn an_escalation_pauses_the_bot() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[tokio::test]
-async fn the_subagent_control_plane_spawns_and_completes_a_subagent() -> Result<(), Box<dyn std::error::Error>> {
+async fn the_subagent_control_plane_spawns_and_completes_a_subagent(
+) -> Result<(), Box<dyn std::error::Error>> {
     let (client, _store) = Client::new().await?;
 
     let spawned = client
@@ -537,7 +538,8 @@ async fn create_running_swarm(
 }
 
 #[tokio::test]
-async fn restart_recovery_resume_on_a_running_swarm_returns_ok_and_leaves_state_running() -> Result<(), Box<dyn std::error::Error>> {
+async fn restart_recovery_resume_on_a_running_swarm_returns_ok_and_leaves_state_running(
+) -> Result<(), Box<dyn std::error::Error>> {
     let (client, store) = Client::local_operator().await?;
     let swarm_id = create_running_swarm(&client, &store).await?;
 
@@ -565,7 +567,8 @@ async fn restart_recovery_resume_on_a_running_swarm_returns_ok_and_leaves_state_
 }
 
 #[tokio::test]
-async fn generic_resume_swarm_on_a_running_swarm_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+async fn generic_resume_swarm_on_a_running_swarm_is_refused(
+) -> Result<(), Box<dyn std::error::Error>> {
     let (client, store) = Client::local_operator().await?;
     let swarm_id = create_running_swarm(&client, &store).await?;
 

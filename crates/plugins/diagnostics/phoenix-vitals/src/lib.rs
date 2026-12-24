@@ -18,19 +18,32 @@ pub use plugin::VitalsPlugin;
 /// a `f32` exactly); the remaining casts live only in this module.
 mod samples {
     /// A byte, packet or rate count as a wide sample.
-    #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "metric samples are approximate by definition; one documented boundary instead of per-site casts")]
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::as_conversions,
+        reason = "metric samples are approximate by definition; one documented boundary instead of per-site casts"
+    )]
     pub(super) fn wide(value: u64) -> f64 {
         value as f64
     }
 
     /// A computed percentage as the `f32` the wire types carry.
-    #[expect(clippy::cast_possible_truncation, clippy::as_conversions, reason = "metric samples are approximate by definition; one documented boundary instead of per-site casts")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::as_conversions,
+        reason = "metric samples are approximate by definition; one documented boundary instead of per-site casts"
+    )]
     pub(super) fn narrow(value: f64) -> f32 {
         value as f32
     }
 
     /// A percentage as the integer an alert carries.
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::as_conversions, reason = "metric samples are approximate by definition; one documented boundary instead of per-site casts")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::as_conversions,
+        reason = "metric samples are approximate by definition; one documented boundary instead of per-site casts"
+    )]
     pub(super) fn count(value: f32) -> u64 {
         f64::from(value) as u64
     }
@@ -351,7 +364,9 @@ impl Sampler {
                     memory_percent: if total_memory == 0 {
                         0.0
                     } else {
-                        samples::narrow(samples::wide(process.memory()) / samples::wide(total_memory) * 100.0)
+                        samples::narrow(
+                            samples::wide(process.memory()) / samples::wide(total_memory) * 100.0,
+                        )
                     },
                     cpu_percent: process.cpu_usage().clamp(0.0, 100.0),
                     uptime_seconds,
@@ -659,10 +674,8 @@ impl Sampler {
     }
 
     pub fn disk_for(&self, path: &Path) -> Option<DiskSpace> {
-        let target = std::fs::canonicalize(path).map_or_else(
-            |_| path.to_path_buf(),
-            strip_verbatim_prefix,
-        );
+        let target =
+            std::fs::canonicalize(path).map_or_else(|_| path.to_path_buf(), strip_verbatim_prefix);
         let mut best: Option<(std::path::PathBuf, u64, u64)> = None;
         for disk in self.disks.list() {
             let mount = disk.mount_point();
@@ -859,9 +872,9 @@ fn query_nvidia_gpus() -> Vec<SystemGpu> {
                 memory_used_mb: used,
                 memory_total_mb: total,
                 memory_percent: match (used, total) {
-                    (Some(used), Some(total)) if total > 0 => {
-                        Some(samples::narrow(samples::wide(used) / samples::wide(total) * 100.0))
-                    }
+                    (Some(used), Some(total)) if total > 0 => Some(samples::narrow(
+                        samples::wide(used) / samples::wide(total) * 100.0,
+                    )),
                     _ => None,
                 },
                 temperature_c: parse(temperature_text),

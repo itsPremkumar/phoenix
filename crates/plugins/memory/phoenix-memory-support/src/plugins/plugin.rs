@@ -9,8 +9,8 @@ use phoenix_plugins::{
 };
 
 use crate::{
-    ConsolidationService, ContextAssembler, FailureRecoveryService, HybridRetriever, MemoryService, MemoryServiceBinding,
-    PreferenceService, Reranker, TrustReranker,
+    ConsolidationService, ContextAssembler, FailureRecoveryService, HybridRetriever, MemoryService,
+    MemoryServiceBinding, PreferenceService, Reranker, TrustReranker,
 };
 
 pub const MEMORY_RERANKER_REGISTRY_PLUGIN: &str = "phoenix.memory.reranker.registry";
@@ -311,10 +311,6 @@ impl PhoenixPlugin for MemoryRetrievalPlugin {
         Ok(())
     }
 }
-
-
-
-
 
 pub struct MemoryPlugin {
     manifest: PluginManifest,
@@ -845,4 +841,3 @@ mod tests {
         ));
     }
 }
-

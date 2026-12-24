@@ -189,7 +189,10 @@ async fn an_authored_skill_never_appears_for_another_bot() {
 
     let alpha_skills = skills(&fixture.app, alpha_id).await;
     let beta_skills = skills(&fixture.app, beta_id).await;
-    assert_eq!(authored_names(&alpha_skills), vec!["alpha-only".to_string()]);
+    assert_eq!(
+        authored_names(&alpha_skills),
+        vec!["alpha-only".to_string()]
+    );
     assert_eq!(authored_names(&beta_skills), vec!["beta-only".to_string()]);
     assert!(authored_entry(&alpha_skills, "beta-only").is_none());
     assert!(authored_entry(&beta_skills, "alpha-only").is_none());
@@ -222,8 +225,14 @@ async fn enable_disable_and_remove_are_scoped_to_one_bot() {
     assert_eq!(enabled.status(), StatusCode::OK);
     let alpha_skills = skills(&fixture.app, alpha_id).await;
     let beta_skills = skills(&fixture.app, beta_id).await;
-    assert_eq!(authored_entry(&alpha_skills, "shared").expect("entry")["state"], "enabled");
-    assert_eq!(authored_entry(&beta_skills, "shared").expect("entry")["state"], "disabled");
+    assert_eq!(
+        authored_entry(&alpha_skills, "shared").expect("entry")["state"],
+        "enabled"
+    );
+    assert_eq!(
+        authored_entry(&beta_skills, "shared").expect("entry")["state"],
+        "disabled"
+    );
 
     let disabled = request(
         &fixture.app,
@@ -234,7 +243,10 @@ async fn enable_disable_and_remove_are_scoped_to_one_bot() {
     .await;
     assert_eq!(disabled.status(), StatusCode::OK);
     let alpha_skills = skills(&fixture.app, alpha_id).await;
-    assert_eq!(authored_entry(&alpha_skills, "shared").expect("entry")["state"], "disabled");
+    assert_eq!(
+        authored_entry(&alpha_skills, "shared").expect("entry")["state"],
+        "disabled"
+    );
 
     let removed = request(
         &fixture.app,
@@ -250,7 +262,11 @@ async fn enable_disable_and_remove_are_scoped_to_one_bot() {
     assert!(!fixture.bot_root(alpha_id).join("shared").exists());
     // The other bot's copy and selection are untouched.
     assert!(authored_entry(&beta_skills, "shared").is_some());
-    assert!(fixture.bot_root(beta_id).join("shared").join("SKILL.md").exists());
+    assert!(fixture
+        .bot_root(beta_id)
+        .join("shared")
+        .join("SKILL.md")
+        .exists());
 
     fixture.cleanup().await;
 }
@@ -368,7 +384,10 @@ async fn workshop_proposals_land_in_the_bots_own_workspace() {
     assert_eq!(approved.status(), StatusCode::OK);
     let alpha_skills = skills(&fixture.app, alpha_id).await;
     let beta_skills = skills(&fixture.app, beta_id).await;
-    assert_eq!(authored_entry(&alpha_skills, "triage-prs").expect("entry")["state"], "disabled");
+    assert_eq!(
+        authored_entry(&alpha_skills, "triage-prs").expect("entry")["state"],
+        "disabled"
+    );
     assert!(authored_entry(&beta_skills, "triage-prs").is_none());
 
     fixture.cleanup().await;
@@ -399,7 +418,13 @@ async fn another_owners_bot_is_not_reachable() {
         .await
         .expect("create another owner's bot");
 
-    let hidden = request(&fixture.app, "GET", &format!("/api/bots/{}/skills", foreign.id), None).await;
+    let hidden = request(
+        &fixture.app,
+        "GET",
+        &format!("/api/bots/{}/skills", foreign.id),
+        None,
+    )
+    .await;
     assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
     let hidden_write = request(
         &fixture.app,

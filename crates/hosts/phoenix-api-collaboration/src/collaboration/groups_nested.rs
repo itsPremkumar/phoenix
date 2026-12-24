@@ -81,7 +81,10 @@ async fn list_parents(
     let parents = match state.group_graph().list_group_parents(&group.id).await {
         Ok(parents) => parents,
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error.to_string(),
+            );
         }
     };
     let mut parents = parents;
@@ -142,7 +145,9 @@ async fn remove_parent(
     {
         Ok(true) => Json(json!({"data": {"removed": true}})).into_response(),
         Ok(false) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no such parent link"),
-        Err(why) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, why.to_string()),
+        Err(why) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, why.to_string())
+        }
     }
 }
 
@@ -160,7 +165,9 @@ async fn get_authority_parent(
         Ok(parent) => {
             Json(json!({"data": {"group": name, "authority_parent": parent}})).into_response()
         }
-        Err(why) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, why.to_string()),
+        Err(why) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, why.to_string())
+        }
     }
 }
 

@@ -11,7 +11,6 @@ pub const SETTINGS_CONFLICT_PREFIX: &str = "conflict: ";
 
 #[async_trait]
 pub trait BotProfileRepository: Send + Sync {
-
     /// A view of this repository bound to one owner scope.
     ///
     /// Every read, update and delete through the returned repository filters
@@ -37,27 +36,13 @@ pub trait BotProfileRepository: Send + Sync {
     async fn get_performance(&self, id_or_name: &str) -> Result<BotPerformance, String>;
 
     async fn create_bot(&self, request: NewBot) -> Result<BotProfile, String>;
-    async fn patch_bot(
-        &self,
-        id: &str,
-        patch: BotPatch,
-        actor: &str,
-    ) -> Result<BotProfile, String>;
+    async fn patch_bot(&self, id: &str, patch: BotPatch, actor: &str)
+        -> Result<BotProfile, String>;
 
-    async fn pause_bot(
-        &self,
-        id: &str,
-        reason: &str,
-        actor: &str,
-    ) -> Result<BotProfile, String>;
+    async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotProfile, String>;
     async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotProfile, String>;
     async fn wake_bot(&self, id: &str, actor: &str) -> Result<BotProfile, String>;
-    async fn archive_bot(
-        &self,
-        id: &str,
-        reason: &str,
-        actor: &str,
-    ) -> Result<BotProfile, String>;
+    async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotProfile, String>;
     async fn delete_bot(&self, id: &str, actor: &str) -> Result<bool, String>;
     async fn transition_bot(
         &self,
@@ -88,10 +73,7 @@ pub trait BotProfileRepository: Send + Sync {
         actor: &str,
     ) -> Result<KillSwitchState, String>;
 
-    async fn get_model_config(
-        &self,
-        bot_name: &str,
-    ) -> Result<Option<BotModelConfig>, String>;
+    async fn get_model_config(&self, bot_name: &str) -> Result<Option<BotModelConfig>, String>;
     async fn set_model_config(&self, config: BotModelConfig) -> Result<BotModelConfig, String>;
     async fn clear_model_config(&self, bot_name: &str) -> Result<bool, String>;
     async fn list_routines(&self, bot_name: &str) -> Result<Vec<BotRoutine>, String>;

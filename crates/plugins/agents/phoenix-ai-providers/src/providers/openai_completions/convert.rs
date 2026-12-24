@@ -22,7 +22,11 @@ use crate::types::{
 use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
 
 #[allow(clippy::too_many_lines)]
-pub(crate) fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompat) -> Vec<Value> {
+pub(crate) fn convert_messages(
+    model: &Model,
+    context: &Context,
+    compat: &ResolvedCompat,
+) -> Vec<Value> {
     use crate::types::Message;
     let mut params: Vec<Value> = Vec::new();
 
@@ -318,7 +322,9 @@ fn convert_assistant_message(
         Some(Value::Array(array)) => !array.is_empty(),
         Some(_) => true,
     };
-    if !has_content && !assistant_msg.contains_key("tool_calls") && replay_reasoning_details.is_empty()
+    if !has_content
+        && !assistant_msg.contains_key("tool_calls")
+        && replay_reasoning_details.is_empty()
     {
         return None;
     }
@@ -352,7 +358,10 @@ fn apply_thinking_content(
             }]),
         );
         for block in text_blocks {
-            if let Some(content) = assistant_msg.get_mut("content").and_then(Value::as_array_mut) {
+            if let Some(content) = assistant_msg
+                .get_mut("content")
+                .and_then(Value::as_array_mut)
+            {
                 content.push(json!({
                     "type": "text",
                     "text": sanitize_surrogates(&block.text),

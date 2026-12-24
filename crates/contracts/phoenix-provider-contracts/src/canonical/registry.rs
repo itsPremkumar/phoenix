@@ -1,11 +1,11 @@
 use super::CanonicalModel;
 use anyhow::{bail, Context, Result};
 use futures::StreamExt;
-use std::sync::LazyLock;
 use reqwest::header::{ETAG, IF_NONE_MATCH};
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::sync::{RwLock, RwLockReadGuard};
 use std::time::Duration;
 
@@ -23,8 +23,8 @@ pub const GENERATED_CATALOG_FILE_ENV: &str = "PHOENIX_MODEL_CATALOG_FILE";
 /// path under the current directory / executable ancestors.
 #[must_use]
 pub fn runtime_catalog_path() -> Option<PathBuf> {
-    if let Some(override_path) = std::env::var_os(GENERATED_CATALOG_FILE_ENV)
-        .filter(|value| !value.is_empty())
+    if let Some(override_path) =
+        std::env::var_os(GENERATED_CATALOG_FILE_ENV).filter(|value| !value.is_empty())
     {
         return Some(PathBuf::from(override_path));
     }
@@ -76,8 +76,7 @@ impl Deref for CanonicalModelRegistryGuard {
         // registry, and activation never stores an `Err`, so the empty
         // fallback below is unreachable; it keeps the deref total without a
         // panic in the guard's hot path.
-        static EMPTY: LazyLock<CanonicalModelRegistry> =
-            LazyLock::new(CanonicalModelRegistry::new);
+        static EMPTY: LazyLock<CanonicalModelRegistry> = LazyLock::new(CanonicalModelRegistry::new);
         match self.0.as_ref() {
             Ok(registry) => registry,
             Err(_) => &EMPTY,
@@ -261,7 +260,8 @@ pub fn activate_from_generated_file(path: impl AsRef<Path>) -> Result<bool> {
     if !path.is_file() {
         return Ok(false);
     }
-    let content = std::fs::read_to_string(path).context("Failed to read generated model catalog")?;
+    let content =
+        std::fs::read_to_string(path).context("Failed to read generated model catalog")?;
     activate_from_runtime(&content)?;
     Ok(true)
 }
@@ -523,7 +523,9 @@ mod tests {
         assert!(activate_from_runtime("{not json").is_err());
         assert!(activate_from_runtime(r#"{"wrong_key":[]}"#).is_err());
         assert_eq!(
-            CanonicalModelRegistry::bundled().expect("registry intact").count(),
+            CanonicalModelRegistry::bundled()
+                .expect("registry intact")
+                .count(),
             baseline
         );
 

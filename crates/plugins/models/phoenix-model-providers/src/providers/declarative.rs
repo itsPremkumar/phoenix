@@ -222,12 +222,12 @@ pub fn parse_provider_overlay(catalog_json: &str) -> Result<Vec<DeclarativeProvi
     };
     entries
         .iter()
-        .map(|entry| {
-            match serde_json::from_value::<DeclarativeProviderConfig>(entry.clone()) {
+        .map(
+            |entry| match serde_json::from_value::<DeclarativeProviderConfig>(entry.clone()) {
                 Ok(config) => Ok(config),
                 Err(_) => provider_from_toml_record(entry),
-            }
-        })
+            },
+        )
         .collect()
 }
 
@@ -966,24 +966,25 @@ mod tests {
         assert_eq!(replaced.base_url, "https://overlay.example/v1");
         assert_eq!(replaced.display_name, "Runtime Overlay");
 
-        let extra = parse_provider_overlay(&overlay_json("new_runtime_provider", "https://new.example"))
-            .expect("new provider");
+        let extra =
+            parse_provider_overlay(&overlay_json("new_runtime_provider", "https://new.example"))
+                .expect("new provider");
         let extended = merge_provider_overlays(base.clone(), extra);
         assert_eq!(extended.len(), base.len() + 1);
     }
 
     #[test]
     fn runtime_loader_keeps_the_legacy_path_when_v2_is_off_or_source_is_empty() {
-        let source = TestSource(Some(overlay_json(
-            "groq",
-            "https://overlay.example/v1",
-        )));
+        let source = TestSource(Some(overlay_json("groq", "https://overlay.example/v1")));
         let legacy = fixed_provider_configs().expect("legacy providers");
         let off = fixed_provider_configs_with_overlay(&source, false).expect("off path");
         assert_eq!(off.len(), legacy.len());
-        assert!(!off.iter().any(|config| config.base_url.contains("overlay.example")));
+        assert!(!off
+            .iter()
+            .any(|config| config.base_url.contains("overlay.example")));
 
-        let empty = fixed_provider_configs_with_overlay(&TestSource(None), true).expect("no source");
+        let empty =
+            fixed_provider_configs_with_overlay(&TestSource(None), true).expect("no source");
         assert_eq!(empty.len(), legacy.len());
 
         let on = fixed_provider_configs_with_overlay(&source, true).expect("on path");
@@ -997,10 +998,7 @@ mod tests {
         let legacy = fixed_provider_configs_base().expect("legacy providers");
 
         // The default composition path prefers the service overlay.
-        let source = TestSource(Some(overlay_json(
-            "groq",
-            "https://overlay.example/v1",
-        )));
+        let source = TestSource(Some(overlay_json("groq", "https://overlay.example/v1")));
         let default = fixed_provider_configs_from_service(&source).expect("default service path");
         assert_eq!(default.len(), legacy.len());
         assert!(default

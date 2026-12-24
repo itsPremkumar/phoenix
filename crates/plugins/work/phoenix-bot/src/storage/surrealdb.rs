@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use super::projection::stored_string_list;
 use super::repository::{BotProfileRepository, SETTINGS_CONFLICT_PREFIX};
-use crate::domain::*;
 use crate::domain::HEARTBEAT_STALE_SECONDS;
+use crate::domain::*;
 use crate::presets::get_role_preset;
 
 pub struct SurrealBotStore {
@@ -188,7 +188,6 @@ impl SurrealBotStore {
 
 #[async_trait]
 impl BotProfileRepository for SurrealBotStore {
-
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn BotProfileRepository> {
         Arc::new(SurrealBotStore {
             core_repo: self.core_repo.scoped_to(owner_id),
@@ -381,12 +380,7 @@ impl BotProfileRepository for SurrealBotStore {
         Ok(Self::to_domain_bot(row))
     }
 
-    async fn pause_bot(
-        &self,
-        id: &str,
-        reason: &str,
-        actor: &str,
-    ) -> Result<BotProfile, String> {
+    async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotProfile, String> {
         let row = self
             .core_repo
             .pause_bot(id, reason, actor)
@@ -413,12 +407,7 @@ impl BotProfileRepository for SurrealBotStore {
         Ok(Self::to_domain_bot(row))
     }
 
-    async fn archive_bot(
-        &self,
-        id: &str,
-        reason: &str,
-        actor: &str,
-    ) -> Result<BotProfile, String> {
+    async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotProfile, String> {
         let row = self
             .core_repo
             .archive_bot(id, reason, actor)
@@ -464,7 +453,11 @@ impl BotProfileRepository for SurrealBotStore {
                 }
                 BotVerb::Archive => {
                     self.core_repo
-                        .archive_bot(&current.id, reason.unwrap_or("archived by the operator"), actor)
+                        .archive_bot(
+                            &current.id,
+                            reason.unwrap_or("archived by the operator"),
+                            actor,
+                        )
                         .await
                 }
             }
@@ -558,10 +551,7 @@ impl BotProfileRepository for SurrealBotStore {
         Ok(kill_switch_state(row))
     }
 
-    async fn get_model_config(
-        &self,
-        bot_name: &str,
-    ) -> Result<Option<BotModelConfig>, String> {
+    async fn get_model_config(&self, bot_name: &str) -> Result<Option<BotModelConfig>, String> {
         let Some(config) = &self.config_repo else {
             return Ok(None);
         };
@@ -589,7 +579,9 @@ impl BotProfileRepository for SurrealBotStore {
             params,
             updated_at: Utc::now().to_rfc3339(),
         };
-        repo.set_model_config(&row).await.map_err(|e| e.to_string())?;
+        repo.set_model_config(&row)
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(config)
     }
 
@@ -1146,7 +1138,10 @@ mod health_tests {
     fn a_missing_heartbeat_is_idle_and_not_responsive() {
         let row = row_for(&bot("quill", None));
         assert_eq!(row.liveness, "idle");
-        assert!(!row.is_responsive, "nothing answered, so nothing is responsive");
+        assert!(
+            !row.is_responsive,
+            "nothing answered, so nothing is responsive"
+        );
         assert_eq!(row.seconds_since_heartbeat, None);
         assert!(!row.heartbeat_parse_error);
     }
@@ -1185,7 +1180,9 @@ mod health_tests {
 
     #[test]
     fn the_summary_is_counted_from_the_rows() {
-        let idle: Vec<BotHealthRow> = (0..13).map(|index| row_for(&bot(&format!("bot{index}"), None))).collect();
+        let idle: Vec<BotHealthRow> = (0..13)
+            .map(|index| row_for(&bot(&format!("bot{index}"), None)))
+            .collect();
         let summary = health_summary(&idle);
         assert_eq!(summary.total, 13);
         // A fleet that never heartbeated has no healthy member, and the
@@ -1209,14 +1206,20 @@ mod health_tests {
         let now = Utc::now();
         let mut paused = bot("paused", Some(0));
         paused.paused = true;
-        let row = classify_health(&paused, read_heartbeat(Some(now.to_rfc3339()).as_deref(), now));
+        let row = classify_health(
+            &paused,
+            read_heartbeat(Some(now.to_rfc3339()).as_deref(), now),
+        );
         assert_eq!(row.liveness, "paused");
         assert!(!row.is_responsive);
 
         let mut archived = bot("archived", Some(0));
         archived.state = BotState::Archived;
         archived.alive = false;
-        let row = classify_health(&archived, read_heartbeat(Some(now.to_rfc3339()).as_deref(), now));
+        let row = classify_health(
+            &archived,
+            read_heartbeat(Some(now.to_rfc3339()).as_deref(), now),
+        );
         assert_eq!(row.liveness, "archived");
         assert!(!row.is_responsive);
     }
@@ -1250,7 +1253,9 @@ mod health_tests {
     }
 
     fn rows(count: usize) -> Vec<phoenix_storage_surrealdb::BotRow> {
-        (0..count).map(|index| bot_row(&format!("bot{index}"))).collect()
+        (0..count)
+            .map(|index| bot_row(&format!("bot{index}")))
+            .collect()
     }
 
     #[test]
@@ -1276,7 +1281,10 @@ mod health_tests {
     #[test]
     fn the_store_count_decides_whether_a_full_page_is_the_whole_fleet() {
         let complete = health_overview_from_rows(rows(4), Some(4), 4, false, Utc::now());
-        assert!(!complete.truncated, "the count proves the page is everything");
+        assert!(
+            !complete.truncated,
+            "the count proves the page is everything"
+        );
 
         let capped = health_overview_from_rows(rows(4), Some(9), 4, false, Utc::now());
         assert!(capped.truncated, "nine bots never fit in a four-row page");

@@ -583,15 +583,15 @@ impl MistralStreamState {
                 });
             }
             Value::Object(_) if item.get("type").and_then(Value::as_str) == Some("thinking") => {
-                let delta_text = item
-                    .get("thinking")
-                    .and_then(Value::as_array)
-                    .map_or_else(String::new, |parts| {
+                let delta_text = item.get("thinking").and_then(Value::as_array).map_or_else(
+                    String::new,
+                    |parts| {
                         parts
                             .iter()
                             .filter_map(|part| part.get("text").and_then(Value::as_str))
                             .collect::<String>()
-                    });
+                    },
+                );
                 let thinking_delta = sanitize_surrogates(&delta_text);
                 if thinking_delta.is_empty() {
                     return;

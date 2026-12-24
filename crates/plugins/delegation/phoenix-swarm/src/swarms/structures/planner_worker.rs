@@ -312,7 +312,7 @@ impl PlannerWorkerSwarm {
         serde_json::from_value(value).map_err(|e| SwarmsError::Parse(e.to_string()))
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::PlannerWorkerSwarm)
     }
 

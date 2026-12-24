@@ -35,4 +35,3 @@ pub fn router() -> Router<AppState> {
         .merge(tool_permissions::router())
         .merge(phoenix_link::router())
 }
-

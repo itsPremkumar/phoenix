@@ -373,8 +373,7 @@ impl GitLabSource {
                         if let Some(t) = self.note_trigger(kind, iid, note) {
                             push(&mut triggers, &mut seen, t);
                         }
-                    }
-                    else {
+                    } else {
                         error.get_or_insert("GitLab note is missing its parent iid".to_string());
                     }
                 }
