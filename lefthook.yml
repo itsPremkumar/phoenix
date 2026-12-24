@@ -52,6 +52,10 @@ pre-push:
       run: node scripts/docs/check-docs.mjs
     - name: documented-environment-variables
       run: node scripts/docs/check-env-vars.mjs --check
+    - name: actionlint-workflows
+      glob: ".github/workflows/*.yml"
+      # Pinned actionlint (config/versions.json); blocks invalid workflow YAML/expressions.
+      run: node scripts/qa/run-actionlint.mjs -color
     - name: changed-scope-rust
       # The script consumes Git's pre-push ref list, checks the exact pushed
       # commit in a temporary worktree, and serializes Cargo/isolated DB runs.
