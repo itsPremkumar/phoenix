@@ -4,5 +4,6 @@
   "bun": "1.5.0",
   "rust": "1.100.1",
   "surrealdb": "4.1.0",
-  "actionlint": "1.7.12"
+  "actionlint": "1.7.12",
+  "psscriptanalyzer": "1.25.0"
 }

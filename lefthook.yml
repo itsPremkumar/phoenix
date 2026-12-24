@@ -38,6 +38,8 @@ pre-push:
       run: bun x knip --no-exit-code
     - name: powershell-contract-tests
       run: powershell -NoProfile -ExecutionPolicy Bypass -File powershell/tests/Run-PowerShellTests.ps1
+    - name: powershell-static-analysis
+      run: powershell -NoProfile -ExecutionPolicy Bypass -File powershell/qa/gates/check-powershell-lint.ps1
     - name: surrealql-static-validation
       run: powershell -NoProfile -ExecutionPolicy Bypass -File powershell/qa/gates/check-surrealql.ps1
     - name: endpoint-config-drift
