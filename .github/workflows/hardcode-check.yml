@@ -146,6 +146,9 @@ jobs:
         # Guards against lockfile drift; reproducible, no full test suite.
         run: bun install --frozen-lockfile
 
+      - name: Frontend dependency audit (blocking)
+        run: node scripts/qa/bun-audit.mjs
+
       - name: Typecheck frontend (blocking)
         working-directory: frontend
         # Guards against type regressions from migrated config/endpoint constants
