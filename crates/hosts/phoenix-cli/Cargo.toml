@@ -9,14 +9,12 @@ license.workspace = true
 
 [[bin]]
 name = "phoenix"
-publish = false
 path = "./src/main.rs"
 
 # The same runtime entry point under a separate opt-in filename. On Windows a
 # running phoenix.exe is locked; isolated validation must not overwrite or stop it.
 [[bin]]
 name = "phoenix-verification"
-publish = false
 path = "./src/verification_main.rs"
 required-features = ["verification-runtime"]
 
@@ -156,3 +154,5 @@ surrealdb.workspace = true
 # The terminal interface's suspend/resume cycle stops the process group through
 # the audited SIGTSTP wrapper in phoenix-agent-types.
 phoenix-agent-types.workspace = true
+
+[lints]

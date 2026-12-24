@@ -26,3 +26,5 @@ hex.workspace = true
 surrealdb.workspace = true
 uuid.workspace = true
 tokio.workspace = true
+
+[lints]

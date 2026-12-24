@@ -41,3 +41,5 @@ phoenix-memory-retrieval = { workspace = true }
 [dev-dependencies]
 phoenix-memory-service = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
+
+[lints]

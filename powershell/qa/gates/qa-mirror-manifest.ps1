@@ -99,7 +99,7 @@ function Get-CrateManifest([string]$sourceRel, [string]$crate) {
 # ----------------------------------------------------- wired ownership corpus
 $cargoPaths = @()
 foreach ($manifest in @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter 'Cargo.toml' |
-    Where-Object { $_.FullName -notmatch '\\(target|node_modules|\.git|hermes-agent)(\\|$)' })) {
+    Where-Object { $_.FullName -notmatch '[\\/](target|node_modules|\.git|hermes-agent)([\\/]|$)' })) {
     $inTestBlock = $false
     $baseDir = Split-Path -Parent $manifest.FullName
     foreach ($line in (Get-Content -LiteralPath $manifest.FullName)) {
@@ -117,7 +117,7 @@ foreach ($manifest in @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter 
 $pathAttributes = @()
 $wiredNames = @{}
 foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $Root 'crates') -Recurse -File -Filter '*.rs' |
-    Where-Object { $_.FullName -notmatch '\\tests(\\|$)' })) {
+    Where-Object { $_.FullName -notmatch '[\\/]tests([\\/]|$)' })) {
     $text = Get-Content -LiteralPath $file.FullName -Raw
     if ($null -eq $text) { $text = '' }
     foreach ($match in [regex]::Matches([string]$text, '#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]')) {
@@ -133,7 +133,7 @@ foreach ($dir in @('tools', 'tests')) {
     $dirFull = Join-Path $Root $dir
     if (-not (Test-Directory $dirFull)) { continue }
     foreach ($file in @(Get-ChildItem -LiteralPath $dirFull -Recurse -File -Filter '*.rs' |
-        Where-Object { $_.FullName -notmatch '\\(cfg|fixtures|qa-gates|target)(\\|$)' })) {
+        Where-Object { $_.FullName -notmatch '[\\/](cfg|fixtures|qa-gates|target)([\\/]|$)' })) {
         $text = Get-Content -LiteralPath $file.FullName -Raw
         if ($null -eq $text) { $text = '' }
         Add-TestNames $wiredNames ([string]$text)

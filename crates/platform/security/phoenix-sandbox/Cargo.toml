@@ -11,7 +11,6 @@ description = "OS-enforced process sandboxing: policy, backend detection and pla
 
 [[bin]]
 name = "phoenix-sandbox-run"
-publish = false
 path = "./src/bin/phoenix-sandbox-run.rs"
 
 [dependencies]
@@ -39,3 +38,5 @@ windows-sys = { version = "0.101", features = [
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+[lints]

@@ -77,10 +77,10 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [[example]]
 name = "streaming"
-publish = false
 required-features = ["rustls-tls"]
 
 [[example]]
 name = "openai_live"
-publish = false
 required-features = ["live-websocket", "rustls-tls"]
+
+[lints]

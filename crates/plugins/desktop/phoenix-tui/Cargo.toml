@@ -44,3 +44,5 @@ libc = "0.2"
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
+
+[lints]

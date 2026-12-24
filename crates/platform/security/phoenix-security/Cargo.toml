@@ -9,7 +9,6 @@ license.workspace = true
 
 [[bin]]
 name = "bwrap"
-publish = false
 path = "./src/bin/bwrap.rs"
 
 # `harness = false` so `main` runs on the initial thread: the environment
@@ -18,7 +17,6 @@ path = "./src/bin/bwrap.rs"
 # a green run on Windows is not coverage.
 [[test]]
 name = "premain_hardening_unix"
-publish = false
 path = "tests/premain_hardening.rs"
 harness = false
 

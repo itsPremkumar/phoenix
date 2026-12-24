@@ -323,7 +323,6 @@ phoenix-sandbox-proxy = { path = "crates/platform/security/phoenix-sandbox-proxy
 # interactive toolset re-enables tree-sitter explicitly through
 # phoenix-tools' `tree-sitter` feature.
 phoenix-codegraph = { path = "crates/plugins/memory/phoenix-codegraph", default-features = false }
-phoenix-outbound-proxy = { path = "crates/platform/network/phoenix-outbound-proxy" }
 phoenix-model-providers = { path = "crates/plugins/models/phoenix-model-providers" }
 phoenix-grounding = { path = "crates/plugins/models/phoenix-grounding" }
 phoenix-api-company-core = { path = "crates/hosts/phoenix-api-company-core" }
@@ -416,15 +415,11 @@ phoenix-durable-plugin = { path = "crates/platform/durable/phoenix-durable-plugi
 phoenix-durable-api = { path = "crates/platform/durable/phoenix-durable-api" }
 phoenix-agent-types = { path = "crates/contracts/phoenix-agent-types" }
 phoenix-tui-session = { path = "crates/contracts/phoenix-tui-session" }
-phoenix-file-search = { path = "crates/plugins/tools/phoenix-file-search" }
-phoenix-sanitization = { path = "crates/platform/security/phoenix-sanitization" }
 phoenix-usage-types = { path = "crates/contracts/phoenix-usage-types" }
 phoenix-provider-types = { path = "crates/contracts/phoenix-provider-types" }
 phoenix-model-config = { path = "crates/contracts/phoenix-model-config" }
 phoenix-speech = { path = "crates/platform/speech/phoenix-speech" }
 phoenix-desktop-types = { path = "crates/contracts/phoenix-desktop-types" }
-phoenix-context-management = { path = "crates/plugins/agents/phoenix-context-management" }
-phoenix-sdk-types = { path = "crates/contracts/phoenix-sdk-types" }
 phoenix-provider-contracts = { path = "crates/contracts/phoenix-provider-contracts" }
 phoenix-agent-ai = { path = "crates/plugins/agents/phoenix-agent-ai" }
 phoenix-utils = { path = "crates/platform/runtime/phoenix-utils" }

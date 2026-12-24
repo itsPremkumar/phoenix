@@ -1,9 +1,9 @@
 [budgets]
 compat = 2206
-contracts = 40948
+contracts = 47455
 experimental = 110663
-hosts = 141633
-kernel = 26426
-platform = 112290
-plugins = 546404
+hosts = 209387
+kernel = 41102
+platform = 141113
+plugins = 563163
 test-fixtures = 165

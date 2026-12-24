@@ -52,7 +52,6 @@ tree-sitter = []
 
 [lib]
 name = "swiftide_indexing"
-publish = false
 path = "./src/lib.rs"
 
 [dependencies.anyhow]
@@ -201,3 +200,5 @@ unsafe_code = "forbid"
 level = "warn"
 priority = 0
 check-cfg = ["cfg(coverage,coverage_nightly)"]
+
+[lints]

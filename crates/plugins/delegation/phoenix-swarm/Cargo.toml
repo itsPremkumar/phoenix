@@ -56,3 +56,5 @@ http = ["dep:reqwest"]
 [dev-dependencies]
 tempfile.workspace = true
 tower = { workspace = true, features = ["util"] }
+
+[lints]

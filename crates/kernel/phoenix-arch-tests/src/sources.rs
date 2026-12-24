@@ -10,7 +10,7 @@ pub struct SourceRule {
 #[must_use]
 pub fn rules() -> Vec<SourceRule> {
     vec![SourceRule {
-        file: "crates/compat/security/phoenix-trust/src/trust.rs".to_string(),
+        file: "crates/platform/security/phoenix-security/src/trust/authority.rs".to_string(),
         forbidden: vec![
             "impl<'de> Deserialize<'de> for EffectiveTrustClass".to_string(),
             "Deserialize for EffectiveTrustClass".to_string(),

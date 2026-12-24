@@ -35,3 +35,5 @@ features = ["std"]
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]

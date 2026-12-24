@@ -30,3 +30,5 @@ uuid.workspace = true
 async-stream.workspace = true
 hex.workspace = true
 tracing.workspace = true
+
+[lints]

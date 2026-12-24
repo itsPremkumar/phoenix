@@ -11,3 +11,5 @@ publish = false
 fancy-regex = "0.21"
 regex.workspace = true
 serde_json.workspace = true
+
+[lints]

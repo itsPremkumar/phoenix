@@ -57,3 +57,5 @@ test-case = "3"
 env-lock = "1"
 wiremock = "0.6"
 flate2 = "1.1.9"
+
+[lints]

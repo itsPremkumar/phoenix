@@ -12,317 +12,254 @@ default = []
 
 [[test]]
 name = "backup_restore"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/backup.rs"
 
 [[test]]
 name = "search_features"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/search_features.rs"
 
 [[test]]
 name = "vector_quality"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/vector_quality.rs"
 
 [[test]]
 name = "bot_roster_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/bot_roster_repository.rs"
 
 [[test]]
 name = "storage_facade_regressions"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/storage_facade_regressions.rs"
 
 [[test]]
 name = "permissions"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/permissions.rs"
 
 [[test]]
 name = "task_dispatch"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/task_dispatch.rs"
 
 [[test]]
 name = "approval_continuation"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/approval_continuation.rs"
 
 [[test]]
 name = "backup_restore_integration"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/backup_restore.rs"
 
 [[test]]
 name = "e2e_tier1_tier2"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/e2e_tier1_tier2.rs"
 
 [[test]]
 name = "execution_parity"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/execution_parity.rs"
 
 [[test]]
 name = "explain_plans"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/explain_plans.rs"
 
 [[test]]
 name = "goal_loop_state"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/goal_loop_state.rs"
 
 [[test]]
 name = "group_messages"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/group_messages.rs"
 
 [[test]]
 name = "hybrid_recall"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/hybrid_recall.rs"
 
 [[test]]
 name = "mcp_task_contract"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/mcp_task_contract.rs"
 
 [[test]]
 name = "memory_substrate"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/memory_substrate.rs"
 
 [[test]]
 name = "owner_scope"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/owner_scope.rs"
 
 [[test]]
 name = "remote_sidecar_persistence"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/remote_sidecar_persistence.rs"
 
 [[test]]
 name = "restart_persistence"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/restart_persistence.rs"
 
 [[test]]
 name = "run_model_binding"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/run_model_binding.rs"
 
 [[test]]
 name = "storage_facade"
-publish = false
 path = "../../../../tests/integration/phoenix-storage-surrealdb/storage_facade.rs"
 
 [[test]]
 name = "schema_invariants"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/schema_invariants.rs"
 
 [[test]]
 name = "agent_message_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/agent_message_repository.rs"
 
 [[test]]
 name = "assistant_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/assistant_repository.rs"
 
 [[test]]
 name = "audit_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/audit_repository.rs"
 
 [[test]]
 name = "automation"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/automation.rs"
 
 [[test]]
 name = "bot_config_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/bot_config_repository.rs"
 
 [[test]]
 name = "capability_ledger"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/capability_ledger.rs"
 
 [[test]]
 name = "company_os_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/company_os_repository.rs"
 
 [[test]]
 name = "context_windows"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/context_windows.rs"
 
 [[test]]
 name = "conversation"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/conversation.rs"
 
 [[test]]
 name = "core"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/core.rs"
 
 [[test]]
 name = "cron_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/cron_repository.rs"
 
 [[test]]
 name = "cross_session"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/cross_session.rs"
 
 [[test]]
 name = "estop_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/estop_repository.rs"
 
 [[test]]
 name = "evolution_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/evolution_repository.rs"
 
 [[test]]
 name = "goal_contract_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/goal_contract_repository.rs"
 
 [[test]]
 name = "identity"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/identity.rs"
 
 [[test]]
 name = "learning_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/learning_repository.rs"
 
 [[test]]
 name = "managed_subagent_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/managed_subagent_repository.rs"
 
 [[test]]
 name = "mcp_task_notifications"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/mcp_task_notifications.rs"
 
 [[test]]
 name = "memory"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/memory.rs"
 
 [[test]]
 name = "mod_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/mod_repository.rs"
 
 [[test]]
 name = "notification_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/notification_repository.rs"
 
 [[test]]
 name = "operations_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/operations_repository.rs"
 
 [[test]]
 name = "peer_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/peer_repository.rs"
 
 [[test]]
 name = "proactive_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/proactive_repository.rs"
 
 [[test]]
 name = "projects"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/projects.rs"
 
 [[test]]
 name = "repair_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/repair_repository.rs"
 
 [[test]]
 name = "run_recovery"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/run_recovery.rs"
 
 [[test]]
 name = "run_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/run_repository.rs"
 
 [[test]]
 name = "skill_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/skill_repository.rs"
 
 [[test]]
 name = "task_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/task_repository.rs"
 
 [[test]]
 name = "tool_ledger"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/tool_ledger.rs"
 
 [[test]]
 name = "usage_dashboard"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/usage_dashboard.rs"
 
 [[test]]
 name = "usage_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/usage_repository.rs"
 
 [[test]]
 name = "workflow_repository"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/workflow_repository.rs"
 
 [[test]]
 name = "worktree"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/worktree.rs"
 
 [[test]]
 name = "war_room"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/war_room.rs"
 
 [[test]]
 name = "session_snapshot"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/session_snapshot.rs"
 
 [[test]]
 name = "delegation"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/delegation.rs"
 
 [[test]]
 name = "unification"
-publish = false
 path = "../../../../tests/crates/phoenix-storage-surrealdb/unification.rs"
 
 [dependencies]
@@ -378,3 +315,5 @@ phoenix-surreal-engine = { workspace = true }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 uuid.workspace = true
+
+[lints]

@@ -21,3 +21,5 @@ tracing.workspace = true
 phoenix-plugins.workspace = true
 tower.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

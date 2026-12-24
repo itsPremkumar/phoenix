@@ -25,3 +25,5 @@ uuid.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 futures-util.workspace = true
+
+[lints]

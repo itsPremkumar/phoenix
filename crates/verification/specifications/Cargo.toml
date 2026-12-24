@@ -11,3 +11,5 @@ path = "mod.rs"
 
 [dependencies]
 phoenix-verification-engine = { path = "../engine" }
+
+[lints]

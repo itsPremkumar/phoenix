@@ -39,3 +39,5 @@ browser = ["dep:tokio-tungstenite"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

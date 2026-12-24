@@ -39,3 +39,5 @@ path = "./src/bin/phoenix-tui-replay.rs"
 tempfile = "3"
 proptest = "1"
 vt100 = "0.18"
+
+[lints]

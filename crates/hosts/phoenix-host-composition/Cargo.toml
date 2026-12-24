@@ -108,3 +108,5 @@ tempfile.workspace = true
 # Wave 2: exercise the plugin's real axum router and a recording SDK backend.
 tower.workspace = true
 tokio-util.workspace = true
+
+[lints]

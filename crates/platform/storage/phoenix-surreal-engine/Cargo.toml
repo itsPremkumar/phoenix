@@ -17,3 +17,5 @@ phoenix-storage-schema = { workspace = true }
 phoenix-security.workspace = true
 url.workspace = true
 tracing.workspace = true
+
+[lints]
