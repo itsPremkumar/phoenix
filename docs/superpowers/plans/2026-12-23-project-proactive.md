@@ -10,7 +10,7 @@
 
 **Spec:** `PROACTIVE_FEATURES_ANALYSIS.md` (Part I catalog PF-A/B/C, Part III loop breaks B1-B8 and roadmap) and `PHOENIX_PRODUCTION_MASTER_PLAN.md` §18.2 (P01-P12 proactive trials).
 
-**Starting revision:** `06d4ab2` on `main` with the working-tree changes listed by `git status`; schema migration head is `0109`. Re-check both before starting and renumber new migrations if the head moved.
+**Starting revision:** `bb759184` on `main` before these worktree changes; schema migration head is `0123`. Re-check both before starting and renumber new migrations if the head moved.
 
 **Non-goals:** company-level features (PF-C: OKR health, portfolio analyst, leadership digest) belong to the company plan; board-level extras without a project angle (triage intelligence, duplicate merge, meeting→card intake) are follow-ups. This plan covers the project layer end to end: PF-B1 through PF-B8.
 
@@ -386,7 +386,7 @@ In `board.rs`:
 ```rust
 #[tokio::test]
 async fn fake_source_returns_the_snapshot_it_was_given() {
-    let card = sample_board_card("card-1", "doing");
+    let card = sample_board_card("card-1", "in_progress");
     let source = FakeBoardSource::new(vec![card.clone()]);
     let snapshot = source.snapshot("project:p1").await.unwrap();
     assert_eq!(snapshot.board_id, "project:p1");
@@ -414,7 +414,7 @@ async fn maps_kanban_cards_and_column_wip_into_a_board_snapshot() {
     let snapshot = source.snapshot("project:p1").await.unwrap();
     assert_eq!(snapshot.board_id, "project:p1");
     assert_eq!(snapshot.cards.len(), 1);
-    assert_eq!(snapshot.cards[0].status, "doing");
+    assert_eq!(snapshot.cards[0].status, "in_progress");
     assert_eq!(snapshot.cards[0].assignee.as_deref(), Some("bot-a"));
 }
 ```
@@ -494,7 +494,7 @@ fn board_signal_kinds_round_trip_and_are_never_autonomous() {
 #[test]
 fn a_card_in_progress_past_the_threshold_yields_one_stable_signal() {
     let now = Utc::now();
-    let old = card("card-1", "doing", now - chrono::Duration::hours(73));
+    let old = card("card-1", "in_progress", now - chrono::Duration::hours(73));
     let config = ProactiveConfig::default();
     let signals = detect(&[old.clone()], &config, now);
     assert_eq!(signals.len(), 1);
@@ -508,9 +508,9 @@ fn a_card_in_progress_past_the_threshold_yields_one_stable_signal() {
 fn a_card_exactly_at_the_threshold_and_a_fresh_card_are_quiet() {
     let now = Utc::now();
     let config = ProactiveConfig::default();
-    let boundary = card("card-2", "doing", now - chrono::Duration::hours(72));
+    let boundary = card("card-2", "in_progress", now - chrono::Duration::hours(72));
     assert!(detect(&[boundary], &config, now).is_empty());
-    let fresh = card("card-3", "doing", now - chrono::Duration::hours(1));
+    let fresh = card("card-3", "in_progress", now - chrono::Duration::hours(1));
     assert!(detect(&[fresh], &config, now).is_empty());
 }
 
@@ -593,7 +593,7 @@ fn review_boundary_and_other_columns_are_quiet() {
     let now = Utc::now();
     let config = ProactiveConfig::default();
     assert!(detect(&[card("c1", "review", now - chrono::Duration::hours(24))], &config, now).is_empty());
-    assert!(detect(&[card("c2", "doing", now - chrono::Duration::hours(100))], &config, now).is_empty());
+    assert!(detect(&[card("c2", "in_progress", now - chrono::Duration::hours(100))], &config, now).is_empty());
 }
 ```
 
@@ -721,7 +721,7 @@ Reuses the existing `SignalKind::DeadlineApproaching`.
 #[test]
 fn a_card_due_within_the_window_signals_with_its_deadline() {
     let now = Utc::now();
-    let mut card = card("card-3", "doing", now);
+    let mut card = card("card-3", "in_progress", now);
     card.deadline = Some((now + chrono::Duration::hours(24)).to_rfc3339());
     let signals = detect(&[card], &ProactiveConfig::default(), now);
     assert_eq!(signals.len(), 1);
@@ -732,7 +732,7 @@ fn a_card_due_within_the_window_signals_with_its_deadline() {
 #[test]
 fn date_only_deadlines_parse_at_end_of_day_and_done_cards_are_quiet() {
     let now = Utc::now();
-    let mut card = card("card-4", "doing", now);
+    let mut card = card("card-4", "in_progress", now);
     card.deadline = Some((now + chrono::Duration::days(1)).format("%Y-%m-%d").to_string());
     assert_eq!(detect(&[card.clone()], &ProactiveConfig::default(), now).len(), 1);
     card.status = "done".to_string();
@@ -742,7 +742,7 @@ fn date_only_deadlines_parse_at_end_of_day_and_done_cards_are_quiet() {
 #[test]
 fn distant_and_unparseable_deadlines_are_quiet() {
     let now = Utc::now();
-    let mut card = card("card-5", "doing", now);
+    let mut card = card("card-5", "in_progress", now);
     card.deadline = Some((now + chrono::Duration::days(10)).to_rfc3339());
     assert!(detect(&[card.clone()], &ProactiveConfig::default(), now).is_empty());
     card.deadline = Some("next sprint".into());
@@ -787,8 +787,8 @@ git commit -am "feat(proactive): deadline-window board signal"
 #[test]
 fn a_column_over_its_limit_signals_once() {
     let snapshot = snapshot_with(
-        vec![card_in("doing", "c1"), card_in("doing", "c2"), card_in("doing", "c3")],
-        vec![ColumnWip { column_id: "doing".into(), limit: Some(2) }],
+        vec![card_in("in_progress", "c1"), card_in("in_progress", "c2"), card_in("in_progress", "c3")],
+        vec![ColumnWip { column_id: "in_progress".into(), limit: Some(2) }],
     );
     let signals = detect(&snapshot, &ProactiveConfig::default());
     assert_eq!(signals.len(), 1);
@@ -798,7 +798,7 @@ fn a_column_over_its_limit_signals_once() {
 
 #[test]
 fn columns_without_limits_and_exact_fill_are_quiet() {
-    // doing limit None with 5 cards → none
+    // in_progress limit None with 5 cards → none
     // review limit Some(2) with 2 cards → none
 }
 ```
@@ -808,7 +808,7 @@ fn columns_without_limits_and_exact_fill_are_quiet() {
 Run: `cargo test -p phoenix-proactive wip -j 1`.
 Expected: FAIL, `detect` not found.
 
-- [ ] **Step 3: Implement** - count cards by `status` per column; only when `limit` is `Some` and `count > limit`; skip `done`; summary `"doing is over its WIP limit (3/2)"`; severity Info; evidence lists the card ids; one signal per breaching column.
+- [ ] **Step 3: Implement** - count cards by `status` per column; only when `limit` is `Some` and `count > limit`; skip `done`; summary `"in_progress is over its WIP limit (3/2)"`; severity Info; evidence lists the card ids; one signal per breaching column.
 
 - [ ] **Step 4: Verify**
 
@@ -1038,7 +1038,7 @@ Expected: compile failure.
 - [ ] **Step 3: Implement**
 
 - `dependencies.rs`: bounded DFS over the card id → dependencies map; chains sorted longest first; cycles reported once (canonical rotation); dependencies naming a card not on the board are orphans. Cap output (32 chains, 16 cycles) to bound memory.
-- `risk.rs`: DeadlineMiss (deadline inside the window or overdue, not done; detail reports the projection: `open_cards / throughput` where throughput is done cards per day over the last 14 days, floored at 0.1); Stalled (doing older than stale threshold); DependencyBlocked (depends on a card that is not done or is missing); OverCapacity (column over WIP - reuse the wip counts). Sort by severity then card id.
+- `risk.rs`: DeadlineMiss (deadline inside the window or overdue, not done; detail reports the projection: `open_cards / throughput` where throughput is done cards per day over the last 14 days, floored at 0.1); Stalled (in_progress older than stale threshold); DependencyBlocked (depends on a card that is not done or is missing); OverCapacity (column over WIP - reuse the wip counts). Sort by severity then card id.
 - Render the risk list in Risk mode and as a "Risks" section in Standup/Status.
 
 - [ ] **Step 4: Verify**
@@ -1212,7 +1212,7 @@ git commit -am "feat(proactive): project spec draft from open cards"
 **Interfaces:**
 - Consumes: `/api/proactive/candidates?project_id=`, `POST /plugins/phoenix.proactive.core/v1/project/{id}/status` (Task 11), candidate `project_id` (Task 1).
 - Produces:
-  - `listCandidates(status, limit, projectId?: string)` (query param omitted when undefined)
+  - `fetchCandidates(status, limit, projectId?: string)` (query param omitted when undefined)
   - `fetchProjectStatus(projectId: string): Promise<Brief>`
   - `ProactiveCandidate.project_id?: string | null` in the TS types
   - A `Project` select in the Agenda tab with `All projects` default, options from distinct candidate project ids, and a `Project status` button per selected project rendering the brief text.
@@ -1224,8 +1224,8 @@ git commit -am "feat(proactive): project spec draft from open cards"
 test('the project filter is sent only when selected', async () => {
   const calls = [];
   globalThis.fetch = async (url) => { calls.push(String(url)); return okJson({ data: [] }); };
-  await listCandidates('proposed', 50);
-  await listCandidates('proposed', 50, 'p1');
+  await fetchCandidates('proposed', 50);
+  await fetchCandidates('proposed', 50, 'p1');
   assert.equal(calls[0].includes('project_id'), false);
   assert.match(calls[1], /project_id=p1/);
 });

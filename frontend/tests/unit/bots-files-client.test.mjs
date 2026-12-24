@@ -133,13 +133,16 @@ test("bot match mutation sends a JSON content type and body", async () => {
 });
 
 for (const kind of ["http", "network"]) {
-  test(`bot ${kind} failures keep fallback shapes and sanitized errors`, async () => {
+  test(`bot ${kind} failures reject with sanitized errors and keep honest fallbacks`, async () => {
     const f = fixture(() => {
       if (kind === "network") throw new Error("Bearer secret private diagnostics");
       return { ok: false, status: 403, json() { assert.fail("Error body must not be read"); } };
     });
-    assert.deepEqual(await f.bots.fetchBots(), []);
-    assert.equal(await f.bots.fetchBot("alice"), null);
+    // A failed roster/profile read is a failure, not an empty answer: `[]` and
+    // `null` are the server's claims ("no bots", "no such bot") and only a
+    // successful read may make them. fetchBot's `null` is reserved for the 404.
+    await assert.rejects(() => f.bots.fetchBots(), shaped(kind, kind === "http" ? 403 : 0));
+    await assert.rejects(() => f.bots.fetchBot("alice"), shaped(kind, kind === "http" ? 403 : 0));
     // The template catalog deliberately does NOT fall back to `[]`: an empty
     // catalog is a claim about the server ("listed no templates") and a failed
     // read cannot make it. The create dialog turns this rejection into a
@@ -150,10 +153,20 @@ for (const kind of ["http", "network"]) {
     );
     assert.deepEqual(await f.bots.fetchDepartments(), []);
     assert.equal(await f.bots.touchBot("alice"), undefined);
-    assert.equal(f.errors.length, 3);
+    // Only fetchDepartments still degrades with a console line; the bot reads
+    // now report the failure through their rejection.
+    assert.equal(f.errors.length, 1);
     for (const entry of f.errors) shaped(kind, kind === "http" ? 403 : 0)(entry.at(-1));
   });
 }
+
+test("fetchBot keeps null for the one meaning it still has: no such bot (404)", async () => {
+  const f = fixture(() => ({ ok: false, status: 404, json() { assert.fail("Error body must not be read"); } }));
+  assert.equal(await f.bots.fetchBot("ghost"), null);
+  // The roster read is a different question: a 404 there is a failed route,
+  // not "the fleet is empty".
+  await assert.rejects(() => f.bots.fetchBots(), shaped("http", 404));
+});
 
 test("upload listings preserve real envelopes and reject unreadable responses", async () => {
   const listed = fixture(() => Response.json({ files: [{ filename: "notes.txt", size_bytes: 5, content_type: "text/plain" }] }));

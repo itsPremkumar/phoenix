@@ -9,6 +9,7 @@ pub enum BriefKind {
     Evening,
     OnDemand,
     Consolidation,
+    Project,
 }
 
 impl BriefKind {
@@ -18,6 +19,7 @@ impl BriefKind {
             BriefKind::Evening => "evening",
             BriefKind::OnDemand => "on_demand",
             BriefKind::Consolidation => "consolidation",
+            BriefKind::Project => "project",
         }
     }
 
@@ -27,6 +29,7 @@ impl BriefKind {
             "evening" => Some(BriefKind::Evening),
             "on_demand" => Some(BriefKind::OnDemand),
             "consolidation" => Some(BriefKind::Consolidation),
+            "project" => Some(BriefKind::Project),
             _ => None,
         }
     }
@@ -43,6 +46,7 @@ pub struct BriefInputs {
     pub decisions_recorded: u32,
     pub insights: Vec<String>,
     pub routine_offers: Vec<String>,
+    pub project: Option<crate::brief_project::ProjectBriefInputs>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +59,14 @@ pub struct Brief {
 }
 
 pub fn render(kind: BriefKind, inputs: &BriefInputs, now: chrono::DateTime<chrono::Utc>) -> Brief {
+    if kind == BriefKind::Project {
+        if let Some(project) = inputs.project.as_ref() {
+            let mut brief = crate::brief_project::render(project);
+            brief.buffered_count = inputs.buffered.len();
+            brief.pending_count = inputs.pending.len();
+            return brief;
+        }
+    }
     let mut sections: Vec<String> = Vec::new();
 
     let header = match kind {
@@ -62,6 +74,7 @@ pub fn render(kind: BriefKind, inputs: &BriefInputs, now: chrono::DateTime<chron
         BriefKind::Evening => "Phoenix evening brief",
         BriefKind::OnDemand => "Phoenix brief",
         BriefKind::Consolidation => "Phoenix consolidation brief",
+        BriefKind::Project => "Phoenix project brief",
     };
     let mut top = format!("## {header}\n\n_{now}_\n");
     if inputs.pending_approvals > 0 {
@@ -250,6 +263,7 @@ mod tests {
     fn kinds_round_trip() {
         assert_eq!(BriefKind::parse("morning"), Some(BriefKind::Morning));
         assert_eq!(BriefKind::parse("on_demand"), Some(BriefKind::OnDemand));
+        assert_eq!(BriefKind::parse("project"), Some(BriefKind::Project));
         assert_eq!(BriefKind::parse("lunch"), None);
     }
 }

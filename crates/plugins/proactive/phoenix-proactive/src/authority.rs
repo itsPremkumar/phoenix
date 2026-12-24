@@ -204,6 +204,8 @@ struct CardSnapshot {
     policy_version: u64,
     #[serde(default)]
     workspace_id: Option<String>,
+    #[serde(default)]
+    project_id: Option<String>,
 }
 
 fn truncate_utf8(value: &str, max_bytes: usize) -> String {
@@ -272,6 +274,7 @@ pub fn card_to_input(
         shadow: card.shadow,
         policy_version: card.policy_version,
         workspace_id: Some(scope.workspace_id().to_string()),
+        project_id: card.project_id.clone(),
     };
     let mut evidence = vec![serde_json::json!({
         "kind": CARD_SNAPSHOT_KIND,
@@ -297,6 +300,7 @@ pub fn card_to_input(
     };
     Ok(ProactiveCandidateInput {
         owner_id: scope.owner_id().to_string(),
+        project_id: card.project_id.clone(),
         dedup_key,
         source,
         source_event_id: Some(non_empty(&card.source_event_id, &card.id)),
@@ -350,6 +354,7 @@ pub fn card_from_candidate(candidate: ProactiveCandidate) -> SuggestionCard {
         source_event_id: candidate
             .source_event_id
             .unwrap_or_else(|| candidate.dedup_key.clone()),
+        project_id: candidate.project_id.or(snapshot.project_id),
         recommended_action: non_empty(&snapshot.recommended_action, "Review this card"),
         autonomy_level: snapshot.autonomy_level.unwrap_or(AutonomyLevel::L1Inform),
         confidence: clamp_unit(candidate.confidence),
@@ -425,6 +430,7 @@ mod tests {
             title: "A failed run".to_string(),
             description: "The nightly run failed.".to_string(),
             source_event_id: signature.to_string(),
+            project_id: None,
             recommended_action: "Retry the run".to_string(),
             autonomy_level: AutonomyLevel::L2Recommend,
             confidence: 0.6,
@@ -447,17 +453,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_card_round_trips_through_the_candidate_shape() {
-        let scope = ProactiveScope::new("owner-a", "workspace-a");
-        let original = card("run-failed:1");
-        let input = card_to_input(&scope, &original).expect("card converts");
-        assert_eq!(input.owner_id, "owner-a");
-        assert_eq!(input.dedup_key, "run-failed:1");
-        assert_eq!(input.source_event_id.as_deref(), Some("run-failed:1"));
-        let candidate = ProactiveCandidate {
+    fn candidate_from_input(
+        input: ProactiveCandidateInput,
+        original: &SuggestionCard,
+    ) -> ProactiveCandidate {
+        ProactiveCandidate {
             id: "pcand_1".to_string(),
             owner_id: input.owner_id,
+            project_id: input.project_id,
             dedup_key: input.dedup_key,
             source: input.source,
             source_event_id: input.source_event_id,
@@ -473,6 +476,7 @@ mod tests {
             status: "proposed".to_string(),
             goal_id: None,
             promoted_goal_id: None,
+            dispatched_card_id: None,
             decision_reason: None,
             snoozed_until: None,
             expires_at: original
@@ -483,7 +487,18 @@ mod tests {
             updated_at: original.created_at.to_rfc3339(),
             last_seen_at: original.created_at.to_rfc3339(),
             score_version: 1,
-        };
+        }
+    }
+
+    #[test]
+    fn a_card_round_trips_through_the_candidate_shape() {
+        let scope = ProactiveScope::new("owner-a", "workspace-a");
+        let original = card("run-failed:1");
+        let input = card_to_input(&scope, &original).expect("card converts");
+        assert_eq!(input.owner_id, "owner-a");
+        assert_eq!(input.dedup_key, "run-failed:1");
+        assert_eq!(input.source_event_id.as_deref(), Some("run-failed:1"));
+        let candidate = candidate_from_input(input, &original);
         let restored = card_from_candidate(candidate);
         assert_eq!(restored.id, "pcand_1");
         assert_eq!(restored.title, original.title);
@@ -493,6 +508,17 @@ mod tests {
         assert_eq!(restored.recommended_action, original.recommended_action);
         assert_eq!(restored.evidence.len(), 1);
         assert_eq!(restored.status, SuggestionStatus::Pending);
+    }
+
+    #[test]
+    fn card_project_id_survives_the_durable_round_trip() {
+        let scope = ProactiveScope::new("owner-a", "workspace-a");
+        let mut original = card("run-failed:1");
+        original.project_id = Some("proj-a".to_string());
+        let input = card_to_input(&scope, &original).expect("card converts");
+        assert_eq!(input.project_id.as_deref(), Some("proj-a"));
+        let restored = card_from_candidate(candidate_from_input(input, &original));
+        assert_eq!(restored.project_id.as_deref(), Some("proj-a"));
     }
 
     #[test]

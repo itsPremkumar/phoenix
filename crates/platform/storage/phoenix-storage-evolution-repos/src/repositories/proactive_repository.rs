@@ -125,6 +125,7 @@ struct CandidateRecord {
     id: RecordId,
     record_id: String,
     owner_id: String,
+    project_id: Option<String>,
     dedup_key: String,
     source: String,
     source_event_id: String,
@@ -140,6 +141,7 @@ struct CandidateRecord {
     status: String,
     goal_id: Option<String>,
     promoted_goal_id: Option<String>,
+    dispatched_card_id: Option<String>,
     decision_reason: Option<String>,
     suppress_until: Option<Datetime>,
     snoozed_until: Option<Datetime>,
@@ -642,6 +644,7 @@ impl SurrealProactiveCandidateRepository {
             id: Self::id("proactive_candidate", id),
             record_id: id.to_owned(),
             owner_id: input.owner_id.clone(),
+            project_id: input.project_id.clone(),
             dedup_key: input.dedup_key.clone(),
             source: input.source.clone(),
             source_event_id: input.source_event_id.clone().unwrap_or_default(),
@@ -657,6 +660,7 @@ impl SurrealProactiveCandidateRepository {
             status: "proposed".to_owned(),
             goal_id: input.goal_id.clone(),
             promoted_goal_id: None,
+            dispatched_card_id: None,
             decision_reason: None,
             suppress_until: None,
             snoozed_until: None,
@@ -674,6 +678,7 @@ impl SurrealProactiveCandidateRepository {
         ProactiveCandidate {
             id: record.record_id,
             owner_id: record.owner_id,
+            project_id: record.project_id,
             dedup_key: record.dedup_key,
             source: record.source,
             source_event_id: (!record.source_event_id.is_empty()).then_some(record.source_event_id),
@@ -689,6 +694,7 @@ impl SurrealProactiveCandidateRepository {
             status: record.status,
             goal_id: record.goal_id,
             promoted_goal_id: record.promoted_goal_id,
+            dispatched_card_id: record.dispatched_card_id,
             decision_reason: record.decision_reason,
             snoozed_until: record.snoozed_until.map(|time| time.to_string()),
             expires_at: record.expires_at.to_string(),
@@ -925,6 +931,7 @@ impl SurrealProactiveCandidateRepository {
                             let detail = Self::truncate_utf8(event.detail.as_deref().unwrap_or("No failure details were recorded."), 1_500);
                             let input = ProactiveCandidateInput {
                                 owner_id: owner_id.clone(),
+                                project_id: None,
                                 dedup_key: format!("phoenix:scheduled-job:{}:{}", job.record_id, if completed { "completion" } else { "failure" }),
                                 source: source.clone(),
                                 source_event_id: Some(event_id.clone()),
@@ -1028,7 +1035,7 @@ impl SurrealProactiveCandidateRepository {
                     let detail = Self::truncate_utf8(if completed { event.output.as_deref().unwrap_or("No run output was recorded.") } else { event.error.as_deref().unwrap_or("No failure details were recorded.") }, 1_500);
                     let goal_id = event.goal_id.as_ref().map(|goal| Self::key(&goal.key));
                     let input = ProactiveCandidateInput {
-                        owner_id: owner_id.to_owned(), dedup_key, source: source.into(), source_event_id: Some(event.record_id.clone()),
+                        owner_id: owner_id.to_owned(), project_id: None, dedup_key, source: source.into(), source_event_id: Some(event.record_id.clone()),
                         title: format!("Agent run {}: {}", if completed { "completed" } else { "failed" }, event.record_id),
                         summary: if completed { format!("Phoenix run {} completed. {}", event.record_id, detail) } else { format!("Phoenix run {} failed ({}): {}", event.record_id, event.failure_class.as_deref().unwrap_or("unclassified"), detail) },
                         evidence: serde_json::json!([{"kind":if completed { "agent_run_completion" } else { "agent_run_failure" },"trust":"untrusted_evidence","run_id":event.record_id,"goal_id":goal_id,"failure_class":event.failure_class,"started_at":event.started_at.to_string(),"finished_at":event.finished_at.as_ref().map(ToString::to_string),"detail":detail}]),
@@ -1165,7 +1172,7 @@ impl SurrealProactiveCandidateRepository {
                         let result = Self::truncate_utf8(goal.result.as_deref().unwrap_or("No final result summary was recorded."), 1_500);
                         let title = Self::truncate_utf8(&goal.title, 220);
                         let input = ProactiveCandidateInput {
-                            owner_id: owner.to_owned(), dedup_key: format!("phoenix:goal:{}:completion", goal.record_id), source: source.into(), source_event_id: Some(event_id.clone()),
+                            owner_id: owner.to_owned(), project_id: None, dedup_key: format!("phoenix:goal:{}:completion", goal.record_id), source: source.into(), source_event_id: Some(event_id.clone()),
                             title: format!("Goal completed: {title}"),
                             summary: format!("Phoenix goal {} completed. {}", goal.record_id, result),
                             evidence: serde_json::json!([{"kind":"goal_completion","trust":"untrusted_evidence","goal_id":goal.record_id,"completed_at":goal.completed_at.as_ref().map(ToString::to_string),"result":result,"verified_success":verified_success,"completed_tasks":completed_count,"skipped_tasks":skipped_count,"verification_basis":"Each completed task passed Phoenix's persisted task completion gate."}]),
@@ -1235,6 +1242,7 @@ impl SurrealProactiveCandidateRepository {
                 let goal_id = task.goal_id.as_ref().map(|goal| Self::key(&goal.key));
                 let input = ProactiveCandidateInput {
                     owner_id: owner.to_owned(),
+                    project_id: None,
                     dedup_key: format!("phoenix:task:{}:stalled:{}", task.record_id, task.state),
                     source: source.into(), source_event_id: Some(event_id.clone()),
                     title: format!("Task stalled: {title}"),
@@ -1306,6 +1314,7 @@ impl SurrealProactiveCandidateRepository {
                 let intent = Self::truncate_utf8(&memory.intent, 1_200);
                 let input = ProactiveCandidateInput {
                     owner_id: owner.to_owned(),
+                    project_id: None,
                     dedup_key: format!("phoenix:prospective:{}:{}", memory.record_id, memory.due_at),
                     source: source.into(),
                     source_event_id: Some(event_id.clone()),
@@ -1466,6 +1475,7 @@ impl SurrealProactiveCandidateRepository {
                                 .map(|goal| Self::key(&goal.key));
                             let input = ProactiveCandidateInput {
                                 owner_id: task.owner_id.clone(),
+                                project_id: None,
                                 dedup_key: format!("phoenix:task:{}:{}", task.record_id, outcome),
                                 source: "phoenix_task_event".into(),
                                 source_event_id: Some(event.record_id.clone()),
@@ -1559,6 +1569,7 @@ impl SurrealProactiveCandidateRepository {
                             {
                                 let input = ProactiveCandidateInput {
                                     owner_id: owner_id.clone(),
+                                    project_id: None,
                                     dedup_key: format!("phoenix:task-event:{}:missing-context", event.record_id),
                                     source: source.clone(),
                                     source_event_id: Some(event_id.clone()),
@@ -1682,6 +1693,7 @@ impl SurrealProactiveCandidateRepository {
                         let goal_id = task.goal_id.as_ref().map(|goal| Self::key(&goal.key));
                         let input = ProactiveCandidateInput {
                             owner_id: event.owner_id.clone(),
+                            project_id: None,
                             dedup_key: format!("phoenix:task:{}:ready:{}", task.record_id, event.record_id),
                             source: source.into(), source_event_id: Some(event.record_id.clone()),
                             title: format!("Task ready: {task_title}"),
@@ -1718,6 +1730,7 @@ impl SurrealProactiveCandidateRepository {
                     } else {
                         let input = ProactiveCandidateInput {
                             owner_id: event.owner_id.clone(),
+                            project_id: None,
                             dedup_key: format!("phoenix:task-event:{}:ready-missing-context", event.record_id),
                             source: source.into(), source_event_id: Some(event.record_id.clone()),
                             title: "Task readiness context unavailable".into(),
@@ -1996,6 +2009,9 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                                 );
                                 candidate.goal_id =
                                     attempt_input.goal_id.clone().or(candidate.goal_id);
+                                if attempt_input.project_id.is_some() {
+                                    candidate.project_id = attempt_input.project_id.clone();
+                                }
                                 candidate.updated_at = now;
                                 candidate.last_seen_at = now;
                                 let outcome = if previous_status != candidate.status {
@@ -2082,10 +2098,12 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         &self,
         owner_id: &str,
         status: Option<&str>,
+        project_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ProactiveCandidate>> {
         let owner_id = owner_id.to_owned();
         let status = status.map(str::to_owned);
+        let project_id = project_id.map(str::to_owned);
         let now = Datetime::now();
         let engine = self.engine.clone();
         engine.transaction(move |transaction| {
@@ -2117,9 +2135,10 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                             .check().map_err(|error| SurrealError::Query(error.to_string()))?;
                     }
                 }
-                let mut response = transaction.query("SELECT * FROM proactive_candidate WHERE owner_id = $owner AND ($status = NONE OR status = $status) ORDER BY priority DESC, created_at ASC LIMIT $limit;")
+                let mut response = transaction.query("SELECT * FROM proactive_candidate WHERE owner_id = $owner AND ($status = NONE OR status = $status) AND ($project_id = NONE OR project_id = $project_id) ORDER BY priority DESC, created_at ASC LIMIT $limit;")
                     .bind(("owner", value(owner_id)))
                     .bind(("status", optional(status)))
+                    .bind(("project_id", optional(project_id)))
                     .bind(("limit", value(limit.clamp(1, 200) as i64)))
                     .await.map_err(|error| SurrealError::Query(error.to_string()))?
                     .check().map_err(|error| SurrealError::Query(error.to_string()))?;
@@ -2136,6 +2155,27 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             vec![("id", value(id.to_owned())), ("owner", value(owner_id.to_owned()))],
         ).await.map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::candidate_row))
+    }
+
+    async fn list_undispatched(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ProactiveCandidate>> {
+        let rows = self
+            .engine
+            .query_with::<CandidateRecord>(
+                "SELECT * FROM proactive_candidate WHERE owner_id = $owner \
+                 AND status = 'accepted' AND dispatched_card_id = NONE \
+                 ORDER BY priority DESC, created_at ASC LIMIT $limit;",
+                vec![
+                    ("owner", value(owner_id.to_owned())),
+                    ("limit", value(limit.clamp(1, 200) as i64)),
+                ],
+            )
+            .await
+            .map_err(storage_error)?;
+        Ok(rows.into_iter().map(Self::candidate_row).collect())
     }
 
     async fn decide(
@@ -2259,6 +2299,127 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                         .check()
                         .map_err(|error| SurrealError::Query(error.to_string()))?;
                     Ok(Some(Self::candidate_row(updated)))
+                })
+            })
+            .await
+            .map_err(storage_error)
+    }
+
+    async fn expire_candidate(&self, owner_id: &str, dedup_key: &str, reason: &str) -> Result<bool> {
+        let reason = reason.trim().to_owned();
+        if reason.is_empty() || reason.len() > 2_000 {
+            return Err(PhoenixError::Invalid(
+                "expiration reason must contain 1 to 2000 bytes".into(),
+            ));
+        }
+        let owner_id = owner_id.to_owned();
+        let id = Self::candidate_key(&owner_id, dedup_key);
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let Some(mut current) =
+                        Self::get_in_transaction(transaction, &owner_id, &id).await?
+                    else {
+                        return Ok(false);
+                    };
+                    // Only an unactioned candidate is silently expired:
+                    // proposed or snoozed. An accepted, dismissed or completed
+                    // row carries an operator decision and is never expired.
+                    if !matches!(current.status.as_str(), "proposed" | "snoozed") {
+                        return Ok(false);
+                    }
+                    let previous_status = current.status.clone();
+                    current.status = "expired".to_owned();
+                    current.decision_reason = Some(reason.clone());
+                    current.updated_at = Datetime::now();
+                    let updated = Self::update_transaction(transaction, current).await?;
+                    let event_id = format!("pce_{}", Uuid::new_v4().simple());
+                    let event = CandidateEventRecord {
+                        id: Self::id("proactive_candidate_event", &event_id),
+                        record_id: event_id,
+                        candidate_id: updated.id.clone(),
+                        owner_id,
+                        event_type: "expired".to_owned(),
+                        from_status: Some(previous_status.clone()),
+                        to_status: Some("expired".to_owned()),
+                        details_json: serde_json::to_string(&serde_json::json!({
+                            "reason": reason,
+                            "previous_status": previous_status,
+                        }))
+                        .map_err(|error| SurrealError::Record(error.to_string()))?,
+                        created_at: Datetime::now(),
+                    };
+                    transaction
+                        .query("CREATE $id CONTENT $record RETURN AFTER;")
+                        .bind(("id", value(event.id.clone())))
+                        .bind(("record", value(event)))
+                        .await
+                        .map_err(|error| SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(error.to_string()))?;
+                    Ok(true)
+                })
+            })
+            .await
+            .map_err(storage_error)
+    }
+
+    async fn record_dispatch(
+        &self,
+        owner_id: &str,
+        candidate_id: &str,
+        board_card_id: &str,
+    ) -> Result<Option<ProactiveCandidateEvent>> {
+        let board_card_id = board_card_id.trim().to_owned();
+        if board_card_id.is_empty() || board_card_id.len() > 512 {
+            return Err(PhoenixError::Invalid(
+                "board card id must contain 1 to 512 bytes".into(),
+            ));
+        }
+        let owner_id = owner_id.to_owned();
+        let id = candidate_id.to_owned();
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let Some(mut current) =
+                        Self::get_in_transaction(transaction, &owner_id, &id).await?
+                    else {
+                        return Ok(None);
+                    };
+                    // Exactly-once: only a still-accepted candidate without a
+                    // marker is recorded, so a concurrent or replayed pass can
+                    // never claim a second board card.
+                    if current.status != "accepted" || current.dispatched_card_id.is_some() {
+                        return Ok(None);
+                    }
+                    current.dispatched_card_id = Some(board_card_id.clone());
+                    current.updated_at = Datetime::now();
+                    let updated = Self::update_transaction(transaction, current).await?;
+                    let event_id = format!("pce_{}", Uuid::new_v4().simple());
+                    let event = CandidateEventRecord {
+                        id: Self::id("proactive_candidate_event", &event_id),
+                        record_id: event_id,
+                        candidate_id: updated.id.clone(),
+                        owner_id,
+                        event_type: "dispatched".to_owned(),
+                        from_status: Some("accepted".to_owned()),
+                        to_status: Some("accepted".to_owned()),
+                        details_json: serde_json::to_string(
+                            &serde_json::json!({"board_card_id": board_card_id}),
+                        )
+                        .map_err(|error| SurrealError::Record(error.to_string()))?,
+                        created_at: Datetime::now(),
+                    };
+                    let row = Self::event_row(event.clone());
+                    transaction
+                        .query("CREATE $id CONTENT $record RETURN AFTER;")
+                        .bind(("id", value(event.id.clone())))
+                        .bind(("record", value(event)))
+                        .await
+                        .map_err(|error| SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(error.to_string()))?;
+                    Ok(Some(row))
                 })
             })
             .await

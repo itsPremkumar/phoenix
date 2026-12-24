@@ -16,7 +16,7 @@ use phoenix_supervisor::state::{
     stop_requested, PidRecord, ProcessIdentity, ServicePaths,
 };
 use phoenix_supervisor::{
-    HealthProbe, HealthReport, HealthState, ServiceReport, ServiceState, Supervisor,
+    HealthProbe, HealthReport, HealthState, LazyStore, ServiceReport, ServiceState, Supervisor,
     SupervisorConfig, SupervisorOutcome,
 };
 use tokio_util::sync::CancellationToken;
@@ -130,7 +130,7 @@ fn service_state_home(
     configured_home
 }
 
-async fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConfig> {
+fn supervisor_config(config: &Config, program: PathBuf) -> SupervisorConfig {
     let environment = config_environment();
     let state_home = service_paths(config).home;
     let token = config
@@ -138,7 +138,22 @@ async fn supervisor_config(config: &Config, program: PathBuf) -> Result<Supervis
         .api_token
         .as_ref()
         .map(|token| token.expose().to_string());
-    Ok(SupervisorConfig {
+    // The supervisor opens its datastore on the first recovery/escalation use,
+    // never before the server child is spawned: the full repository open
+    // (connect, migration preflight, owner repair) used to delay every service
+    // start. A failed open is logged by the supervisor and keeps the same
+    // fallbacks as a host with no store at all.
+    let store_config = config.clone();
+    let store = LazyStore::lazy(std::sync::Arc::new(move || {
+        let config = store_config.clone();
+        Box::pin(async move {
+            crate::ops::exec::open_store(&config, false)
+                .await
+                .map(|(store, _)| std::sync::Arc::new(store))
+                .map_err(|error| format!("{error:#}"))
+        })
+    }));
+    SupervisorConfig {
         service: config.service.clone(),
         program,
         args: vec!["serve".to_string()],
@@ -166,14 +181,12 @@ async fn supervisor_config(config: &Config, program: PathBuf) -> Result<Supervis
         },
         state_home,
         // The supervisor escalates through the datastore when the gateway is
-        // dying: open the store best-effort here so crash-loop and health
-        // escalations land in the operator's inbox instead of vanishing into
-        // a log file nobody reads at 4am.
-        store: match crate::ops::exec::open_store(config, false).await {
-            Ok((store, _)) => Some(std::sync::Arc::new(store)),
-            Err(_) => None,
-        },
-    })
+        // dying: the lazily-opened store lets crash-loop and health escalations
+        // land in the operator's inbox instead of vanishing into a log file
+        // nobody reads at 4am, without paying for the open before the server
+        // child has even started.
+        store,
+    }
 }
 
 fn refresh_windows_path() {
@@ -269,7 +282,7 @@ async fn run_supervisor(no_restart: bool) -> Result<i32> {
     if no_restart {
         service.restart_policy = RestartPolicy::Never;
     }
-    let mut supervisor_config = supervisor_config(&config, program).await?;
+    let mut supervisor_config = supervisor_config(&config, program);
     supervisor_config.service = service;
     let mut supervisor = Supervisor::new(supervisor_config)?;
     let shutdown = CancellationToken::new();
@@ -693,7 +706,7 @@ fn install(
         );
     }
     match store_server(&config) {
-        Ok(Some(store)) => match store.register_task() {
+        Ok(Some(store)) => match store.register_task(system) {
             Ok(()) => println!(
                 "registered the {} datastore task",
                 crate::server::store::STORE_TASK
@@ -752,6 +765,16 @@ fn install(
         registration = fallback_registration;
         watchdog_spec = fallback_watchdog_spec;
         activate(&registration, start_now)?;
+    }
+    if cfg!(windows) {
+        // The registration above restores Task Scheduler's default 72-hour
+        // execution limit on every /Create; the supervisor must never be
+        // killed for running too long.
+        if let Err(error) = apply_durable_task_settings(SUPERVISOR_TASK) {
+            eprintln!(
+                "warning: the {SUPERVISOR_TASK} task settings could not be made durable: {error}"
+            );
+        }
     }
     // SL-14: after activation, only the launchers referenced by the active
     // tasks are valid. Older digest-named copies are dead weight and can point
@@ -822,6 +845,20 @@ fn install_watchdog(config: &Config, program: &std::path::Path, system: bool) ->
     }
     arguments.push("/F");
     run_tool("schtasks", &arguments)
+}
+
+/// Make a registered Task Scheduler task durable for an always-on service:
+/// no execution time limit (the 72-hour default would kill the supervisor)
+/// and a start when a scheduled start was missed (a reboot mid-run).
+pub(crate) fn apply_durable_task_settings(task_name: &str) -> Result<()> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    let script = phoenix_supervisor::service::durable_task_settings_script(task_name);
+    run_tool(
+        "powershell.exe",
+        &["-NoProfile", "-NonInteractive", "-Command", script.as_str()],
+    )
 }
 
 fn uninstall(system: bool, with_tray: bool) -> Result<i32> {
@@ -935,6 +972,11 @@ async fn start() -> Result<i32> {
         // Refresh existing launchers too: their environment captures state and
         // operator-config paths. Otherwise watchdog repair can start Phoenix
         // with an older profile than the service start command just selected.
+        if let Err(error) = apply_durable_task_settings(SUPERVISOR_TASK) {
+            eprintln!(
+                "warning: the {SUPERVISOR_TASK} task settings could not be made durable: {error}"
+            );
+        }
         if let Err(error) = install_watchdog(&config, installed_path(&paths).as_path(), system) {
             eprintln!("warning: the watchdog task could not be registered: {error}");
         }

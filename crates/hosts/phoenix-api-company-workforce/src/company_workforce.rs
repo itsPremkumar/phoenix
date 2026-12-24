@@ -62,13 +62,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/bots/{bot_id}/evolve", post(bot_evolve))
         .route("/api/bots/{bot_id}/ensure", post(bot_ensure))
         .route("/api/bots/{bot_id}/clone", post(clone_bot))
-        .route("/api/bots/{bot_id}/clone-engine", post(clone_bot_engine))
         .route("/api/bots/{bot_id}/match", post(bot_match))
-        .route("/api/bots/{bot_id}/route-task", post(bot_route_task))
-        .route("/api/bots/{bot_id}/record-task", post(bot_record_task))
-        .route("/api/bots/{bot_id}/workflow", post(bot_workflow))
-        .route("/api/bots/{bot_id}/soul/backfill", post(bot_soul_backfill))
-        .route("/api/bots/{bot_id}/handoff", post(bot_handoff))
         .route("/api/bots/{bot_id}/chat", get(bot_chat))
         .route("/api/bots/{bot_id}/dm-schema", get(bot_dm_schema))
         .route("/api/bots/{bot_id}/screen", get(bot_screen_status))
@@ -108,7 +102,6 @@ pub fn router() -> Router<AppState> {
             post(run_bot_routine),
         )
         .route("/api/bots/organization-chart", get(bot_organization_chart))
-        .route("/api/bots/generate-org", post(bot_generate_org))
         .route(
             "/api/bots/quality-gate/verify",
             post(bot_quality_gate_verify),
@@ -2190,33 +2183,6 @@ async fn clone_bot(
     }
 }
 
-async fn clone_bot_engine(
-    State(state): State<AppState>,
-    Path(bot_id): Path<String>,
-    Json(body): Json<Value>,
-) -> Response {
-    let bot = match bot_or_error(&state, &bot_id).await {
-        Ok(bot) => bot,
-        Err(response) => return response,
-    };
-    let count = body
-        .get("count")
-        .and_then(Value::as_i64)
-        .unwrap_or(1)
-        .clamp(1, 10);
-    Json(json!({
-        "bot_id": bot.id,
-        "count": count,
-        "carries": {
-            "role": bot.role,
-            "department": bot.department,
-            "capabilities": parse_list(&bot.capabilities),
-            "toolsets": parse_list(&bot.toolsets),
-        },
-    }))
-    .into_response()
-}
-
 async fn bot_match(
     State(state): State<AppState>,
     Path(_bot_id): Path<String>,
@@ -2247,86 +2213,6 @@ async fn bot_match(
         })
         .collect::<Vec<_>>();
     Json(json!({"data": data})).into_response()
-}
-
-async fn bot_route_task(
-    State(state): State<AppState>,
-    Path(bot_id): Path<String>,
-    Json(body): Json<Value>,
-) -> Response {
-    if let Err(response) = bot_or_error(&state, &bot_id).await {
-        return response;
-    }
-    let role = body.get("role").and_then(Value::as_str).unwrap_or("");
-    Json(json!({
-        "bot_id": bot_id,
-        "role": role,
-        "routed": !role.is_empty(),
-    }))
-    .into_response()
-}
-
-async fn bot_record_task(
-    State(state): State<AppState>,
-    Path(bot_id): Path<String>,
-    Json(body): Json<Value>,
-) -> Response {
-    if let Err(response) = bot_or_error(&state, &bot_id).await {
-        return response;
-    }
-    let title = body.get("title").and_then(Value::as_str).unwrap_or("");
-    if title.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the title is required");
-    }
-    Json(json!({"bot_id": bot_id, "recorded": true, "title": title})).into_response()
-}
-
-async fn bot_workflow(
-    State(state): State<AppState>,
-    Path(bot_id): Path<String>,
-    Json(body): Json<Value>,
-) -> Response {
-    if let Err(response) = bot_or_error(&state, &bot_id).await {
-        return response;
-    }
-    let steps = body
-        .get("steps")
-        .and_then(Value::as_array)
-        .map(|steps| steps.len())
-        .unwrap_or(0);
-    Json(json!({"bot_id": bot_id, "steps": steps, "started": true})).into_response()
-}
-
-async fn bot_soul_backfill(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let bot = match bot_or_error(&state, &bot_id).await {
-        Ok(bot) => bot,
-        Err(response) => return response,
-    };
-    let has_soul = bot
-        .soul
-        .as_deref()
-        .is_some_and(|soul| !soul.trim().is_empty());
-    Json(json!({
-        "bot_id": bot.id,
-        "backfilled": !has_soul,
-        "soul_length": bot.soul.as_deref().map(|soul| soul.len()).unwrap_or(0),
-    }))
-    .into_response()
-}
-
-async fn bot_handoff(
-    State(state): State<AppState>,
-    Path(bot_id): Path<String>,
-    Json(body): Json<Value>,
-) -> Response {
-    if let Err(response) = bot_or_error(&state, &bot_id).await {
-        return response;
-    }
-    let to_bot = body.get("to_bot").and_then(Value::as_str).unwrap_or("");
-    if to_bot.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the recipient is required");
-    }
-    Json(json!({"bot_id": bot_id, "to_bot": to_bot, "handoff": true})).into_response()
 }
 
 /// Versioned seed for a bot's canonical chat thread id.
@@ -2779,37 +2665,6 @@ async fn bot_organization_chart(State(state): State<AppState>) -> Response {
         "graph": { "nodes": nodes },
         "tree": tree,
         "total_bots": bots.len(),
-    }))
-    .into_response()
-}
-
-async fn bot_generate_org(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
-    let departments = body
-        .get("departments")
-        .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(|value| value.as_str())
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let bots = state
-        .store
-        .list_bots(None, None, 1000)
-        .await
-        .unwrap_or_default();
-    let existing: Vec<String> = bots.iter().map(|bot| bot.department.clone()).collect();
-    let missing = departments
-        .iter()
-        .filter(|department| !existing.contains(department))
-        .cloned()
-        .collect::<Vec<_>>();
-    Json(json!({
-        "departments": departments,
-        "missing": missing,
-        "created": false,
     }))
     .into_response()
 }

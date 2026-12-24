@@ -37,6 +37,17 @@ pub enum WorkerOutcome {
     Dropped,
 }
 
+/// Map a terminal worker outcome to the feedback it must record on the
+/// proactive engine, so every finished ticket trains future judgments.
+pub fn feedback_for_outcome(outcome: WorkerOutcome) -> Option<FeedbackDecision> {
+    match outcome {
+        WorkerOutcome::Ready => Some(FeedbackDecision::Accept),
+        WorkerOutcome::Dropped => Some(FeedbackDecision::Ignore),
+        WorkerOutcome::Blocked => Some(FeedbackDecision::Snooze),
+        WorkerOutcome::Failed => Some(FeedbackDecision::Reject),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerReport {
     pub outcome: WorkerOutcome,
@@ -231,6 +242,7 @@ impl TicketWorker {
             report
         };
         let kind = Self::extract_signal_kind(card);
+        let decision = feedback_for_outcome(report.outcome);
 
         match report.outcome {
             WorkerOutcome::Ready => {
@@ -263,11 +275,6 @@ impl TicketWorker {
                         .await
                         .map_err(|e| e.to_string())?;
                 }
-                if let Some(proactive) = &self.proactive {
-                    proactive
-                        .record_feedback(kind, FeedbackDecision::Accept, &card.title)
-                        .await;
-                }
             }
             WorkerOutcome::Dropped => {
                 self.kanban
@@ -280,11 +287,6 @@ impl TicketWorker {
                     )
                     .await
                     .map_err(|e| e.to_string())?;
-                if let Some(proactive) = &self.proactive {
-                    proactive
-                        .record_feedback(kind, FeedbackDecision::Ignore, &card.title)
-                        .await;
-                }
             }
             WorkerOutcome::Blocked => {
                 self.kanban
@@ -310,6 +312,9 @@ impl TicketWorker {
                     .await
                     .map_err(|e| e.to_string())?;
             }
+        }
+        if let (Some(proactive), Some(decision)) = (&self.proactive, decision) {
+            proactive.record_feedback(kind, decision, &card.title).await;
         }
         Ok(())
     }

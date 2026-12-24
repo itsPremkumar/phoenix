@@ -213,7 +213,6 @@ skills, toolsets, budget, memory scope, subagent preset).
 | Export template | `GET /api/bots/{bot_id}/template` | Profile as JSON, scanned for secrets first; a dirty scan refuses the export |
 | Import template | `POST /api/bots/template/import` | Scanned for secrets, then created with the template's name and metadata |
 | Clone | `POST /api/bots/{bot_id}/clone` | Creates a new profile from the source's role, soul, model, capabilities, toolsets and skills. The route passes no metadata and no budget, so the clone starts with the default memory scope and no preset. |
-| Clone engine | `POST /api/bots/{bot_id}/clone-engine` | Preview only: reports what a clone would carry; creates nothing |
 | Ensure | `POST /api/bots/{bot_id}/ensure` | Existence check |
 | Evolve | `POST /api/bots/{bot_id}/evolve` | Drafts a profile proposal from measured usage and events. The active profile is unchanged until an operator reviews it. |
 | Smoke | `POST /api/bots/{bot_id}/smoke` | Four checks: has soul, has model, has capabilities, is active. `healthy` only when all four pass. |

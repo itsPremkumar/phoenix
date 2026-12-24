@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 phoenix-api-kernel = { path = "../phoenix-api-kernel" }
 phoenix-agent.workspace = true
+phoenix-bot.workspace = true
 phoenix-core.workspace = true
 phoenix-evolution.workspace = true
 phoenix-learning.workspace = true

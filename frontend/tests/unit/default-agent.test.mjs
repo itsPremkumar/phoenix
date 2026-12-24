@@ -121,7 +121,6 @@ test("every no-bot branch renders that face, not a generic glyph", () => {
   const sites = {
     "../../src/components/chat-shell/Honest.tsx": "LeadGlyph, shared by the header, the rail and the breadcrumb",
     "../../src/components/chat-shell/ProjectContextHeader.tsx": "the large agent tile and the breadcrumb glyph",
-    "../../src/components/bots/ActiveBotPicker.tsx": "the header's collapsed picker",
     "../../src/components/chat-shell/ChatShellLanding.tsx": "the empty-state hero",
     "../../src/components/chat-shell/BotDropdownMenu.tsx": "the dropdown trigger, its summary header and its default-agent row",
     "../../src/components/chat-shell/BotWorkspaceRail.tsx": "the rail's current-agent tile",
@@ -170,7 +169,6 @@ test("every surface that shows the name reads it from the constant", () => {
   // constant keeps compiling and keeps rendering — it just renders the wrong
   // word, which is the split failure this whole file exists to catch.
   const surfaces = {
-    "components/bots/ActiveBotPicker.tsx": "the header's agent picker, collapsed and expanded",
     "components/chat-shell/BotDropdownMenu.tsx": "the dropdown's default-agent row",
     "components/chat-shell/BotWorkspaceRail.tsx": "the rail's current-agent label",
     "components/chat-shell/ChatShell.tsx": "the chat header",

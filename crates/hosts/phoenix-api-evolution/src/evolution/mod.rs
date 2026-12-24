@@ -54,13 +54,17 @@ impl PhoenixPlugin for EvolutionApiPlugin {
 }
 
 pub fn router(state: AppState) -> Router<AppState> {
+    let learning_hub = std::sync::Arc::new(bot_learning::BotLearningHub::new(std::sync::Arc::new(
+        phoenix_bot::learning::SurrealBotLearningRepository::new(
+            state.store.repositories().engine.clone(),
+            state.store.owner_id(),
+        ),
+    )));
     Router::new()
         .merge(evolution::router())
         .merge(evolution_adaptive::router())
         .merge(learning::router())
-        .merge(bot_learning::routes(std::sync::Arc::new(
-            bot_learning::BotLearningHub::new(),
-        )))
+        .merge(bot_learning::routes(learning_hub))
         .merge(skills::router(state))
         .merge(recipes::router())
         .merge(harness::router())

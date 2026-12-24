@@ -9,8 +9,9 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, StatusCode};
 use http::Request;
 use phoenix_config::Config;
+use phoenix_core::GoalId;
 use phoenix_models::build_router;
-use phoenix_storage_surrealdb::{Store, SurrealRepositories, LOCAL_OWNER_SCOPE};
+use phoenix_storage_surrealdb::{GoalRow, Store, SurrealRepositories, LOCAL_OWNER_SCOPE};
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -24,32 +25,38 @@ struct Client {
 }
 
 impl Client {
-    async fn new() -> (Self, Store) {
+    async fn new() -> Result<(Self, Store), Box<dyn std::error::Error>> {
         Self::open(Config::default()).await
+    }
+
+    /// Opens the app on the isolated external store with authentication off,
+    /// so requests run as the local operator and one owner scope covers the
+    /// store, the seeded rows and the routes.
+    async fn local_operator() -> Result<(Self, Store), Box<dyn std::error::Error>> {
+        let store = isolated_store().await?;
+        let config = Config::default();
+        let models = build_router(&config, None, None)?;
+        let tools = ToolRegistry::new(&[], true, &[])?;
+        let app = phoenix_api::router(store.clone(), config, models, tools);
+        Ok((
+            Self {
+                app,
+                cookie: String::new(),
+            },
+            store,
+        ))
     }
 
     /// Opens the app on the isolated external store with `config`, auth on and
     /// the trusted test origin, and logs in the owner.
-    async fn open(mut config: Config) -> (Self, Store) {
-        let surreal = phoenix_storage_surrealdb::SurrealConfig::isolated_for_tests()
-            .expect("the isolated external SurrealDB test store is configured");
-        assert!(
-            matches!(
-                surreal.endpoint,
-                phoenix_storage_surrealdb::config::SurrealEndpoint::Remote { .. }
-            ),
-            "the workforce tests run only against the external SurrealDB service"
-        );
-        let repositories = SurrealRepositories::open(&surreal, LOCAL_OWNER_SCOPE)
-            .await
-            .expect("open the isolated external database");
-        let store = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
+    async fn open(mut config: Config) -> Result<(Self, Store), Box<dyn std::error::Error>> {
+        let store = isolated_store().await?;
         config.auth.enabled = true;
         config.auth.secure_cookies = false;
         // Cookie-authenticated mutations require a trusted browser Origin.
         config.server.cors_origins = vec![ORIGIN.into()];
-        let models = build_router(&config, None, None).unwrap();
-        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let models = build_router(&config, None, None)?;
+        let tools = ToolRegistry::new(&[], true, &[])?;
         let app = phoenix_api::router(store.clone(), config, models, tools);
         app.clone()
             .oneshot(
@@ -62,10 +69,9 @@ impl Client {
                         })
                         .to_string(),
                     ))
-                    .unwrap(),
+                    ?,
             )
-            .await
-            .unwrap();
+            .await?;
         let login = app
             .clone()
             .oneshot(
@@ -78,21 +84,20 @@ impl Client {
                         })
                         .to_string(),
                     ))
-                    .unwrap(),
+                    ?,
             )
-            .await
-            .unwrap();
+            .await?;
         let cookie = login
             .headers()
             .get(header::SET_COOKIE)
-            .unwrap()
+            .ok_or_else(|| std::io::Error::other("login response did not set a cookie"))?
             .to_str()
-            .unwrap()
+            ?
             .split(';')
             .next()
-            .unwrap()
+            .ok_or_else(|| std::io::Error::other("login cookie was empty"))?
             .to_string();
-        (Self { app, cookie }, store)
+        Ok((Self { app, cookie }, store))
     }
 
     async fn send(&self, request: Request<Body>) -> axum::response::Response {
@@ -142,6 +147,20 @@ impl Client {
     }
 }
 
+/// Opens one isolated database of the external SurrealDB test service.
+async fn isolated_store() -> Result<Store, Box<dyn std::error::Error>> {
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::isolated_for_tests()?;
+    assert!(
+        matches!(
+            surreal.endpoint,
+            phoenix_storage_surrealdb::config::SurrealEndpoint::Remote { .. }
+        ),
+        "the workforce tests run only against the external SurrealDB service"
+    );
+    let repositories = SurrealRepositories::open(&surreal, LOCAL_OWNER_SCOPE).await?;
+    Ok(repositories.store_for_owner(LOCAL_OWNER_SCOPE))
+}
+
 async fn body_json(response: axum::response::Response) -> Value {
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
@@ -163,8 +182,8 @@ async fn create_bot(client: &Client, name: &str) -> String {
 }
 
 #[tokio::test]
-async fn a_declared_capability_is_requested_and_never_granted() {
-    let (client, _store) = Client::new().await;
+async fn a_declared_capability_is_requested_and_never_granted() -> Result<(), Box<dyn std::error::Error>> {
+    let (client, _store) = Client::new().await?;
     let bot_id = create_bot(&client, "alpha").await;
 
     let set = client
@@ -189,10 +208,11 @@ async fn a_declared_capability_is_requested_and_never_granted() {
     assert_eq!(body["effective_capabilities"], Value::Null);
     // The effect names the honest state: no live ceiling was read.
     assert_eq!(body["effect"], json!("not_measured"));
+    Ok(())
 }
 
 #[tokio::test]
-async fn a_model_configuration_is_stored_and_previewed() {
+async fn a_model_configuration_is_stored_and_previewed() -> Result<(), Box<dyn std::error::Error>> {
     let mut config = Config::default();
     // The model-config routes validate every reference against the configured
     // catalogue, so the harness config declares the model this test saves.
@@ -203,7 +223,7 @@ async fn a_model_configuration_is_stored_and_previewed() {
         display_name: "Fast model".into(),
         ..Default::default()
     });
-    let (client, _store) = Client::open(config).await;
+    let (client, _store) = Client::open(config).await?;
     let bot_id = create_bot(&client, "alpha").await;
 
     let set = client
@@ -263,11 +283,12 @@ async fn a_model_configuration_is_stored_and_previewed() {
     // the cleared report, not an empty 204.
     assert_eq!(cleared.status(), StatusCode::OK);
     assert_eq!(body_json(cleared).await["cleared"], json!(true));
+    Ok(())
 }
 
 #[tokio::test]
-async fn a_routine_is_created_and_removed() {
-    let (client, _store) = Client::new().await;
+async fn a_routine_is_created_and_removed() -> Result<(), Box<dyn std::error::Error>> {
+    let (client, _store) = Client::new().await?;
     let bot_id = create_bot(&client, "alpha").await;
 
     let created = client
@@ -296,11 +317,12 @@ async fn a_routine_is_created_and_removed() {
     assert_eq!(body["routine"], json!("cut-a-release"));
     assert_eq!(body["removed"], json!(true));
     assert_eq!(body["task_deletion"], json!("no_task_recorded"));
+    Ok(())
 }
 
 #[tokio::test]
-async fn the_organisation_chart_groups_bots_by_department() {
-    let (client, _store) = Client::new().await;
+async fn the_organisation_chart_groups_bots_by_department() -> Result<(), Box<dyn std::error::Error>> {
+    let (client, _store) = Client::new().await?;
     create_bot(&client, "alpha").await;
     create_bot(&client, "beta").await;
 
@@ -315,11 +337,12 @@ async fn the_organisation_chart_groups_bots_by_department() {
     let departments = client.get("/api/bots/departments").await;
     let body = body_json(departments).await;
     assert_eq!(body["data"][0]["bots"], json!(2));
+    Ok(())
 }
 
 #[tokio::test]
-async fn a_bot_can_be_cloned_and_the_clone_is_independent() {
-    let (client, _store) = Client::new().await;
+async fn a_bot_can_be_cloned_and_the_clone_is_independent() -> Result<(), Box<dyn std::error::Error>> {
+    let (client, _store) = Client::new().await?;
     let bot_id = create_bot(&client, "alpha").await;
 
     let cloned = client
@@ -332,11 +355,12 @@ async fn a_bot_can_be_cloned_and_the_clone_is_independent() {
     let body = body_json(cloned).await;
     assert_eq!(body["name"], json!("alpha-copy"));
     assert_ne!(body["id"], json!(bot_id));
+    Ok(())
 }
 
 #[tokio::test]
-async fn an_escalation_pauses_the_bot() {
-    let (client, _store) = Client::new().await;
+async fn an_escalation_pauses_the_bot() -> Result<(), Box<dyn std::error::Error>> {
+    let (client, _store) = Client::new().await?;
     let bot_id = create_bot(&client, "alpha").await;
 
     let escalated = client
@@ -353,11 +377,12 @@ async fn an_escalation_pauses_the_bot() {
     assert_eq!(body["paused"], json!(true));
     assert_eq!(body["paused_reason"], json!("the task needs a human"));
     assert_eq!(body["state"], json!("active"));
+    Ok(())
 }
 
 #[tokio::test]
-async fn the_subagent_control_plane_spawns_and_completes_a_subagent() {
-    let (client, _store) = Client::new().await;
+async fn the_subagent_control_plane_spawns_and_completes_a_subagent() -> Result<(), Box<dyn std::error::Error>> {
+    let (client, _store) = Client::new().await?;
 
     let spawned = client
         .post(
@@ -394,11 +419,12 @@ async fn the_subagent_control_plane_spawns_and_completes_a_subagent() {
     assert_eq!(cancelled.status(), StatusCode::OK);
     let body = body_json(cancelled).await;
     assert_eq!(body["state"], json!("cancelled"));
+    Ok(())
 }
 
 #[tokio::test]
-async fn promoting_a_subagent_changes_the_role_only() {
-    let (client, _store) = Client::new().await;
+async fn promoting_a_subagent_changes_the_role_only() -> Result<(), Box<dyn std::error::Error>> {
+    let (client, _store) = Client::new().await?;
     client
         .post(
             "/api/subagents/control/spawn",
@@ -418,11 +444,12 @@ async fn promoting_a_subagent_changes_the_role_only() {
     // Promotion does not grant a tool or a capability.
     assert!(body.get("tools").is_none());
     assert!(body.get("capabilities").is_none());
+    Ok(())
 }
 
 #[tokio::test]
-async fn planning_a_subagent_does_not_spawn_one() {
-    let (client, _store) = Client::new().await;
+async fn planning_a_subagent_does_not_spawn_one() -> Result<(), Box<dyn std::error::Error>> {
+    let (client, _store) = Client::new().await?;
     let planned = client
         .post("/api/subagents/plan", json!({"count": 4}))
         .await;
@@ -434,4 +461,124 @@ async fn planning_a_subagent_does_not_spawn_one() {
     let control = client.get("/api/subagents/control").await;
     let body = body_json(control).await;
     assert_eq!(body["subagents"], json!(0));
+    Ok(())
+}
+
+/// Seeds an active goal and a member bot, then creates and starts a swarm
+/// through the routes. Returns the running swarm id.
+async fn create_running_swarm(
+    client: &Client,
+    store: &Store,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let goal = GoalRow {
+        id: GoalId::new().to_string(),
+        title: "restart recovery".into(),
+        description: None,
+        state: "active".into(),
+        plan: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+        completed_at: None,
+        budget: None,
+        result: None,
+    };
+    store.insert_goal(&goal).await?;
+    let bot = store
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: "wave".into(),
+            display_name: None,
+            role: "general",
+            soul: None,
+            model: None,
+            department: None,
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: None,
+            actor: "test",
+        })
+        .await?;
+    let created = client
+        .post(
+            "/api/swarms",
+            json!({
+                "goal_id": goal.id,
+                "name": "wave-1",
+                "max_concurrency": 1,
+                "members": [{"bot_id": bot.id}],
+            }),
+        )
+        .await;
+    let created_status = created.status();
+    let created_body = body_json(created).await;
+    assert_eq!(
+        created_status,
+        StatusCode::CREATED,
+        "swarm creation failed: {created_body}"
+    );
+    let swarm_id = created_body["data"]["id"]
+        .as_str()
+        .ok_or_else(|| std::io::Error::other("swarm creation response omitted its id"))?
+        .to_string();
+    let started = client
+        .post(&format!("/api/swarms/{swarm_id}/start"), json!({}))
+        .await;
+    let started_status = started.status();
+    let started_body = body_json(started).await;
+    assert_eq!(
+        started_status,
+        StatusCode::OK,
+        "swarm start failed: {started_body}"
+    );
+    assert_eq!(started_body["data"]["state"], json!("running"));
+    Ok(swarm_id)
+}
+
+#[tokio::test]
+async fn restart_recovery_resume_on_a_running_swarm_returns_ok_and_leaves_state_running() -> Result<(), Box<dyn std::error::Error>> {
+    let (client, store) = Client::local_operator().await?;
+    let swarm_id = create_running_swarm(&client, &store).await?;
+
+    // H3-1 is fixed at this revision: restart-recovery resume recovers expired
+    // leases without asking for running -> running (which the kernel table
+    // forbids), so the route answers 200 instead of a 400 after the side
+    // effect.
+    let resumed = client
+        .post(
+            &format!("/api/swarms/{swarm_id}/restart-recovery/resume"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(resumed.status(), StatusCode::OK);
+    let body = body_json(resumed).await;
+    assert_eq!(body["resumed"], json!(true));
+    assert_eq!(body["state"], json!("running"));
+
+    let detail = client.get(&format!("/api/swarms/{swarm_id}")).await;
+    assert_eq!(detail.status(), StatusCode::OK);
+    let body = body_json(detail).await;
+    assert_eq!(body["status"], json!("running"));
+    assert_eq!(body["data"]["status"], json!("running"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_resume_swarm_on_a_running_swarm_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let (client, store) = Client::local_operator().await?;
+    let swarm_id = create_running_swarm(&client, &store).await?;
+
+    // Pin the generic resume path's current answer: running -> running is not
+    // in the kernel transition table, so it stays a 400. A future change that
+    // accepts it here must be deliberate.
+    let resumed = client
+        .post(&format!("/api/swarms/{swarm_id}/resume"), json!({}))
+        .await;
+    assert_eq!(resumed.status(), StatusCode::BAD_REQUEST);
+
+    let detail = client.get(&format!("/api/swarms/{swarm_id}")).await;
+    let body = body_json(detail).await;
+    assert_eq!(body["data"]["status"], json!("running"));
+    Ok(())
 }

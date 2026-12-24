@@ -66,6 +66,7 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
     pub status: Option<String>,
+    pub project_id: Option<String>,
     pub limit: Option<usize>,
 }
 
@@ -513,6 +514,8 @@ async fn notification_receipts(
 fn candidate_json(candidate: &ProactiveCandidate) -> Value {
     json!({
         "id": candidate.id,
+        "project_id": candidate.project_id,
+        "dispatched_card_id": candidate.dispatched_card_id,
         "dedup_key": candidate.dedup_key,
         "source": candidate.source,
         "source_event_id": candidate.source_event_id,
@@ -570,7 +573,12 @@ async fn list(
         return unavailable();
     };
     match repository
-        .list(&owner_id, status, query.limit.unwrap_or(50))
+        .list(
+            &owner_id,
+            status,
+            query.project_id.as_deref(),
+            query.limit.unwrap_or(50),
+        )
         .await
     {
         Ok(rows) => Json(json!({"data": rows.iter().map(candidate_json).collect::<Vec<_>>() }))
@@ -590,6 +598,7 @@ async fn create(
     };
     let input = ProactiveCandidateInput {
         owner_id,
+        project_id: None,
         dedup_key: body.dedup_key,
         source: body.source,
         source_event_id: body.source_event_id,
@@ -643,6 +652,7 @@ async fn enqueue_signal(
     };
     let input = ProactiveCandidateInput {
         owner_id,
+        project_id: None,
         dedup_key: body.dedup_key,
         source: body.source,
         source_event_id: body.source_event_id,

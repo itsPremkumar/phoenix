@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -9,6 +9,8 @@ use tokio::sync::RwLock;
 use crate::anomaly::{AnomalyDetector, AnomalyReport};
 use crate::arbitration::{arbitrate, Candidate};
 use crate::attention::{AttentionContext, AttentionLedger, AttentionState};
+use crate::authority::card_from_candidate;
+use crate::board::{BoardSnapshot, BoardSource};
 use crate::brief::{render, Brief, BriefInputs, BriefKind};
 use crate::dispatch::{CardDispatcher, DispatchContext};
 use crate::envelope::PhoenixEventEnvelope;
@@ -134,9 +136,27 @@ pub struct TickSummary {
 
 pub type EventSink = Arc<dyn Fn(&PhoenixEventEnvelope) + Send + Sync>;
 
+/// Outcome of one accepted-candidate dispatch pass.
+///
+/// Failures are counted, never fatal: the pass is retried from durable state
+/// on the next tick, and a candidate only leaves the retry set once its
+/// dispatch marker is recorded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DispatchReport {
+    pub dispatched: usize,
+    pub failed: usize,
+    pub skipped: usize,
+}
+
 /// The dedup window is time-bounded, but a burst inside that window is not.
 /// Keep the list hard-bounded so a busy month cannot grow it without limit.
 const MAX_RECENT_SIGNATURES: usize = 20_000;
+
+/// Every board detector's signature starts with this scope prefix.
+const BOARD_SIGNATURE_PREFIX: &str = "board:";
+
+/// The reason recorded on a candidate whose board condition disappeared.
+const RESOLUTION_REASON: &str = "condition_resolved";
 
 pub struct ProactiveEngine {
     running: AtomicBool,
@@ -146,6 +166,7 @@ pub struct ProactiveEngine {
     sensitivity: Arc<RwLock<SensitivityModel>>,
     status: Arc<RwLock<EngineStatus>>,
     tick_counter: AtomicU64,
+    feedback_recorded: AtomicU64,
 
     attention: RwLock<AttentionContext>,
     ledger: RwLock<AttentionLedger>,
@@ -168,11 +189,28 @@ pub struct ProactiveEngine {
     brief_buffer: RwLock<Vec<(String, String, String)>>,
     declined_titles: RwLock<Vec<String>>,
     last_brief_date: RwLock<Option<String>>,
+    /// Local date (in the configured standup timezone) the project standup
+    /// last fired on; mirrors `last_brief_date` for the project brief.
+    last_project_standup_date: RwLock<Option<String>>,
     offered_routines: RwLock<HashSet<String>>,
     predicted_today: RwLock<(String, HashSet<String>)>,
 
     model_call: RwLock<Option<ModelCall>>,
     dispatcher: RwLock<Option<Arc<dyn CardDispatcher>>>,
+    /// Board read authority for the tick's board pass.
+    board_source: RwLock<Option<Arc<dyn BoardSource>>>,
+    /// Latest successful read per configured board. A failed read keeps the
+    /// previous snapshot instead of pretending the board is empty.
+    board_snapshot: RwLock<Vec<BoardSnapshot>>,
+    /// Signatures the latest conclusive board pass still observed. A pending
+    /// board candidate outside this set has lost its condition.
+    board_active_signatures: RwLock<BTreeSet<String>>,
+    /// Whether the latest board pass could read every configured board. A
+    /// failed read is inconclusive, and resolution must never treat it as an
+    /// empty board.
+    board_pass_inconclusive: AtomicBool,
+    /// Pending board candidates expired because their condition disappeared.
+    resolved_board_signals: AtomicU64,
     event_sink: RwLock<Option<EventSink>>,
     workspace_id: RwLock<String>,
     /// Owner this engine produces cards for. `None` keeps legacy single-owner
@@ -214,6 +252,7 @@ impl ProactiveEngine {
                 shadow_cards: 0,
             })),
             tick_counter: AtomicU64::new(0),
+            feedback_recorded: AtomicU64::new(0),
             attention: RwLock::new(AttentionContext::default()),
             ledger: RwLock::new(AttentionLedger::new(budget, chrono::Local::now())),
             habits: RwLock::new(HabitModel::default()),
@@ -228,14 +267,23 @@ impl ProactiveEngine {
             recent_signatures: RwLock::new(Vec::new()),
             last_delivered_at: RwLock::new(None),
             daily_counters: RwLock::new((chrono::Local::now().date_naive().to_string(), 0)),
-            autonomous_actions_today: RwLock::new((chrono::Local::now().date_naive().to_string(), 0)),
+            autonomous_actions_today: RwLock::new((
+                chrono::Local::now().date_naive().to_string(),
+                0,
+            )),
             brief_buffer: RwLock::new(Vec::new()),
             declined_titles: RwLock::new(Vec::new()),
             last_brief_date: RwLock::new(None),
+            last_project_standup_date: RwLock::new(None),
             offered_routines: RwLock::new(HashSet::new()),
             predicted_today: RwLock::new((String::new(), HashSet::new())),
             model_call: RwLock::new(None),
             dispatcher: RwLock::new(None),
+            board_source: RwLock::new(None),
+            board_snapshot: RwLock::new(Vec::new()),
+            board_active_signatures: RwLock::new(BTreeSet::new()),
+            board_pass_inconclusive: AtomicBool::new(true),
+            resolved_board_signals: AtomicU64::new(0),
             event_sink: RwLock::new(None),
             workspace_id: RwLock::new("local".to_string()),
             owner_id: RwLock::new(None),
@@ -284,6 +332,90 @@ impl ProactiveEngine {
         *self.dispatcher.write().await = dispatcher;
     }
 
+    /// Attach the board read authority used by the tick's board pass.
+    pub async fn set_board_source(&self, source: Option<Arc<dyn BoardSource>>) {
+        *self.board_source.write().await = source;
+    }
+
+    pub(crate) async fn board_source_handle(&self) -> Option<Arc<dyn BoardSource>> {
+        self.board_source.read().await.clone()
+    }
+
+    /// Latest successful board read per configured board. Unreadable boards
+    /// keep their previous snapshot, so callers never mistake a failure for an
+    /// empty board.
+    pub async fn board_snapshots(&self) -> Vec<BoardSnapshot> {
+        self.board_snapshot.read().await.clone()
+    }
+
+    /// Pending board candidates expired because their board condition
+    /// disappeared, counted across this engine's lifetime.
+    pub fn resolved_board_signals(&self) -> usize {
+        usize::try_from(self.resolved_board_signals.load(Ordering::SeqCst)).unwrap_or(usize::MAX)
+    }
+
+    /// Expire pending board candidates whose condition is no longer on the
+    /// board.
+    ///
+    /// The board pass records the signatures a conclusive read still sees;
+    /// every pending `board:` signature outside that set has lost its
+    /// condition. With a durable authority attached the candidate row is
+    /// expired there (the repository owns it and its expiry event); the
+    /// in-memory card is always dropped, and the signature leaves the recent
+    /// dedup window so the condition can raise a fresh incident if it returns.
+    /// Returns how many signatures were resolved.
+    ///
+    /// A failed board read is inconclusive, so this pass does nothing for
+    /// that tick: a failure must never look like an empty board.
+    pub async fn resolve_board_signals(&self) -> usize {
+        if self.board_pass_inconclusive.load(Ordering::SeqCst) {
+            tracing::debug!("board pass was inconclusive; pending board candidates are kept");
+            return 0;
+        }
+        let active = self.board_active_signatures.read().await.clone();
+        let pending: BTreeSet<String> = self.inbox.pending_signatures().await.into_iter().collect();
+        let authority = self.inbox.durable_authority().await;
+        let mut resolved = 0usize;
+        let mut resolved_signatures = BTreeSet::new();
+        for signature in pending {
+            if !signature.starts_with(BOARD_SIGNATURE_PREFIX) || active.contains(&signature) {
+                continue;
+            }
+            let mut expired_durably = false;
+            if let Some((repository, scope)) = authority.as_ref() {
+                match repository
+                    .expire_candidate(scope.owner_id(), &signature, RESOLUTION_REASON)
+                    .await
+                {
+                    Ok(expired) => expired_durably = expired,
+                    Err(error) => tracing::warn!(
+                        %error,
+                        signature = %signature,
+                        "pending board candidate could not be expired"
+                    ),
+                }
+            }
+            let removed = self.inbox.expire_signature(&signature).await;
+            // One count per resolved signature: the durable row is the
+            // authority when attached, otherwise the dropped memory card.
+            if expired_durably || (authority.is_none() && removed.is_some()) {
+                resolved += 1;
+                resolved_signatures.insert(signature);
+            }
+        }
+        if !resolved_signatures.is_empty() {
+            // A resolved condition is no longer a duplicate: re-blocking the
+            // same card is a new incident (P05), not a replay of the old one.
+            let mut recent = self.recent_signatures.write().await;
+            recent.retain(|(signature, _)| !resolved_signatures.contains(signature));
+        }
+        if resolved > 0 {
+            self.resolved_board_signals
+                .fetch_add(resolved as u64, Ordering::SeqCst);
+        }
+        resolved
+    }
+
     /// Attach durable state persistence (called by the host at activation).
     pub async fn set_state_persistence(
         &self,
@@ -299,14 +431,21 @@ impl ProactiveEngine {
         let loader = { self.state_loader.read().await.clone() };
         let Some(loader) = loader else { return };
         match loader(crate::persistence::LEARNED_STATE_KEY).await {
-            Ok(Some(value)) => match serde_json::from_value::<crate::persistence::LearnedState>(value) {
-                Ok(snapshot) => {
-                    *self.trust.write().await = snapshot.trust;
-                    *self.sensitivity.write().await = snapshot.sensitivity;
-                    tracing::info!(version = snapshot.version, "proactive learned state restored");
+            Ok(Some(value)) => {
+                match serde_json::from_value::<crate::persistence::LearnedState>(value) {
+                    Ok(snapshot) => {
+                        *self.trust.write().await = snapshot.trust;
+                        *self.sensitivity.write().await = snapshot.sensitivity;
+                        tracing::info!(
+                            version = snapshot.version,
+                            "proactive learned state restored"
+                        );
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "proactive learned state snapshot invalid; starting fresh")
+                    }
                 }
-                Err(error) => tracing::warn!(%error, "proactive learned state snapshot invalid; starting fresh"),
-            },
+            }
             Ok(None) => tracing::debug!("no persisted proactive learned state yet"),
             Err(error) => tracing::warn!(%error, "could not load proactive learned state"),
         }
@@ -415,7 +554,14 @@ impl ProactiveEngine {
         status
     }
 
+    /// Total feedback decisions recorded on this engine instance. Exposed so
+    /// the ticket-worker loop can prove every terminal outcome trained it.
+    pub fn feedback_recorded_count(&self) -> u64 {
+        self.feedback_recorded.load(Ordering::SeqCst)
+    }
+
     pub async fn record_feedback(&self, kind: SignalKind, decision: FeedbackDecision, title: &str) {
+        self.feedback_recorded.fetch_add(1, Ordering::SeqCst);
         self.sensitivity.write().await.record(kind, decision);
         let cfg = self.config.read().await.clone();
         if cfg.trust_ladder_enabled {
@@ -524,6 +670,10 @@ impl ProactiveEngine {
         }
         signals.extend(self.evaluate_watches(&input.metrics, now_utc).await);
         signals.extend(self.predicted_need_signals(&cfg, now_local).await);
+        signals.extend(
+            self.board_signals(&cfg, configured_owner.as_deref(), now_utc)
+                .await,
+        );
 
         self.learn(&signals, &cfg, now_utc, now_local).await;
 
@@ -839,6 +989,11 @@ impl ProactiveEngine {
             brief = Some(rendered);
         }
 
+        // Resolution pass: a pending board candidate whose condition is gone
+        // from the board is expired. A failed board read is inconclusive, so
+        // the pass refuses to expire anything for that tick.
+        self.resolve_board_signals().await;
+
         let signals_evaluated = signals.len();
         {
             let mut status = self.status.write().await;
@@ -867,6 +1022,80 @@ impl ProactiveEngine {
             brief,
             no_action_needed: output.is_no_action_needed(),
         }
+    }
+
+    /// Dispatch accepted durable candidates that have no board card yet.
+    ///
+    /// The repository query returns only undispatched accepted rows, so an
+    /// already-dispatched backlog can never starve new work. Exactly-once is
+    /// enforced at two layers: the dispatcher addresses a board card
+    /// deterministically from the signature, and the repository records the
+    /// dispatch marker in one guarded transaction. A failure is counted and
+    /// retried on the next pass; it never aborts the loop.
+    pub async fn dispatch_accepted(&self, limit: usize) -> DispatchReport {
+        let mut report = DispatchReport::default();
+        let Some((repository, scope)) = self.inbox.durable_authority().await else {
+            return report;
+        };
+        let Some(dispatcher) = self.dispatcher.read().await.clone() else {
+            return report;
+        };
+        let candidates = match repository.list_undispatched(scope.owner_id(), limit).await {
+            Ok(candidates) => candidates,
+            Err(error) => {
+                tracing::warn!(%error, "undispatched proactive candidates could not be read");
+                report.failed += 1;
+                return report;
+            }
+        };
+        for candidate in candidates {
+            let card = card_from_candidate(candidate.clone());
+            if card.shadow {
+                report.skipped += 1;
+                continue;
+            }
+            let signature = card.source_event_id.clone();
+            let context = DispatchContext::new(
+                signature.clone(),
+                card.signal_kind.clone().unwrap_or_default(),
+                // The ticket worker only claims Ready cards today (B2), so an
+                // accepted suggestion must land there to stay reachable.
+                "suggest",
+                card.priority,
+                card.policy_version,
+                false,
+            );
+            if let Err(error) = dispatcher.dispatch(&card, &context).await {
+                report.failed += 1;
+                tracing::warn!(
+                    dispatcher = dispatcher.name(),
+                    candidate_id = %candidate.id,
+                    %error,
+                    "accepted proactive candidate could not be dispatched"
+                );
+                continue;
+            }
+            match repository
+                .record_dispatch(
+                    scope.owner_id(),
+                    &candidate.id,
+                    &dispatcher.board_card_id(&signature),
+                )
+                .await
+            {
+                Ok(Some(_)) => report.dispatched += 1,
+                Ok(None) => report.skipped += 1,
+                Err(error) => {
+                    report.failed += 1;
+                    tracing::warn!(
+                        candidate_id = %candidate.id,
+                        %error,
+                        "proactive dispatch marker could not be recorded"
+                    );
+                }
+            }
+        }
+        report
     }
 
     fn clamp_judgment(
@@ -944,6 +1173,78 @@ impl ProactiveEngine {
             "z": report.z,
         });
         signal
+    }
+
+    /// Read every configured board and turn card conditions into signals.
+    ///
+    /// A read failure is inconclusive: nothing is inferred from it, no signal
+    /// is produced and no pending board candidate may be expired from it. The
+    /// board is never treated as empty: the last conclusive signature set
+    /// stays in place and the resolution pass is skipped for this tick.
+    async fn board_signals(
+        &self,
+        cfg: &ProactiveConfig,
+        owner: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Vec<Signal> {
+        let mut signals = Vec::new();
+        let mut active = BTreeSet::new();
+        let mut conclusive = true;
+        if !cfg.board_ids.is_empty() {
+            match self.board_source.read().await.clone() {
+                Some(board_source) => {
+                    for board_id in &cfg.board_ids {
+                        match board_source.snapshot(board_id).await {
+                            Ok(snapshot) => {
+                                let detected =
+                                    crate::board_signals::detect_all(&snapshot, cfg, now);
+                                active
+                                    .extend(detected.iter().map(|signal| signal.signature.clone()));
+                                signals.extend(detected.into_iter().map(|signal| match owner {
+                                    Some(owner) => signal.with_owner(owner),
+                                    None => signal,
+                                }));
+                                let mut stored = self.board_snapshot.write().await;
+                                match stored
+                                    .iter_mut()
+                                    .find(|existing| existing.board_id == snapshot.board_id)
+                                {
+                                    Some(existing) => *existing = snapshot,
+                                    None => stored.push(snapshot),
+                                }
+                            }
+                            Err(error) => {
+                                conclusive = false;
+                                tracing::warn!(
+                                    board_id = %board_id,
+                                    %error,
+                                    "proactive board snapshot could not be read"
+                                );
+                                self.brief_buffer.write().await.push((
+                                    "board_unreadable".to_string(),
+                                    board_id.clone(),
+                                    error,
+                                ));
+                            }
+                        }
+                    }
+                }
+                None => {
+                    // Configured boards with no read authority cannot be
+                    // observed at all; that is inconclusive, never empty.
+                    conclusive = false;
+                    tracing::debug!(
+                        "proactive board source is not attached; board pass is inconclusive"
+                    );
+                }
+            }
+        }
+        if conclusive {
+            *self.board_active_signatures.write().await = active;
+        }
+        self.board_pass_inconclusive
+            .store(!conclusive, Ordering::SeqCst);
+        signals
     }
 
     async fn evaluate_watches(&self, metrics: &MetricSnapshot, now: DateTime<Utc>) -> Vec<Signal> {
@@ -1162,6 +1463,12 @@ impl ProactiveEngine {
             title: candidate.judgment.title.clone(),
             description: candidate.judgment.body.clone(),
             source_event_id: candidate.signal.signature.clone(),
+            project_id: candidate
+                .signal
+                .context
+                .get("project_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
             recommended_action: candidate
                 .judgment
                 .proposals
@@ -1216,6 +1523,7 @@ impl ProactiveEngine {
             title: format!("{items} updates batched — nothing urgent, all worth a glance"),
             description,
             source_event_id: format!("digest:{}", now.to_rfc3339()),
+            project_id: None,
             recommended_action: "Skim the batch; act only if something matters".to_string(),
             autonomy_level: AutonomyLevel::L1Inform,
             confidence: (average_priority / 100.0).clamp(0.0, 1.0),
@@ -1239,31 +1547,53 @@ impl ProactiveEngine {
         cfg: &ProactiveConfig,
         now_local: chrono::DateTime<chrono::Local>,
     ) -> Option<BriefKind> {
-        if !cfg.brief_enabled || cfg.brief_times.is_empty() {
+        if !cfg.brief_enabled {
             return None;
         }
-        let minute_of_day = now_local.hour() * 60 + now_local.minute();
-        let mut passed_slot: Option<u32> = None;
-        for time in &cfg.brief_times {
-            if let Some(slot) = crate::policy::parse_hhmm(time) {
-                if minute_of_day >= slot {
-                    passed_slot = Some(passed_slot.map_or(slot, |current: u32| current.max(slot)));
+        if !cfg.brief_times.is_empty() {
+            let minute_of_day = now_local.hour() * 60 + now_local.minute();
+            let mut passed_slot: Option<u32> = None;
+            for time in &cfg.brief_times {
+                if let Some(slot) = crate::policy::parse_hhmm(time) {
+                    if minute_of_day >= slot {
+                        passed_slot =
+                            Some(passed_slot.map_or(slot, |current: u32| current.max(slot)));
+                    }
+                }
+            }
+            if let Some(slot) = passed_slot {
+                let today = now_local.date_naive().to_string();
+                let mut last = self.last_brief_date.write().await;
+                if last.as_deref() != Some(today.as_str()) {
+                    *last = Some(today);
+                    let morning = slot < 12 * 60;
+                    return Some(if morning {
+                        BriefKind::Morning
+                    } else {
+                        BriefKind::Evening
+                    });
                 }
             }
         }
-        passed_slot?;
-        let today = now_local.date_naive().to_string();
-        let mut last = self.last_brief_date.write().await;
-        if last.as_deref() == Some(today.as_str()) {
-            return None;
+        if cfg.project_standup_enabled {
+            let now_utc = now_local.with_timezone(&Utc);
+            let mut last = self.last_project_standup_date.write().await;
+            if crate::brief_project::project_standup_due(
+                now_utc,
+                &cfg.project_standup_time,
+                &cfg.project_standup_timezone,
+                last.as_deref(),
+            ) {
+                // `project_standup_due` only fires for a resolvable timezone,
+                // so the local date resolves too; the fallback keeps the
+                // once-per-day guard moving if that ever changes.
+                *last =
+                    crate::brief_project::local_date_string(now_utc, &cfg.project_standup_timezone)
+                        .or_else(|| Some(now_local.date_naive().to_string()));
+                return Some(BriefKind::Project);
+            }
         }
-        *last = Some(today);
-        let morning = passed_slot.is_none_or(|slot| slot < 12 * 60);
-        Some(if morning {
-            BriefKind::Morning
-        } else {
-            BriefKind::Evening
-        })
+        None
     }
 
     async fn assemble_brief_inputs(
@@ -1319,6 +1649,36 @@ impl ProactiveEngine {
                 .take(5)
                 .collect()
         };
+        // One project standup per brief: group the stored snapshot cards by
+        // project (skipping cards with none) and take the first project in
+        // stable order. `BriefInputs` carries a single project, so a tick
+        // renders one standup; per-project on-demand briefs build their own
+        // inputs. No name source exists on a card, so the project id is the
+        // standup's display name. Risks stay empty until risk assessment.
+        let project = {
+            let snapshots = self.board_snapshot.read().await;
+            let mut by_project: BTreeMap<String, Vec<crate::board::BoardCard>> = BTreeMap::new();
+            for snapshot in snapshots.iter() {
+                for card in &snapshot.cards {
+                    if let Some(project_id) = card.project_id.as_ref() {
+                        by_project
+                            .entry(project_id.clone())
+                            .or_default()
+                            .push(card.clone());
+                    }
+                }
+            }
+            by_project.into_iter().next().map(|(project_id, cards)| {
+                crate::brief_project::ProjectBriefInputs {
+                    mode: crate::brief_project::ProjectBriefMode::Standup,
+                    project_name: project_id.clone(),
+                    project_id,
+                    cards,
+                    risks: Vec::new(),
+                    now,
+                }
+            })
+        };
         BriefInputs {
             pending,
             buffered,
@@ -1329,6 +1689,7 @@ impl ProactiveEngine {
             decisions_recorded,
             insights,
             routine_offers,
+            project,
         }
     }
 
@@ -1595,11 +1956,11 @@ mod tests {
         let engine = engine();
         engine.config_handle().write().await.bootstrap_autonomy =
             Some(AutonomyLevel::L4BoundedExecute);
-        engine
-            .trust
-            .write()
-            .await
-            .demote_to_floor(SignalKind::RunFailed, "operator reject", Utc::now());
+        engine.trust.write().await.demote_to_floor(
+            SignalKind::RunFailed,
+            "operator reject",
+            Utc::now(),
+        );
         let signal = failed_run("run-failed:rejected");
         let cfg = engine.config_handle().read().await.clone();
         let trust = engine.trust.read().await;
@@ -1767,5 +2128,290 @@ mod tests {
         assert_eq!(status.dispatched, 0);
         assert_eq!(status.dispatch_failures, 1);
         assert_eq!(engine.inbox_handle().list_pending().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn accepted_candidates_dispatch_once_through_the_durable_authority() {
+        let inbox = Arc::new(SuggestionInbox::new());
+        inbox
+            .attach_durable(
+                Arc::new(crate::test_support::FakeCandidateRepository::new()),
+                crate::authority::ProactiveScope::new("owner-a", "workspace-a"),
+            )
+            .await
+            .expect("durable authority attaches");
+        let engine = ProactiveEngine::new(
+            Arc::clone(&inbox),
+            Arc::new(RwLock::new(ProactiveConfig::default())),
+            Arc::new(RwLock::new(SensitivityModel::default())),
+        );
+        engine.set_owner("owner-a").await;
+        let recorder = Arc::new(crate::dispatch::RecordingDispatcher::new());
+        engine
+            .set_dispatcher(Some(recorder.clone() as Arc<dyn CardDispatcher>))
+            .await;
+
+        let pending = SuggestionCard {
+            id: "sugg_accepted".to_string(),
+            title: "Accepted work".to_string(),
+            description: "The operator accepted this suggestion.".to_string(),
+            source_event_id: "run-failed:accepted".to_string(),
+            project_id: None,
+            recommended_action: "Open thread".to_string(),
+            autonomy_level: AutonomyLevel::L2Recommend,
+            confidence: 0.7,
+            status: SuggestionStatus::Pending,
+            created_at: Utc::now(),
+            snoozed_until: None,
+            priority: 60.0,
+            score_version: 1,
+            rationale: "engine dispatch test".to_string(),
+            evidence: Vec::new(),
+            expires_at: Some(Utc::now() + Duration::hours(1)),
+            signal_kind: Some("run_failed".to_string()),
+            shadow: false,
+            policy_version: 1,
+        };
+        let card = match inbox.push(pending).await.expect("the suggestion is stored") {
+            crate::inbox::PushOutcome::Stored { card, .. } => *card,
+            crate::inbox::PushOutcome::Suppressed => panic!("expected a stored suggestion"),
+        };
+        inbox
+            .decide(&card.id, SuggestionStatus::Approved)
+            .await
+            .expect("the candidate is accepted");
+
+        let report = engine.dispatch_accepted(20).await;
+        assert_eq!(report.dispatched, 1);
+        assert_eq!(report.failed, 0);
+        assert_eq!(recorder.len().await, 1);
+        let second = engine.dispatch_accepted(20).await;
+        assert_eq!(second.dispatched, 0);
+        assert_eq!(recorder.len().await, 1);
+    }
+
+    fn stale_card(id: &str, project: &str, hours_old: i64) -> crate::board::BoardCard {
+        let updated = Utc::now() - Duration::hours(hours_old);
+        crate::board::BoardCard {
+            id: id.to_string(),
+            board_id: format!("project:{project}"),
+            title: format!("Card {id}"),
+            status: "in_progress".to_string(),
+            assignee: None,
+            priority: "medium".to_string(),
+            project_id: Some(project.to_string()),
+            company_id: None,
+            dependencies: Vec::new(),
+            deadline: None,
+            blocked_reason: None,
+            evidence: None,
+            progress: None,
+            created_at: updated.to_rfc3339(),
+            updated_at: updated.to_rfc3339(),
+        }
+    }
+
+    async fn test_engine_with_source_and_dispatcher(
+        source: crate::FakeBoardSource,
+        dispatcher: Arc<crate::dispatch::RecordingDispatcher>,
+    ) -> ProactiveEngine {
+        let config = ProactiveConfig {
+            quiet_start: None,
+            quiet_end: None,
+            // Keep briefs out of these tests: a due brief consumes the buffer
+            // the board-read failure is recorded in.
+            brief_enabled: false,
+            board_ids: vec!["project:proj-a".to_string()],
+            ..ProactiveConfig::default()
+        };
+        let engine = ProactiveEngine::new(
+            Arc::new(SuggestionInbox::new()),
+            Arc::new(RwLock::new(config)),
+            Arc::new(RwLock::new(SensitivityModel::default())),
+        );
+        engine.set_board_source(Some(Arc::new(source))).await;
+        engine
+            .set_dispatcher(Some(dispatcher as Arc<dyn CardDispatcher>))
+            .await;
+        engine
+    }
+
+    #[tokio::test]
+    async fn a_stale_board_card_becomes_one_card_across_two_ticks() {
+        let dispatcher = Arc::new(crate::dispatch::RecordingDispatcher::new());
+        let source = crate::FakeBoardSource::new(vec![stale_card("card-1", "proj-a", 100)]);
+        let engine = test_engine_with_source_and_dispatcher(source, Arc::clone(&dispatcher)).await;
+        engine.tick_full(TickInput::default()).await;
+        engine.tick_full(TickInput::default()).await;
+        let entries = dispatcher.entries().await;
+        assert_eq!(entries.len(), 1, "one logical suggestion across ticks");
+        assert_eq!(entries[0].1.signature, "board:proj-a:card-1:stale");
+        assert_eq!(entries[0].0.project_id.as_deref(), Some("proj-a"));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_board_is_buffered_not_treated_as_empty() {
+        let dispatcher = Arc::new(crate::dispatch::RecordingDispatcher::new());
+        let source = crate::FakeBoardSource::failing("store offline");
+        let engine = test_engine_with_source_and_dispatcher(source, Arc::clone(&dispatcher)).await;
+        engine.tick_full(TickInput::default()).await;
+        assert!(
+            engine.board_snapshots().await.is_empty(),
+            "a failed read must not be stored as a snapshot"
+        );
+        assert!(dispatcher.is_empty().await);
+        assert!(engine.inbox_handle().list_pending().await.is_empty());
+        let buffered = engine.brief_buffer.read().await.clone();
+        assert!(
+            buffered.iter().any(|(kind, board, error)| {
+                kind == "board_unreadable" && board == "project:proj-a" && error == "store offline"
+            }),
+            "the read failure must be buffered for the brief: {buffered:?}"
+        );
+    }
+
+    fn board_card(id: &str, status: &str, hours_old: i64) -> crate::board::BoardCard {
+        let updated = Utc::now() - Duration::hours(hours_old);
+        crate::board::BoardCard {
+            id: id.to_string(),
+            board_id: "default".to_string(),
+            title: format!("Card {id}"),
+            status: status.to_string(),
+            assignee: None,
+            priority: "medium".to_string(),
+            project_id: None,
+            company_id: None,
+            dependencies: Vec::new(),
+            deadline: None,
+            blocked_reason: None,
+            evidence: None,
+            progress: None,
+            created_at: updated.to_rfc3339(),
+            updated_at: updated.to_rfc3339(),
+        }
+    }
+
+    #[tokio::test]
+    async fn project_standup_inputs_group_snapshot_cards_by_project() {
+        let engine = engine();
+        let mut unscoped = stale_card("c0", "proj-a", 1);
+        unscoped.project_id = None;
+        let mut stored = engine.board_snapshot.write().await;
+        *stored = vec![BoardSnapshot {
+            board_id: "project:proj-a".to_string(),
+            cards: vec![
+                stale_card("c1", "proj-b", 1),
+                stale_card("c2", "proj-a", 1),
+                unscoped,
+            ],
+            wip: Vec::new(),
+        }];
+        drop(stored);
+
+        let inputs = engine
+            .assemble_brief_inputs(&MetricSnapshot::default(), Utc::now())
+            .await;
+        let project = inputs
+            .project
+            .expect("snapshot cards with a project build standup inputs");
+        assert_eq!(
+            project.mode,
+            crate::brief_project::ProjectBriefMode::Standup
+        );
+        // Stable (sorted) first project; the unscoped card is skipped.
+        assert_eq!(project.project_id, "proj-a");
+        assert_eq!(project.cards.len(), 1);
+        assert_eq!(project.cards[0].id, "c2");
+        assert!(project.risks.is_empty());
+    }
+
+    fn blocked_card(id: &str) -> crate::board::BoardCard {
+        let mut card = board_card(id, "blocked", 9);
+        card.blocked_reason = Some("waiting on database migration".to_string());
+        card.assignee = Some("dev-a".to_string());
+        card
+    }
+
+    fn done_card(id: &str) -> crate::board::BoardCard {
+        board_card(id, "done", 1)
+    }
+
+    #[tokio::test]
+    async fn unblocking_a_card_expires_its_pending_candidate() {
+        let dispatcher = Arc::new(crate::dispatch::RecordingDispatcher::new());
+        let source = crate::FakeBoardSource::new(vec![blocked_card("card-7")]);
+        let engine =
+            test_engine_with_source_and_dispatcher(source.clone(), Arc::clone(&dispatcher)).await;
+
+        engine.tick_full(TickInput::default()).await;
+        assert_eq!(dispatcher.entries().await.len(), 1);
+
+        source.set_cards(vec![done_card("card-7")]).await;
+        engine.tick_full(TickInput::default()).await;
+
+        assert!(!engine
+            .inbox_handle()
+            .pending_signatures()
+            .await
+            .contains(&"board:default:card-7:blocked".to_string()));
+        assert_eq!(engine.resolved_board_signals(), 1);
+        assert_eq!(dispatcher.entries().await.len(), 1, "no second card");
+    }
+
+    #[tokio::test]
+    async fn reblocking_a_resolved_card_is_a_new_incident() {
+        let dispatcher = Arc::new(crate::dispatch::RecordingDispatcher::new());
+        let source = crate::FakeBoardSource::new(vec![blocked_card("card-7")]);
+        let engine =
+            test_engine_with_source_and_dispatcher(source.clone(), Arc::clone(&dispatcher)).await;
+        // Isolate the recent-signature dedup: the min gap would otherwise defer
+        // the re-block for an unrelated reason.
+        engine.config_handle().write().await.min_gap_minutes = 0;
+
+        engine.tick_full(TickInput::default()).await;
+        assert_eq!(dispatcher.entries().await.len(), 1);
+
+        source.set_cards(vec![done_card("card-7")]).await;
+        engine.tick_full(TickInput::default()).await;
+        assert_eq!(engine.resolved_board_signals(), 1);
+        assert_eq!(dispatcher.entries().await.len(), 1);
+
+        // The same card blocked again inside the old dedup window: P05 says a
+        // re-block is a new incident, not a duplicate of the resolved one.
+        source.set_cards(vec![blocked_card("card-7")]).await;
+        engine.tick_full(TickInput::default()).await;
+        assert_eq!(
+            dispatcher.entries().await.len(),
+            2,
+            "re-blocking after resolution must emit a new card"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_board_read_never_expires_a_pending_candidate() {
+        let dispatcher = Arc::new(crate::dispatch::RecordingDispatcher::new());
+        let source = crate::FakeBoardSource::new(vec![blocked_card("card-7")]);
+        let engine =
+            test_engine_with_source_and_dispatcher(source.clone(), Arc::clone(&dispatcher)).await;
+
+        engine.tick_full(TickInput::default()).await;
+        assert!(engine
+            .inbox_handle()
+            .pending_signatures()
+            .await
+            .contains(&"board:default:card-7:blocked".to_string()));
+
+        source.set_failure(Some("store offline".to_string())).await;
+        engine.tick_full(TickInput::default()).await;
+
+        assert!(
+            engine
+                .inbox_handle()
+                .pending_signatures()
+                .await
+                .contains(&"board:default:card-7:blocked".to_string()),
+            "a failed board read is inconclusive: the pending candidate must survive"
+        );
+        assert_eq!(engine.resolved_board_signals(), 0);
     }
 }

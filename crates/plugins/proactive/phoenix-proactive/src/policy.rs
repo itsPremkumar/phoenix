@@ -146,6 +146,33 @@ pub struct ProactiveConfig {
     pub policy_version: u64,
     #[serde(default)]
     pub admission: Vec<AdmissionRule>,
+    /// Boards the engine snapshots every tick. Empty means no board is read.
+    #[serde(default)]
+    pub board_ids: Vec<String>,
+    /// A card untouched in a non-terminal column for longer than this is stale.
+    #[serde(default = "default_board_stale_hours")]
+    pub board_stale_hours: u32,
+    /// A card waiting in review for longer than this is aging.
+    #[serde(default = "default_board_review_hours")]
+    pub board_review_hours: u32,
+    /// A blocked card for longer than this breaches the blocked SLA.
+    #[serde(default = "default_board_blocked_sla_hours")]
+    pub board_blocked_sla_hours: u32,
+    /// How close a deadline must be before the deadline window opens.
+    #[serde(default = "default_board_deadline_hours")]
+    pub board_deadline_hours: u32,
+    /// Whether a column over its WIP limit raises a breach signal.
+    #[serde(default = "default_true")]
+    pub board_wip_breach_enabled: bool,
+    /// Whether the daily per-project standup brief is due.
+    #[serde(default)]
+    pub project_standup_enabled: bool,
+    /// Local wall-clock time (`HH:MM`) of the project standup.
+    #[serde(default = "default_project_standup_time")]
+    pub project_standup_time: String,
+    /// IANA timezone the standup time is read in.
+    #[serde(default = "default_project_standup_timezone")]
+    pub project_standup_timezone: String,
 }
 
 impl Default for ProactiveConfig {
@@ -178,8 +205,41 @@ impl Default for ProactiveConfig {
             insights_enabled: true,
             policy_version: 1,
             admission: Vec::new(),
+            board_ids: Vec::new(),
+            board_stale_hours: default_board_stale_hours(),
+            board_review_hours: default_board_review_hours(),
+            board_blocked_sla_hours: default_board_blocked_sla_hours(),
+            board_deadline_hours: default_board_deadline_hours(),
+            board_wip_breach_enabled: true,
+            project_standup_enabled: false,
+            project_standup_time: default_project_standup_time(),
+            project_standup_timezone: default_project_standup_timezone(),
         }
     }
+}
+
+fn default_project_standup_time() -> String {
+    "09:00".to_string()
+}
+
+fn default_project_standup_timezone() -> String {
+    "UTC".to_string()
+}
+
+fn default_board_stale_hours() -> u32 {
+    72
+}
+
+fn default_board_review_hours() -> u32 {
+    24
+}
+
+fn default_board_blocked_sla_hours() -> u32 {
+    8
+}
+
+fn default_board_deadline_hours() -> u32 {
+    48
 }
 
 fn default_policy_version() -> u64 {
@@ -591,6 +651,12 @@ mod tests {
         assert!(config.bootstrap_autonomy.is_none());
         assert_eq!(config.policy_version, 1);
         assert!(config.admission.is_empty());
+        assert!(config.board_ids.is_empty());
+        assert_eq!(config.board_stale_hours, 72);
+        assert_eq!(config.board_review_hours, 24);
+        assert_eq!(config.board_blocked_sla_hours, 8);
+        assert_eq!(config.board_deadline_hours, 48);
+        assert!(config.board_wip_breach_enabled);
     }
 
     #[test]

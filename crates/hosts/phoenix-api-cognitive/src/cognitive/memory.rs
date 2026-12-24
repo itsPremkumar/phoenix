@@ -1012,6 +1012,7 @@ async fn substrate_lifecycle_run(
                             Ok(Some(rec)) => {
                                 let input = phoenix_storage_surrealdb::ProactiveCandidateInput {
                                     owner_id: owner.clone(),
+                                    project_id: None,
                                     dedup_key: format!("prospective:{id}"),
                                     source: "memory.prospective".into(),
                                     source_event_id: Some(id.clone()),

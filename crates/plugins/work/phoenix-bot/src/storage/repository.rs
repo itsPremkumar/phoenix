@@ -1,6 +1,7 @@
 use crate::domain::*;
 use async_trait::async_trait;
 use phoenix_storage_surrealdb::{BotRosterRow, BotRoutineRow, BotSectionRow, BotSettingsRow};
+use std::sync::Arc;
 
 /// Prefix a settings-store conflict carries across the `String`-error trait
 /// boundary. The real repository rejects a stale optimistic-concurrency token
@@ -10,6 +11,14 @@ pub const SETTINGS_CONFLICT_PREFIX: &str = "conflict: ";
 
 #[async_trait]
 pub trait BotProfileRepository: Send + Sync {
+
+    /// A view of this repository bound to one owner scope.
+    ///
+    /// Every read, update and delete through the returned repository filters
+    /// by that owner, so another owner's bot is indistinguishable from a
+    /// missing one. The storage already carries the owner column; this only
+    /// selects it.
+    fn scoped_to(&self, owner_id: &str) -> Arc<dyn BotProfileRepository>;
 
     async fn get_bot(&self, id_or_name: &str) -> Result<Option<BotProfile>, String>;
     async fn list_bots(

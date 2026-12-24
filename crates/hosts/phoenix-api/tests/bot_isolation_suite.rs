@@ -21,8 +21,10 @@
 
 use axum::http::StatusCode;
 use axum::Router;
+use phoenix_security::identity::{Principal, Role, UserId};
 use phoenix_storage_surrealdb::SurrealRepositories;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use tempfile::TempDir;
 
 mod support {
@@ -30,7 +32,44 @@ mod support {
     include!("support/json.rs");
 }
 
-use support::{json, request_simple as request};
+use support::{json, request_simple_with_principal};
+
+/// The owner principal all existing codeword-isolation cases run as. It maps to
+/// `LOCAL_OWNER_SCOPE`, which matches the store the fixture builds, so the
+/// suite's pre-existing semantics stay intact while satisfying the host's
+/// authenticated-route requirement.
+fn owner_principal() -> Principal {
+    Principal::local_operator()
+}
+
+/// A second, distinct owner used by cross-owner isolation assertions.
+fn other_principal(email: &str) -> Principal {
+    let mut roles = BTreeSet::new();
+    roles.insert(Role::Owner);
+    Principal::user(UserId::new(), email, roles)
+}
+
+/// Default request helper: injects the owner principal so existing tests keep
+/// their meaning under authenticated bot routes.
+async fn request(
+    app: &Router,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> axum::response::Response {
+    request_simple_with_principal(app, method, path, body, Some(owner_principal())).await
+}
+
+/// Request helper that injects an explicit caller principal.
+async fn request_as(
+    app: &Router,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    principal: &Principal,
+) -> axum::response::Response {
+    request_simple_with_principal(app, method, path, body, Some(principal.clone())).await
+}
 
 struct Fixture {
     app: Router,
@@ -541,6 +580,373 @@ async fn authored_skill_codewords_stay_with_their_bot() {
         );
         // Reload: the next round is a fresh read from disk, not a cached page.
     }
+
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+async fn bot_settings_are_owner_scoped() {
+    let fixture = Fixture::open().await;
+    let app = &fixture.app;
+    let owner = owner_principal();
+    let other = other_principal("bob@bot-isolation.fixture");
+
+    let bot_id = create_bot(app, "owner-scoped-settings", None).await;
+
+    // Owner A writes a settings section through the host route.
+    let put = request_as(
+        app,
+        "PUT",
+        &format!("/api/bots/{bot_id}/settings/general"),
+        Some(json!({"value": {"display_name": "Owner A settings"}})),
+        &owner,
+    )
+    .await;
+    assert_eq!(put.status(), StatusCode::OK, "owner A must write settings");
+    let put_body = json(put).await;
+    assert_eq!(put_body["section"], "general");
+    assert_eq!(put_body["version"], 1);
+    assert_eq!(put_body["value"]["display_name"], "Owner A settings");
+
+    // Owner A reads it back.
+    let get = request_as(
+        app,
+        "GET",
+        &format!("/api/bots/{bot_id}/settings/general"),
+        None,
+        &owner,
+    )
+    .await;
+    assert_eq!(get.status(), StatusCode::OK, "owner A must read settings");
+    let get_body = json(get).await;
+    assert_eq!(get_body["value"]["display_name"], "Owner A settings");
+    assert_eq!(get_body["version"], 1);
+
+    // Owner B cannot read owner A's bot settings.
+    let other_get = request_as(
+        app,
+        "GET",
+        &format!("/api/bots/{bot_id}/settings/general"),
+        None,
+        &other,
+    )
+    .await;
+    assert_eq!(
+        other_get.status(),
+        StatusCode::NOT_FOUND,
+        "owner B must not read owner A's bot settings"
+    );
+
+    // Owner B cannot overwrite owner A's bot settings.
+    let other_put = request_as(
+        app,
+        "PUT",
+        &format!("/api/bots/{bot_id}/settings/general"),
+        Some(json!({"value": {"display_name": "Hijacked by B"}})),
+        &other,
+    )
+    .await;
+    assert_eq!(
+        other_put.status(),
+        StatusCode::NOT_FOUND,
+        "owner B must not write owner A's bot settings"
+    );
+
+    // Owner A's data is unchanged after the refused cross-owner write.
+    let after = request_as(
+        app,
+        "GET",
+        &format!("/api/bots/{bot_id}/settings/general"),
+        None,
+        &owner,
+    )
+    .await;
+    assert_eq!(after.status(), StatusCode::OK);
+    let after_body = json(after).await;
+    assert_eq!(after_body["value"]["display_name"], "Owner A settings");
+    assert_eq!(after_body["version"], 1);
+
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+async fn bot_inbox_is_owner_scoped() {
+    let fixture = Fixture::open().await;
+    let app = &fixture.app;
+    let owner = owner_principal();
+    let other = other_principal("bob@bot-isolation.fixture");
+
+    let bot_id = create_bot(app, "owner-scoped-inbox", None).await;
+
+    // Owner A can read the bot inbox.
+    let own = request_as(
+        app,
+        "GET",
+        &format!("/api/bots/{bot_id}/inbox"),
+        None,
+        &owner,
+    )
+    .await;
+    assert_eq!(own.status(), StatusCode::OK, "owner A must read the inbox");
+    let own_body = json(own).await;
+    assert!(
+        own_body["messages"].is_array(),
+        "owner A inbox must answer the inbox shape: {own_body}"
+    );
+
+    // Owner B cannot read owner A's bot inbox.
+    let other_read = request_as(
+        app,
+        "GET",
+        &format!("/api/bots/{bot_id}/inbox"),
+        None,
+        &other,
+    )
+    .await;
+    assert_eq!(
+        other_read.status(),
+        StatusCode::NOT_FOUND,
+        "owner B must not read owner A's bot inbox"
+    );
+    let other_body = json(other_read).await;
+    assert!(
+        other_body.get("messages").is_none() && other_body.get("data").is_none(),
+        "a refused inbox read must not leak inbox rows: {other_body}"
+    );
+
+    // Owner A's inbox is still readable after the refused cross-owner read.
+    let after = request_as(
+        app,
+        "GET",
+        &format!("/api/bots/{bot_id}/inbox"),
+        None,
+        &owner,
+    )
+    .await;
+    assert_eq!(after.status(), StatusCode::OK);
+    let after_body = json(after).await;
+    assert!(
+        after_body["messages"].is_array(),
+        "owner A inbox must remain readable: {after_body}"
+    );
+
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+async fn learning_rows_are_owner_scoped() {
+    use phoenix_bot::learning::{
+        repository::{BotLearningRepository, StoredProposal, TimelineEvent},
+        SurrealBotLearningRepository,
+    };
+    use phoenix_learning::{LearningProposal, ProposalState};
+
+    let fixture = Fixture::open().await;
+
+    let owner_a = "owner-a-learning";
+    let owner_b = "owner-b-learning";
+    let bot_id = "bot-learning-1";
+
+    let repo_a = SurrealBotLearningRepository::new(fixture.repositories.engine.clone(), owner_a);
+    let repo_b = SurrealBotLearningRepository::new(fixture.repositories.engine.clone(), owner_b);
+
+    let proposal = StoredProposal {
+        proposal: LearningProposal {
+            id: "proposal-1".to_string(),
+            bot_id: bot_id.to_string(),
+            skill: "summary".to_string(),
+            body: "owner A learned this".to_string(),
+            state: ProposalState::Pending,
+            evaluation: None,
+        },
+        evidence: Some("owner A evidence".to_string()),
+        confidence: Some(0.9),
+        salience: Some(0.8),
+    };
+    let event = TimelineEvent::new(bot_id, "owner-a", "proposed", "proposed".to_string())
+        .with_proposal("proposal-1")
+        .with_skill("summary");
+
+    repo_a
+        .commit_proposal(&proposal, event)
+        .await
+        .expect("owner A commits a learning proposal");
+
+    let a_rows = repo_a
+        .list_proposals(bot_id)
+        .await
+        .expect("owner A lists proposals");
+    assert_eq!(a_rows.len(), 1, "owner A must see its own proposal");
+    assert_eq!(a_rows[0].proposal.body, "owner A learned this");
+    assert_eq!(a_rows[0].evidence.as_deref(), Some("owner A evidence"));
+
+    let b_rows = repo_b
+        .list_proposals(bot_id)
+        .await
+        .expect("owner B lists proposals");
+    assert!(
+        b_rows.is_empty(),
+        "owner B must not see owner A's learning rows: {b_rows:?}"
+    );
+
+    let b_get = repo_b
+        .get_proposal(bot_id, "proposal-1")
+        .await
+        .expect("owner B get proposal");
+    assert!(
+        b_get.is_none(),
+        "owner B must not read owner A's proposal by id"
+    );
+
+    // Owner A's row is still present after the cross-owner read.
+    let a_again = repo_a
+        .get_proposal(bot_id, "proposal-1")
+        .await
+        .expect("owner A get proposal");
+    let a_again = a_again.expect("owner A proposal must still exist");
+    assert_eq!(a_again.proposal.body, "owner A learned this");
+
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+async fn bot_settings_stale_expected_version_conflicts_on_scoped_path() {
+    let fixture = Fixture::open().await;
+    let app = &fixture.app;
+    let owner = owner_principal();
+    let bot_id = create_bot(app, "owner-scoped-version", None).await;
+
+    let first = request_as(
+        app,
+        "PUT",
+        &format!("/api/bots/{bot_id}/settings/general"),
+        Some(json!({"value": {"display_name": "v1"}})),
+        &owner,
+    )
+    .await;
+    assert_eq!(first.status(), StatusCode::OK, "first write succeeds");
+    let first_body = json(first).await;
+    assert_eq!(first_body["version"], 1);
+
+    let second = request_as(
+        app,
+        "PUT",
+        &format!("/api/bots/{bot_id}/settings/general"),
+        Some(json!({"value": {"display_name": "v2"}, "expected_version": 1})),
+        &owner,
+    )
+    .await;
+    assert_eq!(second.status(), StatusCode::OK, "matching version succeeds");
+    let second_body = json(second).await;
+    assert_eq!(second_body["version"], 2);
+
+    // A superseded expected_version must conflict, not last-write-wins.
+    let stale = request_as(
+        app,
+        "PUT",
+        &format!("/api/bots/{bot_id}/settings/general"),
+        Some(json!({"value": {"display_name": "stale"}, "expected_version": 1})),
+        &owner,
+    )
+    .await;
+    assert_eq!(
+        stale.status(),
+        StatusCode::CONFLICT,
+        "a superseded expected_version must conflict, not overwrite"
+    );
+
+    let after = request_as(
+        app,
+        "GET",
+        &format!("/api/bots/{bot_id}/settings/general"),
+        None,
+        &owner,
+    )
+    .await;
+    assert_eq!(after.status(), StatusCode::OK);
+    let after_body = json(after).await;
+    assert_eq!(
+        after_body["value"]["display_name"], "v2",
+        "the conflicting stale write must not overwrite the stored value"
+    );
+    assert_eq!(after_body["version"], 2);
+
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+async fn bot_logs_and_roster_cross_principal_refused() {
+    let fixture = Fixture::open().await;
+    let app = &fixture.app;
+    let owner = owner_principal();
+    let other = other_principal("bob@bot-isolation.fixture");
+    let bot_id = create_bot(app, "owner-scoped-logs-roster", None).await;
+
+    // Owner A can read the bot logs.
+    let own_logs = request_as(
+        app,
+        "GET",
+        &format!("/api/bots/{bot_id}/logs"),
+        None,
+        &owner,
+    )
+    .await;
+    assert_eq!(own_logs.status(), StatusCode::OK, "owner A must read logs");
+    let own_logs_body = json(own_logs).await;
+    assert!(
+        own_logs_body["lines"].is_array(),
+        "owner logs must answer the log shape: {own_logs_body}"
+    );
+
+    // Owner B cannot read owner A's bot logs.
+    let other_logs = request_as(
+        app,
+        "GET",
+        &format!("/api/bots/{bot_id}/logs"),
+        None,
+        &other,
+    )
+    .await;
+    assert_eq!(
+        other_logs.status(),
+        StatusCode::NOT_FOUND,
+        "owner B must not read owner A's bot logs"
+    );
+    let other_logs_body = json(other_logs).await;
+    assert!(
+        other_logs_body.get("lines").is_none(),
+        "a refused log read must not carry log lines: {other_logs_body}"
+    );
+
+    // Owner B cannot patch owner A's roster entry.
+    let other_roster = request_as(
+        app,
+        "PATCH",
+        &format!("/api/bots/{bot_id}/roster"),
+        Some(json!({"status": "archived"})),
+        &other,
+    )
+    .await;
+    assert_eq!(
+        other_roster.status(),
+        StatusCode::NOT_FOUND,
+        "owner B must not patch owner A's roster entry"
+    );
+
+    // Owner A's bot is still visible to owner A through logs (no cross-owner mutation).
+    let after_logs = request_as(
+        app,
+        "GET",
+        &format!("/api/bots/{bot_id}/logs"),
+        None,
+        &owner,
+    )
+    .await;
+    assert_eq!(
+        after_logs.status(),
+        StatusCode::OK,
+        "owner A must still read logs after refused cross-owner attempts"
+    );
 
     fixture.cleanup().await;
 }

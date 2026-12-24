@@ -11,6 +11,7 @@ const MAX_EVIDENCE_ITEMS: usize = 32;
 pub struct ProactiveCandidate {
     pub id: String,
     pub owner_id: String,
+    pub project_id: Option<String>,
     pub dedup_key: String,
     pub source: String,
     pub source_event_id: Option<String>,
@@ -26,6 +27,8 @@ pub struct ProactiveCandidate {
     pub status: String,
     pub goal_id: Option<String>,
     pub promoted_goal_id: Option<String>,
+    /// The board card this candidate was dispatched to, once it has one.
+    pub dispatched_card_id: Option<String>,
     pub decision_reason: Option<String>,
     pub snoozed_until: Option<String>,
     pub expires_at: String,
@@ -38,6 +41,7 @@ pub struct ProactiveCandidate {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProactiveCandidateInput {
     pub owner_id: String,
+    pub project_id: Option<String>,
     pub dedup_key: String,
     pub source: String,
     pub source_event_id: Option<String>,
@@ -204,9 +208,18 @@ pub trait ProactiveCandidateRepository: Send + Sync {
         &self,
         owner_id: &str,
         status: Option<&str>,
+        project_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ProactiveCandidate>>;
     async fn get(&self, owner_id: &str, id: &str) -> Result<Option<ProactiveCandidate>>;
+    /// Accepted candidates that have no board card yet, highest priority
+    /// first. The dispatch pass reads this instead of a generic status list,
+    /// so an already-dispatched backlog can never starve new work.
+    async fn list_undispatched(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ProactiveCandidate>>;
     async fn decide(
         &self,
         owner_id: &str,
@@ -215,11 +228,31 @@ pub trait ProactiveCandidateRepository: Send + Sync {
         reason: Option<&str>,
         snoozed_until: Option<&str>,
     ) -> Result<Option<ProactiveCandidate>>;
+    /// Expire one owner-scoped unactioned candidate (proposed or snoozed)
+    /// addressed by its dedup key, recording the reason, the previous status
+    /// and an audit event. A decided candidate (accepted, dismissed,
+    /// completed) is never silently expired. Returns whether a row changed.
+    async fn expire_candidate(
+        &self,
+        owner_id: &str,
+        dedup_key: &str,
+        reason: &str,
+    ) -> Result<bool>;
     async fn reserve_goal(
         &self,
         owner_id: &str,
         id: &str,
     ) -> Result<Option<(ProactiveCandidate, String, bool)>>;
+    /// Record the board card an accepted candidate was dispatched to: one
+    /// owner-scoped column update plus a `dispatched` audit event in a single
+    /// transaction. Returns the event, or `None` when the candidate is
+    /// missing, is not accepted, or already carries a dispatch marker.
+    async fn record_dispatch(
+        &self,
+        owner_id: &str,
+        candidate_id: &str,
+        board_card_id: &str,
+    ) -> Result<Option<ProactiveCandidateEvent>>;
     async fn events(
         &self,
         owner_id: &str,
@@ -369,6 +402,9 @@ pub fn validate_candidate_input(input: &ProactiveCandidateInput) -> Result<()> {
     }
     if let Some(value) = input.source_event_id.as_deref() {
         text("source_event_id", value, 512)?;
+    }
+    if let Some(value) = input.project_id.as_deref() {
+        text("project_id", value, 128)?;
     }
     if let Some(value) = input.goal_id.as_deref() {
         text("goal_id", value, 256)?;

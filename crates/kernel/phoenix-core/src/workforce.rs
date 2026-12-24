@@ -459,6 +459,12 @@ mod tests {
 
     #[test]
     fn swarm_state_can_transition_to_agrees_with_the_table() {
+        // H3-1: restart-recovery resume once requeued task leases and then
+        // asked for running -> running, which this table forbids (the request
+        // failed with 400 after the side effect). The route now recovers the
+        // leases without a state transition, so running -> running must stay
+        // illegal; a change here would reopen H3-1.
+        assert!(!SwarmState::Running.can_transition_to(SwarmState::Running));
         for from in ALL_SWARM_STATES {
             for to in ALL_SWARM_STATES {
                 assert_eq!(

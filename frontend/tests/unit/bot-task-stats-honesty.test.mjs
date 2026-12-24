@@ -195,7 +195,6 @@ test("no component or client coerces a task counter to zero with ||", () => {
     "../../src/lib/bots.ts",
     "../../src/components/bots/BotProfileCard.tsx",
     "../../src/components/bots/BotDetailPanel.tsx",
-    "../../src/components/bots/ActiveBotPicker.tsx",
   ]) {
     const src = read(file);
     assert.doesNotMatch(src, /task_stats\?\.(total|succeeded)\b/, `${file} still reads a field the Gateway never sends`);

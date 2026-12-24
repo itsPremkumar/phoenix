@@ -114,6 +114,7 @@ impl FakeCandidateRepository {
                 let candidate = ProactiveCandidate {
                     id: id.clone(),
                     owner_id: input.owner_id.clone(),
+                    project_id: input.project_id.clone(),
                     dedup_key: input.dedup_key.clone(),
                     source: input.source.clone(),
                     source_event_id: input.source_event_id.clone(),
@@ -133,6 +134,7 @@ impl FakeCandidateRepository {
                     status: "proposed".to_string(),
                     goal_id: None,
                     promoted_goal_id: None,
+                    dispatched_card_id: None,
                     decision_reason: None,
                     snoozed_until: None,
                     expires_at,
@@ -193,6 +195,7 @@ impl ProactiveCandidateRepository for FakeCandidateRepository {
         &self,
         owner_id: &str,
         status: Option<&str>,
+        project_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ProactiveCandidate>> {
         let state = self
@@ -204,6 +207,9 @@ impl ProactiveCandidateRepository for FakeCandidateRepository {
             .values()
             .filter(|candidate| candidate.owner_id == owner_id)
             .filter(|candidate| status.is_none_or(|status| candidate.status == status))
+            .filter(|candidate| {
+                project_id.is_none_or(|project| candidate.project_id.as_deref() == Some(project))
+            })
             .cloned()
             .collect();
         rows.sort_by(|a, b| {
@@ -225,6 +231,34 @@ impl ProactiveCandidateRepository for FakeCandidateRepository {
             .get(id)
             .filter(|candidate| candidate.owner_id == owner_id)
             .cloned())
+    }
+
+    async fn list_undispatched(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ProactiveCandidate>> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| PhoenixError::Storage("fake repository lock poisoned".into()))?;
+        let mut rows: Vec<ProactiveCandidate> = state
+            .candidates
+            .values()
+            .filter(|candidate| {
+                candidate.owner_id == owner_id
+                    && candidate.status == "accepted"
+                    && candidate.dispatched_card_id.is_none()
+            })
+            .cloned()
+            .collect();
+        rows.sort_by(|a, b| {
+            b.priority
+                .partial_cmp(&a.priority)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        rows.truncate(limit.max(1));
+        Ok(rows)
     }
 
     async fn decide(
@@ -296,6 +330,85 @@ impl ProactiveCandidateRepository for FakeCandidateRepository {
             created_at: Utc::now().to_rfc3339(),
         });
         Ok(Some(current))
+    }
+
+    async fn expire_candidate(
+        &self,
+        owner_id: &str,
+        dedup_key: &str,
+        reason: &str,
+    ) -> Result<bool> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PhoenixError::Storage("fake repository lock poisoned".into()))?;
+        let Some(mut current) = state
+            .candidates
+            .values()
+            .find(|candidate| {
+                candidate.owner_id == owner_id
+                    && candidate.dedup_key == dedup_key
+                    && matches!(candidate.status.as_str(), "proposed" | "snoozed")
+            })
+            .cloned()
+        else {
+            return Ok(false);
+        };
+        let previous = current.status.clone();
+        current.status = "expired".to_string();
+        current.decision_reason = Some(reason.to_string());
+        current.updated_at = Utc::now().to_rfc3339();
+        state.candidates.insert(current.id.clone(), current.clone());
+        state.sequence += 1;
+        let event_sequence = state.sequence;
+        state.events.push(ProactiveCandidateEvent {
+            id: format!("pce_{event_sequence}"),
+            candidate_id: current.id.clone(),
+            event_type: "expired".to_string(),
+            from_status: Some(previous.clone()),
+            to_status: Some("expired".to_string()),
+            details: serde_json::json!({ "reason": reason, "previous_status": previous }),
+            created_at: Utc::now().to_rfc3339(),
+        });
+        Ok(true)
+    }
+
+    async fn record_dispatch(
+        &self,
+        owner_id: &str,
+        candidate_id: &str,
+        board_card_id: &str,
+    ) -> Result<Option<ProactiveCandidateEvent>> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PhoenixError::Storage("fake repository lock poisoned".into()))?;
+        let Some(mut current) = state
+            .candidates
+            .get(candidate_id)
+            .filter(|candidate| candidate.owner_id == owner_id)
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        if current.status != "accepted" || current.dispatched_card_id.is_some() {
+            return Ok(None);
+        }
+        current.dispatched_card_id = Some(board_card_id.to_string());
+        current.updated_at = Utc::now().to_rfc3339();
+        state.candidates.insert(candidate_id.to_string(), current);
+        state.sequence += 1;
+        let event = ProactiveCandidateEvent {
+            id: format!("pce_{}", state.sequence),
+            candidate_id: candidate_id.to_string(),
+            event_type: "dispatched".to_string(),
+            from_status: Some("accepted".to_string()),
+            to_status: Some("accepted".to_string()),
+            details: serde_json::json!({ "board_card_id": board_card_id }),
+            created_at: Utc::now().to_rfc3339(),
+        };
+        state.events.push(event.clone());
+        Ok(Some(event))
     }
 
     async fn reserve_goal(

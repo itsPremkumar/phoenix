@@ -1,4 +1,4 @@
-//! Bot-keyed learning routes over [`BotLearningLedger`].
+//! Bot-keyed learning routes over the persistent [`BotLearningHub`].
 //!
 //! One route per state transition, all under `/api/bots/{bot_id}/...`:
 //!
@@ -12,14 +12,21 @@
 //! | `GET  /api/bots/{bot_id}/learning/timeline` | that bot's timeline |
 //! | `GET  /api/bots/{bot_id}/learning/ledger` | that bot's whole partition |
 //!
-//! [`BotLearningLedger`] partitions proposals, revisions and active versions by
-//! bot id; every lookup here carries the bot id the row was created under. Each
-//! successful transition appends to the same bot's timeline (actor, time,
+//! Every proposal, revision, active revision and timeline entry lives in the
+//! [`BotLearningRepository`], partitioned by authenticated owner and bot id.
+//! Every request is scoped from its principal before lookup or mutation, so a
+//! user never sees another owner's rows. Each successful transition appends
+//! the authenticated principal as actor to the same bot's timeline (time,
 //! state, outcome), which is what the Learning tab renders. A refused
 //! transition writes nothing and answers with a typed error: a failed evaluate
 //! is an error status, never a silent 200.
+//!
+//! The domain types are [`phoenix_learning`]'s proposal/revision rows; the
+//! storage contract and the timeline entry are the bot plugin's
+//! ([`phoenix_bot::learning`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::Arc;
 
 use axum::extract::{Path, Query};
@@ -27,14 +34,16 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use chrono::Utc;
+use phoenix_bot::learning::{BotLearningRepository, StoredProposal};
 use phoenix_learning::{
-    BotLearningLedger, BotLedgerError, LearningProposal, LearningRevision, ProposalEvaluation,
-    ProposalState,
+    BotLedgerError, LearningProposal, LearningRevision, ProposalEvaluation, ProposalState,
 };
+use phoenix_security::identity::Principal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Mutex;
+
+pub use phoenix_bot::learning::TimelineEvent;
 
 /// Actor recorded when a request does not name one.
 const DEFAULT_ACTOR: &str = "operator";
@@ -42,74 +51,23 @@ const DEFAULT_ACTOR: &str = "operator";
 /// Default cap for the list, timeline and ledger reads.
 const DEFAULT_LIMIT: usize = 200;
 
-/// The process-wide bot learning partitions and their timelines.
+/// The bot learning hub: routes and transitions over the durable ledger.
 ///
-/// The ledger keeps one partition per bot id; the hub adds the proposal
-/// metadata and the transition timeline the routes need. Every state change
-/// happens under one lock, so a transition and its timeline entry are written
-/// together or not at all.
-#[derive(Debug, Default)]
+/// All ledger state lives in the [`BotLearningRepository`]. The hub holds the
+/// store handle and one lock that serializes this process's
+/// read-transition-write sequences - the lock guards an operation, not any
+/// state - while the store's unique indexes guard the same rows across
+/// processes.
 pub struct BotLearningHub {
-    state: Mutex<HubState>,
+    repository: Arc<dyn BotLearningRepository>,
+    transitions: Arc<Mutex<()>>,
 }
 
-#[derive(Debug, Default)]
-struct HubState {
-    ledger: BotLearningLedger,
-    metadata: BTreeMap<String, BTreeMap<String, ProposalMetadata>>,
-    timeline: BTreeMap<String, Vec<TimelineEvent>>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct ProposalMetadata {
-    evidence: Option<String>,
-    confidence: Option<f64>,
-    salience: Option<f64>,
-}
-
-/// One entry of a bot's learning timeline, as the Learning tab renders it.
-#[derive(Debug, Clone, Serialize)]
-pub struct TimelineEvent {
-    pub bot_id: String,
-    pub actor: String,
-    pub at: String,
-    pub state: String,
-    pub outcome: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub proposal_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub skill: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub revision: Option<u64>,
-}
-
-impl TimelineEvent {
-    fn new(bot_id: &str, actor: &str, state: &str, outcome: String) -> Self {
-        Self {
-            bot_id: bot_id.to_string(),
-            actor: actor.to_string(),
-            at: Utc::now().to_rfc3339(),
-            state: state.to_string(),
-            outcome,
-            proposal_id: None,
-            skill: None,
-            revision: None,
-        }
-    }
-
-    fn with_proposal(mut self, proposal_id: &str) -> Self {
-        self.proposal_id = Some(proposal_id.to_string());
-        self
-    }
-
-    fn with_skill(mut self, skill: &str) -> Self {
-        self.skill = Some(skill.to_string());
-        self
-    }
-
-    fn with_revision(mut self, revision: u64) -> Self {
-        self.revision = Some(revision);
-        self
+impl fmt::Debug for BotLearningHub {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BotLearningHub")
+            .finish_non_exhaustive()
     }
 }
 
@@ -228,6 +186,9 @@ pub enum TransitionError {
     /// The proposal is already promoted and cannot be evaluated again.
     #[error("proposal '{0}' was already promoted; propose a new revision instead")]
     AlreadyPromoted(String),
+    /// The durable ledger could not be read or written.
+    #[error("the learning ledger is unavailable: {0}")]
+    Storage(String),
 }
 
 impl TransitionError {
@@ -235,6 +196,7 @@ impl TransitionError {
         match self {
             Self::InvalidRequest(_) => StatusCode::BAD_REQUEST,
             Self::AlreadyPromoted(_) => StatusCode::CONFLICT,
+            Self::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Ledger(error) => match error {
                 BotLedgerError::EmptyBotId
                 | BotLedgerError::EmptySkill
@@ -250,6 +212,7 @@ impl TransitionError {
         match self {
             Self::InvalidRequest(_) => "invalid_request",
             Self::AlreadyPromoted(_) => "already_promoted",
+            Self::Storage(_) => "storage_error",
             Self::Ledger(error) => match error {
                 BotLedgerError::EmptyBotId
                 | BotLedgerError::EmptySkill
@@ -271,17 +234,28 @@ impl IntoResponse for TransitionError {
 }
 
 impl BotLearningHub {
+    /// A hub over one durable ledger repository.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(repository: Arc<dyn BotLearningRepository>) -> Self {
+        Self {
+            repository,
+            transitions: Arc::new(Mutex::new(())),
+        }
+    }
+
+    fn scoped_to(&self, owner_id: &str) -> Self {
+        Self {
+            repository: self.repository.scoped_to(owner_id),
+            transitions: self.transitions.clone(),
+        }
     }
 
     /// Records a proposal in `bot_id`'s partition only.
     ///
     /// # Errors
     ///
-    /// Fails when the bot id, name or body is blank, or a weight is not a
-    /// finite number.
+    /// Fails when the bot id, name or body is blank, a weight is not a finite
+    /// number, or the ledger cannot be written.
     pub async fn propose(
         &self,
         bot_id: &str,
@@ -305,28 +279,46 @@ impl BotLearningHub {
                 "salience must be a finite number",
             ));
         }
-        let mut state = self.state.lock().await;
-        let proposal = state.ledger.propose(bot_id, &name, &body)?;
-        let bot = proposal.bot_id.clone();
-        state.metadata.entry(bot.clone()).or_default().insert(
-            proposal.id.clone(),
-            ProposalMetadata {
-                evidence,
-                confidence,
-                salience,
-            },
-        );
-        state.record(
-            TimelineEvent::new(
-                &bot,
-                actor.as_deref().unwrap_or(DEFAULT_ACTOR),
-                "proposed",
-                format!("proposal '{}' proposed '{}'", proposal.id, proposal.skill),
-            )
-            .with_proposal(&proposal.id)
-            .with_skill(&proposal.skill),
-        );
-        Ok(state.proposal_view(&proposal))
+        let bot_id = bot_key(bot_id)?;
+        if name.trim().is_empty() {
+            return Err(BotLedgerError::EmptySkill.into());
+        }
+        if body.trim().is_empty() {
+            return Err(BotLedgerError::EmptyBody.into());
+        }
+        let _guard = self.transitions.lock().await;
+        let proposals = self.list_proposals(bot_id).await?;
+        let proposal = LearningProposal {
+            id: next_proposal_id(&proposals),
+            bot_id: bot_id.to_string(),
+            skill: name,
+            body,
+            state: ProposalState::Pending,
+            evaluation: None,
+        };
+        let stored = StoredProposal {
+            proposal,
+            evidence,
+            confidence,
+            salience,
+        };
+        let event = TimelineEvent::new(
+            &stored.proposal.bot_id,
+            actor.as_deref().unwrap_or(DEFAULT_ACTOR),
+            "proposed",
+            format!(
+                "proposal '{}' proposed '{}'",
+                stored.proposal.id, stored.proposal.skill
+            ),
+        )
+        .with_proposal(&stored.proposal.id)
+        .with_skill(&stored.proposal.skill);
+        // One write: the proposal row and its timeline entry commit together.
+        self.repository
+            .commit_proposal(&stored, event)
+            .await
+            .map_err(TransitionError::Storage)?;
+        Ok(proposal_view(&stored))
     }
 
     /// Persists the verdict on `bot_id`'s proposal.
@@ -334,7 +326,8 @@ impl BotLearningHub {
     /// # Errors
     ///
     /// Fails when the proposal is not in this bot's partition, was already
-    /// promoted, or the score is not a finite number.
+    /// promoted, the score is not a finite number, or the ledger cannot be
+    /// written.
     pub async fn evaluate(
         &self,
         bot_id: &str,
@@ -352,65 +345,113 @@ impl BotLearningHub {
                 "score must be a finite number",
             ));
         }
-        let mut state = self.state.lock().await;
-        if let Some(existing) = state.ledger.proposal(bot_id, proposal_id) {
-            if existing.state == ProposalState::Promoted {
+        let _guard = self.transitions.lock().await;
+        let mut stored = match self
+            .repository
+            .get_proposal(bot_id.trim(), proposal_id)
+            .await
+            .map_err(TransitionError::Storage)?
+        {
+            Some(stored) if stored.proposal.state == ProposalState::Promoted => {
                 return Err(TransitionError::AlreadyPromoted(proposal_id.to_string()));
             }
-        }
-        let evaluation = ProposalEvaluation {
+            Some(stored) => stored,
+            None => return Err(BotLedgerError::ProposalNotFound(proposal_id.to_string()).into()),
+        };
+        stored.proposal.state = if passed {
+            ProposalState::Evaluated
+        } else {
+            ProposalState::Rejected
+        };
+        stored.proposal.evaluation = Some(ProposalEvaluation {
             score,
             passed,
             notes: reasons,
-        };
-        let proposal = state.ledger.evaluate(bot_id, proposal_id, evaluation)?;
-        let bot = proposal.bot_id.clone();
-        let state_name = if proposal.state == ProposalState::Rejected {
+        });
+        let state_name = if stored.proposal.state == ProposalState::Rejected {
             "rejected"
         } else {
             "evaluated"
         };
-        let outcome = match &proposal.evaluation {
+        let outcome = match &stored.proposal.evaluation {
             Some(evaluation) => format!(
                 "proposal '{}' {state_name} with score {}: {}",
-                proposal.id, evaluation.score, evaluation.notes
+                stored.proposal.id, evaluation.score, evaluation.notes
             ),
-            None => format!("proposal '{}' {state_name}", proposal.id),
+            None => format!("proposal '{}' {state_name}", stored.proposal.id),
         };
-        state.record(
-            TimelineEvent::new(&bot, actor.as_deref().unwrap_or(DEFAULT_ACTOR), state_name, outcome)
-                .with_proposal(&proposal.id)
-                .with_skill(&proposal.skill),
-        );
-        Ok(state.proposal_view(&proposal))
+        let event = TimelineEvent::new(
+            &stored.proposal.bot_id,
+            actor.as_deref().unwrap_or(DEFAULT_ACTOR),
+            state_name,
+            outcome,
+        )
+        .with_proposal(&stored.proposal.id)
+        .with_skill(&stored.proposal.skill);
+        // One write: the verdict and its timeline entry commit together, and
+        // the update is refused when the proposal left this bot's partition.
+        self.repository
+            .commit_evaluation(&stored, event)
+            .await
+            .map_err(TransitionError::Storage)?;
+        Ok(proposal_view(&stored))
     }
 
     /// Promotes an evaluated proposal into a revision active for `bot_id` only.
     ///
     /// # Errors
     ///
-    /// Fails when the proposal is not in this bot's partition or has not
-    /// passed evaluation.
+    /// Fails when the proposal is not in this bot's partition, has not passed
+    /// evaluation, or the ledger cannot be written.
     pub async fn promote(
         &self,
         bot_id: &str,
         proposal_id: &str,
         actor: Option<String>,
     ) -> Result<RevisionView, TransitionError> {
-        let mut state = self.state.lock().await;
-        let revision = state.ledger.promote(bot_id, proposal_id)?;
-        let bot = revision.bot_id.clone();
-        state.record(
-            TimelineEvent::new(
-                &bot,
-                actor.as_deref().unwrap_or(DEFAULT_ACTOR),
-                "promoted",
-                format!("revision {} of '{}' is active", revision.version, revision.skill),
-            )
-            .with_proposal(proposal_id)
-            .with_skill(&revision.skill)
-            .with_revision(revision.version),
-        );
+        let bot_id = bot_key(bot_id)?;
+        let _guard = self.transitions.lock().await;
+        let stored = self
+            .repository
+            .get_proposal(bot_id, proposal_id)
+            .await
+            .map_err(TransitionError::Storage)?
+            .ok_or_else(|| BotLedgerError::ProposalNotFound(proposal_id.to_string()))?;
+        if stored.proposal.state != ProposalState::Evaluated {
+            return Err(BotLedgerError::NotEvaluated(proposal_id.to_string()).into());
+        }
+        let revisions = self
+            .repository
+            .list_revisions(bot_id)
+            .await
+            .map_err(TransitionError::Storage)?;
+        let revision = LearningRevision {
+            id: next_revision_id(&revisions),
+            bot_id: stored.proposal.bot_id.clone(),
+            skill: stored.proposal.skill.clone(),
+            version: next_version(&revisions, &stored.proposal.skill),
+            body: stored.proposal.body.clone(),
+            proposal_id: proposal_id.to_string(),
+            rolled_back_from: None,
+        };
+        let event = TimelineEvent::new(
+            &revision.bot_id,
+            actor.as_deref().unwrap_or(DEFAULT_ACTOR),
+            "promoted",
+            format!(
+                "revision {} of '{}' is active",
+                revision.version, revision.skill
+            ),
+        )
+        .with_proposal(proposal_id)
+        .with_skill(&revision.skill)
+        .with_revision(revision.version);
+        // One write: the revision, the active pointer, the proposal state and
+        // the timeline entry commit together or not at all.
+        self.repository
+            .commit_promotion(&revision, event)
+            .await
+            .map_err(TransitionError::Storage)?;
         Ok(revision_view(&revision))
     }
 
@@ -418,149 +459,208 @@ impl BotLearningHub {
     ///
     /// # Errors
     ///
-    /// Fails when the revision is not one of this bot's revisions for the skill.
+    /// Fails when the revision is not one of this bot's revisions for the
+    /// skill, or the ledger cannot be written.
     pub async fn rollback(
         &self,
         bot_id: &str,
         request: RollbackRequest,
     ) -> Result<RevisionView, TransitionError> {
-        let mut state = self.state.lock().await;
-        let revision = state
-            .ledger
-            .rollback(bot_id, &request.skill, request.revision)?;
-        let bot = revision.bot_id.clone();
-        state.record(
-            TimelineEvent::new(
-                &bot,
-                request.actor.as_deref().unwrap_or(DEFAULT_ACTOR),
-                "rolled_back",
-                format!(
-                    "revision {} restored as revision {}",
-                    request.revision, revision.version
-                ),
-            )
-            .with_skill(&revision.skill)
-            .with_revision(revision.version),
-        );
+        let bot_id = bot_key(bot_id)?;
+        let _guard = self.transitions.lock().await;
+        let target = self
+            .repository
+            .get_revision(bot_id, &request.skill, request.revision)
+            .await
+            .map_err(TransitionError::Storage)?
+            .ok_or_else(|| BotLedgerError::RevisionNotFound {
+                skill: request.skill.clone(),
+                version: request.revision,
+            })?;
+        let revisions = self
+            .repository
+            .list_revisions(bot_id)
+            .await
+            .map_err(TransitionError::Storage)?;
+        let revision = LearningRevision {
+            id: next_revision_id(&revisions),
+            bot_id: bot_id.to_string(),
+            skill: request.skill.clone(),
+            version: next_version(&revisions, &request.skill),
+            body: target.body,
+            proposal_id: format!("rollback-of-{}", request.revision),
+            rolled_back_from: Some(request.revision),
+        };
+        let event = TimelineEvent::new(
+            bot_id,
+            request.actor.as_deref().unwrap_or(DEFAULT_ACTOR),
+            "rolled_back",
+            format!(
+                "revision {} restored as revision {}",
+                request.revision, revision.version
+            ),
+        )
+        .with_skill(&revision.skill)
+        .with_revision(revision.version);
+        // One write: the revision, the active pointer and the timeline entry
+        // commit together or not at all.
+        self.repository
+            .commit_rollback(&revision, event)
+            .await
+            .map_err(TransitionError::Storage)?;
         Ok(revision_view(&revision))
     }
 
     /// `bot_id`'s proposals, newest kept when `limit` is exceeded.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the ledger cannot be read.
     pub async fn proposals(
         &self,
         bot_id: &str,
         state: Option<ProposalState>,
         limit: usize,
-    ) -> Vec<ProposalView> {
-        let guard = self.state.lock().await;
-        let mut views = guard.proposals(bot_id.trim(), state);
+    ) -> Result<Vec<ProposalView>, TransitionError> {
+        let rows = self.list_proposals(bot_id.trim()).await?;
+        let mut views: Vec<ProposalView> = rows
+            .iter()
+            .filter(|row| state.is_none_or(|wanted| row.proposal.state == wanted))
+            .map(proposal_view)
+            .collect();
         let start = views.len().saturating_sub(limit);
-        views.split_off(start)
+        Ok(views.split_off(start))
     }
 
     /// `bot_id`'s timeline, oldest first, capped to the most recent `limit`.
-    pub async fn timeline(&self, bot_id: &str, limit: usize) -> Vec<TimelineEvent> {
-        self.state
-            .lock()
+    ///
+    /// # Errors
+    ///
+    /// Fails when the ledger cannot be read.
+    pub async fn timeline(
+        &self,
+        bot_id: &str,
+        limit: usize,
+    ) -> Result<Vec<TimelineEvent>, TransitionError> {
+        self.repository
+            .list_timeline(bot_id.trim(), Some(limit))
             .await
-            .timeline_events(bot_id.trim(), limit)
+            .map_err(TransitionError::Storage)
     }
 
     /// `bot_id`'s whole partition.
-    pub async fn ledger(&self, bot_id: &str) -> LedgerView {
-        self.state.lock().await.ledger_view(bot_id.trim())
+    ///
+    /// # Errors
+    ///
+    /// Fails when the ledger cannot be read.
+    pub async fn ledger(&self, bot_id: &str) -> Result<LedgerView, TransitionError> {
+        let bot_id = bot_id.trim();
+        let proposals = self.list_proposals(bot_id).await?;
+        let revisions = self
+            .repository
+            .list_revisions(bot_id)
+            .await
+            .map_err(TransitionError::Storage)?;
+        let active = self
+            .repository
+            .active_revisions(bot_id)
+            .await
+            .map_err(TransitionError::Storage)?;
+        let timeline = self
+            .repository
+            .list_timeline(bot_id, None)
+            .await
+            .map_err(TransitionError::Storage)?;
+        let active_body = active
+            .iter()
+            .filter_map(|(skill, version)| {
+                revisions
+                    .iter()
+                    .find(|revision| revision.skill == *skill && revision.version == *version)
+                    .map(|revision| (skill.clone(), revision.body.clone()))
+            })
+            .collect();
+        Ok(LedgerView {
+            bot_id: bot_id.to_string(),
+            proposals: proposals.iter().map(proposal_view).collect(),
+            revisions: revisions.iter().map(revision_view).collect(),
+            active,
+            active_body,
+            timeline,
+        })
+    }
+
+    async fn list_proposals(&self, bot_id: &str) -> Result<Vec<StoredProposal>, TransitionError> {
+        self.repository
+            .list_proposals(bot_id)
+            .await
+            .map_err(TransitionError::Storage)
     }
 }
 
-impl HubState {
-    fn record(&mut self, event: TimelineEvent) {
-        self.timeline
-            .entry(event.bot_id.clone())
-            .or_default()
-            .push(event);
+/// Trim and validate the bot id, the ledger's own first check.
+fn bot_key(bot_id: &str) -> Result<&str, TransitionError> {
+    let trimmed = bot_id.trim();
+    if trimmed.is_empty() {
+        Err(BotLedgerError::EmptyBotId.into())
+    } else {
+        Ok(trimmed)
     }
+}
 
-    fn proposal_view(&self, proposal: &LearningProposal) -> ProposalView {
-        let metadata = self
-            .metadata
-            .get(&proposal.bot_id)
-            .and_then(|bot| bot.get(&proposal.id))
-            .cloned()
-            .unwrap_or_default();
-        ProposalView {
-            id: proposal.id.clone(),
-            bot_id: proposal.bot_id.clone(),
-            name: proposal.skill.clone(),
-            body: proposal.body.clone(),
-            state: proposal.state,
-            evaluation: proposal.evaluation.as_ref().map(|evaluation| EvaluationView {
+/// The next proposal id for one bot: ids are local to the bot and never
+/// reused, so the highest stored suffix plus one.
+fn next_proposal_id(proposals: &[StoredProposal]) -> String {
+    let highest = proposals
+        .iter()
+        .filter_map(|row| row.proposal.id.strip_prefix("proposal-"))
+        .filter_map(|raw| raw.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("proposal-{}", highest + 1)
+}
+
+/// The next revision id for one bot.
+fn next_revision_id(revisions: &[LearningRevision]) -> String {
+    let highest = revisions
+        .iter()
+        .filter_map(|revision| revision.id.strip_prefix("revision-"))
+        .filter_map(|raw| raw.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("revision-{}", highest + 1)
+}
+
+/// The next version of `skill`: versions are per skill, never per bot.
+fn next_version(revisions: &[LearningRevision], skill: &str) -> u64 {
+    revisions
+        .iter()
+        .filter(|revision| revision.skill == skill)
+        .map(|revision| revision.version)
+        .max()
+        .unwrap_or(0)
+        + 1
+}
+
+fn proposal_view(stored: &StoredProposal) -> ProposalView {
+    let proposal = &stored.proposal;
+    ProposalView {
+        id: proposal.id.clone(),
+        bot_id: proposal.bot_id.clone(),
+        name: proposal.skill.clone(),
+        body: proposal.body.clone(),
+        state: proposal.state,
+        evaluation: proposal
+            .evaluation
+            .as_ref()
+            .map(|evaluation| EvaluationView {
                 score: evaluation.score,
                 passed: evaluation.passed,
                 reasons: evaluation.notes.clone(),
             }),
-            evidence: metadata.evidence,
-            confidence: metadata.confidence,
-            salience: metadata.salience,
-        }
-    }
-
-    fn proposals(&self, bot_id: &str, state: Option<ProposalState>) -> Vec<ProposalView> {
-        self.ledger
-            .proposals(bot_id)
-            .iter()
-            .filter(|proposal| state.is_none_or(|wanted| proposal.state == wanted))
-            .map(|proposal| self.proposal_view(proposal))
-            .collect()
-    }
-
-    fn revisions(&self, bot_id: &str) -> Vec<RevisionView> {
-        self.ledger
-            .revisions(bot_id)
-            .iter()
-            .map(revision_view)
-            .collect()
-    }
-
-    fn active(&self, bot_id: &str) -> (BTreeMap<String, u64>, BTreeMap<String, String>) {
-        let skills: BTreeSet<&str> = self
-            .ledger
-            .revisions(bot_id)
-            .iter()
-            .map(|revision| revision.skill.as_str())
-            .collect();
-        let mut active = BTreeMap::new();
-        let mut active_body = BTreeMap::new();
-        for skill in skills {
-            if let Some(version) = self.ledger.active_revision(bot_id, skill) {
-                active.insert(skill.to_string(), version);
-            }
-            if let Some(body) = self.ledger.active_body(bot_id, skill) {
-                active_body.insert(skill.to_string(), body.to_string());
-            }
-        }
-        (active, active_body)
-    }
-
-    fn timeline_events(&self, bot_id: &str, limit: usize) -> Vec<TimelineEvent> {
-        let events = self
-            .timeline
-            .get(bot_id)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let start = events.len().saturating_sub(limit);
-        events.get(start..).map(|slice| slice.to_vec()).unwrap_or_default()
-    }
-
-    fn ledger_view(&self, bot_id: &str) -> LedgerView {
-        let (active, active_body) = self.active(bot_id);
-        LedgerView {
-            bot_id: bot_id.to_string(),
-            proposals: self.proposals(bot_id, None),
-            revisions: self.revisions(bot_id),
-            active,
-            active_body,
-            timeline: self.timeline_events(bot_id, usize::MAX),
-        }
+        evidence: stored.evidence.clone(),
+        confidence: stored.confidence,
+        salience: stored.salience,
     }
 }
 
@@ -610,11 +710,36 @@ where
         .layer(Extension(hub))
 }
 
+fn request_context(
+    hub: &BotLearningHub,
+    principal: &Principal,
+) -> Result<(BotLearningHub, String), Response> {
+    if !principal.is_authenticated() {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "error": "authentication is required for bot learning",
+                "code": "unauthorized"
+            })),
+        )
+            .into_response());
+    }
+
+    let owner_id = phoenix_api_kernel::memory_owner_for_principal(principal);
+    Ok((hub.scoped_to(&owner_id), principal.id.to_string()))
+}
+
 async fn propose(
     Extension(hub): Extension<Arc<BotLearningHub>>,
+    Extension(principal): Extension<Principal>,
     Path(bot_id): Path<String>,
-    Json(request): Json<ProposeRequest>,
+    Json(mut request): Json<ProposeRequest>,
 ) -> Response {
+    let (hub, actor) = match request_context(&hub, &principal) {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    request.actor = Some(actor);
     match hub.propose(&bot_id, request).await {
         Ok(view) => (StatusCode::CREATED, Json(view)).into_response(),
         Err(error) => error.into_response(),
@@ -623,9 +748,14 @@ async fn propose(
 
 async fn list_proposals(
     Extension(hub): Extension<Arc<BotLearningHub>>,
+    Extension(principal): Extension<Principal>,
     Path(bot_id): Path<String>,
     Query(query): Query<ProposalQuery>,
 ) -> Response {
+    let (hub, _) = match request_context(&hub, &principal) {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
     let filter = match query.state.as_deref() {
         None => None,
         Some(raw) => match parse_state(raw) {
@@ -638,22 +768,31 @@ async fn list_proposals(
             }
         },
     };
-    let proposals = hub
+    match hub
         .proposals(&bot_id, filter, query.limit.unwrap_or(DEFAULT_LIMIT))
-        .await;
-    Json(json!({
-        "bot_id": bot_id.trim(),
-        "proposals": proposals,
-        "count": proposals.len(),
-    }))
-    .into_response()
+        .await
+    {
+        Ok(proposals) => Json(json!({
+            "bot_id": bot_id.trim(),
+            "proposals": proposals,
+            "count": proposals.len(),
+        }))
+        .into_response(),
+        Err(error) => error.into_response(),
+    }
 }
 
 async fn evaluate(
     Extension(hub): Extension<Arc<BotLearningHub>>,
+    Extension(principal): Extension<Principal>,
     Path((bot_id, proposal_id)): Path<(String, String)>,
-    Json(request): Json<EvaluateRequest>,
+    Json(mut request): Json<EvaluateRequest>,
 ) -> Response {
+    let (hub, actor) = match request_context(&hub, &principal) {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    request.actor = Some(actor);
     match hub.evaluate(&bot_id, &proposal_id, request).await {
         Ok(view) => Json(view).into_response(),
         Err(error) => error.into_response(),
@@ -662,10 +801,15 @@ async fn evaluate(
 
 async fn promote(
     Extension(hub): Extension<Arc<BotLearningHub>>,
+    Extension(principal): Extension<Principal>,
     Path((bot_id, proposal_id)): Path<(String, String)>,
-    Json(request): Json<PromoteRequest>,
+    Json(_request): Json<PromoteRequest>,
 ) -> Response {
-    match hub.promote(&bot_id, &proposal_id, request.actor).await {
+    let (hub, actor) = match request_context(&hub, &principal) {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    match hub.promote(&bot_id, &proposal_id, Some(actor)).await {
         Ok(view) => Json(view).into_response(),
         Err(error) => error.into_response(),
     }
@@ -673,9 +817,15 @@ async fn promote(
 
 async fn rollback(
     Extension(hub): Extension<Arc<BotLearningHub>>,
+    Extension(principal): Extension<Principal>,
     Path(bot_id): Path<String>,
-    Json(request): Json<RollbackRequest>,
+    Json(mut request): Json<RollbackRequest>,
 ) -> Response {
+    let (hub, actor) = match request_context(&hub, &principal) {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    request.actor = Some(actor);
     match hub.rollback(&bot_id, request).await {
         Ok(view) => Json(view).into_response(),
         Err(error) => error.into_response(),
@@ -684,23 +834,39 @@ async fn rollback(
 
 async fn timeline(
     Extension(hub): Extension<Arc<BotLearningHub>>,
+    Extension(principal): Extension<Principal>,
     Path(bot_id): Path<String>,
     Query(query): Query<TimelineQuery>,
 ) -> Response {
-    let events = hub
+    let (hub, _) = match request_context(&hub, &principal) {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    match hub
         .timeline(&bot_id, query.limit.unwrap_or(DEFAULT_LIMIT))
-        .await;
-    Json(json!({
-        "bot_id": bot_id.trim(),
-        "timeline": events,
-        "count": events.len(),
-    }))
-    .into_response()
+        .await
+    {
+        Ok(events) => Json(json!({
+            "bot_id": bot_id.trim(),
+            "timeline": events,
+            "count": events.len(),
+        }))
+        .into_response(),
+        Err(error) => error.into_response(),
+    }
 }
 
 async fn ledger(
     Extension(hub): Extension<Arc<BotLearningHub>>,
+    Extension(principal): Extension<Principal>,
     Path(bot_id): Path<String>,
 ) -> Response {
-    Json(hub.ledger(&bot_id).await).into_response()
+    let (hub, _) = match request_context(&hub, &principal) {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    match hub.ledger(&bot_id).await {
+        Ok(view) => Json(view).into_response(),
+        Err(error) => error.into_response(),
+    }
 }

@@ -593,6 +593,7 @@ async fn assert_cross_session_isolation(repositories: &SurrealRepositories) -> T
 async fn assert_proactive_candidate_isolation(repositories: &SurrealRepositories) -> TestResult {
     let input = ProactiveCandidateInput {
         owner_id: "alice".into(),
+        project_id: None,
         dedup_key: format!("dedup-{}", uuid::Uuid::new_v4().simple()),
         source: "cross_owner_test".into(),
         source_event_id: None,
@@ -613,7 +614,7 @@ async fn assert_proactive_candidate_isolation(repositories: &SurrealRepositories
     assert!(
         repositories
             .proactive_candidates
-            .list("bob", None, 100)
+            .list("bob", None, None, 100)
             .await?
             .iter()
             .all(|row| row.id != candidate.id),
@@ -630,7 +631,7 @@ async fn assert_proactive_candidate_isolation(repositories: &SurrealRepositories
     assert!(
         repositories
             .proactive_candidates
-            .list("alice", None, 100)
+            .list("alice", None, None, 100)
             .await?
             .iter()
             .any(|row| row.id == candidate.id),

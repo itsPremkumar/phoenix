@@ -35,6 +35,8 @@ pub struct SuggestionCard {
     pub title: String,
     pub description: String,
     pub source_event_id: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
     pub recommended_action: String,
     pub autonomy_level: AutonomyLevel,
     pub confidence: f64,
@@ -130,6 +132,19 @@ impl SuggestionInbox {
             .map(|durable| durable.scope.clone())
     }
 
+    /// The owner-scoped repository and scope when a durable authority is
+    /// attached. The engine uses it to close the loop from an accepted
+    /// candidate to the board card it was dispatched to.
+    pub async fn durable_authority(
+        &self,
+    ) -> Option<(Arc<dyn ProactiveCandidateRepository>, ProactiveScope)> {
+        self.durable
+            .read()
+            .await
+            .as_ref()
+            .map(|durable| (Arc::clone(&durable.repository), durable.scope.clone()))
+    }
+
     async fn remember(&self, cards: &[SuggestionCard]) {
         let mut cache = self.cards.write().await;
         for card in cards {
@@ -146,6 +161,7 @@ impl SuggestionInbox {
             .list(
                 durable.scope.owner_id(),
                 Some("proposed"),
+                None,
                 DURABLE_READ_LIMIT,
             )
             .await
@@ -271,7 +287,12 @@ impl SuggestionInbox {
             for status in ["proposed", "snoozed"] {
                 match durable
                     .repository
-                    .list(durable.scope.owner_id(), Some(status), DURABLE_READ_LIMIT)
+                    .list(
+                        durable.scope.owner_id(),
+                        Some(status),
+                        None,
+                        DURABLE_READ_LIMIT,
+                    )
                     .await
                 {
                     Ok(candidates) => signatures.extend(
@@ -308,12 +329,25 @@ impl SuggestionInbox {
             .collect()
     }
 
+    /// Remove and return the pending card for a signal signature. The durable
+    /// record is untouched: the repository owns it and its expiry event.
+    pub async fn expire_signature(&self, signature: &str) -> Option<SuggestionCard> {
+        let mut cards = self.cards.write().await;
+        let id = cards
+            .values()
+            .find(|card| {
+                card.status == SuggestionStatus::Pending && card.source_event_id == signature
+            })
+            .map(|card| card.id.clone())?;
+        cards.remove(&id)
+    }
+
     pub async fn list_all(&self) -> Vec<SuggestionCard> {
         let durable = self.durable.read().await.clone();
         if let Some(durable) = durable {
             match durable
                 .repository
-                .list(durable.scope.owner_id(), None, DURABLE_READ_LIMIT)
+                .list(durable.scope.owner_id(), None, None, DURABLE_READ_LIMIT)
                 .await
             {
                 Ok(candidates) => {
@@ -483,6 +517,7 @@ mod tests {
             title: "Candidate".to_string(),
             description: String::new(),
             source_event_id: signature.to_string(),
+            project_id: None,
             recommended_action: String::new(),
             autonomy_level: AutonomyLevel::L1Inform,
             confidence: 0.5,
@@ -498,6 +533,30 @@ mod tests {
             shadow: false,
             policy_version: 1,
         }
+    }
+
+    #[tokio::test]
+    async fn expire_signature_removes_only_the_pending_card_for_that_signal() {
+        let inbox = SuggestionInbox::new();
+        inbox
+            .push(card("pending", "sig-expire", None))
+            .await
+            .expect("memory push");
+        let mut decided = card("decided", "sig-expire", None);
+        decided.status = SuggestionStatus::Executed;
+        inbox.push(decided).await.expect("memory push");
+
+        let expired = inbox
+            .expire_signature("sig-expire")
+            .await
+            .expect("the pending card expires");
+        assert_eq!(expired.id, "pending");
+        assert_eq!(expired.status, SuggestionStatus::Pending);
+        assert!(
+            inbox.expire_signature("sig-expire").await.is_none(),
+            "a decided card is not a pending expiry target"
+        );
+        assert_eq!(inbox.list_all().await.len(), 1);
     }
 
     #[tokio::test]

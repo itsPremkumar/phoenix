@@ -1,129 +1,38 @@
+pub mod kanban_board_source;
 pub mod kanban_dispatch;
 pub mod report_verification;
 pub mod worker_loop;
 
+#[cfg(test)]
+mod test_support;
+
+pub use kanban_board_source::KanbanBoardSource;
 pub use kanban_dispatch::KanbanCardDispatcher;
+pub use report_verification::{prompt_digest, ticket_execution_prompt};
 pub use report_verification::{
     DurableReceiptTicketReportVerifier, DurableRunReceipt, DurableRunReceiptStore,
     TicketReportVerifier, VerifiedTicketReport,
 };
-pub use report_verification::{prompt_digest, ticket_execution_prompt};
 pub use worker_loop::{
-    TicketExecutor, TicketWorker, TicketWorkerConfig, WorkerOutcome, WorkerReport, WorkerTicket,
+    feedback_for_outcome, TicketExecutor, TicketWorker, TicketWorkerConfig, WorkerOutcome,
+    WorkerReport, WorkerTicket,
 };
 
 #[cfg(test)]
 mod tests {
+    use super::kanban_dispatch::deterministic_card_id;
+    use super::test_support::{test_kanban, test_kanban_with_repo};
     use super::*;
     use async_trait::async_trait;
     use chrono::Utc;
-    use phoenix_core::Result as PhoenixResult;
-    use phoenix_kanban::{
-        BoardEvent, CardPriority, CardStatus, KanbanBoard, KanbanCard, KanbanRepository,
-        KanbanService,
-    };
+    use phoenix_kanban::{CardDraft, CardPatch, CardPriority, CardScope, CardStatus};
     use phoenix_proactive::{
-        AutonomyLevel, CardDispatcher, DispatchContext, EvidenceItem, ProactiveConfig,
-        ProactiveEngine, SensitivityModel, SignalKind, SuggestionCard, SuggestionInbox,
-        SuggestionStatus,
+        AutonomyLevel, CardDispatcher, DispatchContext, EvidenceItem, FeedbackDecision,
+        ProactiveConfig, ProactiveEngine, SensitivityModel, SignalKind, SuggestionCard,
+        SuggestionInbox, SuggestionStatus,
     };
-    use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
     use tokio::sync::RwLock;
-
-    #[derive(Default)]
-    struct InMemoryKanbanRepo {
-        cards: Mutex<HashMap<(String, String), KanbanCard>>,
-        events: Mutex<Vec<BoardEvent>>,
-        refuse_verified_evidence: std::sync::atomic::AtomicBool,
-    }
-
-    #[async_trait]
-    impl KanbanRepository for InMemoryKanbanRepo {
-        async fn get_board(&self, board_id: &str) -> PhoenixResult<KanbanBoard> {
-            let mut board = KanbanBoard::new(board_id, format!("Board {board_id}"));
-            let map = self.cards.lock().unwrap();
-            board.cards = map
-                .iter()
-                .filter(|((b, _), _)| b == board_id)
-                .map(|(_, card)| card.clone())
-                .collect();
-            Ok(board)
-        }
-
-        async fn list_cards(
-            &self,
-            board_id: &str,
-            status: Option<&str>,
-            assignee: Option<&str>,
-        ) -> PhoenixResult<Vec<KanbanCard>> {
-            let map = self.cards.lock().unwrap();
-            let mut out: Vec<KanbanCard> = map
-                .iter()
-                .filter(|((b, _), card)| {
-                    if b != board_id {
-                        return false;
-                    }
-                    if let Some(st) = status {
-                        if card.status.as_str() != st {
-                            return false;
-                        }
-                    }
-                    if let Some(asgn) = assignee {
-                        if card.assignee.as_deref() != Some(asgn) {
-                            return false;
-                        }
-                    }
-                    true
-                })
-                .map(|(_, card)| card.clone())
-                .collect();
-            out.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-            Ok(out)
-        }
-
-        async fn get_card(&self, card_id: &str) -> PhoenixResult<Option<KanbanCard>> {
-            let map = self.cards.lock().unwrap();
-            Ok(map
-                .iter()
-                .find(|((_, id), _)| id == card_id)
-                .map(|(_, c)| c.clone()))
-        }
-
-        async fn save_card(&self, board_id: &str, card: &KanbanCard) -> PhoenixResult<()> {
-            if self
-                .refuse_verified_evidence
-                .load(std::sync::atomic::Ordering::Relaxed)
-                && card
-                    .evidence
-                    .as_deref()
-                    .is_some_and(|evidence| evidence.contains("ticket_execution"))
-            {
-                return Err(phoenix_core::PhoenixError::Storage(
-                    "fixture evidence write failure".into(),
-                ));
-            }
-            let mut map = self.cards.lock().unwrap();
-            map.insert((board_id.to_string(), card.id.clone()), card.clone());
-            Ok(())
-        }
-
-        async fn delete_card(&self, card_id: &str) -> PhoenixResult<()> {
-            let mut map = self.cards.lock().unwrap();
-            map.retain(|(_, id), _| id != card_id);
-            Ok(())
-        }
-
-        async fn log_event(&self, event: &BoardEvent) -> PhoenixResult<()> {
-            self.events.lock().unwrap().push(event.clone());
-            Ok(())
-        }
-
-        async fn list_events(&self, limit: usize) -> PhoenixResult<Vec<BoardEvent>> {
-            let events = self.events.lock().unwrap();
-            Ok(events.iter().take(limit).cloned().collect())
-        }
-    }
 
     struct StaticExecutor {
         report: WorkerReport,
@@ -142,6 +51,7 @@ mod tests {
             title: "Fix broken migration".to_string(),
             description: "Migration 004 failed on startup".to_string(),
             source_event_id: "run-failed:mig4".to_string(),
+            project_id: None,
             recommended_action: "Open thread".to_string(),
             autonomy_level: AutonomyLevel::L2Recommend,
             confidence: 0.85,
@@ -159,10 +69,15 @@ mod tests {
         }
     }
 
+    fn sample_card(signature: &str) -> SuggestionCard {
+        let mut card = make_card(false);
+        card.source_event_id = signature.to_string();
+        card
+    }
+
     #[tokio::test]
     async fn dispatcher_maps_verdict_and_priority_and_refuses_shadow() {
-        let repo = Arc::new(InMemoryKanbanRepo::default());
-        let service = Arc::new(KanbanService::new(repo));
+        let service = test_kanban();
         let dispatcher = KanbanCardDispatcher::new(service.clone(), "main", "phoenix.proactive");
 
         let shadow_card = make_card(true);
@@ -201,9 +116,185 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dispatching_the_same_signature_twice_creates_one_card() {
+        let kanban = test_kanban();
+        let dispatcher = KanbanCardDispatcher::new(kanban.clone(), "default", "phoenix.proactive");
+        let card = sample_card("run-failed:42");
+        let ctx = DispatchContext::new("run-failed:42", "run_failed", "suggest", 70.0, 1, false);
+
+        dispatcher.dispatch(&card, &ctx).await.unwrap();
+        dispatcher.dispatch(&card, &ctx).await.unwrap();
+
+        let cards = kanban.list_cards("default", None, None).await.unwrap();
+        assert_eq!(cards.len(), 1, "one logical suggestion = one board card");
+        assert_eq!(cards[0].id, deterministic_card_id("run-failed:42"));
+    }
+
+    #[test]
+    fn deterministic_card_ids_are_stable_and_distinct_per_signature() {
+        let id = deterministic_card_id("run-failed:42");
+        assert!(id.starts_with("pcard_"));
+        assert_eq!(id.len(), "pcard_".len() + 16, "16 hex chars of FNV-1a");
+        assert_eq!(id, deterministic_card_id("run-failed:42"));
+        assert_ne!(id, deterministic_card_id("run-failed:43"));
+        assert_eq!(id, "pcard_23e1e612ad4fd418");
+    }
+
+    #[tokio::test]
+    async fn existing_board_card_with_a_foreign_identity_is_never_overwritten() {
+        let kanban = test_kanban();
+        let dispatcher = KanbanCardDispatcher::new(kanban.clone(), "default", "phoenix.proactive");
+        let card = sample_card("run-failed:42");
+        let ctx = DispatchContext::new("run-failed:42", "run_failed", "suggest", 70.0, 1, false);
+        let card_id = deterministic_card_id("run-failed:42");
+        let foreign = kanban
+            .create_card_scoped(
+                "default",
+                "Foreign card",
+                CardDraft {
+                    id: Some(card_id.clone()),
+                    assignee: Some("someone-else".to_string()),
+                    ..CardDraft::default()
+                },
+                CardScope::default(),
+                "operator",
+            )
+            .await
+            .unwrap();
+
+        assert!(dispatcher.dispatch(&card, &ctx).await.is_err());
+
+        let stored = kanban.get_card(&card_id).await.unwrap();
+        assert_eq!(stored.id, foreign.id);
+        assert_eq!(stored.title, "Foreign card");
+        assert_eq!(stored.assignee.as_deref(), Some("someone-else"));
+    }
+
+    #[tokio::test]
+    async fn existing_board_card_with_our_marker_is_already_dispatched() {
+        let kanban = test_kanban();
+        let dispatcher = KanbanCardDispatcher::new(kanban.clone(), "default", "phoenix.proactive");
+        let card = sample_card("run-failed:42");
+        let ctx = DispatchContext::new("run-failed:42", "run_failed", "suggest", 70.0, 1, false);
+        let card_id = deterministic_card_id("run-failed:42");
+        kanban
+            .create_card_scoped(
+                "default",
+                "Already dispatched",
+                CardDraft {
+                    id: Some(card_id.clone()),
+                    ..CardDraft::default()
+                },
+                CardScope::default(),
+                "operator",
+            )
+            .await
+            .unwrap();
+        kanban
+            .update_card(
+                "default",
+                &card_id,
+                CardPatch {
+                    evidence: Some(serde_json::json!({"signature": "run-failed:42"}).to_string()),
+                    ..Default::default()
+                },
+                "operator",
+            )
+            .await
+            .unwrap();
+        let before = kanban.get_card(&card_id).await.unwrap();
+
+        assert!(dispatcher.dispatch(&card, &ctx).await.is_ok());
+
+        let after = kanban.get_card(&card_id).await.unwrap();
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.title, before.title);
+        assert_eq!(after.status, before.status);
+        assert_eq!(after.evidence, before.evidence);
+    }
+
+    #[tokio::test]
+    async fn restart_after_card_creation_before_evidence_write_reuses_the_card(
+    ) -> Result<(), String> {
+        let kanban = test_kanban();
+        let dispatcher = KanbanCardDispatcher::new(kanban.clone(), "default", "phoenix.proactive");
+        let card = sample_card("run-failed:42");
+        let ctx = DispatchContext::new("run-failed:42", "run_failed", "suggest", 70.0, 1, false);
+        let card_id = deterministic_card_id("run-failed:42");
+        let created = kanban
+            .create_card_scoped(
+                "default",
+                "Already dispatched",
+                CardDraft {
+                    id: Some(card_id.clone()),
+                    metadata: serde_json::json!({
+                        "phoenix_proactive": { "signature": "run-failed:42" }
+                    }),
+                    ..CardDraft::default()
+                },
+                CardScope::default(),
+                "operator",
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        assert!(created.evidence.is_none());
+
+        dispatcher.dispatch(&card, &ctx).await?;
+
+        let after = kanban
+            .get_card(&card_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let cards = kanban
+            .list_cards("default", None, None)
+            .await
+            .map_err(|error| error.to_string())?;
+        assert_eq!(cards.len(), 1, "retry must not create a duplicate card");
+        assert_eq!(after.id, created.id);
+        assert!(after.evidence.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_signature_substring_does_not_claim_a_foreign_card() -> Result<(), String> {
+        let kanban = test_kanban();
+        let dispatcher = KanbanCardDispatcher::new(kanban.clone(), "default", "phoenix.proactive");
+        let card = sample_card("run-failed:42");
+        let ctx = DispatchContext::new("run-failed:42", "run_failed", "suggest", 70.0, 1, false);
+        let card_id = deterministic_card_id("run-failed:42");
+        kanban
+            .create_card_scoped(
+                "default",
+                "Foreign card",
+                CardDraft {
+                    id: Some(card_id),
+                    ..CardDraft::default()
+                },
+                CardScope::default(),
+                "operator",
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        kanban
+            .update_card(
+                "default",
+                &deterministic_card_id("run-failed:42"),
+                CardPatch {
+                    evidence: Some(serde_json::json!({"signature": "run-failed:420"}).to_string()),
+                    ..Default::default()
+                },
+                "operator",
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+
+        assert!(dispatcher.dispatch(&card, &ctx).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn worker_claims_ready_card_moves_to_review_and_records_feedback() {
-        let repo = Arc::new(InMemoryKanbanRepo::default());
-        let service = Arc::new(KanbanService::new(repo));
+        let service = test_kanban();
         let engine = Arc::new(ProactiveEngine::new(
             Arc::new(SuggestionInbox::new()),
             Arc::new(RwLock::new(ProactiveConfig::default())),
@@ -256,15 +347,91 @@ mod tests {
                 )
                 .await;
         }
-        let sens = engine.sensitivity_handle();
-        let model = sens.read().await;
-        assert!(model.accept_probability(SignalKind::RunFailed) > 0.5);
+        {
+            let sens = engine.sensitivity_handle();
+            let model = sens.read().await;
+            assert!(model.accept_probability(SignalKind::RunFailed) > 0.5);
+        }
+
+        // Blocked and Failed are terminal outcomes too: they must train the
+        // engine (Snooze and Reject) instead of silently ending the loop.
+        let before = engine.feedback_recorded_count();
+        let blocked_card = service
+            .create_card(
+                "main",
+                "Blocked task",
+                None,
+                Some(CardStatus::Ready),
+                None,
+                Some(CardPriority::Medium),
+                "operator",
+            )
+            .await
+            .unwrap();
+        worker
+            .apply_report(
+                &blocked_card,
+                WorkerReport {
+                    outcome: WorkerOutcome::Blocked,
+                    summary: "waiting on an external dependency".to_string(),
+                    evidence: None,
+                    progress: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(engine.feedback_recorded_count(), before + 1);
+
+        let failed_card = service
+            .create_card(
+                "main",
+                "Failed task",
+                None,
+                Some(CardStatus::Ready),
+                None,
+                Some(CardPriority::Medium),
+                "operator",
+            )
+            .await
+            .unwrap();
+        worker
+            .apply_report(
+                &failed_card,
+                WorkerReport {
+                    outcome: WorkerOutcome::Failed,
+                    summary: "compiler error E0308".to_string(),
+                    evidence: None,
+                    progress: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(engine.feedback_recorded_count(), before + 2);
+    }
+
+    #[test]
+    fn every_terminal_worker_outcome_maps_to_a_feedback_decision() {
+        assert_eq!(
+            feedback_for_outcome(WorkerOutcome::Ready),
+            Some(FeedbackDecision::Accept)
+        );
+        assert_eq!(
+            feedback_for_outcome(WorkerOutcome::Dropped),
+            Some(FeedbackDecision::Ignore)
+        );
+        assert_eq!(
+            feedback_for_outcome(WorkerOutcome::Blocked),
+            Some(FeedbackDecision::Snooze)
+        );
+        assert_eq!(
+            feedback_for_outcome(WorkerOutcome::Failed),
+            Some(FeedbackDecision::Reject)
+        );
     }
 
     #[tokio::test]
     async fn worker_respects_claim_unassigned_and_handles_failed_outcome() {
-        let repo = Arc::new(InMemoryKanbanRepo::default());
-        let service = Arc::new(KanbanService::new(repo));
+        let service = test_kanban();
 
         service
             .create_card(
@@ -347,7 +514,8 @@ mod tests {
     #[async_trait]
     impl TicketExecutor for ReceiptExecutor {
         async fn execute(&self, ticket: &WorkerTicket) -> WorkerReport {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut evidence = ticket
                 .evidence
                 .as_deref()
@@ -392,8 +560,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_durable_receipt_runs_the_executor_once_and_moves_the_card_to_review() {
-        let repo = Arc::new(InMemoryKanbanRepo::default());
-        let service = Arc::new(KanbanService::new(repo));
+        let service = test_kanban();
         let engine = Arc::new(ProactiveEngine::new(
             Arc::new(SuggestionInbox::new()),
             Arc::new(RwLock::new(ProactiveConfig::default())),
@@ -458,8 +625,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_durable_receipt_parks_the_card_after_execution_without_reward() {
-        let repo = Arc::new(InMemoryKanbanRepo::default());
-        let service = Arc::new(KanbanService::new(repo));
+        let service = test_kanban();
         let engine = Arc::new(ProactiveEngine::new(
             Arc::new(SuggestionInbox::new()),
             Arc::new(RwLock::new(ProactiveConfig::default())),
@@ -548,8 +714,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_host_verified_report_preserves_unmeasured_progress_on_the_saved_card() {
-        let repo = Arc::new(InMemoryKanbanRepo::default());
-        let service = Arc::new(KanbanService::new(repo));
+        let service = test_kanban();
         service
             .create_card(
                 "main",
@@ -586,8 +751,7 @@ mod tests {
 
     #[tokio::test]
     async fn evidence_write_failure_does_not_promote_a_card_to_review_or_reward_success() {
-        let repo = Arc::new(InMemoryKanbanRepo::default());
-        let service = Arc::new(KanbanService::new(repo.clone()));
+        let (service, repo) = test_kanban_with_repo();
         service
             .create_card(
                 "main",

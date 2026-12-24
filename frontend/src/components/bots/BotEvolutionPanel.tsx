@@ -14,48 +14,28 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { Btn, inputCls } from "@/components/ui";
-import { text } from "@/lib/api-envelope";
+import { asRecord, text } from "@/lib/api-envelope";
 import { apiFetch } from "@/lib/api-client";
 import { errMsg } from "@/lib/http";
 
-import { ledgerIsEmpty, ledgerRead, ledgerRows, type LedgerRead } from "./evolution-read";
+import {
+  ledgerIsEmpty,
+  ledgerRead,
+  parseEvidence,
+  proposalRows,
+  revisionRows,
+  type LedgerRead,
+  type SoulProposal,
+  type SoulRevision,
+} from "./evolution-read";
 
-interface Proposal {
-  id: string;
-  bot_id: string;
-  base_version: number;
-  proposed_soul: string | null;
-  rationale: string;
-  evidence: string | null;
-  proposer: string;
-  state: string;
-  reviewer: string | null;
-  review_note: string | null;
-  created_at: string;
-  reviewed_at: string | null;
-}
-
-interface Revision {
-  revision: number;
-  soul: string | null;
-  source: string;
-  author: string;
-  note: string | null;
-  created_at: string;
-}
-
-interface SuggestedSkill {
-  name: string;
-  steps?: string[];
-}
-
-async function jsonGet<T>(path: string): Promise<T> {
+async function jsonGet(path: string): Promise<unknown> {
   const res = await apiFetch(path);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as T;
+  return res.json();
 }
 
-async function jsonPost<T>(path: string, body: unknown): Promise<T> {
+async function jsonPost(path: string, body: unknown): Promise<unknown> {
   const res = await apiFetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -64,38 +44,22 @@ async function jsonPost<T>(path: string, body: unknown): Promise<T> {
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
-      const parsed = (await res.json()) as Record<string, unknown>;
-      detail = text(parsed["detail"] ?? parsed["error"], detail);
+      const parsed: unknown = await res.json();
+      const record = asRecord(parsed) ?? {};
+      detail = text(record["detail"] ?? record["error"], detail);
     } catch {
       // keep the status-only reason
     }
     throw new Error(detail);
   }
-  return (await res.json()) as T;
-}
-
-function parseEvidence(evidence: string | null): {
-  runs?: number;
-  errors?: number;
-  suggested_skills?: SuggestedSkill[];
-} {
-  if (!evidence) return {};
-  try {
-    return JSON.parse(evidence) as {
-      runs?: number;
-      errors?: number;
-      suggested_skills?: SuggestedSkill[];
-    };
-  } catch {
-    return {};
-  }
+  return res.json();
 }
 
 export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged?: () => void }) {
   // Each ledger read keeps its own answer: a failed proposals read must not
   // render as "no proposals" while the revision timeline below it is healthy.
-  const [proposalsRead, setProposalsRead] = useState<LedgerRead<Proposal>>({ rows: null, error: null });
-  const [revisionsRead, setRevisionsRead] = useState<LedgerRead<Revision>>({ rows: null, error: null });
+  const [proposalsRead, setProposalsRead] = useState<LedgerRead<SoulProposal>>({ rows: null, error: null });
+  const [revisionsRead, setRevisionsRead] = useState<LedgerRead<SoulRevision>>({ rows: null, error: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -104,8 +68,8 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
   const readLedgers = useCallback(async () => {
     const enc = encodeURIComponent(name);
     const [proposalsRes, revisionsRes] = await Promise.allSettled([
-      jsonGet<{ data?: Proposal[] }>(`/bots/${enc}/profile/proposals?limit=50`).then(ledgerRows),
-      jsonGet<{ data?: Revision[] }>(`/bots/${enc}/profile/revisions?limit=50`).then(ledgerRows),
+      jsonGet(`/bots/${enc}/profile/proposals?limit=50`).then(proposalRows),
+      jsonGet(`/bots/${enc}/profile/revisions?limit=50`).then(revisionRows),
     ]);
     return {
       proposals: ledgerRead(proposalsRes),
@@ -114,7 +78,7 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
   }, [name]);
 
   const applyLedgers = useCallback(
-    (next: { proposals: LedgerRead<Proposal>; revisions: LedgerRead<Revision> }) => {
+    (next: { proposals: LedgerRead<SoulProposal>; revisions: LedgerRead<SoulRevision> }) => {
       setProposalsRead(next.proposals);
       setRevisionsRead(next.revisions);
       setLoading(false);
@@ -228,24 +192,25 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
         </p>
       )}
 
-      {pending.map((proposal) => {
+      {pending.map((proposal, index) => {
         const evidence = parseEvidence(proposal.evidence);
+        const canReview = proposal.id !== "";
         return (
-          <div key={proposal.id} className="rounded-xl border border-primary/40 bg-primary/5 p-2.5 space-y-1.5">
+          <div key={`${proposal.id || "pending-without-id"}-${index}`} className="rounded-xl border border-primary/40 bg-primary/5 p-2.5 space-y-1.5">
             <p className="text-xs font-semibold">
-              Pending soul proposal · by {proposal.proposer} · base v{proposal.base_version}
+              Pending soul proposal · by {proposal.proposer ?? "proposer not reported"} ·{" "}
+              {proposal.base_version === null ? "base version not reported" : `base v${proposal.base_version}`}
             </p>
             <p className="text-xs text-muted-foreground">{proposal.rationale}</p>
-            {typeof evidence.runs === "number" && (
+            {evidence.runs !== null && (
               <p className="text-xs text-muted-foreground">
                 measured: {evidence.runs} run(s)
-                {typeof evidence.errors === "number" ? ` · ${evidence.errors} error/fail event(s)` : ""}
+                {evidence.errors !== null ? ` · ${evidence.errors} error/fail event(s)` : ""}
               </p>
             )}
-            {evidence.suggested_skills && evidence.suggested_skills.length > 0 && (
+            {evidence.suggestedSkills.length > 0 && (
               <p className="text-xs text-muted-foreground">
-                suggested skills:{" "}
-                {evidence.suggested_skills.map((skill) => skill.name).join(", ")}
+                suggested skills: {evidence.suggestedSkills.join(", ")}
               </p>
             )}
             <details className="text-xs">
@@ -262,12 +227,21 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
               placeholder="Review note (optional)"
               className={`${inputCls} text-xs`}
               aria-label="Review note"
+              disabled={!canReview}
             />
             <div className="flex items-center gap-2">
-              <Btn onClick={() => void review(proposal.id, true)} disabled={busy}>
+              <Btn
+                onClick={() => void review(proposal.id, true)}
+                disabled={busy || !canReview}
+                title={canReview ? undefined : "The Gateway did not report this proposal's id, so it cannot be reviewed."}
+              >
                 Approve &amp; apply
               </Btn>
-              <Btn variant="ghost" onClick={() => void review(proposal.id, false)} disabled={busy}>
+              <Btn
+                variant="ghost"
+                onClick={() => void review(proposal.id, false)}
+                disabled={busy || !canReview}
+              >
                 Reject
               </Btn>
             </div>
@@ -275,11 +249,15 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
         );
       })}
 
-      {decided.map((proposal) => (
-        <div key={proposal.id} className="rounded-xl border border-border/60 p-2 space-y-0.5">
+      {decided.map((proposal, index) => (
+        <div key={`${proposal.id || "decided-without-id"}-${index}`} className="rounded-xl border border-border/60 p-2 space-y-0.5">
           <p className="text-xs font-semibold">
-            {proposal.state === "approved" ? "✅ Approved" : "❌ Rejected"} · by{" "}
-            {proposal.proposer}
+            {proposal.state === "approved"
+              ? "✅ Approved"
+              : proposal.state === "rejected"
+                ? "❌ Rejected"
+                : `State: ${proposal.state ?? "not reported"}`}{" "}
+            · by {proposal.proposer ?? "proposer not reported"}
             {proposal.reviewer ? ` · reviewed by ${proposal.reviewer}` : ""}
           </p>
           <p className="text-xs text-muted-foreground line-clamp-2">{proposal.rationale}</p>
@@ -292,13 +270,15 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
             Soul revision timeline
           </p>
           <ol className="mt-1 space-y-0.5">
-            {[...revisions].reverse().map((revision) => (
-              <li key={revision.revision} className="text-xs flex gap-2">
-                <span className="font-mono shrink-0">v{revision.revision}</span>
+            {[...revisions].reverse().map((revision, index) => (
+              <li key={revision.revision ?? `revision-${index}`} className="text-xs flex gap-2">
+                <span className="font-mono shrink-0">
+                  {revision.revision === null ? "revision not reported" : `v${revision.revision}`}
+                </span>
                 <span className="text-muted-foreground">
                   {revision.source} by {revision.author}
                   {revision.note ? ` — ${revision.note}` : ""}
-                  {` · ${new Date(revision.created_at).toLocaleString()}`}
+                  {` · ${readableStamp(revision.created_at)}`}
                 </span>
               </li>
             ))}
@@ -307,4 +287,11 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
       )}
     </section>
   );
+}
+
+/** A server timestamp for display: unparsable text stays verbatim, absent is named. */
+function readableStamp(value: string): string {
+  if (value.trim() === "") return "time not reported";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
 }

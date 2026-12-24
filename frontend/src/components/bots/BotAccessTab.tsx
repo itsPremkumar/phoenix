@@ -374,11 +374,10 @@ export function BotAccessTab({
       {/* ---- Sandbox policy --------------------------------------------- */}
       <AgentHubCard title={SECTION_TITLES.sandboxPolicy}>
         <div className="space-y-2">
-          <Row label="Per-bot sandbox policy" value={null} />
-          <p className="text-xs text-muted-foreground">
-            The Gateway exposes no per-bot sandbox-policy read, so this page cannot show one. The policy is held and
-            enforced by the sandbox registry at run time; an empty list here would claim &ldquo;no sandbox&rdquo;,
-            which is not what an unexposed read means.
+          <p className="text-sm text-muted-foreground">
+            <span className="italic">not available yet</span> - the Gateway exposes no per-bot sandbox-policy read, so
+            this page cannot show one. The policy is held and enforced by the sandbox registry at run time; an
+            empty list here would claim &ldquo;no sandbox&rdquo;, which is not what an unexposed read means.
           </p>
         </div>
       </AgentHubCard>

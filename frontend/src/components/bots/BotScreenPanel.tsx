@@ -5,19 +5,9 @@ import { Hand, Monitor, Play, RefreshCw } from "lucide-react";
 
 import { Btn } from "@/components/ui";
 import { apiFetch } from "@/lib/api-client";
+import { normalizeBotScreenStatus, type BotScreenStatus } from "@/lib/bot-screen";
 import { errMsg } from "@/lib/http";
 import { Notice } from "./detail-primitives";
-
-interface BotScreenStatus {
-  bot_id: string;
-  bot_name: string;
-  bot_state: string;
-  takeover_active: boolean;
-  takeover_by: string | null;
-  takeover_at: string | null;
-  active_thread_id: string | null;
-  stream_url: string | null;
-}
 
 /**
  * Per-bot visual screen & human-in-the-loop takeover panel.
@@ -25,6 +15,10 @@ interface BotScreenStatus {
  * Connects to `GET /api/bots/{name}/screen`, `POST /api/bots/{name}/screen/takeover`,
  * and `POST /api/bots/{name}/screen/handback`. Fails independently from the rest
  * of the Bot Detail page.
+ *
+ * The answer is normalized (`lib/bot-screen.ts`), never cast: a field the
+ * Gateway did not report stays absent, and an unreported takeover state offers
+ * neither action rather than assuming the bot is free.
  */
 export function BotScreenPanel({ name }: { name: string }) {
   const [status, setStatus] = useState<BotScreenStatus | null>(null);
@@ -37,7 +31,7 @@ export function BotScreenPanel({ name }: { name: string }) {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
-    return (await res.json()) as BotScreenStatus;
+    return normalizeBotScreenStatus(await res.json());
   }, [name]);
 
   const land = useCallback((data: BotScreenStatus) => setStatus(data), []);
@@ -94,6 +88,8 @@ export function BotScreenPanel({ name }: { name: string }) {
     }
   };
 
+  const takeover = status?.takeover_active ?? null;
+
   return (
     <section className="rounded-lg border border-border bg-card p-4 space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -124,8 +120,12 @@ export function BotScreenPanel({ name }: { name: string }) {
             <div className="space-y-0.5">
               <div className="font-medium text-foreground">
                 Control:{" "}
-                <span className={status.takeover_active ? "text-agent-status-attention" : "text-muted-foreground"}>
-                  {status.takeover_active ? "Human Takeover Active (Bot Paused)" : "No Human Takeover"}
+                <span className={takeover === true ? "text-agent-status-attention" : "text-muted-foreground"}>
+                  {takeover === true
+                    ? "Human Takeover Active (Bot Paused)"
+                    : takeover === false
+                      ? "No Human Takeover"
+                      : "Takeover state not reported"}
                 </span>
               </div>
               <div className="text-xs text-muted-foreground">
@@ -133,9 +133,11 @@ export function BotScreenPanel({ name }: { name: string }) {
                 <span className="font-mono">
                   {status.bot_state?.trim() ? status.bot_state : "not reported"}
                 </span>
-                {status.takeover_active
-                  ? ""
-                  : " (autonomy is the bot's own state, not inferred from takeover being off)"}
+                {takeover === false
+                  ? " (autonomy is the bot's own state, not inferred from takeover being off)"
+                  : takeover === null
+                    ? " (whether a human holds the screen was not reported)"
+                    : ""}
               </div>
               <div className="text-xs text-muted-foreground">
                 {status.active_thread_id
@@ -145,7 +147,15 @@ export function BotScreenPanel({ name }: { name: string }) {
             </div>
 
             <div className="flex items-center gap-2">
-              {status.takeover_active ? (
+              {takeover === null ? (
+                <Btn
+                  variant="ghost"
+                  disabled
+                  title="The Gateway did not report whether a human holds the screen, so neither action can be offered."
+                >
+                  Takeover controls unavailable
+                </Btn>
+              ) : takeover ? (
                 <Btn
                   variant="primary"
                   onClick={() => void toggleTakeover(false)}
@@ -166,6 +176,13 @@ export function BotScreenPanel({ name }: { name: string }) {
               )}
             </div>
           </div>
+
+          {status.takeover_by !== null && (
+            <p className="text-xs text-muted-foreground">
+              Held by <span className="font-mono">{status.takeover_by}</span>
+              {status.takeover_at !== null ? ` since ${status.takeover_at}` : " (time not reported)"}
+            </p>
+          )}
 
           {status.stream_url && (
             <div className="rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">

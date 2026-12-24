@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::evidence::EvidenceItem;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
@@ -78,6 +80,11 @@ pub enum SignalKind {
     HeartbeatMissed,
     ExternalWebhook,
     HumanResponseArrived,
+    CardStale,
+    ReviewAging,
+    BlockedSla,
+    WipBreach,
+    TriageNeeded,
 }
 
 impl SignalKind {
@@ -106,6 +113,11 @@ impl SignalKind {
             SignalKind::HeartbeatMissed => "heartbeat_missed",
             SignalKind::ExternalWebhook => "external_webhook",
             SignalKind::HumanResponseArrived => "human_response_arrived",
+            SignalKind::CardStale => "card_stale",
+            SignalKind::ReviewAging => "review_aging",
+            SignalKind::BlockedSla => "blocked_sla",
+            SignalKind::WipBreach => "wip_breach",
+            SignalKind::TriageNeeded => "triage_needed",
         }
     }
 
@@ -134,6 +146,11 @@ impl SignalKind {
             "heartbeat_missed" => Some(SignalKind::HeartbeatMissed),
             "external_webhook" => Some(SignalKind::ExternalWebhook),
             "human_response_arrived" => Some(SignalKind::HumanResponseArrived),
+            "card_stale" => Some(SignalKind::CardStale),
+            "review_aging" => Some(SignalKind::ReviewAging),
+            "blocked_sla" => Some(SignalKind::BlockedSla),
+            "wip_breach" => Some(SignalKind::WipBreach),
+            "triage_needed" => Some(SignalKind::TriageNeeded),
             _ => None,
         }
     }
@@ -150,7 +167,10 @@ impl SignalKind {
             | SignalKind::ResourceThreshold
             | SignalKind::AnomalyDetected
             | SignalKind::GoalDiscrepancy
-            | SignalKind::HeartbeatMissed => Severity::Notable,
+            | SignalKind::HeartbeatMissed
+            | SignalKind::CardStale
+            | SignalKind::ReviewAging
+            | SignalKind::BlockedSla => Severity::Notable,
             SignalKind::ApprovalWaiting
             | SignalKind::BudgetExhausted
             | SignalKind::SecurityAlert => Severity::Urgent,
@@ -162,7 +182,9 @@ impl SignalKind {
             | SignalKind::PredictionReady
             | SignalKind::DataStale
             | SignalKind::ExternalWebhook
-            | SignalKind::HumanResponseArrived => Severity::Info,
+            | SignalKind::HumanResponseArrived
+            | SignalKind::WipBreach
+            | SignalKind::TriageNeeded => Severity::Info,
         }
     }
 
@@ -197,6 +219,11 @@ pub struct Signal {
     pub source_id: Option<String>,
     #[serde(default)]
     pub strength: Strength,
+    /// Evidence the producer attached to the signal itself, such as a board
+    /// detector's observation of one card. Judgments fold it into the card's
+    /// evidence trail; an empty list means the producer carried none.
+    #[serde(default)]
+    pub evidence: Vec<EvidenceItem>,
 }
 
 impl Signal {
@@ -212,6 +239,7 @@ impl Signal {
             context: serde_json::Value::Null,
             source_id: None,
             strength: Strength::Explicit,
+            evidence: Vec::new(),
         }
     }
 
@@ -239,6 +267,11 @@ impl Signal {
 
     pub fn with_source_id(mut self, source_id: impl Into<String>) -> Self {
         self.source_id = Some(source_id.into());
+        self
+    }
+
+    pub fn with_evidence(mut self, evidence: EvidenceItem) -> Self {
+        self.evidence.push(evidence);
         self
     }
 
@@ -312,6 +345,21 @@ mod tests {
             SignalKind::GoalDiscrepancy.default_severity(),
             Severity::Notable
         );
+    }
+
+    #[test]
+    fn board_signal_kinds_round_trip_and_are_never_autonomous() {
+        for (kind, name) in [
+            (SignalKind::CardStale, "card_stale"),
+            (SignalKind::ReviewAging, "review_aging"),
+            (SignalKind::BlockedSla, "blocked_sla"),
+            (SignalKind::WipBreach, "wip_breach"),
+            (SignalKind::TriageNeeded, "triage_needed"),
+        ] {
+            assert_eq!(kind.as_str(), name);
+            assert_eq!(SignalKind::parse(name), Some(kind));
+            assert!(!kind.autonomous_eligible());
+        }
     }
 
     #[test]

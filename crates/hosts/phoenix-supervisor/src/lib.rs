@@ -1,4 +1,5 @@
 pub mod backoff;
+pub mod datastore;
 pub mod health;
 pub mod journal;
 pub mod logs;
@@ -10,6 +11,7 @@ pub mod state;
 pub mod supervisor;
 
 pub use backoff::BackoffPolicy;
+pub use datastore::{LazyStore, StoreOpenFuture, StoreOpener};
 pub use health::{HealthProbe, HealthReport, HealthState};
 pub use journal::{CrashLoop, ExitRecord, KillSwitchEngagement, SupervisorJournal};
 pub use logs::{RotatingLog, RotatingWriter};

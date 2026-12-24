@@ -156,8 +156,6 @@ test("bot renderers disclose the absence instead of an empty badge", () => {
   assert.match(detail, /status not reported/);
   const ops = read("../../src/components/sections/BotOpsSection.tsx");
   assert.match(ops, /\?\? "status not reported"/);
-  const picker = read("../../src/components/bots/ActiveBotPicker.tsx");
-  assert.match(picker, /string \| null/);
 });
 
 // ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use phoenix_storage_surrealdb::Store;
+use crate::datastore::LazyStore;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,7 +122,8 @@ impl std::fmt::Debug for CheckpointAdapter {
 
 #[derive(Clone)]
 pub struct Recovery {
-    pub store: Option<Arc<Store>>,
+    /// Opened on the first action that needs it, never at construction.
+    pub store: LazyStore,
     pub log_dir: PathBuf,
     pub watched_path: PathBuf,
     pub min_free_bytes: u64,
@@ -156,7 +157,7 @@ impl std::fmt::Debug for Recovery {
 
 impl Recovery {
     pub fn new(
-        store: Option<Arc<Store>>,
+        store: LazyStore,
         log_dir: PathBuf,
         watched_path: PathBuf,
         min_free_bytes: u64,
@@ -208,7 +209,7 @@ impl Recovery {
     }
 
     pub async fn reconcile_runs(&self) -> RecoveryOutcome {
-        let Some(store) = &self.store else {
+        let Some(store) = self.store.get().await else {
             return RecoveryOutcome::ok(
                 RecoveryAction::ReconcileRuns,
                 "reconciliation managed by primary server process",
@@ -240,7 +241,7 @@ impl Recovery {
     }
 
     pub async fn release_expired_leases(&self) -> RecoveryOutcome {
-        let Some(store) = &self.store else {
+        let Some(store) = self.store.get().await else {
             return RecoveryOutcome::ok(
                 RecoveryAction::ReleaseExpiredLeases,
                 "leases managed by primary server process",
@@ -268,7 +269,7 @@ impl Recovery {
     }
 
     pub async fn prune_expired_memories(&self) -> RecoveryOutcome {
-        let Some(store) = &self.store else {
+        let Some(store) = self.store.get().await else {
             return RecoveryOutcome::ok(
                 RecoveryAction::PruneExpiredMemories,
                 "memory pruning managed by primary server process",
@@ -287,7 +288,9 @@ impl Recovery {
     }
 
     pub async fn checkpoint_database(&self) -> RecoveryOutcome {
-        if self.store.is_none() {
+        // The first store-dependent action in a pass has already resolved the
+        // handle; this call keeps the no-store fallback for a standalone use.
+        if self.store.get().await.is_none() {
             return RecoveryOutcome::ok(
                 RecoveryAction::CheckpointDatabase,
                 "wal managed by SurrealKV engine",
@@ -462,8 +465,42 @@ mod tests {
     use super::*;
 
     fn recovery(log_dir: &Path) -> Recovery {
-        Recovery::new(None, log_dir.to_path_buf(), log_dir.to_path_buf(), 0)
-            .with_log_limits(64, 2)
+        Recovery::new(
+            LazyStore::ready(None),
+            log_dir.to_path_buf(),
+            log_dir.to_path_buf(),
+            0,
+        )
+        .with_log_limits(64, 2)
+    }
+
+    #[tokio::test]
+    async fn a_store_that_cannot_open_reports_the_documented_fallbacks() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let opener: crate::datastore::StoreOpener =
+            Arc::new(|| -> crate::datastore::StoreOpenFuture {
+                Box::pin(async { Err("the shared datastore is not reachable".to_string()) })
+            });
+        let recovery = Recovery::new(
+            LazyStore::lazy(opener),
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+            0,
+        );
+        let outcome = recovery.reconcile_runs().await;
+        assert!(outcome.succeeded);
+        assert_eq!(
+            outcome.detail, "reconciliation managed by primary server process",
+            "an unopened store must report the documented fallback, not skip silently"
+        );
+        // The full pass keeps every action's outcome (all succeed with their
+        // documented fallbacks).
+        let report = recovery.run().await;
+        assert!(
+            report.is_healthy(),
+            "the fallbacks are reported as successful actions: {:?}",
+            report.failures()
+        );
     }
 
     #[test]

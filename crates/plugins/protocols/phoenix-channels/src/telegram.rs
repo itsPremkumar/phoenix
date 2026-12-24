@@ -15,7 +15,12 @@ pub const MAX_MESSAGE_CHARS: usize = 4096;
 pub struct TelegramAdapter {
     client: reqwest::Client,
     token: String,
-    username: Option<String>,
+    /// The bot's own `@username`, learned from `getMe`.
+    ///
+    /// The adapter is shared behind `Arc<dyn ChannelAdapter>`, so the identity
+    /// is stored behind a lock: mention detection reads it while the identity
+    /// call writes it.
+    username: std::sync::Mutex<Option<String>>,
     last_sent: std::sync::Mutex<std::collections::HashMap<String, i64>>,
 }
 
@@ -24,13 +29,19 @@ impl TelegramAdapter {
         Self {
             client: reqwest::Client::new(),
             token: token.into(),
-            username: None,
+            username: std::sync::Mutex::new(None),
             last_sent: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
-    pub fn username(&self) -> Option<&str> {
-        self.username.as_deref()
+    pub fn username(&self) -> Option<String> {
+        match self.username.lock() {
+            Ok(stored) => stored.clone(),
+            // A poisoned lock still protects a complete value: `Option<String>`
+            // cannot be half-written, so the identity is recovered instead of
+            // silently dropping every later mention.
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
     }
 
     fn api(&self, method: &str) -> String {
@@ -69,13 +80,26 @@ impl TelegramAdapter {
         Ok(body)
     }
 
+    /// Fetch the bot's own identity from `getMe` and remember its username.
+    ///
+    /// The username is what mention detection compares against, so a failed
+    /// call returns `None` and leaves any previously stored identity alone.
     pub async fn refresh_identity(&self) -> Option<String> {
         let body = self.call("getMe", &json!({})).await.ok()?;
+        self.remember_identity(&body)
+    }
+
+    /// Store the bot username carried by a `getMe` response, if any.
+    fn remember_identity(&self, body: &Value) -> Option<String> {
         let username = body
             .get("result")
             .and_then(|result| result.get("username"))
             .and_then(Value::as_str)?
             .to_string();
+        match self.username.lock() {
+            Ok(mut stored) => *stored = Some(username.clone()),
+            Err(poisoned) => *poisoned.into_inner() = Some(username.clone()),
+        }
         Some(username)
     }
 
@@ -117,27 +141,7 @@ impl TelegramAdapter {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let mentioned_bot = self
-            .username
-            .as_deref()
-            .map(|username| {
-                text.contains(&format!("@{username}"))
-                    || message
-                        .get("entities")
-                        .and_then(Value::as_array)
-                        .map(|entities| {
-                            entities.iter().any(|entity| {
-                                entity.get("type").and_then(Value::as_str) == Some("mention")
-                                    && entity
-                                        .get("user")
-                                        .and_then(|user| user.get("username"))
-                                        .and_then(Value::as_str)
-                                        == Some(username)
-                            })
-                        })
-                        .unwrap_or(false)
-            })
-            .unwrap_or(false);
+        let mentioned_bot = self.is_mentioned(&text, message);
         let is_direct = chat.get("type").and_then(Value::as_str) == Some("private");
         let message_id = message.get("message_id").and_then(Value::as_i64);
         let (media_kind, media_ref) = media_of(message);
@@ -158,6 +162,34 @@ impl TelegramAdapter {
             is_direct,
             idempotency_key: message_id.map(|value| format!("telegram:{value}")),
         })
+    }
+
+    /// Whether an update addresses this bot by name.
+    ///
+    /// The text is matched as an `@username` token (see `mentions_username`),
+    /// and an entity that carries the bot's user object counts as well.
+    fn is_mentioned(&self, text: &str, message: &Value) -> bool {
+        let Some(username) = self.username() else {
+            return false;
+        };
+        if mentions_username(text, &username) {
+            return true;
+        }
+        message
+            .get("entities")
+            .and_then(Value::as_array)
+            .is_some_and(|entities| {
+                entities.iter().any(|entity| {
+                    matches!(
+                        entity.get("type").and_then(Value::as_str),
+                        Some("mention" | "text_mention")
+                    ) && entity
+                        .get("user")
+                        .and_then(|user| user.get("username"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| name.eq_ignore_ascii_case(&username))
+                })
+            })
     }
 
     async fn send(
@@ -183,6 +215,42 @@ impl TelegramAdapter {
                 .map(|value| value.to_string()),
         })
     }
+}
+
+/// Whether `text` mentions `@username` as a standalone token.
+///
+/// Telegram usernames contain only ASCII letters, digits and underscores, so
+/// `@phoenixbot2` or `team@phoenixbot` name a different target, while
+/// punctuation (`@phoenixbot,`) or the end of the text still terminates the
+/// mention. Matching is case-insensitive because Telegram usernames are.
+fn mentions_username(text: &str, username: &str) -> bool {
+    if username.is_empty() {
+        return false;
+    }
+    let needle = format!("@{}", username.to_lowercase());
+    let haystack = text.to_lowercase();
+    let mut from = 0;
+    while let Some(offset) = haystack[from..].find(&needle) {
+        let start = from + offset;
+        let end = start + needle.len();
+        let starts_token = haystack[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|before| !is_username_char(before));
+        let ends_token = haystack[end..]
+            .chars()
+            .next()
+            .is_none_or(|after| !is_username_char(after));
+        if starts_token && ends_token {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
+}
+
+fn is_username_char(character: char) -> bool {
+    character.is_ascii_alphanumeric() || character == '_'
 }
 
 fn media_of(message: &Value) -> (Option<String>, Option<String>) {
@@ -290,7 +358,12 @@ impl ChannelAdapter for TelegramAdapter {
 
     async fn health(&self) -> ChannelHealth {
         match self.call("getMe", &json!({})).await {
-            Ok(_) => ChannelHealth::Ok,
+            Ok(body) => {
+                // The same identity call that proves the token works also
+                // teaches the adapter its username for mention detection.
+                self.remember_identity(&body);
+                ChannelHealth::Ok
+            }
             Err(error) => ChannelHealth::Unavailable {
                 reason: error.to_string(),
             },
@@ -302,6 +375,12 @@ impl ChannelAdapter for TelegramAdapter {
     }
 
     async fn poll(&self) -> Result<Vec<InboundMessage>, ChannelError> {
+        // Mention detection needs the bot's own username. A failed identity
+        // call must not fail the poll: the updates are still delivered, they
+        // just cannot be recognised as mentions until the next attempt.
+        if self.username().is_none() {
+            self.refresh_identity().await;
+        }
         let updates = self.fetch_updates(None).await?;
         Ok(updates
             .iter()
@@ -488,8 +567,8 @@ mod tests {
 
     #[test]
     fn a_mention_is_recognised() {
-        let mut adapter = TelegramAdapter::new("token");
-        adapter.username = Some("phoenixbot".into());
+        let adapter = TelegramAdapter::new("token");
+        adapter.remember_identity(&json!({"result": {"username": "phoenixbot"}}));
         let update = json!({
             "message": {
                 "message_id": 1,
@@ -500,6 +579,36 @@ mod tests {
         });
         let message = adapter.parse_update(&update).expect("parsed");
         assert!(message.mentioned_bot);
+    }
+
+    #[test]
+    fn telegram_mention_matches_the_stored_bot_username() {
+        let adapter = TelegramAdapter::new("token");
+        adapter.remember_identity(&json!({
+            "ok": true,
+            "result": {"id": 1, "is_bot": true, "username": "PhoenixBot"}
+        }));
+        assert_eq!(adapter.username().as_deref(), Some("PhoenixBot"));
+
+        let mentioned = |text: &str| {
+            let update = json!({
+                "message": {
+                    "message_id": 1,
+                    "from": {"id": 7},
+                    "chat": {"id": -100, "type": "group"},
+                    "text": text
+                }
+            });
+            adapter
+                .parse_update(&update)
+                .is_some_and(|message| message.mentioned_bot)
+        };
+
+        assert!(mentioned("hey @phoenixbot what now"));
+        assert!(mentioned("@PHOENIXBOT, please look"));
+        assert!(!mentioned("@phoenixbot2 is a different bot"));
+        assert!(!mentioned("write to team@phoenixbot.example"));
+        assert!(!mentioned("phoenixbot without the sign"));
     }
 
     #[tokio::test]

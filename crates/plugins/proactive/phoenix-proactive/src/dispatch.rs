@@ -38,6 +38,14 @@ impl DispatchContext {
 pub trait CardDispatcher: Send + Sync {
     async fn dispatch(&self, card: &SuggestionCard, ctx: &DispatchContext) -> Result<(), String>;
 
+    /// Stable identity of the board card this dispatcher creates for a
+    /// proactive signature. The engine records it as the candidate's dispatch
+    /// marker, so a restart can tell where the suggestion already went.
+    /// Dispatchers without a board identity default to the signature itself.
+    fn board_card_id(&self, signature: &str) -> String {
+        signature.to_owned()
+    }
+
     fn name(&self) -> &'static str {
         "card-dispatcher"
     }
@@ -106,6 +114,7 @@ mod tests {
             title: "Investigate failing build".to_string(),
             description: "Build failed on main".to_string(),
             source_event_id: "run-failed:1".to_string(),
+            project_id: None,
             recommended_action: "Open thread".to_string(),
             autonomy_level: AutonomyLevel::L2Recommend,
             confidence: 0.8,

@@ -82,23 +82,29 @@
 
 ---
 
-### Task 3: Store task principal follows service scope
+### Task 3: Service task registrations are scope-correct and durable
+
+Evidence: `com.phoenix.agent` was queried live and reports `ExecutionTimeLimit=PT72H` under a SYSTEM/Highest boot trigger - Task Scheduler kills the always-on supervisor every 3 days and the watchdog silently restarts it. `com.phoenix.store` is not registered at all, and the store task's own registration is `ONLOGON /RL LIMITED` while the service is a boot-time SYSTEM task.
 
 **Files:**
 - Modify: `crates/hosts/phoenix-cli/src/server/store.rs` (`register_task` at ~256; tests at ~909+)
-- Modify: `crates/hosts/phoenix-cli/src/server/service.rs:695-705` (caller passes the scope)
+- Modify: `crates/hosts/phoenix-cli/src/server/service.rs:695-705` (caller passes the scope) and the post-activation settings step in `install()`/`start()`
+- Modify: `crates/hosts/phoenix-supervisor/src/service.rs` (add the public settings-script helper next to the task constants)
 
 **Interfaces:**
-- Produces: `StoreServer::register_task(&self, boot: bool) -> Result<()>`; pure helper `task_registration_args(action: &str, boot: bool) -> Vec<String>`.
-- Consumes: `persisted_system(&config, &paths)` (already in `service.rs`) as the `boot` value.
+- Produces: `StoreServer::register_task(&self, boot: bool) -> Result<()>`; pure helpers `task_registration_args(action: &str, boot: bool) -> Vec<String>` (in `store.rs`) and `phoenix_supervisor::service::durable_task_settings_script(task_name: &str) -> String`.
+- Consumes: the already-computed `system` boolean in `service.rs` as the `boot` value.
 
-- [ ] **Step 1: Write the failing tests** in `store.rs` tests:
+- [ ] **Step 1: Write the failing tests**
+
+  In `store.rs` tests:
 
   ```rust
   #[test]
   fn a_system_service_registers_the_store_task_at_boot() {
       let args = task_registration_args("cmd /d /c \"store.cmd\"", true);
       assert!(args.windows(2).any(|pair| pair == ["/SC", "ONSTART"]));
+      assert!(args.windows(2).any(|pair| pair == ["/RU", "SYSTEM"]));
       assert!(!args.iter().any(|arg| arg == "ONLOGON"));
   }
 
@@ -110,19 +116,33 @@
   }
   ```
 
+  In `phoenix-supervisor/src/service.rs` tests:
+
+  ```rust
+  #[test]
+  fn the_durable_settings_script_unlimits_the_named_task() {
+      let script = durable_task_settings_script("com.phoenix.agent");
+      assert!(script.contains("com.phoenix.agent"));
+      assert!(script.contains("ExecutionTimeLimit = 'PT0S'"));
+      assert!(script.contains("StartWhenAvailable = $true"));
+  }
+  ```
+
 - [ ] **Step 2: Run them to verify they fail**
 
-  Run: `cargo test -p phoenix-cli task_registration_args -j 1`
-  Expected: FAIL - `task_registration_args` does not exist.
+  Run: `cargo test -p phoenix-cli task_registration_args -j 1` and `cargo test -p phoenix-supervisor durable_task_settings -j 1`
+  Expected: FAIL - neither function exists.
 
-- [ ] **Step 3: Extract the args and switch the schedule**
+- [ ] **Step 3: Implement**
 
-  Move the `schtasks /Create ...` argument vector out of `register_task` into `task_registration_args(action: &str, boot: bool)`; use `/SC ONSTART` when `boot`, `/SC ONLOGON` otherwise; keep `/RL LIMITED` and `/F`. `register_task(boot)` calls it. Update `service.rs:696` to pass the already-computed `system` boolean: `store.register_task(system)`.
+  - `task_registration_args(action: &str, boot: bool)`: `/SC ONSTART` and `/RU SYSTEM /RL HIGHEST` when `boot` (mirroring `install_watchdog` at `service.rs:818-822`), `/SC ONLOGON /RL LIMITED` otherwise; keep `/F`. `register_task(boot)` runs it, then calls the settings helper for `STORE_TASK`.
+  - `durable_task_settings_script(task_name: &str)`: a single-quoted PowerShell script that sets `ExecutionTimeLimit = 'PT0S'` and `StartWhenAvailable = $true` on the named task via `Get-ScheduledTask`/`Set-ScheduledTask`. `install()`/`start()` run it for `SUPERVISOR_TASK` after activation; `register_task` runs it for `STORE_TASK`.
+  - `service.rs:696`: `store.register_task(system)`.
 
-- [ ] **Step 4: Run the tests and the crate's suite**
+- [ ] **Step 4: Run the tests and the crate suites**
 
-  Run: `cargo test -p phoenix-cli store:: -j 1`
-  Expected: PASS, including the existing store tests.
+  Run: `cargo test -p phoenix-cli store:: -j 1` and `cargo test -p phoenix-supervisor service:: -j 1`
+  Expected: PASS, including the existing task-registration tests.
 
 ---
 
@@ -136,7 +156,7 @@
 
 - [ ] **Step 1: Update the default test first** (`assert_eq!(tuning.connect_attempts_remote, 6);`) and run it to see it fail:
 
-  Run: `cargo test -p phoenix-surreal-engine defaults_are_valid -j 1`
+  Run: `cargo test -p phoenix-surreal-engine connection_tuning_defaults_are_documented_and_valid -j 1`
   Expected: FAIL - remote attempts is 20.
 
 - [ ] **Step 2: Change the default** to `connect_attempts_remote: 6` with a comment: "A dead datastore used to cost ~57 s of retries before the supervisor could act; six attempts keep that under ~20 s while still riding out a store restart."
@@ -214,8 +234,9 @@
 - [ ] **Step 1: Back up and deploy** `C:\ProgramData\phoenix\bin\phoenix.exe` -> `phoenix.exe.bak-20261221`, then copy the gated build (only after Task 6 passes).
 - [ ] **Step 2: Apply the config patch** (operator): the `[service.store]` block plus `backoff_max_ms = 15000` in `[service]` (the crash-loop breaker - `max_restarts`/`restart_window_seconds` - is unchanged). Re-register the service (`phoenix service install` or the documented re-register command) and inspect the task:
 
-  `schtasks /Query /TN com.phoenix.store /V /FO LIST`
-  Expected: the task exists, its schedule is ONSTART for a system-scope service, and its principal can read the data directory.
+  `schtasks /Query /TN com.phoenix.store /V /FO LIST` and
+  `Get-ScheduledTask -TaskName com.phoenix.agent,com.phoenix.store | ForEach-Object { "$($_.TaskName): $($_.Settings.ExecutionTimeLimit)" }`
+  Expected: the store task exists, its schedule is ONSTART for a system-scope service, its principal is SYSTEM/Highest, both tasks report `PT0S` for the execution time limit (no more 72-hour kill), and the store principal can read the data directory.
 
 - [ ] **Step 3: Retire the manual store and test C1**
 
@@ -231,6 +252,36 @@
 
   Stop the store process while the service runs, and time recovery to `/api/ready` 200.
   Expected: <= 30 s (design target), no crash-loop journal entry.
+
+### Task 8: Seed import must not share the datastore log handle
+
+Live evidence (2026-12-22): `com.phoenix.store` exits 1 while SurrealDB never starts. The generated launcher starts the seed import with `start "" /B powershell ... >>"<store log>" 2>&1` before the server line; cmd's redirect handle for the child denies the second append, so the server line fails with a sharing violation. Removing the seed line makes the store start (verified directly and under SYSTEM in a diagnostic task).
+
+**Files:**
+- Modify: `crates/hosts/phoenix-cli/src/server/store.rs` (`write_launcher` ~197-254; test `the_launcher_redirects_to_a_dated_log_and_seeds_before_the_server` ~950)
+
+**Interfaces:**
+- Produces: the seed-import line redirects to its own log named `store-<stamp>-seed.log` next to the server log (it starts with `store-` and ends with `.log`, so the existing `prune_store_logs` keeps covering it).
+
+- [ ] **Step 1: Extend the failing test** - in `the_launcher_redirects_to_a_dated_log_and_seeds_before_the_server`, assert the seed line's redirect target is not the server's log path and contains `-seed.log`.
+- [ ] **Step 2: Run it to verify it fails**: `cargo test -p phoenix-cli the_launcher_redirects_to_a_dated_log -j 1` - FAIL on the new assertion.
+- [ ] **Step 3: Implement** - derive the seed log from the store log path (file name + `-seed` before `.log`) and use it only in the seed line.
+- [ ] **Step 4: Run the store tests**: `cargo test -p phoenix-cli store:: -j 1` - PASS.
+
+### Task 9: The datastore launcher repairs itself without waiting for the watchdog
+
+Live evidence (2026-12-22): C1 median 57.5 s over 5 runs because the store task runs SurrealDB once and exits when it dies; only the one-minute watchdog restarts it.
+
+**Files:**
+- Modify: `crates/hosts/phoenix-cli/src/server/store.rs` (`write_launcher` ~197-254; launcher tests ~950-1035)
+
+**Interfaces:**
+- Produces: the generated launcher wraps the SurrealDB line in a bounded restart loop - label, attempt counter, a 2 s sleep (`ping -n 3 127.0.0.1 >nul`, console-safe), and a hard cap of 5 attempts before `exit /b 1` so a permanently broken store still surfaces as a failed task and the watchdog/crash-loop layers stay in charge.
+
+- [ ] **Step 1: Extend the failing test** - in the launcher tests, assert the script contains the loop label, the attempt cap, and the sleep, and that the SurrealDB line is inside the loop (e.g. the label appears before the program line, and the program line appears before the `goto`).
+- [ ] **Step 2: Run it to verify it fails**: `cargo test -p phoenix-cli the_launcher -j 1` - FAIL on the new assertions.
+- [ ] **Step 3: Implement** the bounded loop in `write_launcher`, keeping the seed line outside it (the seed runs once) and every redirect unchanged.
+- [ ] **Step 4: Run the store tests**: `cargo test -p phoenix-cli store:: -j 1` - PASS.
 
 ## Deferred to Plan 2 (backend) and Plan 3 (frontend)
 

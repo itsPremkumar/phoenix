@@ -2,6 +2,7 @@
 pub mod api;
 pub mod domain;
 pub mod forge;
+pub mod learning;
 pub mod modes;
 pub mod presets;
 pub mod runtime;

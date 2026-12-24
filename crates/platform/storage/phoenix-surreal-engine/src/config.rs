@@ -60,7 +60,10 @@ impl Default for ConnectionTuning {
             slow_query_threshold_ms: 1_000,
             health_check_timeout_ms: 500,
             connect_attempts_local: 6,
-            connect_attempts_remote: 20,
+            // A dead datastore used to cost ~57 s of retries before the
+            // supervisor could act; six attempts keep that under ~20 s while
+            // still riding out a store restart.
+            connect_attempts_remote: 6,
             connect_retry_base_ms: 100,
             connect_retry_max_ms: 1_000,
             max_conflict_attempts: 4,
@@ -865,7 +868,7 @@ mod tests {
         assert_eq!(tuning.slow_query_threshold_ms, 1_000);
         assert_eq!(tuning.health_check_timeout_ms, 500);
         assert_eq!(tuning.connect_attempts_local, 6);
-        assert_eq!(tuning.connect_attempts_remote, 20);
+        assert_eq!(tuning.connect_attempts_remote, 6);
         assert_eq!(tuning.connect_retry_base_ms, 100);
         assert_eq!(tuning.connect_retry_max_ms, 1_000);
         assert_eq!(tuning.max_conflict_attempts, 4);

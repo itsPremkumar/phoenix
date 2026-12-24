@@ -154,6 +154,22 @@ struct BotLogQuery {
     limit: Option<usize>,
 }
 
+/// The per-bot log page the frontend reader (`frontend/src/lib/bot-logs.ts`)
+/// consumes. Contract decisions, pinned by `bot_logs_integration`:
+///
+/// - Lines are the bot's stored events projected by
+///   [`BotLogLine::from_event`]: no `level` is reported (events carry none,
+///   so the reader shows `unknown` rather than a level guessed from `kind`),
+///   `component` is the constant `bot.events`, and `at` is RFC3339.
+/// - Ordering is newest-first, matching `/events`.
+/// - `level`/`component` query parameters are accepted and ignored: the
+///   panel applies those filters client-side over the returned page. Only
+///   `limit` bounds the page server-side.
+/// - There is no pagination: `next_cursor` is always `null`.
+/// - An unknown or foreign bot answers the same typed 404 as an absent
+///   route, so the response never reveals another caller's bot; a known
+///   owned bot never 404s. Callers reach this handler only through the
+///   host auth middleware, which refuses unauthenticated principals.
 async fn list_bot_logs(
     State(state): State<AppState>,
     principal: Principal,

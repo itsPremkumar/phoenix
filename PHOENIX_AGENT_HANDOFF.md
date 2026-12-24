@@ -241,6 +241,16 @@ Per AGENTS.md this file is the last-handoff record: verify it against `git statu
   assert nonzero discovery/test counts, then run focused API execution check and
   Clippy serially. Do not use the live database or installed gateway.
 
+## 2026-12-22 startup recovery lane (worktree `startup-perf`)
+
+Revision: worktree at `a540789e` plus uncommitted startup-recovery changes (no commits). The worktree report records a release binary deployed to `C:\ProgramData\phoenix\bin\phoenix.exe`; this session did not repeat or independently verify that live operation.
+
+- C2 warm service restart to `/api/ready` 200: 5 reported runs (9433, 7930, 7305, 5702, 7180 ms), median 7305 ms, under the 10 s target. Includes about 3.4 s of CLI config loading.
+- C1 datastore process loss to gateway ready: 5 reported runs (46.9, 66.5, 57.5, 55.8, 58.9 s), median 57.5 s, above the 30 s target. The report attributes this to the watchdog’s one-minute scheduled-task interval; the proposed follow-up was left pending operator review.
+- G1 on-demand run of the registered `com.phoenix.store` boot task reportedly started SurrealDB; no real reboot was performed.
+- The worktree report records migration-101 checksum reconciliation after operator approval and a data-directory backup. This is historical evidence only; it was not repeated or independently verified here.
+- Gate status from that worktree: CLI no-default-features passed; workspace check and Clippy failed on findings reported as pre-existing in untouched crates; rustdoc was blocked by the pinned toolchain; supervisor isolated tests passed 81/81. Remaining CLI/engine database failures were classified as pre-existing/environmental in that report.
+
 ### 2026-12-23 stability continuation (latest local checkpoint)
 
 - Base SHA remains `06d4ab22b569ba6b9d17842aeaa407648299c8c7`; branch `main`.

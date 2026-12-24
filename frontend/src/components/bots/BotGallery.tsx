@@ -31,6 +31,7 @@ import {
   type WorkingStatus,
 } from "@/lib/bot-working-status";
 import { fetchBotRoster, type BotRosterRow } from "@/lib/bots";
+import { errMsg } from "@/lib/http";
 import { readServerPreference, writeServerPreference } from "@/lib/preferences";
 import {
   activeFilterCount,
@@ -137,6 +138,9 @@ export function BotGallery({
   const [previews, setPreviews] = useState<
     Record<string, { from: string; snippet: string; at: string } | undefined>
   >({});
+  // The roster-preview read's failure, kept and shown: a card without a
+  // preview because the read failed is not a card with no messages.
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [hiddenBots, setHiddenBots] = useState<string[]>([]);
   const [sections, setSections] = useState<Record<string, string>>({});
   const [galleryPrefsLoaded, setGalleryPrefsLoaded] = useState(false);
@@ -297,16 +301,19 @@ export function BotGallery({
     [filtered, sections, sectionFilter],
   );
 
-  // Roster previews ride their own cheap fleet read; a failed read leaves the
-  // cards preview-less rather than lying with an empty snippet.
+  // Roster previews ride their own cheap fleet read; a failed read is reported
+  // beside the cards instead of leaving them preview-less with no explanation.
   useEffect(() => {
     void fetchBotRoster()
       .then((rows: BotRosterRow[]) => {
         const next: Record<string, { from: string; snippet: string; at: string } | undefined> = {};
         for (const row of rows) next[row.name] = row.last_message ?? undefined;
         setPreviews(next);
+        setPreviewError(null);
       })
-      .catch(() => undefined);
+      .catch((err: unknown) => {
+        setPreviewError(errMsg(err));
+      });
   }, []);
 
   useEffect(() => {
@@ -399,6 +406,11 @@ export function BotGallery({
       {prefsError && (
         <p role="alert" className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention">
           {prefsError} — showing the current local view.
+        </p>
+      )}
+      {previewError && (
+        <p role="alert" className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention">
+          Roster previews could not be read: {previewError}. Cards show no message preview rather than an empty one.
         </p>
       )}
       <div className="flex items-start justify-between gap-3 flex-wrap">

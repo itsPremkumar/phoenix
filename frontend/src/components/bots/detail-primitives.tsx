@@ -90,6 +90,34 @@ export function Section<T>({
   );
 }
 
+/**
+ * One Ownership row: the resource, the words that answer it and the read that
+ * answers it.
+ *
+ * `value` may be null (the primitive then owns the "not reported" wording),
+ * but callers that know WHY a value is absent pass the sentence itself, so the
+ * row can never shrink to a bare placeholder.
+ */
+export function OwnedResource({
+  resource,
+  value,
+  source,
+}: {
+  resource: string;
+  value: string | null;
+  source: string;
+}) {
+  return (
+    <div className="min-w-0 border-b border-border/40 pb-1.5">
+      <dt className="text-xs text-muted-foreground">{resource}</dt>
+      <dd className="break-words text-sm">
+        {value ?? <span className="italic text-muted-foreground">not reported</span>}
+      </dd>
+      <dd className="text-xs text-muted-foreground/80">{source}</dd>
+    </div>
+  );
+}
+
 /** One labelled value. `null` renders "not reported", never an empty cell. */
 export function Row({ label, value }: { label: string; value: string | null | undefined }) {
   return (

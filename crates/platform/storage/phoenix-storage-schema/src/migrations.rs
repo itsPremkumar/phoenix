@@ -472,6 +472,9 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 121, name: "0121_remove_unused_computed_fields", content: include_str!("../migrations/0121_remove_unused_computed_fields.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 122, name: "0122_subagent_batch_cancelled_counter", content: include_str!("../migrations/0122_subagent_batch_cancelled_counter.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 123, name: "0123_run_lease", content: include_str!("../migrations/0123_run_lease.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 124, name: "0124_proactive_project_scope", content: include_str!("../migrations/0124_proactive_project_scope.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 125, name: "0125_proactive_dispatch_marker", content: include_str!("../migrations/0125_proactive_dispatch_marker.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 126, name: "0126_bot_learning", content: include_str!("../migrations/0126_bot_learning.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -1114,7 +1117,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 259 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 260 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
@@ -1128,7 +1131,9 @@ mod tests {
     /// 0117 reissued-DDL groups, the 0118 plan revision unique index, the
     /// five 0119 desktop record tables, the one 0120 desktop privacy
     /// backfill group, the 0121 computed-field removal, the 0122
-    /// subagent-batch cancelled counter and the 0123 run lease fields) plus one
+    /// subagent-batch cancelled counter, the 0123 run lease fields, the 0124
+    /// proactive project scope field/index, the 0125 dispatch marker field and
+    /// the 0126 bot learning ledger tables) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -1138,7 +1143,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 260);
+        assert_eq!(migration_statements().len(), 263);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1351,7 +1356,7 @@ mod tests {
             (1..=REBASELINE_MIGRATION_VERSION)
                 .chain([
                     99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114,
-                    115, 116, 117, 118, 119, 120, 121, 122, 123
+                    115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126
                 ])
                 .collect::<Vec<_>>()
         );
@@ -1402,11 +1407,11 @@ mod tests {
         assert_eq!(reapply.version, 117);
         assert_eq!(reapply.kind, MigrationKind::Base);
         assert_eq!(reapply.statements.len(), 3, "one group per reissued source group");
-        assert_eq!(latest_base_migration_version(), 123);
+        assert_eq!(latest_base_migration_version(), 126);
         assert_eq!(
             versions.last().copied(),
-            Some(123),
-            "0123 is the highest boot migration; 0117 stays embedded"
+            Some(126),
+            "0126 is the highest boot migration; 0117 stays embedded"
         );
         assert!(
             versions.contains(&99),
@@ -2887,12 +2892,16 @@ mod tests {
         // only exists when the staged 0026 runs (and 0026 defines it with
         // PERMISSIONS NONE), and later-authored migrations (0105's agent
         // workspace tables, 0114's subagent journal, 0115's swarm store and
-        // 0118's desktop records) are
+        // 0118's desktop records, 0124's bot learning ledger) are
         // versioned after 0109 but did not exist when it was written. Name the
         // reviewed exceptions so the exact-count guarantee stays, and require
         // an explicit NONE posture for each: nothing may keep SurrealDB's
         // implicit FULL default.
-        const NOT_RESTATED_BY_0109: [&str; 20] = [
+        const NOT_RESTATED_BY_0109: [&str; 24] = [
+            "bot_learning_active",
+            "bot_learning_proposal",
+            "bot_learning_revision",
+            "bot_learning_timeline",
             "bot_roster",
             "bot_section",
             "desktop_action",

@@ -297,7 +297,10 @@ test("counts equal the rows rendered or are marked as a cap", () => {
 test("the access tab names the sandbox's absence instead of showing an empty policy", () => {
   assert.match(accessTab, /SECTION_TITLES\.sandboxPolicy/);
   assert.match(accessTab, /no per-bot sandbox-policy read/i);
-  assert.match(accessTab, /label="Per-bot sandbox policy" value=\{null\}/);
+  // The absence is a sentence with its reason, never a null row that the
+  // primitive could silently turn into an empty policy.
+  assert.match(accessTab, /not available yet/);
+  assert.doesNotMatch(accessTab, /label="Per-bot sandbox policy" value=\{null\}/);
   // The channels read has its own retry, and only the newest read may publish:
   // a retry bumps a monotonic token that the in-flight read checks before it
   // lands, so a slow answer cannot overwrite a newer one.

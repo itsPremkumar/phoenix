@@ -68,7 +68,7 @@ permission policy and approvals; a bot cannot bypass them.
 ## Lifecycle
 
 The verbs are create/forge, auto-forge, template export/import, clone,
-clone-engine (preview), ensure, evolve, smoke, state transition, pause, resume,
+ensure, evolve, smoke, state transition, pause, resume,
 heartbeat, archive and delete. `active`, `sleeping` and `suspended` transition
 between each other and to `archived`; `archived` is terminal. Delete removes the
 profile and its dependents in one transaction.

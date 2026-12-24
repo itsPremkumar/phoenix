@@ -176,11 +176,12 @@ impl crate::ProactiveCandidateRepository for Store {
         &self,
         owner_id: &str,
         status: Option<&str>,
+        project_id: Option<&str>,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::proactive_candidates::ProactiveCandidate>> {
         self.repositories
             .proactive_candidates
-            .list(owner_id, status, limit)
+            .list(owner_id, status, project_id, limit)
             .await
     }
     async fn get(
@@ -191,6 +192,16 @@ impl crate::ProactiveCandidateRepository for Store {
         self.repositories
             .proactive_candidates
             .get(owner_id, id)
+            .await
+    }
+    async fn list_undispatched(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::proactive_candidates::ProactiveCandidate>> {
+        self.repositories
+            .proactive_candidates
+            .list_undispatched(owner_id, limit)
             .await
     }
     async fn decide(
@@ -204,6 +215,29 @@ impl crate::ProactiveCandidateRepository for Store {
         self.repositories
             .proactive_candidates
             .decide(owner_id, id, decision, reason, snoozed_until)
+            .await
+    }
+    async fn expire_candidate(
+        &self,
+        owner_id: &str,
+        dedup_key: &str,
+        reason: &str,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .proactive_candidates
+            .expire_candidate(owner_id, dedup_key, reason)
+            .await
+    }
+    async fn record_dispatch(
+        &self,
+        owner_id: &str,
+        candidate_id: &str,
+        board_card_id: &str,
+    ) -> phoenix_core::Result<Option<crate::proactive_candidates::ProactiveCandidateEvent>>
+    {
+        self.repositories
+            .proactive_candidates
+            .record_dispatch(owner_id, candidate_id, board_card_id)
             .await
     }
     async fn reserve_goal(

@@ -10,6 +10,17 @@ pub(crate) const STORE_TASK: &str = "com.phoenix.store";
 
 const SERVER_PASSWORD_VARIABLE: &str = "SURREAL_PASS";
 
+/// How many SurrealDB runs the launcher allows before it exits non-zero.
+/// The cap keeps a permanently broken store surfacing as a failed task
+/// instead of an endless loop, so the watchdog and the supervisor's
+/// crash-loop policy stay in charge of the terminal failure.
+const STORE_RESTART_ATTEMPTS: u32 = 5;
+
+/// Seconds the launcher waits between restarts. `ping -n <n + 1> 127.0.0.1`
+/// is the console-safe sleep: unlike `timeout`, it does not need a console,
+/// so it also works when the task runs without one.
+const STORE_RESTART_DELAY_SECONDS: u32 = 2;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PasswordSource {
     Environment(String),
@@ -207,7 +218,9 @@ impl StoreServer {
             )
         })?;
         prune_store_logs(&log_dir, 14);
-        let log_path = log_dir.join(dated_store_log_name(chrono::Local::now().naive_local()));
+        let log_name = dated_store_log_name(chrono::Local::now().naive_local());
+        let log_path = log_dir.join(&log_name);
+        let seed_log_path = log_dir.join(seed_store_log_name(&log_name));
         let mut script = String::from("@echo off\r\n");
         match &self.password {
             Some(PasswordSource::Environment(name)) => {
@@ -230,10 +243,16 @@ impl StoreServer {
                 script.push_str(&format!(
                     "start \"\" /B powershell -NoProfile -ExecutionPolicy Bypass -File \"{}\" >>\"{}\" 2>&1\r\n",
                     seed.display(),
-                    log_path.display()
+                    seed_log_path.display()
                 ));
             }
         }
+        // Keep the store alive between watchdog ticks: the launcher restarts
+        // SurrealDB in place instead of exiting and waiting up to a minute for
+        // the scheduled task to run again. The seed line above stays outside
+        // the loop because it must run once per launcher start.
+        script.push_str(":store_restart\r\n");
+        script.push_str("set /a store_attempts+=1\r\n");
         script.push_str(&format!("\"{}\"", self.program.display()));
         for argument in &self.args {
             script.push(' ');
@@ -244,6 +263,14 @@ impl StoreServer {
             }
         }
         script.push_str(&format!(" >>\"{}\" 2>&1\r\n", log_path.display()));
+        script.push_str(&format!(
+            "if %store_attempts% geq {STORE_RESTART_ATTEMPTS} exit /b 1\r\n"
+        ));
+        script.push_str(&format!(
+            "ping -n {} 127.0.0.1 >nul\r\n",
+            STORE_RESTART_DELAY_SECONDS + 1
+        ));
+        script.push_str("goto store_restart\r\n");
         std::fs::write(&self.launcher, script).with_context(|| {
             format!(
                 "the datastore launcher could not be written to {}",
@@ -253,26 +280,19 @@ impl StoreServer {
         Ok(())
     }
 
-    pub(crate) fn register_task(&self) -> Result<()> {
+    pub(crate) fn register_task(&self, boot: bool) -> Result<()> {
         if !cfg!(windows) {
             return Ok(());
         }
         self.write_launcher()?;
-        crate::server::service::run_tool(
-            "schtasks",
-            &[
-                "/Create",
-                "/TN",
-                STORE_TASK,
-                "/TR",
-                &self.task_action(),
-                "/SC",
-                "ONLOGON",
-                "/RL",
-                "LIMITED",
-                "/F",
-            ],
-        )
+        let arguments = task_registration_args(&self.task_action(), boot);
+        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        crate::server::service::run_tool("schtasks", &arguments)?;
+        crate::server::service::apply_durable_task_settings(STORE_TASK).with_context(|| {
+            format!(
+                "the {STORE_TASK} task was registered, but its settings could not be made durable"
+            )
+        })
     }
 
     /// Drop a marker left by a sidecar that was killed before its `Drop` ran.
@@ -331,6 +351,29 @@ impl StoreServer {
         let _ = std::fs::remove_file(&self.launcher);
         Ok(())
     }
+}
+
+/// The `schtasks /Create` arguments for the datastore task. A boot-scope
+/// service registers its store at boot under the same SYSTEM/HIGHEST
+/// principal as the supervisor (mirroring `install_watchdog`); a per-user
+/// service keeps the interactive logon trigger with limited rights.
+fn task_registration_args(action: &str, boot: bool) -> Vec<String> {
+    let mut arguments: Vec<String> = vec![
+        "/Create".to_string(),
+        "/TN".to_string(),
+        STORE_TASK.to_string(),
+        "/TR".to_string(),
+        action.to_string(),
+        "/SC".to_string(),
+        if boot { "ONSTART" } else { "ONLOGON" }.to_string(),
+    ];
+    if boot {
+        arguments.extend(["/RU", "SYSTEM", "/RL", "HIGHEST"].map(str::to_string));
+    } else {
+        arguments.extend(["/RL", "LIMITED"].map(str::to_string));
+    }
+    arguments.push("/F".to_string());
+    arguments
 }
 
 /// `/version` answers `surrealdb-<version>` (or `<version> for windows on x86_64`):
@@ -535,6 +578,15 @@ fn resolve_seed_import(
 /// order matches chronological order, which the prune relies on.
 fn dated_store_log_name(now: chrono::NaiveDateTime) -> String {
     format!("store-{}.log", now.format("%Y%m%d-%H%M%S"))
+}
+
+/// The seed import's own log name (`store-<stamp>-seed.log`). It keeps the
+/// `store-` prefix and `.log` suffix, so `prune_store_logs` covers it too.
+fn seed_store_log_name(store_log_name: &str) -> String {
+    let stem = store_log_name
+        .strip_suffix(".log")
+        .unwrap_or(store_log_name);
+    format!("{stem}-seed.log")
 }
 
 /// Delete all but the newest `keep` dated store logs in `dir`
@@ -930,6 +982,21 @@ mod tests {
         assert_eq!(upper_store.args[0], "start");
     }
 
+    #[test]
+    fn a_system_service_registers_the_store_task_at_boot() {
+        let args = task_registration_args("cmd /d /c \"store.cmd\"", true);
+        assert!(args.windows(2).any(|pair| pair == ["/SC", "ONSTART"]));
+        assert!(args.windows(2).any(|pair| pair == ["/RU", "SYSTEM"]));
+        assert!(!args.iter().any(|arg| arg == "ONLOGON"));
+    }
+
+    #[test]
+    fn a_user_service_registers_the_store_task_at_logon() {
+        let args = task_registration_args("cmd /d /c \"store.cmd\"", false);
+        assert!(args.windows(2).any(|pair| pair == ["/SC", "ONLOGON"]));
+        assert!(!args.iter().any(|arg| arg == "ONSTART"));
+    }
+
     fn launcher_store(dir: &Path, seed_import: Option<PathBuf>) -> StoreServer {
         StoreServer {
             program: dir.join("surreal-db.exe"),
@@ -947,14 +1014,18 @@ mod tests {
     }
 
     #[test]
-    fn the_launcher_redirects_to_a_dated_log_and_seeds_before_the_server() {
-        let dir = tempfile::tempdir().expect("a temporary directory");
+    fn the_launcher_redirects_to_a_dated_log_and_seeds_before_the_server(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
         let seed = dir.path().join("seed").join("import.ps1");
-        std::fs::create_dir_all(seed.parent().expect("seed parent")).expect("seed dir");
-        std::fs::write(&seed, "").expect("seed script");
+        let seed_parent = seed
+            .parent()
+            .ok_or_else(|| std::io::Error::other("seed path has no parent"))?;
+        std::fs::create_dir_all(seed_parent)?;
+        std::fs::write(&seed, "")?;
         let store = launcher_store(dir.path(), Some(seed.clone()));
-        store.write_launcher().expect("the launcher is written");
-        let script = std::fs::read_to_string(store.launcher.clone()).expect("the launcher reads");
+        store.write_launcher()?;
+        let script = std::fs::read_to_string(store.launcher.clone())?;
         assert!(
             script.contains(">>\""),
             "server output is redirected to the dated log: {script}"
@@ -967,11 +1038,40 @@ mod tests {
             "start \"\" /B powershell -NoProfile -ExecutionPolicy Bypass -File \"{}\"",
             seed.display()
         );
-        let seed_at = script.find(&seed_line).expect("seed line present");
-        let program_at = script.find("surreal-db.exe").expect("program line present");
+        let seed_at = script
+            .find(&seed_line)
+            .ok_or_else(|| std::io::Error::other("seed line is missing"))?;
+        let program_at = script
+            .find("surreal-db.exe")
+            .ok_or_else(|| std::io::Error::other("server program line is missing"))?;
         assert!(
             seed_at < program_at,
             "seed launches before the server: {script}"
+        );
+        let label_at = script
+            .find(":store_restart")
+            .ok_or_else(|| std::io::Error::other("the restart label is missing"))?;
+        assert!(
+            seed_at < label_at,
+            "the seed runs once, outside the restart loop: {script}"
+        );
+        let redirect_target = |marker: &str| -> Result<&str, std::io::Error> {
+            script
+                .lines()
+                .find(|line| line.contains(marker))
+                .and_then(|line| line.split(">>\"").nth(1))
+                .and_then(|target| target.split('"').next())
+                .ok_or_else(|| std::io::Error::other("the line does not redirect to a log"))
+        };
+        let seed_redirect = redirect_target("powershell")?;
+        let server_redirect = redirect_target("surreal-db.exe")?;
+        assert_ne!(
+            seed_redirect, server_redirect,
+            "the seed import must not share the server's log handle: {script}"
+        );
+        assert!(
+            seed_redirect.ends_with("-seed.log"),
+            "the seed log is named after the server log: {script}"
         );
         assert!(
             !script.contains("Wait-Process"),
@@ -983,13 +1083,49 @@ mod tests {
         );
 
         let bare = launcher_store(dir.path(), None);
-        bare.write_launcher().expect("the launcher is written");
-        let bare_script =
-            std::fs::read_to_string(bare.launcher.clone()).expect("the launcher reads");
+        bare.write_launcher()?;
+        let bare_script = std::fs::read_to_string(bare.launcher.clone())?;
         assert!(
             !bare_script.contains("powershell"),
             "no seed line without a seed import: {bare_script}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_launcher_restarts_the_store_in_a_bounded_loop(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let store = launcher_store(dir.path(), None);
+        store.write_launcher()?;
+        let script = std::fs::read_to_string(store.launcher.clone())?;
+        let label_at = script
+            .find(":store_restart")
+            .ok_or_else(|| std::io::Error::other("the restart label is missing"))?;
+        let attempt_at = script
+            .find("set /a store_attempts+=1")
+            .ok_or_else(|| std::io::Error::other("the loop does not count attempts"))?;
+        let program_at = script
+            .find("surreal-db.exe")
+            .ok_or_else(|| std::io::Error::other("server program line is missing"))?;
+        let cap_at = script
+            .find("if %store_attempts% geq 5 exit /b 1")
+            .ok_or_else(|| std::io::Error::other("the retry cap is missing"))?;
+        let sleep_at = script
+            .find("ping -n 3 127.0.0.1 >nul")
+            .ok_or_else(|| std::io::Error::other("the retry delay is missing"))?;
+        let goto_at = script
+            .find("goto store_restart")
+            .ok_or_else(|| std::io::Error::other("the retry loop does not restart"))?;
+        assert!(
+            label_at < attempt_at && attempt_at < program_at,
+            "the attempt counter and the server run inside the loop: {script}"
+        );
+        assert!(
+            program_at < cap_at && cap_at < sleep_at && sleep_at < goto_at,
+            "the capped retry follows the server run: {script}"
+        );
+        Ok(())
     }
 
     #[test]

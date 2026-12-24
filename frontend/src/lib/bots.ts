@@ -118,23 +118,65 @@ export function normalizeBot(raw: Record<string, unknown>): BotProfile {
   };
 }
 
-export async function fetchBots(params?: { status?: string; department?: string; activity?: boolean }): Promise<BotProfile[]> {
-  // Live data only: an unreachable backend or an empty fleet returns [],
-  // and the UI shows its honest empty state. No fabricated bots.
-  const result = await fetchBotsResult(params);
-  return result.ok ? result.value : [];
+/**
+ * The roster read itself (`GET /api/bots`), normalized.
+ *
+ * Failures propagate: transport errors from `apiFetch`, and an unreadable
+ * body from `res.json`. `fetchBots` presents them as a rejection;
+ * `fetchBotsResult` keeps them as data.
+ */
+async function readBots(params?: {
+  status?: string;
+  department?: string;
+  activity?: boolean;
+}): Promise<BotProfile[]> {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set("status", params.status);
+  if (params?.department) qs.set("department", params.department);
+  // `activity` is accepted for callers but deliberately NOT sent: GET
+  // /api/bots has no activity projection (workforce.rs ListBotsQuery reads
+  // only status, department and limit), so the parameter was silently
+  // ignored and the activity fields never arrived. They stay null below -
+  // "not reported" - instead of being inferred from a payload that does not
+  // carry them. Re-enable the opt-in only when the route implements it.
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await apiFetch(`/bots${suffix}`);
+  const data = await res.json();
+  const list = Array.isArray(data.bots)
+    ? data.bots
+    : Array.isArray(data.data)
+      ? data.data
+      : Array.isArray(data)
+        ? data
+        : [];
+  return list.map((b: Record<string, unknown>) => normalizeBot(b));
+}
+
+/**
+ * The roster, rejecting on a failed read.
+ *
+ * `[]` is the server's claim "there are no bots", so it may only come from a
+ * read that succeeded. An unreachable backend rejects with its reason (the
+ * caller's empty state is then an error state, not an empty fleet). Surfaces
+ * that must show the failure inline use `fetchBotsResult` instead.
+ */
+export async function fetchBots(params?: {
+  status?: string;
+  department?: string;
+  activity?: boolean;
+}): Promise<BotProfile[]> {
+  return readBots(params);
 }
 
 /**
  * The roster read, keeping "the server said there is nothing" apart from
  * "the read failed".
  *
- * `fetchBots` collapses both into `[]`, which is the right default for a
- * sidebar showing an empty state and the wrong one for the composer's `@` tag
- * palette: a picker that answers "no agents available" after a failed read is
- * claiming the fleet is empty. This returns the same `FetchResult` shape
- * `api.ts::fetchThreadsResult` established, so a surface that must disclose a
- * degraded read has one vocabulary for it.
+ * `fetchBots` rejects on failure, which is right for a caller that can show
+ * an error state and wrong for one that only has an empty grid: it would
+ * paint a failed read as an empty fleet. This returns the same `FetchResult`
+ * shape `api.ts::fetchThreadsResult` established, so a surface that must
+ * disclose a degraded read has one vocabulary for it.
  */
 export async function fetchBotsResult(params?: {
   status?: string;
@@ -142,26 +184,7 @@ export async function fetchBotsResult(params?: {
   activity?: boolean;
 }): Promise<{ ok: true; value: BotProfile[] } | { ok: false; error: string }> {
   try {
-    const qs = new URLSearchParams();
-    if (params?.status) qs.set("status", params.status);
-    if (params?.department) qs.set("department", params.department);
-    // `activity` is accepted for callers but deliberately NOT sent: GET
-    // /api/bots has no activity projection (workforce.rs ListBotsQuery reads
-    // only status, department and limit), so the parameter was silently
-    // ignored and the activity fields never arrived. They stay null below -
-    // "not reported" - instead of being inferred from a payload that does not
-    // carry them. Re-enable the opt-in only when the route implements it.
-    const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    const res = await apiFetch(`/bots${suffix}`);
-    const data = await res.json();
-    const list = Array.isArray(data.bots)
-      ? data.bots
-      : Array.isArray(data.data)
-        ? data.data
-        : Array.isArray(data)
-          ? data
-          : [];
-    return { ok: true, value: list.map((b: Record<string, unknown>) => normalizeBot(b)) };
+    return { ok: true, value: await readBots(params) };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     console.error("Failed to fetch bots:", err);
@@ -169,13 +192,38 @@ export async function fetchBotsResult(params?: {
   }
 }
 
+/**
+ * Is this failure the Gateway's "no such bot" (HTTP 404)?
+ *
+ * The transport's failure type carries the public `kind`/`status` fields;
+ * reading those keeps the answer right for any error shaped that way.
+ */
+function isNotFound(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "kind" in err &&
+    err.kind === "http" &&
+    "status" in err &&
+    err.status === 404
+  );
+}
+
+/**
+ * One bot's profile (`GET /api/bots/{name}`).
+ *
+ * `null` means exactly "the registry does not know this name" (a 404). Every
+ * other failure - the store down, offline, a 403 - rejects with its reason:
+ * a caller cannot tell a swallowed failure from a missing bot, and must not
+ * render one as the other.
+ */
 export async function fetchBot(name: string): Promise<BotProfile | null> {
   try {
     const res = await apiFetch(`/bots/${encodeURIComponent(name)}`);
     return normalizeBot(await res.json());
   } catch (err) {
-    console.error(`Failed to fetch bot ${name}:`, err);
-    return null;
+    if (isNotFound(err)) return null;
+    throw err;
   }
 }
 

@@ -292,7 +292,7 @@ async fn bot_route_task(
         Ok(bot) => bot,
         Err(_) => {
             return bad(
-                "`bot` is required here; capability-matched selection is served by /api/bots/{bot_id}/route-task",
+                "`bot` is required here; capability-matched selection is served by POST /api/bots/{bot_id}/match",
             )
         }
     };

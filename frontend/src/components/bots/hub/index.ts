@@ -5,6 +5,8 @@ export { AgentHubCard } from "./AgentHubCard";
 export { AgentHubHeader } from "./AgentHubHeader";
 export { AgentHubSummary } from "./AgentHubSummary";
 export { AgentHubTabs } from "./AgentHubTabs";
+export { OwnershipCard } from "./OwnershipCard";
+export { SwarmMembershipCard } from "./SwarmMembershipCard";
 export {
   SECTION_TITLES,
   TAB_SOURCES,

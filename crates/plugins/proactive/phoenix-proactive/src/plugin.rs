@@ -11,6 +11,7 @@ use tokio::sync::RwLock;
 
 use crate::attention::AttentionState;
 use crate::authority::{ProactiveReadiness, ProactiveScope};
+use crate::board::BoardSource;
 use crate::dispatch::CardDispatcher;
 use crate::engine::{ProactiveEngine, TickInput};
 use crate::feedback::{FeedbackDecision, SensitivityModel};
@@ -59,6 +60,21 @@ impl Default for ProactivePluginSettings {
     }
 }
 
+impl ProactivePluginSettings {
+    /// The engine configuration this activation's settings imply.
+    ///
+    /// `watch_board_ids` is the operator's only board scope, so the engine
+    /// reads exactly the boards it names - and none when it names none.
+    fn engine_config(&self) -> ProactiveConfig {
+        ProactiveConfig {
+            enabled: self.enabled,
+            bootstrap_autonomy: self.bootstrap_autonomy,
+            board_ids: self.watch_board_ids.clone(),
+            ..ProactiveConfig::default()
+        }
+    }
+}
+
 struct ActiveProactive {
     engine: Arc<ProactiveEngine>,
     inbox: Arc<SuggestionInbox>,
@@ -70,6 +86,7 @@ pub struct ProactivePlugin {
     active: RwLock<Option<ActiveProactive>>,
     stopping: Arc<AtomicBool>,
     dispatcher: Option<Arc<dyn CardDispatcher>>,
+    board_source: Option<Arc<dyn BoardSource>>,
     model_call: Option<ModelCall>,
     state_store: Option<crate::persistence::StateStore>,
     state_loader: Option<crate::persistence::StateLoader>,
@@ -94,6 +111,7 @@ impl ProactivePlugin {
             active: RwLock::new(None),
             stopping: Arc::new(AtomicBool::new(false)),
             dispatcher: None,
+            board_source: None,
             model_call: None,
             state_store: None,
             state_loader: None,
@@ -128,6 +146,17 @@ impl ProactivePlugin {
     pub fn with_dispatcher(mut self, dispatcher: Arc<dyn CardDispatcher>) -> Self {
         self.dispatcher = Some(dispatcher);
         self
+    }
+
+    /// Attach the board read authority used by proactive board features.
+    pub fn with_board_source(mut self, source: Arc<dyn BoardSource>) -> Self {
+        self.board_source = Some(source);
+        self
+    }
+
+    /// The attached board read authority, if the host wired one.
+    pub fn board_source(&self) -> Option<Arc<dyn BoardSource>> {
+        self.board_source.clone()
     }
 
     pub fn with_model_call(mut self, model_call: ModelCall) -> Self {
@@ -236,11 +265,7 @@ impl PhoenixPlugin for ProactivePlugin {
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         let settings = Self::validate(context.settings())?;
-        let config = Arc::new(RwLock::new(ProactiveConfig {
-            enabled: settings.enabled,
-            bootstrap_autonomy: settings.bootstrap_autonomy,
-            ..ProactiveConfig::default()
-        }));
+        let config = Arc::new(RwLock::new(settings.engine_config()));
         let inbox = Arc::new(SuggestionInbox::new());
         let sensitivity = Arc::new(RwLock::new(SensitivityModel::default()));
         let engine = Arc::new(ProactiveEngine::new(
@@ -286,6 +311,11 @@ impl PhoenixPlugin for ProactivePlugin {
         engine.set_workspace_id(workspace_scope.clone()).await;
         if let Some(dispatcher) = &self.dispatcher {
             engine.set_dispatcher(Some(Arc::clone(dispatcher))).await;
+        }
+        if let Some(board_source) = &self.board_source {
+            engine
+                .set_board_source(Some(Arc::clone(board_source)))
+                .await;
         }
         if let Some(model_call) = &self.model_call {
             engine.attach_model_call(Some(Arc::clone(model_call))).await;
@@ -369,6 +399,15 @@ impl PhoenixPlugin for ProactivePlugin {
                                     Err(error) => tracing::warn!(%error, "proactive signal processing failed"),
                                 }
                             }
+                            // Accepted durable candidates reach the board here:
+                            // the marker write makes the pass restart-safe.
+                            let dispatch = loop_engine.dispatch_accepted(20).await;
+                            tracing::debug!(
+                                dispatched = dispatch.dispatched,
+                                failed = dispatch.failed,
+                                skipped = dispatch.skipped,
+                                "accepted proactive candidate dispatch pass"
+                            );
                             let _report = crate::router::serialized_tick(
                                 &loop_engine,
                                 &tick_lock,
@@ -672,6 +711,24 @@ mod tests {
         assert_eq!(
             bootstrapped.bootstrap_autonomy,
             Some(AutonomyLevel::L4BoundedExecute)
+        );
+    }
+
+    #[test]
+    fn watched_board_ids_become_the_engine_board_scope() {
+        let settings = ProactivePlugin::validate(&json!({
+            "watch_board_ids": ["default", "project:p1"]
+        }))
+        .expect("watched board ids are valid settings");
+        assert_eq!(
+            settings.engine_config().board_ids,
+            vec!["default".to_string(), "project:p1".to_string()]
+        );
+
+        let defaulted = ProactivePlugin::validate(&json!({})).expect("empty settings are valid");
+        assert!(
+            defaulted.engine_config().board_ids.is_empty(),
+            "no board is watched unless the operator names one"
         );
     }
 

@@ -24,6 +24,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Check, Loader2, RefreshCw, Search } from "lucide-react";
 
 import { Btn, inputCls } from "@/components/ui";
+import { pluginCatalogueFailure } from "@/lib/bot-hub-reads";
 import { errMsg } from "@/lib/http";
 import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import {
@@ -46,9 +47,21 @@ export interface PluginsPanelProps {
   name: string;
   /** Plugins the installation offers, from its catalogue. */
   availablePlugins: string[];
+  /** True while the installation catalogue read is still in flight. */
+  catalogueLoading?: boolean;
+  /**
+   * The installation catalogue read's failure, or null when it answered.
+   * A failed catalogue is shown as the failure it is - never as "no plugins".
+   */
+  catalogueError?: string | null;
 }
 
-export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
+export function PluginsPanel({
+  name,
+  availablePlugins,
+  catalogueLoading = false,
+  catalogueError = null,
+}: PluginsPanelProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [draft, setDraft] = useState<string[] | null>(null);
   const [search, setSearch] = useState("");
@@ -160,6 +173,19 @@ export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
         </p>
       )}
 
+      {catalogueLoading && (
+        <p className="text-xs text-muted-foreground">Reading the installation&apos;s plugin catalogue…</p>
+      )}
+
+      {catalogueError !== null && (
+        <p
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+        >
+          {pluginCatalogueFailure(catalogueError)}
+        </p>
+      )}
+
       <div className="relative">
         <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <input
@@ -172,7 +198,13 @@ export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
       </div>
 
       {names.length === 0 ? (
-        <p className="text-xs italic text-muted-foreground">No plugins were offered for this bot.</p>
+        <p className="text-xs italic text-muted-foreground">
+          {catalogueLoading
+            ? "The catalogue has not answered yet, so no plugin is offered."
+            : catalogueError !== null
+              ? "No plugin name is available: the catalogue read failed above."
+              : "The installation's plugin catalogue offers no plugins."}
+        </p>
       ) : filtered.length === 0 ? (
         <p className="text-xs italic text-muted-foreground">Nothing matches “{search.trim()}”.</p>
       ) : (

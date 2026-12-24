@@ -1183,6 +1183,9 @@ async fn run_startup(
         });
         let mut proactive_builder = phoenix_proactive::ProactivePlugin::new()
             .with_dispatcher(kanban_dispatcher)
+            .with_board_source(Arc::new(
+                phoenix_bot::ticket_worker::KanbanBoardSource::new(kanban_service.clone()),
+            ))
             .with_model_call(proactive_model_call)
             .with_state_persistence(proactive_state_store, proactive_state_loader)
             .with_owner_scope(proactive_owner.clone(), config.memory.scope_name());
@@ -4176,6 +4179,7 @@ fn spawn_memory_lifecycle(
                                         let input =
                                             phoenix_storage_surrealdb::ProactiveCandidateInput {
                                                 owner_id: owner.to_string(),
+                                                project_id: None,
                                                 dedup_key: format!("prospective:{id}"),
                                                 source: "memory.prospective".into(),
                                                 source_event_id: Some(id.clone()),
@@ -4277,6 +4281,7 @@ fn spawn_proactive_signal_worker(
                             for card in cards {
                                 let input = phoenix_storage_surrealdb::ProactiveCandidateInput {
                                     owner_id: owner_id.clone(),
+                                    project_id: None,
                                     dedup_key: format!("kanban:blocked:{}", card.id),
                                     source: "phoenix_kanban".into(),
                                     source_event_id: Some(format!("blocked-card:{}", card.id)),

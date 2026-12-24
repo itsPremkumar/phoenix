@@ -282,6 +282,19 @@ impl HeuristicJudge {
                 "An approval was answered. Recorded for the brief.",
                 vec![],
             ),
+            SignalKind::CardStale
+            | SignalKind::ReviewAging
+            | SignalKind::BlockedSla
+            | SignalKind::WipBreach
+            | SignalKind::TriageNeeded => Self::suggest(
+                signal,
+                vec![Proposal::new(
+                    ProposalKind::OpenThread,
+                    "Open the board card",
+                    ReversibilityTier::Safe,
+                    signal.context.clone(),
+                )],
+            ),
             SignalKind::WatchTriggered | SignalKind::Custom | SignalKind::BriefDue => {
                 Self::suggest(
                     signal,
@@ -346,6 +359,11 @@ impl HeuristicJudge {
 
 fn evidence_for_signal(signal: &Signal) -> EvidenceTrail {
     let mut trail = EvidenceTrail::new();
+    // Producer-attached evidence (a board detector's card observation) comes
+    // first so the generic signal item never crowds it out of a capped trail.
+    for item in &signal.evidence {
+        trail.push(item.clone());
+    }
     let weight = match signal.severity {
         Severity::Urgent => 0.9,
         Severity::Notable => 0.6,

@@ -134,6 +134,7 @@ pub fn create_router_with_tick_lock(
         .route("/trust", get(get_trust))
         .route("/predict/{signature}", get(get_prediction))
         .route("/brief", post(post_brief))
+        .route("/project/{project_id}/status", post(post_project_status))
         .route("/eval/replay", post(post_eval_replay))
         .route("/status", get(get_status))
         .route("/kill-switch", post(post_kill_switch))
@@ -512,6 +513,80 @@ async fn post_brief(
     }
 }
 
+fn board_unavailable(error: String) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({ "error": error, "code": "proactive_board_unavailable" })),
+    )
+        .into_response()
+}
+
+fn cards_for_project(
+    cards: impl IntoIterator<Item = crate::board::BoardCard>,
+    project_id: &str,
+) -> Vec<crate::board::BoardCard> {
+    cards
+        .into_iter()
+        .filter(|card| {
+            card.project_id
+                .as_deref()
+                .is_some_and(|owner| owner == project_id)
+                || (card.project_id.is_none() && card.board_id == format!("project:{project_id}"))
+        })
+        .collect()
+}
+
+async fn post_project_status(
+    State(state): State<ProactiveApiState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    let engine = match engine_or_503(&state) {
+        Ok(engine) => engine,
+        Err(response) => return response.into_response(),
+    };
+    let cards = if let Some(source) = engine.board_source_handle().await {
+        let board_id = source.board_for_project(&project_id);
+        match source.snapshot(&board_id).await {
+            Ok(snapshot) => cards_for_project(snapshot.cards, &project_id),
+            Err(error) => {
+                return board_unavailable(format!(
+                    "board source unavailable for project `{project_id}`: {error}"
+                ));
+            }
+        }
+    } else {
+        let snapshots = engine.board_snapshots().await;
+        if snapshots.is_empty() {
+            return board_unavailable(format!(
+                "no board source or snapshot is available for project `{project_id}`"
+            ));
+        }
+        cards_for_project(
+            snapshots.into_iter().flat_map(|snapshot| snapshot.cards),
+            &project_id,
+        )
+    };
+    if cards.is_empty() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "error": format!("no cards found for project `{project_id}`"),
+                "code": "proactive_project_not_found",
+            })),
+        )
+            .into_response();
+    }
+    let brief = crate::brief_project::render(&crate::brief_project::ProjectBriefInputs {
+        mode: crate::brief_project::ProjectBriefMode::Status,
+        project_id: project_id.clone(),
+        project_name: project_id.clone(),
+        cards,
+        risks: Vec::new(),
+        now: Utc::now(),
+    });
+    Json(json!(brief)).into_response()
+}
+
 async fn post_eval_replay(
     State(state): State<ProactiveApiState>,
     Json(cases): Json<Vec<ReplayCase>>,
@@ -641,6 +716,99 @@ mod tests {
             readiness,
             tick_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
+    }
+
+    fn project_card(id: &str, project_id: &str, status: &str) -> crate::board::BoardCard {
+        crate::board::BoardCard {
+            id: id.to_string(),
+            board_id: format!("project:{project_id}"),
+            title: format!("Card {id}"),
+            status: status.to_string(),
+            assignee: None,
+            priority: "medium".to_string(),
+            project_id: Some(project_id.to_string()),
+            company_id: None,
+            dependencies: Vec::new(),
+            deadline: None,
+            blocked_reason: None,
+            evidence: None,
+            progress: None,
+            created_at: Utc::now().to_rfc3339(),
+            updated_at: Utc::now().to_rfc3339(),
+        }
+    }
+
+    fn engine_router() -> (Router, Arc<ProactiveEngine>) {
+        let inbox = Arc::new(SuggestionInbox::new());
+        let engine = Arc::new(ProactiveEngine::new(
+            Arc::clone(&inbox),
+            Arc::new(tokio::sync::RwLock::new(ProactiveConfig::default())),
+            Arc::new(tokio::sync::RwLock::new(
+                crate::feedback::SensitivityModel::default(),
+            )),
+        ));
+        let router = create_router_with_engine(inbox, Some(Arc::clone(&engine)));
+        (router, engine)
+    }
+
+    async fn post_project_status(router: Router, project_id: &str) -> (StatusCode, Value) {
+        use axum::body::{to_bytes, Body};
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/project/{project_id}/status"))
+            .body(Body::empty())
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let body: Value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn project_status_requires_an_active_engine_and_returns_the_rendered_brief() {
+        let router = create_router(Arc::new(SuggestionInbox::new()));
+        let (status, body) = post_project_status(router, "p1").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body["error"].as_str().is_some_and(|e| e.contains("engine")));
+
+        let (router, engine) = engine_router();
+        engine
+            .set_board_source(Some(Arc::new(crate::FakeBoardSource::new(vec![
+                project_card("c1", "p1", "in_progress"),
+            ]))))
+            .await;
+        let (status, body) = post_project_status(router.clone(), "p1").await;
+        assert_eq!(status, StatusCode::OK);
+        let brief: crate::brief::Brief = serde_json::from_value(body).unwrap();
+        assert_eq!(brief.kind, crate::brief::BriefKind::Project);
+        assert!(
+            brief.text.contains("## Project status - p1"),
+            "{}",
+            brief.text
+        );
+        assert!(brief.text.contains("### Summary"));
+
+        let (status, body) = post_project_status(router, "missing").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("missing")));
+    }
+
+    #[tokio::test]
+    async fn project_status_without_a_board_source_or_snapshot_is_unavailable() {
+        let (router, _engine) = engine_router();
+        let (status, body) = post_project_status(router, "p1").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body["error"].as_str().is_some_and(|e| e.contains("board")));
     }
 
     #[tokio::test]

@@ -182,6 +182,22 @@ async fn send_message(
     }
 }
 
+/// The admission principal for a webhook message: the sender plus the chat it
+/// arrived in, so a chat allowlist can be enforced.
+fn webhook_principal(
+    channel_id: &str,
+    message: &phoenix_channels::InboundMessage,
+) -> ChannelPrincipal {
+    ChannelPrincipal {
+        channel: channel_id.to_string(),
+        sender_id: message.sender_id.clone(),
+        display_name: message.sender_name.clone(),
+        principal_id: None,
+        is_bot: false,
+        chat_id: Some(message.chat_id.clone()),
+    }
+}
+
 async fn webhook_inbound(
     State(state): State<AppState>,
     Path(channel_id): Path<String>,
@@ -243,16 +259,7 @@ async fn webhook_inbound(
 
     let allowed = {
         let manager = state.channels.read().await;
-        manager.is_allowed(
-            &channel_id,
-            &ChannelPrincipal {
-                channel: channel_id.clone(),
-                sender_id: message.sender_id.clone(),
-                display_name: message.sender_name.clone(),
-                principal_id: None,
-                is_bot: false,
-            },
-        )
+        manager.is_allowed(&channel_id, &webhook_principal(&channel_id, &message))
     };
     if !allowed {
         return (StatusCode::NO_CONTENT, Json(json!({}))).into_response();
@@ -551,6 +558,7 @@ pub(crate) fn authorize_channel_command(
 mod tests {
     use super::*;
     use crate::routes::parity::channels_ext::ChannelBotBinding;
+    use phoenix_channels::{ChannelConfig, ChannelManager};
 
     #[test]
     fn channel_turn_envelope_keeps_local_owner_bot_and_channel_profile() {
@@ -661,5 +669,53 @@ mod tests {
                 "`{command}` must be allowed by default, or a kanban bot in a chat can do nothing"
             );
         }
+    }
+
+    fn inbound_from(chat_id: &str) -> phoenix_channels::InboundMessage {
+        phoenix_channels::InboundMessage {
+            channel: "webhook".into(),
+            chat_id: chat_id.into(),
+            thread_id: None,
+            message_id: None,
+            sender_id: "sender-1".into(),
+            sender_name: None,
+            text: "hello".into(),
+            media_kind: None,
+            media_ref: None,
+            mentioned_bot: false,
+            is_direct: true,
+            idempotency_key: None,
+        }
+    }
+
+    #[test]
+    fn the_webhook_principal_carries_the_message_chat_id() {
+        let principal = webhook_principal("webhook", &inbound_from("chat-42"));
+        assert_eq!(principal.chat_id.as_deref(), Some("chat-42"));
+    }
+
+    #[test]
+    fn a_chat_only_allowlist_refuses_a_webhook_from_an_unlisted_chat() {
+        let mut manager = ChannelManager::new(
+            phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:"))
+                .expect("an isolated store"),
+        );
+        manager.set_config(
+            "webhook",
+            ChannelConfig {
+                enabled: true,
+                allowed_users: Vec::new(),
+                allowed_chats: vec!["chat-42".into()],
+                ..ChannelConfig::default()
+            },
+        );
+        assert!(manager.is_allowed(
+            "webhook",
+            &webhook_principal("webhook", &inbound_from("chat-42"))
+        ));
+        assert!(!manager.is_allowed(
+            "webhook",
+            &webhook_principal("webhook", &inbound_from("another-chat"))
+        ));
     }
 }

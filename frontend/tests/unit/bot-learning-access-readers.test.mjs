@@ -294,6 +294,9 @@ test("the access tab never offers a secret input", () => {
 
 test("the sandbox policy row stays an honest not-reported row", () => {
   assert.match(accessTab, /SECTION_TITLES\.sandboxPolicy/);
-  assert.match(accessTab, /label="Per-bot sandbox policy" value=\{null\}/);
+  // The absence is stated with its reason; a null placeholder could be
+  // repainted by the primitive as an empty policy.
+  assert.match(accessTab, /not available yet/);
+  assert.doesNotMatch(accessTab, /label="Per-bot sandbox policy" value=\{null\}/);
   assert.match(accessTab, /no per-bot sandbox-policy read/i);
 });

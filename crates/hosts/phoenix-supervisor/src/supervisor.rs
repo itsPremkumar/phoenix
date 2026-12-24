@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 use phoenix_config::{RestartPolicy, ServiceConfig};
 
 use crate::backoff::BackoffPolicy;
+use crate::datastore::LazyStore;
 use crate::health::{HealthProbe, HealthReport, HealthState};
 use crate::journal::{CrashLoop, ExitRecord, SupervisorJournal};
 use crate::logs::RotatingLog;
@@ -19,6 +20,11 @@ use crate::state::{InstanceLock, PidRecord, ServicePaths};
 const POLL_INTERVAL_MS: u64 = 500;
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Readiness-probe spacing while the current child has never reported
+/// healthy: a server that becomes ready just after a probe is noticed within
+/// a second instead of after a full configured health interval.
+const FAST_PROBE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// How recently the server log must have been written for a boot to count as
 /// still in progress after the configured startup grace has elapsed.
@@ -304,10 +310,12 @@ pub struct SupervisorConfig {
     pub api_token: Option<String>,
     pub database_path: PathBuf,
     pub state_home: PathBuf,
-    /// The datastore, when the host can open one. The supervisor uses it to
-    /// ESCALATE instead of going silent: a crash loop, a wedged restart, or a
-    /// health failure writes an operator-addressed message the agent surfaces.
-    pub store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
+    /// The datastore, opened on first use. The supervisor uses it to ESCALATE
+    /// instead of going silent: a crash loop, a wedged restart, or a health
+    /// failure writes an operator-addressed message the agent surfaces. It is
+    /// never opened before the server child is spawned, so a slow repository
+    /// open cannot delay a service start.
+    pub store: LazyStore,
 }
 
 impl SupervisorConfig {
@@ -327,7 +335,7 @@ pub struct Supervisor {
     backoff: BackoffPolicy,
     probe: Option<HealthProbe>,
     recovery: Option<Recovery>,
-    store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
+    store: LazyStore,
     pub journal_note: Option<String>,
     pub last_health: Option<HealthReport>,
     /// Mirrors the fleet kill switch so status/health consumers can see that
@@ -375,13 +383,23 @@ impl Supervisor {
         .with_sidecar_pid_file(paths.service_dir.join(SIDECAR_PID_FILE));
         // SL-03: wire the storage agent's real durability barrier into the
         // recovery call site. The fake `PRAGMA wal_checkpoint` path is gone.
-        if let Some(store) = store.clone() {
-            recovery =
-                recovery.with_checkpoint(crate::recovery::CheckpointAdapter::new(move || {
-                    let store = store.clone();
-                    async move { store.checkpoint_database().await.map(|_| ()) }
-                }));
-        }
+        // The adapter resolves the lazily-opened store when it runs, so wiring
+        // it never opens the datastore at construction time.
+        recovery = recovery.with_checkpoint(crate::recovery::CheckpointAdapter::new({
+            let store = store.clone();
+            move || {
+                let store = store.clone();
+                async move {
+                    match store.get().await {
+                        Some(store) => store.checkpoint_database().await.map(|_| ()),
+                        None => Err(phoenix_core::PhoenixError::Unavailable(
+                            "the supervisor datastore is not available for a checkpoint"
+                                .to_string(),
+                        )),
+                    }
+                }
+            }
+        }));
         let recovery = Some(recovery);
         let autopilot_suppressed = loaded.journal.kill_switch.is_some();
         Ok(Self {
@@ -416,8 +434,13 @@ impl Supervisor {
         self.recover_orphan_server().await?;
         crate::state::write_heartbeat(&self.paths)?;
         // AUTO-03: a switch engaged by a previous generation must not stay
-        // orphaned just because this journal has no record of it.
-        self.reconcile_kill_switch().await;
+        // orphaned just because this journal has no record of it. The store
+        // opens lazily, so before the server is spawned only an already-open
+        // handle can be reconciled; otherwise the post-spawn recovery pass
+        // does it. The child spawn must never wait on the datastore.
+        if self.store.peek().is_some() {
+            self.reconcile_kill_switch().await;
+        }
         if let Some(note) = &self.journal_note {
             tracing::warn!(%note, "the supervisor journal needed attention");
         }
@@ -558,11 +581,20 @@ impl Supervisor {
             self.journal.record_start(chrono::Utc::now());
             self.write_pid_record(pid);
             self.save_journal();
-            self.run_recovery_pass().await;
+            if !self.run_recovery_pass_until_stopped(shutdown).await {
+                tracing::info!(
+                    "the first recovery pass was abandoned because the service is stopping"
+                );
+            }
 
             let mut poll = tokio::time::interval(Duration::from_millis(POLL_INTERVAL_MS));
             poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut last_health = Instant::now();
+            // Whether the current child has reported healthy at least once.
+            // Until it has, the probe runs at the fast startup interval so a
+            // server that becomes ready just after a probe is noticed
+            // promptly; afterwards the configured interval applies.
+            let mut ever_healthy = false;
             let mut last_recovery = Instant::now();
             let mut last_heartbeat = Instant::now();
             // Per-child throttle state for `startup.waiting`; reset on every
@@ -593,7 +625,7 @@ impl Supervisor {
                                 tracing::warn!(%error, "the server's state could not be read");
                             }
                         }
-                        if last_health.elapsed() >= health_interval {
+                        if last_health.elapsed() >= probe_delay(health_interval, ever_healthy) {
                             if !self.startup_in_progress(
                                 started_at,
                                 &mut last_startup_waiting_log,
@@ -609,6 +641,7 @@ impl Supervisor {
                                             "the server is live and still initializing"
                                         );
                                     } else if report.state == HealthState::Healthy {
+                                        ever_healthy = true;
                                         unhealthy_streak =
                                             unhealthy_streak_after_probe(unhealthy_streak, true);
                                         healthy_streak = healthy_streak.saturating_add(1);
@@ -663,7 +696,9 @@ impl Supervisor {
                         if let Some(interval) = recovery_interval {
                             if last_recovery.elapsed() >= interval {
                                 last_recovery = Instant::now();
-                                self.run_recovery_pass().await;
+                                if !self.run_recovery_pass_until_stopped(shutdown).await {
+                                    break WatchEvent::Stop;
+                                }
                             }
                         }
                     }
@@ -966,7 +1001,7 @@ impl Supervisor {
             .as_ref()
             .is_some_and(|engagement| !engagement.operator_pinned);
         let mut operator_pinned = false;
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.get().await {
             match store.get_kill_switch().await {
                 Ok(state) if state.active && already_ours => {
                     tracing::warn!(summary, "the crash-loop kill switch is already engaged");
@@ -1033,7 +1068,7 @@ impl Supervisor {
             self.save_journal();
             return;
         }
-        let Some(store) = &self.store else {
+        let Some(store) = self.store.get().await else {
             self.journal.clear_kill_switch(now);
             self.autopilot_suppressed = false;
             self.save_journal();
@@ -1106,7 +1141,7 @@ impl Supervisor {
     /// (any reason not written by `engage_kill_switch`) may be an operator
     /// pin and is never adopted.
     async fn reconcile_kill_switch(&mut self) {
-        let Some(store) = &self.store else {
+        let Some(store) = self.store.get().await else {
             return;
         };
         let state = match store.get_kill_switch().await {
@@ -1186,26 +1221,30 @@ impl Supervisor {
     /// Best effort: a supervisor without a store (or with a dead store) logs
     /// instead — the message must never take the watchdog down with it.
     fn emit_operator_message(&self, kind: &str, summary: &str) {
-        if let Some(store) = &self.store {
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                let summary = summary.to_string();
-                let kind = kind.to_string();
-                let store = store.clone();
-                handle.spawn(async move {
-                    let _ = store
-                        .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
-                            swarm_id: None,
-                            topic: Some("ops"),
-                            from_bot: "supervisor",
-                            to_bot: Some("operator"),
-                            kind: Some(kind.as_str()),
-                            content: &summary,
-                            payload: None,
-                            correlation_id: None,
-                        })
-                        .await;
-                });
-            }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let summary = summary.to_string();
+            let kind = kind.to_string();
+            let store = self.store.clone();
+            handle.spawn(async move {
+                let Some(store) = store.get().await else {
+                    return;
+                };
+                if let Err(error) = store
+                    .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+                        swarm_id: None,
+                        topic: Some("ops"),
+                        from_bot: "supervisor",
+                        to_bot: Some("operator"),
+                        kind: Some(kind.as_str()),
+                        content: &summary,
+                        payload: None,
+                        correlation_id: None,
+                    })
+                    .await
+                {
+                    tracing::warn!(%error, message_kind = %kind, "supervisor operator message could not be persisted");
+                }
+            });
         }
     }
 
@@ -1222,6 +1261,23 @@ impl Supervisor {
     fn beat(&self) {
         if let Err(error) = crate::state::write_heartbeat(&self.paths) {
             tracing::warn!(%error, "the supervisor heartbeat could not be written");
+        }
+    }
+
+    /// One recovery pass that a stop request can abandon.
+    ///
+    /// The pass may open the datastore, which can be slow on a migrating or
+    /// remote store. Waiting for it unbounded inside the supervision loop
+    /// would leave a just-spawned child unsupervised while `service stop` gives
+    /// up after its grace period and force-kills the supervisor. Returns
+    /// `false` when the pass was abandoned because a stop won.
+    async fn run_recovery_pass_until_stopped(&mut self, shutdown: &CancellationToken) -> bool {
+        let paths = self.paths.clone();
+        let ttl = self.stop_request_ttl();
+        tokio::select! {
+            () = self.run_recovery_pass() => true,
+            _ = shutdown.cancelled() => false,
+            _ = wait_for_stop_request(&paths, ttl) => false,
         }
     }
 
@@ -1417,6 +1473,31 @@ fn kill_switch_ttl(service: &phoenix_config::ServiceConfig) -> Duration {
 /// probe therefore gets the server budget plus a fixed 5s margin.
 fn probe_timeout(health_check_timeout_seconds: u64) -> Duration {
     Duration::from_secs(health_check_timeout_seconds.max(1).saturating_add(5))
+}
+
+/// The delay before the next readiness probe: [`FAST_PROBE_INTERVAL`] (or the
+/// configured interval when that is already shorter) until the current child
+/// has reported healthy once, then the configured interval for steady state.
+fn probe_delay(configured: Duration, ever_healthy: bool) -> Duration {
+    if ever_healthy {
+        configured
+    } else {
+        configured.min(FAST_PROBE_INTERVAL)
+    }
+}
+
+/// Resolves when a stop request is published through the service state files.
+///
+/// Polling mirrors the supervision loop's own check (a tiny file read every
+/// [`POLL_INTERVAL_MS`]); it exists so a long datastore open can be abandoned
+/// the moment `service stop` asks for it.
+async fn wait_for_stop_request(paths: &ServicePaths, max_age: Duration) {
+    loop {
+        if crate::state::stop_requested(paths, max_age) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
+    }
 }
 
 /// Window-counted unhealthy streak: a failed probe adds one, a healthy
@@ -1616,6 +1697,17 @@ mod tests {
         assert_eq!(probe_timeout(5), Duration::from_secs(10));
         assert_eq!(probe_timeout(0), Duration::from_secs(6));
         assert_eq!(probe_timeout(600), Duration::from_secs(605));
+    }
+
+    #[test]
+    fn probes_are_fast_until_the_first_healthy_report() {
+        let configured = Duration::from_secs(15);
+        assert_eq!(probe_delay(configured, false), Duration::from_secs(1));
+        assert_eq!(probe_delay(configured, true), Duration::from_secs(15));
+        assert_eq!(
+            probe_delay(Duration::from_millis(500), false),
+            Duration::from_millis(500)
+        );
     }
 
     #[test]
@@ -2025,10 +2117,7 @@ mod tests {
         assert_eq!(kill_switch_ttl(&service), Duration::from_secs(1200));
     }
 
-    fn supervisor_config(
-        home: &std::path::Path,
-        store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
-    ) -> SupervisorConfig {
+    fn supervisor_config(home: &std::path::Path, store: LazyStore) -> SupervisorConfig {
         SupervisorConfig {
             service: phoenix_config::ServiceConfig::default(),
             program: PathBuf::from("phoenix"),
@@ -2083,11 +2172,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_fresh_process_releases_an_inherited_switch_without_a_health_probe() {
-        let dir = tempfile::tempdir().expect("a temporary state home");
+    async fn a_fresh_process_releases_an_inherited_switch_without_a_health_probe(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
         let home = dir.path();
         let paths = ServicePaths::with_log_dir(home.to_path_buf(), home.join("logs"));
-        paths.ensure_directories().expect("service directories");
+        paths.ensure_directories()?;
 
         let now = Utc::now();
         let mut journal = crate::journal::SupervisorJournal::default();
@@ -2107,13 +2197,11 @@ mod tests {
             chrono::Duration::seconds(10),
             false,
         );
-        journal
-            .save(&paths.journal_file)
-            .expect("persist the journal");
+        journal.save(&paths.journal_file)?;
 
         // A fresh process loads the engaged switch from disk before it probes
         // (or spawns) anything; this process has no health endpoint at all.
-        let mut supervisor = Supervisor::new(supervisor_config(home, None)).expect("a supervisor");
+        let mut supervisor = Supervisor::new(supervisor_config(home, LazyStore::ready(None)))?;
         assert!(
             supervisor.autopilot_suppressed,
             "an inherited engaged kill switch must be visible in health"
@@ -2126,8 +2214,7 @@ mod tests {
         assert!(!supervisor.autopilot_suppressed);
 
         // Reopen like another fresh process: the release itself must be durable.
-        let reloaded =
-            Supervisor::new(supervisor_config(home, None)).expect("a reloaded supervisor");
+        let reloaded = Supervisor::new(supervisor_config(home, LazyStore::ready(None)))?;
         assert!(
             !reloaded.autopilot_suppressed,
             "a released switch must stay released across restart"
@@ -2137,14 +2224,87 @@ mod tests {
             reloaded.journal.crash_loop.is_some(),
             "releasing the switch must not clear an active crash-loop cooldown"
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn a_fresh_process_releases_the_store_switch_without_a_health_probe() {
-        let dir = tempfile::tempdir().expect("a temporary state home");
+    async fn a_store_that_cannot_open_still_releases_the_kill_switch_locally(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
         let home = dir.path();
         let paths = ServicePaths::with_log_dir(home.to_path_buf(), home.join("logs"));
-        paths.ensure_directories().expect("service directories");
+        paths.ensure_directories()?;
+        let opener: crate::datastore::StoreOpener =
+            std::sync::Arc::new(|| -> crate::datastore::StoreOpenFuture {
+                Box::pin(async { Err("the shared datastore is not reachable".to_string()) })
+            });
+        let mut supervisor = Supervisor::new(supervisor_config(home, LazyStore::lazy(opener)))?;
+        let now = Utc::now();
+        supervisor.journal.engage_kill_switch(
+            now - chrono::Duration::seconds(3600),
+            "crash loop",
+            chrono::Duration::seconds(10),
+            false,
+        );
+        supervisor.probe = None;
+        supervisor
+            .maybe_release_kill_switch(supervisor.kill_switch_healthy_streak_target())
+            .await;
+        assert!(
+            supervisor.journal.kill_switch.is_none(),
+            "the no-store fallback still retires the journal engagement"
+        );
+        assert!(!supervisor.autopilot_suppressed);
+        Ok(())
+    }
+
+    fn pending_opener() -> crate::datastore::StoreOpener {
+        std::sync::Arc::new(|| -> crate::datastore::StoreOpenFuture {
+            Box::pin(std::future::pending())
+        })
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_shutdown_abandons_a_slow_datastore_open(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut supervisor = Supervisor::new(supervisor_config(
+            dir.path(),
+            LazyStore::lazy(pending_opener()),
+        ))?;
+        let shutdown = CancellationToken::new();
+        shutdown.cancel();
+        let completed = supervisor.run_recovery_pass_until_stopped(&shutdown).await;
+        assert!(!completed, "a stop must win over the datastore open");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_stop_file_abandons_a_slow_datastore_open(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut supervisor = Supervisor::new(supervisor_config(
+            dir.path(),
+            LazyStore::lazy(pending_opener()),
+        ))?;
+        crate::state::request_stop(supervisor.paths(), None)?;
+        let shutdown = CancellationToken::new();
+        let completed = tokio::time::timeout(
+            Duration::from_secs(5),
+            supervisor.run_recovery_pass_until_stopped(&shutdown),
+        )
+        .await?;
+        assert!(!completed);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_fresh_process_releases_the_store_switch_without_a_health_probe(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path();
+        let paths = ServicePaths::with_log_dir(home.to_path_buf(), home.join("logs"));
+        paths.ensure_directories()?;
         // There is no embedded engine: open one isolated database on the
         // external test service named by PHOENIX_TEST_SURREAL_ENDPOINT (run
         // this under powershell/tests/Run-IsolatedDbTests.ps1). The store is
@@ -2152,13 +2312,11 @@ mod tests {
         // connection on a temporary runtime that is gone by the first query.
         let owner = "supervisor-test";
         let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner)
-            .await
-            .expect("an isolated store; set PHOENIX_TEST_SURREAL_ENDPOINT");
+            .await?;
         let store = std::sync::Arc::new(repositories.store_for_owner(owner));
         store
             .set_kill_switch(true, Some("crash loop"), "supervisor")
-            .await
-            .expect("engage the store switch");
+            .await?;
 
         let mut journal = crate::journal::SupervisorJournal::default();
         let now = Utc::now();
@@ -2168,21 +2326,22 @@ mod tests {
             chrono::Duration::seconds(10),
             false,
         );
-        journal
-            .save(&paths.journal_file)
-            .expect("persist the journal");
+        journal.save(&paths.journal_file)?;
 
-        let mut supervisor =
-            Supervisor::new(supervisor_config(home, Some(store.clone()))).expect("a supervisor");
+        let mut supervisor = Supervisor::new(supervisor_config(
+            home,
+            LazyStore::ready(Some(store.clone())),
+        ))?;
         assert!(supervisor.autopilot_suppressed);
         supervisor.probe = None;
         supervisor
             .maybe_release_kill_switch(supervisor.kill_switch_healthy_streak_target())
             .await;
         assert!(
-            !store.kill_switch_active().await.expect("a store read"),
+            !store.kill_switch_active().await?,
             "the datastore switch must be released along with the journal marker"
         );
         assert!(supervisor.journal.kill_switch.is_none());
+        Ok(())
     }
 }

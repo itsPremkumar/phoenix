@@ -903,6 +903,24 @@ pub(crate) async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow,
     }
 }
 
+/// Resolve a bot for the authenticated caller's owner scope.
+///
+/// Uses the same owner-scoped repository as the bot settings routes so a
+/// caller never reads or mutates another owner's bot inbox by id or name.
+pub(crate) async fn bot_or_404_scoped(
+    state: &AppState,
+    principal: &Principal,
+    bot_id: &str,
+) -> Result<BotRow, Response> {
+    let owner = crate::memory_owner_for_principal(principal);
+    let bots = state.bots().scoped_to(&owner);
+    match resolve_bot_row(bots.get_bot(bot_id), bots.get_bot_by_name(bot_id)).await {
+        Ok(Some(bot)) => Ok(bot),
+        Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "bot not found")),
+        Err(error) => Err(phoenix_error(error)),
+    }
+}
+
 pub async fn swarm_or_404(
     state: &AppState,
     swarm_id: &str,
@@ -1868,10 +1886,11 @@ struct InboxQuery {
 
 async fn bot_inbox(
     State(state): State<AppState>,
+    principal: Principal,
     Path(bot_id): Path<String>,
     Query(query): Query<InboxQuery>,
 ) -> Response {
-    let bot = match bot_or_404(&state, &bot_id).await {
+    let bot = match bot_or_404_scoped(&state, &principal, &bot_id).await {
         Ok(b) => b,
         Err(response) => return response,
     };
@@ -1930,11 +1949,12 @@ async fn update_inbox_message(
 /// message is touched.
 async fn inbox_message_action(
     state: &AppState,
+    principal: &Principal,
     bot_id: &str,
     message_id: &str,
     action: InboxAction,
 ) -> Response {
-    let bot = match bot_or_404(state, bot_id).await {
+    let bot = match bot_or_404_scoped(state, principal, bot_id).await {
         Ok(bot) => bot,
         Err(response) => return response,
     };
@@ -1946,9 +1966,10 @@ async fn inbox_message_action(
 
 async fn read_message(
     State(state): State<AppState>,
+    principal: Principal,
     Path((bot_id, message_id)): Path<(String, String)>,
 ) -> Response {
-    inbox_message_action(&state, &bot_id, &message_id, InboxAction::Read).await
+    inbox_message_action(&state, &principal, &bot_id, &message_id, InboxAction::Read).await
 }
 
 /// Default page size for the two per-bot memory lists.
@@ -2196,9 +2217,10 @@ async fn clear_bot_memory(
 
 async fn ack_message(
     State(state): State<AppState>,
+    principal: Principal,
     Path((bot_id, message_id)): Path<(String, String)>,
 ) -> Response {
-    inbox_message_action(&state, &bot_id, &message_id, InboxAction::Ack).await
+    inbox_message_action(&state, &principal, &bot_id, &message_id, InboxAction::Ack).await
 }
 
 #[derive(Deserialize)]

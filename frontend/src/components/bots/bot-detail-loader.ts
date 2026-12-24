@@ -39,6 +39,42 @@ export type BotDetailLoad =
   | { state: "known"; bundle: BotDetailBundle }
   | { state: "unknown"; reason: string };
 
+/**
+ * The route answered, but not with a bot profile.
+ *
+ * This is not the 404 ("no such bot") state and not a transport failure: the
+ * response parsed as JSON but cannot name a bot, so the page must not start
+ * the per-bot fan-out on it. Rejecting keeps the caller from painting a bot
+ * named "unknown" out of an error envelope.
+ */
+export class MalformedBotPayloadError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MalformedBotPayloadError";
+  }
+}
+
+/** A JSON object, and nothing else (no arrays, null or scalars). */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Why a profile answer cannot be used, or `null` when it names a bot.
+ *
+ * Accepts the same two envelopes `normalizeBot` does (a bare profile or
+ * `{data: profile}`) and requires a non-blank name: an identity-less object
+ * would otherwise normalize to the placeholder name "unknown" and be treated
+ * as an existing bot.
+ */
+export function malformedProfileReason(raw: unknown): string | null {
+  if (!isRecord(raw)) return "the answer was not a JSON object";
+  const source = isRecord(raw["data"]) ? raw["data"] : raw;
+  const name = source["name"];
+  if (typeof name !== "string" || name.trim() === "") return "the answer carried no bot name";
+  return null;
+}
+
 const inFlight = new Map<string, Promise<BotExistence>>();
 
 function reasonOf(error: unknown): string {
@@ -65,9 +101,18 @@ function readBotExistence(name: string): Promise<BotExistence> {
   const started = (async (): Promise<BotExistence> => {
     try {
       const res = await apiFetch(`/bots/${encodeURIComponent(name)}`);
-      const raw = (await res.json()) as Record<string, unknown>;
+      const raw: unknown = await res.json();
+      const malformed = malformedProfileReason(raw);
+      if (malformed !== null || !isRecord(raw)) {
+        throw new MalformedBotPayloadError(
+          `GET /bots/${name} answered with a malformed profile: ${malformed ?? "the answer was not a JSON object"}`,
+        );
+      }
       return { found: true, profile: normalizeBot(raw) };
     } catch (error) {
+      // A malformed answer is a contract failure the page must see, not a
+      // "maybe missing" the sections can be mounted over.
+      if (error instanceof MalformedBotPayloadError) throw error;
       return { found: false, missing: statusOf(error) === 404, reason: reasonOf(error) };
     } finally {
       inFlight.delete(key);

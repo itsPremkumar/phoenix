@@ -27,15 +27,22 @@ pub struct LearnedState {
 /// Async key/value store for a JSON blob, supplied by the host.
 /// `namespace` lets multiple logical documents be kept per owner.
 pub type StateStore = Arc<
-    dyn Fn(&str, serde_json::Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send>>
+    dyn Fn(
+            &str,
+            serde_json::Value,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send>>
         + Send
         + Sync,
 >;
 
 /// Loader counterpart to `StateStore`.
 pub type StateLoader = Arc<
-    dyn Fn(&str) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Option<serde_json::Value>>> + Send>>
-        + Send
+    dyn Fn(
+            &str,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = anyhow::Result<Option<serde_json::Value>>> + Send>,
+        > + Send
         + Sync,
 >;
 

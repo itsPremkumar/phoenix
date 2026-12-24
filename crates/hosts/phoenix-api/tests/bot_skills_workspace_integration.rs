@@ -20,7 +20,20 @@ mod support {
     include!("support/json.rs");
 }
 
-use support::{json, request_simple as request};
+use support::{json, request_simple_with_principal};
+
+fn test_principal() -> phoenix_security::identity::Principal {
+    phoenix_security::identity::Principal::local_operator()
+}
+
+async fn request(
+    app: &axum::Router,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> axum::response::Response {
+    request_simple_with_principal(app, method, path, body, Some(test_principal())).await
+}
 
 struct Fixture {
     app: Router,

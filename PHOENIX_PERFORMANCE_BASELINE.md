@@ -120,3 +120,9 @@ These are install, integrity and doctor results only. Per-action latency, peak
 memory and a scripted desktop scenario (open an app, act, verify) are
 **unmeasured** in this slice; no performance claim should be attached to this
 section.
+
+### Phoenix startup readiness (warm service restart)
+
+| Date | Command / profile | Workload | Observed | Result |
+|---|---|---|---|---|
+| 2026-12-22 | `phoenix service restart`, then poll `/api/ready` until HTTP 200; release build from the `startup-perf` worktree (`a540789e` + uncommitted changes) deployed to `C:\ProgramData\phoenix\bin\phoenix.exe`; external SurrealDB store; gateway on 127.0.0.1:8181; host AMD Ryzen 7 5800H, Windows 11 Home build 22631 | Warm store with the migrated schema; 5 restarts of the gateway service; measured from restart to the first `/api/ready` 200, including the CLI's ~3.4 s config load | 9433, 7930, 7305, 5702, 7180 ms; median 7305 ms | Meets the <= 10 s design target. No provider or model call is involved; this is startup only. |

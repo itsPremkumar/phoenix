@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use phoenix_model_config::resolve::ResolvedCatalog;
 use phoenix_model_config::schema::{ModelsConfig, OperatorConfig, ProvidersConfig};
@@ -47,8 +47,6 @@ pub enum LoadError {
     },
     #[error("model config validation failed: {0:?}")]
     Validation(Vec<String>),
-    #[error("resolved catalog build failed: {0}")]
-    Resolve(String),
 }
 
 /// Lower-case hex SHA-256 of `bytes`, for provenance and the watcher's hash
@@ -300,9 +298,11 @@ pub fn load() -> Result<ModelConfig, LoadError> {
 /// Returns [`LoadError`] when a source cannot be read, is not valid UTF-8, or
 /// fails parsing or validation.
 pub fn load_from(sources: &SourceSet, generation: u64) -> Result<ModelConfig, LoadError> {
+    let read_started = Instant::now();
     let models_file = read_source(&sources.models)?;
     let providers_file = read_source(&sources.providers)?;
     let operator_file = read_source(&sources.operator)?;
+    let read_ms = read_started.elapsed().as_millis() as u64;
 
     let models_text =
         std::str::from_utf8(&models_file.bytes).map_err(|source| LoadError::Utf8 {
@@ -320,6 +320,7 @@ pub fn load_from(sources: &SourceSet, generation: u64) -> Result<ModelConfig, Lo
             source,
         })?;
 
+    let parse_started = Instant::now();
     let models: ModelsConfig = toml::from_str(models_text).map_err(|source| LoadError::Parse {
         path: models_file.path.clone(),
         source,
@@ -334,16 +335,31 @@ pub fn load_from(sources: &SourceSet, generation: u64) -> Result<ModelConfig, Lo
             path: operator_file.path.clone(),
             source,
         })?;
+    let parse_ms = parse_started.elapsed().as_millis() as u64;
 
+    let validate_started = Instant::now();
     let issues = validate_all(&models, &providers, &operator);
+    let validate_ms = validate_started.elapsed().as_millis() as u64;
     if !issues.is_empty() {
         return Err(LoadError::Validation(
             issues.into_iter().map(|issue| issue.to_string()).collect(),
         ));
     }
 
-    let catalog = ResolvedCatalog::try_from((&models, &providers, &operator))
-        .map_err(|error| LoadError::Resolve(error.to_string()))?;
+    let resolve_started = Instant::now();
+    // `validate_all` above is exactly the gate `ResolvedCatalog::try_from`
+    // would re-run on the same immutable inputs, so building from the
+    // validated configs cannot fail (same pattern as `resolve_layers`).
+    let catalog = ResolvedCatalog::from_configs(&models, &providers);
+    let resolve_ms = resolve_started.elapsed().as_millis() as u64;
+
+    tracing::debug!(
+        read_ms,
+        parse_ms,
+        validate_ms,
+        resolve_ms,
+        "model catalog load stages"
+    );
 
     let mut provenance = sources.clone();
     provenance

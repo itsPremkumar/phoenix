@@ -327,6 +327,22 @@ fn cmd_literal(value: &str) -> String {
 
 pub const WINDOWS_WATCHDOG_TASK: &str = "com.phoenix.watchdog";
 
+/// PowerShell that makes a Task Scheduler registration durable for an
+/// always-on service. Task Scheduler's default execution limit stops a task
+/// after 72 hours, and a start missed while the machine reboots is skipped by
+/// default; `PT0S` means no limit and `StartWhenAvailable` catches up.
+pub fn durable_task_settings_script(task_name: &str) -> String {
+    let task = task_name.replace('\'', "''");
+    format!(
+        "$ErrorActionPreference = 'Stop'; \
+         $settings = (Get-ScheduledTask -TaskName '{task}').Settings; \
+         $settings.ExecutionTimeLimit = 'PT0S'; \
+         $settings.StartWhenAvailable = $true; \
+         Set-ScheduledTask -TaskName '{task}' -Settings $settings; \
+         if (-not $?) {{ exit 1 }}"
+    )
+}
+
 pub fn render_task_scheduler_watchdog(spec: &ServiceSpec) -> Registration {
     render_task_scheduler_watchdog_for(spec)
 }
@@ -561,6 +577,22 @@ mod tests {
                 windows_task_launcher(&system)
             );
         }
+    }
+
+    #[test]
+    fn the_durable_settings_script_unlimits_the_named_task() {
+        let script = durable_task_settings_script("com.phoenix.agent");
+        assert!(script.contains("com.phoenix.agent"));
+        assert!(script.contains("ExecutionTimeLimit = 'PT0S'"));
+        assert!(script.contains("StartWhenAvailable = $true"));
+        assert!(
+            script.contains("$ErrorActionPreference = 'Stop'"),
+            "a failing Get/Set-ScheduledTask must not exit 0: {script}"
+        );
+        assert!(
+            script.contains("exit 1"),
+            "the script must set an explicit failure exit code: {script}"
+        );
     }
 
     #[test]

@@ -84,8 +84,12 @@ pub struct BotSettingsIndex {
 
 /// One line of the per-bot log surface, rendered from a stored bot event.
 ///
-/// No severity is invented: the line has no `level`, so the client reports it
-/// as unknown instead of claiming a level the event never carried.
+/// No severity is invented: the line has no `level` field at all (stored
+/// events carry none), so the client reports it as unknown instead of
+/// claiming a level guessed from the event `kind`. `component` is the
+/// constant [`BOT_EVENT_LOG_COMPONENT`] because the event log is the only
+/// source these lines can honestly claim, and `at` is the event's own
+/// RFC3339 timestamp.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct BotLogLine {
     /// The event's own timestamp.
@@ -217,6 +221,15 @@ impl BotService {
 
     pub fn repository(&self) -> Arc<dyn BotProfileRepository> {
         self.repo.clone()
+    }
+
+    /// A view of this service bound to one owner scope.
+    ///
+    /// The scoping is the repository's: every bot, settings, roster and inbox
+    /// operation then filters by that owner, so a service resolved for one
+    /// caller can never read or write another owner's bot.
+    pub fn scoped_to(&self, owner_id: &str) -> Self {
+        Self::new(self.repo.scoped_to(owner_id))
     }
 
     pub async fn get_bot(&self, id_or_name: &str) -> Result<Option<BotProfile>, String> {
@@ -734,8 +747,11 @@ impl BotService {
         Ok(setting_view(row))
     }
 
-    /// The recent bot event log, bounded. The plugin owns no log store, so the
-    /// event log is the only log it can honestly serve.
+    /// The recent bot event log, bounded and newest-first (the repository
+    /// order, matching `/events`). The plugin owns no log store, so the
+    /// event log is the only log it can honestly serve. The bot is resolved
+    /// through the owner-scoped repository first, so another caller's bot
+    /// answers `BotNotFound` exactly like an unknown one.
     pub async fn list_bot_logs(
         &self,
         id_or_name: &str,
@@ -1117,6 +1133,24 @@ mod tests {
 
     #[async_trait]
     impl BotProfileRepository for FakeBotRepository {
+        fn scoped_to(&self, owner_id: &str) -> Arc<dyn BotProfileRepository> {
+            Arc::new(Self {
+                owner: owner_id.to_string(),
+                bot: BotProfile {
+                    id: format!("bot_{owner_id}"),
+                    ..self.bot.clone()
+                },
+                store: self.store.clone(),
+                roster: self.roster.clone(),
+                events: self.events.clone(),
+                requested_event_limits: self.requested_event_limits.clone(),
+                requested_inbox_ids: self.requested_inbox_ids.clone(),
+                created: self.created.clone(),
+                fail_settings: self.fail_settings,
+                fail_roster: self.fail_roster,
+            })
+        }
+
         async fn get_bot(&self, id_or_name: &str) -> Result<Option<BotProfile>, String> {
             Ok(
                 (id_or_name == self.bot.id || id_or_name == self.bot.name)
@@ -1587,6 +1621,34 @@ mod tests {
             bob_index.sections.get("general"),
             Some(&json!({ "display_name": "Bob's Ops" }))
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn scoping_rebinds_every_call_to_one_owner() -> Result<(), Box<dyn std::error::Error>> {
+        let store = store();
+        let alice = BotService::new(Arc::new(repo("alice", store)));
+        alice
+            .put_bot_setting(
+                "ops",
+                "general",
+                json!({ "display_name": "Alice's Ops" }),
+                None,
+            )
+            .await?;
+
+        // The same root service, viewed as bob: alice's row is not visible and
+        // bob's write lands under bob, not under the owner the root was built
+        // with.
+        let bob = alice.scoped_to("bob");
+        let bob_read = bob.get_bot_setting("ops", "general").await?;
+        assert_eq!(bob_read.value, json!({}));
+        assert_eq!(bob_read.version, None);
+        bob.put_bot_setting("ops", "general", json!({ "display_name": "Bob's Ops" }), None)
+            .await?;
+
+        let alice_read = alice.get_bot_setting("ops", "general").await?;
+        assert_eq!(alice_read.value, json!({ "display_name": "Alice's Ops" }));
         Ok(())
     }
 

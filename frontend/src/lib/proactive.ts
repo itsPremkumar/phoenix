@@ -727,6 +727,11 @@ export const PROACTIVE_SIGNAL_KINDS = [
   "heartbeat_missed",
   "external_webhook",
   "human_response_arrived",
+  "card_stale",
+  "review_aging",
+  "blocked_sla",
+  "wip_breach",
+  "triage_needed",
 ] as const;
 
 export type ProactiveSignalKind = (typeof PROACTIVE_SIGNAL_KINDS)[number];

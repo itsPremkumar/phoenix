@@ -176,35 +176,55 @@ fn is_valid_alias_key(value: &str) -> bool {
         })
 }
 
+/// Generated secret prefixes paired with the minimum credential length the
+/// heuristic applies to opaque, separator-free prefixes. The comparison data
+/// is derived once so the per-value check allocates nothing.
+fn secret_prefix_rules() -> &'static [(&'static str, usize)] {
+    static RULES: OnceLock<Vec<(&'static str, usize)>> = OnceLock::new();
+    RULES.get_or_init(|| {
+        SECRET_PREFIXES
+            .iter()
+            .map(|prefix| {
+                // Opaque, separator-free vendor prefixes only count when the
+                // token is long enough to actually be a credential; patterned
+                // prefixes (sk-, ghp_, Bearer , ...) are decisive on their own.
+                let min_len = if prefix.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    if prefix.chars().any(|c| c.is_ascii_lowercase()) {
+                        35
+                    } else {
+                        20
+                    }
+                } else {
+                    0
+                };
+                (*prefix, min_len)
+            })
+            .collect()
+    })
+}
+
+/// ASCII case-insensitive `starts_with` that never allocates a lowercased copy.
+fn starts_with_ignore_ascii_case(value: &str, prefix: &str) -> bool {
+    value
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 fn has_known_secret_prefix(value: &str) -> bool {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return false;
     }
-    let lower = trimmed.to_ascii_lowercase();
-    if SECRET_PREFIXES.iter().any(|prefix| {
-        let lowered = prefix.to_ascii_lowercase();
-        // Opaque, separator-free vendor prefixes only count when the token is
-        // long enough to actually be a credential; patterned prefixes (sk-,
-        // ghp_, Bearer , ...) are decisive on their own.
-        let min_len = if prefix.chars().all(|c| c.is_ascii_alphanumeric()) {
-            if prefix.chars().any(|c| c.is_ascii_lowercase()) {
-                35
+    secret_prefix_rules()
+        .iter()
+        .any(|&(prefix, min_len)| {
+            if min_len == 0 {
+                starts_with_ignore_ascii_case(trimmed, prefix)
             } else {
-                20
+                trimmed.starts_with(prefix) && trimmed.len() >= min_len
             }
-        } else {
-            0
-        };
-        if min_len == 0 {
-            lower.starts_with(&lowered)
-        } else {
-            trimmed.starts_with(prefix) && trimmed.len() >= min_len
-        }
-    }) {
-        return true;
-    }
-    false
+        })
 }
 
 /// Conservative secret heuristic. It is deliberately biased toward known
@@ -1180,6 +1200,27 @@ mod tests {
         );
         models.models[0].display_name = "sk-project-credential-value".into();
         assert!(codes(&validate_models(&models)).contains(&"E_ENV_VALUE"));
+    }
+
+    /// The generated prefix list mixes cases (`Bearer `, `AIza`, `AKIA`).
+    /// Patterned prefixes match case-insensitively; opaque alphanumeric ones
+    /// stay case-sensitive and length-gated.
+    #[test]
+    fn secret_prefix_matching_keeps_its_case_and_length_rules() {
+        assert!(has_known_secret_prefix("Bearer token"));
+        assert!(has_known_secret_prefix("bearer token"));
+        assert!(has_known_secret_prefix("sk-proj-value"));
+        assert!(has_known_secret_prefix("SK-proj-value"));
+
+        assert!(has_known_secret_prefix("AKIAIOSFODNN7EXAMPLE"));
+        assert!(!has_known_secret_prefix("akiaIOSFODNN7EXAMPLE"));
+        assert!(!has_known_secret_prefix("AKIA"));
+
+        assert!(has_known_secret_prefix(
+            "AIzaSyExampleKeyMaterial0123456789abcdef"
+        ));
+        assert!(!has_known_secret_prefix("AIza"));
+        assert!(!has_known_secret_prefix(""));
     }
 
     #[test]

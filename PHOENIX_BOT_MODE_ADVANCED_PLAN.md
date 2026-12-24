@@ -2,6 +2,16 @@
 
 Status: ACTIVE. Supersedes `PHOENIX_BOT_MODE_MASTER_PLAN.md` where they differ. Companions: `PHOENIX_MASTER_ADVANCED_PLAN.md` (whole system), `PHOENIX_SWEEP_FINDINGS.md` (queue), `PHOENIX_LIVE_TEST_RESULTS.md` (ledger).
 
+## Status update 2026-12-24
+
+Verified state after the 2026-12-21 recon and the Wave 1 lanes; this section supersedes stale status claims below where they conflict.
+
+- **Reconciled queue:** 126 bot-related rows mapped to waves (W1 73, W2 16, W3 28, W4 7, W5 2), with 9 conflicting state claims preserved in `.superpowers/sdd/bot-mode-wave1/queue-reconciled.md` (BOT-1, BOT-9, BOT-12, BOT-20, V-19, V-20, V-25, V-27, TRU2-6; both claims kept, no IDs merged or renumbered).
+- **Three S2 rows proven STALE at HEAD, with regression pins added:** MSG-4 (fixed `a728209c` - room SSE; pin at `frontend/tests/render/messages-room-sse.test.tsx`), H3-1 (fixed `27471a55` - swarm restart recovery; 3 regression pins), BOT-2 (fixed `cafe1fa0`/`aef88749` - capability save; pin `capability_save_success_is_not_rendered_as_refusal`).
+- **Wave 1 lanes integrated for review:** C (honest hub), F (`bots.ts` honesty - `fetchBots` rejects on failure, `fetchBot` returns null only for 404), E (removed 7 fake-success verbs; `generate-org` pinned as 405), B (persistent learning ledger, migration `0126_bot_learning.surql` after proactive migrations 0124–0125), A (ownership scoping - seven isolated cases added; integrated verification is pending).
+- **Design authority:** `docs/superpowers/specs/2026-12-21-bot-mode-advanced-design.md` (main checkout), with per-row disposition in 13.1, verified corrections in 13.2, and decisions D9-D14.
+- **Remaining Wave 1 work:** logs-route reconciliation, isolation-suite extension, full gates, endpoint-manifest regeneration, rebase onto `e2b6876b`; live re-verification pending operator authorization.
+
 ## 1. Objective
 
 Make bot mode the most capable agent mode in Phoenix:
@@ -61,7 +71,7 @@ Format per area: **current** -> **enhance** -> **new** -> **acceptance** -> **te
 - UI: Skills tab - "Selected from catalog" / "Authored by this bot", each row with state chips and actions.
 
 ### 3.4 Memory
-- Current: `memory_scope` field; scope variants partially applied (project/shared downgraded - being fixed); record store, tiers, substrate, facts.
+- Current: `memory_scope` field; scope variants recorded as fixed at HEAD with lead gate/live proof pending (reconciled queue BI-06); record store, tiers, substrate, facts.
 - Enhance: `/api/memory/records?scope=` filters the real scope column; substrate browse defaults to live rows with a total and paging; export/import restores scope, state and relations (or is named a text ingest).
 - New: a bot Memory tab - scope name + variant, latest facts with state, item count, recall search, "clear this bot's memory" behind a confirm; a per-bot memory-isolation indicator.
 - Acceptance: the codeword test passes both directions (A remembers, B does not know, A recalls); a `project:` scoped bot writes to that project scope; clearing is owner-scoped.
@@ -84,7 +94,7 @@ Format per area: **current** -> **enhance** -> **new** -> **acceptance** -> **te
 - UI: Channels tab.
 
 ### 3.7 Learning
-- Current: per-bot proposals/revisions/rollback, evolve, soul backfill, skills distill (routes exist; isolation unproven; evaluation write can be silently lost - fixed in the sweep).
+- Current: per-bot proposals/revisions/rollback, evolve, soul backfill, skills distill (routes exist; persistent learning ledger landed in Wave 1 Lane B, migration `0126_bot_learning.surql`; owner isolation still needs integrated verification; evaluation write can be silently lost - fixed in the sweep).
 - Enhance: the evaluation/promote flow is honest end to end (evaluated state visible, promote refuses un-evaluated with a clear message).
 - New: a Learning tab - the bot's proposal/revision timeline with state, the evidence, applied/rolled-back outcome; "what this bot learned" summary.
 - Acceptance: A's proposal never appears in B's ledger; rollback only affects A.
@@ -211,7 +221,6 @@ M0 harness + register; M1 bot surfaces honest; M2 memory isolation for every sco
 
 ## 9. Immediate actions
 
-1. Memory-scope lane: cover every scope variant (in progress).
-2. Skills-workspace lane (in progress).
-3. Next: access lane (MCP + sandbox), then learning, then the nine-tab UI.
-4. Run the codeword isolation test live as soon as M2 lands.
+1. Remaining Wave 1 work: logs-route reconciliation, isolation-suite extension, full gates, endpoint-manifest regeneration, rebase onto `e2b6876b` (see Status update 2026-12-24; the earlier memory-scope/skills-workspace "in progress" sequencing is superseded).
+2. Next waves per the reconciled queue: W2 enforcement/permissions, then W3 agent depth, W4 surfaces/realtime, W5 closed loop (the learning ledger is no longer "next" - Lane B is complete).
+3. Run the codeword isolation test live as soon as M2 lands; live re-verification is pending operator authorization.

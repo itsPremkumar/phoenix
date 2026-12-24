@@ -19,7 +19,7 @@ function instantiate(relative) {
   }).outputText;
   const exports = {};
   new Function("exports", "require", source)(exports, (dependency) => {
-    if (dependency === "./api-envelope") return stubModuleExports("./api-envelope");
+    if (dependency === "@/lib/api-envelope") return stubModuleExports("./api-envelope");
     throw new Error(`Unexpected dependency: ${dependency}`);
   });
   return exports;

@@ -288,15 +288,19 @@ test("the settings catalogues come from the loaded profile, never an invented ca
   // Every catalogue is derived from what the Gateway reported for this bot.
   assert.match(detail, /const availableToolsets\s*=\s*bot\?\.toolsets\s*\?\?\s*\[\]/);
   assert.match(detail, /const availableSkills\s*=\s*bot\?\.skills\s*\?\?\s*\[\]/);
-  // No plugin catalogue is read by this view, so the list stays honestly empty.
-  assert.match(detail, /const availablePlugins: string\[\]\s*=\s*\[\]/);
+  // The plugin catalogue is the real installation-wide read. A failed read
+  // offers no names but is handed to the panel as the failure it is - never
+  // rendered as an empty catalogue.
+  assert.match(detail, /fetchPluginInventory/);
+  assert.match(detail, /const availablePlugins = pluginCatalogue\.state === "ok" \? pluginCatalogue\.value : \[\]/);
+  assert.match(detail, /catalogueError=\{pluginCatalogue\.state === "error" \? pluginCatalogue\.reason : null\}/);
 
   // And the panels receive those derived values, never a literal catalogue.
   assert.match(
     detail,
     /<ToolsSkillsPanel[\s\S]*?availableToolsets=\{availableToolsets\}[\s\S]*?availableSkills=\{availableSkills\}/,
   );
-  assert.match(detail, /<PluginsPanel name=\{name\} availablePlugins=\{availablePlugins\} \/>/);
+  assert.match(detail, /<PluginsPanel[\s\S]*?availablePlugins=\{availablePlugins\}[\s\S]*?catalogueError=/);
 });
 
 test("the shell groups the five core sections and only shows registered slots", () => {

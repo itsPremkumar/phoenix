@@ -40,6 +40,35 @@ const module = instantiate(compile("bot-capabilities"), {
   requireMap: { "./api-client": apiClient, "./api-envelope": stubModuleExports("./api-envelope") },
 });
 
+/** Compile a component source the same CommonJS way, with its JSX runtime. */
+const compileComponent = (path) =>
+  ts.transpileModule(readFileSync(new URL(`../../src/${path}`, import.meta.url), "utf8"), {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
+  }).outputText;
+
+const noopIcon = () => null;
+
+/**
+ * The capability panel, wired to this suite's real capability client - so a
+ * save answer is read by the production mapper and the production panel
+ * branch together, which is exactly where BOT-2 lived.
+ */
+const panel = instantiate(compileComponent("components/bots/CapabilityScopePanel.tsx"), {
+  requireMap: {
+    react: { useState: () => [null, () => {}] },
+    "react/jsx-runtime": { jsx: () => null, jsxs: () => null, Fragment: null },
+    "lucide-react": { AlertTriangle: noopIcon, Loader2: noopIcon, Save: noopIcon },
+    "@/components/ui": { Btn: () => null, inputCls: "" },
+    "@/lib/bot-capabilities": module,
+    "@/lib/http": stubModuleExports("http"),
+    "./detail-primitives": { Notice: () => null, Row: () => null, TagList: () => null },
+  },
+});
+
 function fixture(respond, { baseUrl = "/api", cookie = "other=value; csrf_token=test_token-123" } = {}) {
   const calls = [];
   // One client only: the module builds the real `createApiClient` around this
@@ -246,6 +275,35 @@ test("a save answered with the route's profile summary is not read as a refusal"
   assert.equal(scope.bot, "bot_123", "the durable id is the identity the answer carries");
   assert.deepEqual(scope.requested, ["observe", "reason"], "the stored grant is the answer's `capabilities`");
   assert.equal(scope.change, null, "the summary carries no change record");
+});
+
+test("capability_save_success_is_not_rendered_as_refusal", async () => {
+  // The whole save chain, not each half: the real client maps the route's 200
+  // summary, and the panel's own `readSaveAnswer` decides what that answer
+  // means. A matching stored grant is a confirmed save; an answer with no
+  // grant is unconfirmed - neither is ever a refusal.
+  const saved = fixture(() =>
+    Response.json({
+      bot_id: "bot_123",
+      capabilities: ["observe", "reason"],
+      toolsets: ["all"],
+      skills: [],
+    }),
+  );
+  const answer = await saved.client.put("quill", ["reason", "observe"]);
+  assert.deepEqual(
+    panel.readSaveAnswer(answer, ["observe", "reason"]),
+    { kind: "stored", grant: ["observe", "reason"] },
+    "the stored grant confirms the save (order is the server's business)",
+  );
+
+  const silent = fixture(() => Response.json({ bot_id: "bot_123" }));
+  const unconfirmed = await silent.client.put("quill", ["observe"]);
+  assert.deepEqual(
+    panel.readSaveAnswer(unconfirmed, ["observe"]),
+    { kind: "unconfirmed" },
+    "no reported grant confirms nothing - and is still not a refusal",
+  );
 });
 
 // ── The refusal path ───────────────────────────────────────────────────────

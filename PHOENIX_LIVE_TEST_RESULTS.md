@@ -315,6 +315,19 @@ remain unrun. The migration defines a unique index and plan creation retries
 after a conflict, but the migrated schema and concurrent route behavior remain
 unverified. The concurrent Cargo commands are not evidence for this candidate.
 
+## 2026-12-22 - startup recovery (worktree `startup-perf`; historical report)
+
+Revision reported by the worktree: `a540789e` plus uncommitted startup-recovery changes. Its report describes a release build deployed to `C:\ProgramData\phoenix\bin\phoenix.exe`, using the external SurrealDB service and gateway on `127.0.0.1:8181`. This integration session did not repeat or independently verify the live deployment or database operation.
+
+| Case | Worktree-reported result | Evidence |
+|---|---|---|
+| C2 warm service restart to `/api/ready` 200 | PASS against the 10 s target | 5 runs: 9433, 7930, 7305, 5702, 7180 ms; median 7305 ms, including about 3.4 s CLI config load |
+| C1 datastore process loss to gateway ready | FAIL against the 30 s target | 5 runs: 46.9, 66.5, 57.5, 55.8, 58.9 s; median 57.5 s. The worktree attributed this to a one-minute scheduled-task interval. |
+| G1 boot task | PASS for an on-demand task run; reboot not tested | The worktree reports `com.phoenix.store` registered as SYSTEM/Highest with an ONSTART trigger and unlimited execution time; SurrealDB became healthy 2 s after the run. |
+| Migration-101 checksum reconciliation | Reported PASS after operator approval | The worktree reports a backup, then checksum reconciliation and verification. This integration session did not access the live store. |
+
+The same worktree reported CLI no-default-features exit 0; workspace check failing on an untouched `phoenix-utils` deprecation; Clippy failing on three findings in untouched `phoenix-mcp-tasks`; rustdoc blocked because the pinned toolchain had no rustdoc; and `phoenix-supervisor` isolated tests at 81/81. It classified the remaining CLI and SurrealDB engine database failures as pre-existing/environmental. These results apply only to that reported worktree revision and are not evidence for the integrated revision.
+
 ### 2026-12-23 F02 unique plan-version conflict follow-up
 
 Candidate base `06d4ab22b569ba6b9d17842aeaa407648299c8c7` plus the existing shared

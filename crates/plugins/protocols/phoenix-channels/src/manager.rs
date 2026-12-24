@@ -19,6 +19,7 @@ pub struct ChannelPrincipal {
     pub display_name: Option<String>,
     pub principal_id: Option<String>,
     pub is_bot: bool,
+    pub chat_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -316,6 +317,12 @@ impl ChannelManager {
         out
     }
 
+    /// Whether the channel admits this principal.
+    ///
+    /// Every configured allowlist must match: a configured user list admits
+    /// only those senders, a configured chat list admits only those chats, and
+    /// with both configured a message must be from a listed sender in a listed
+    /// chat. A principal with no chat identity never satisfies a chat list.
     pub fn is_allowed(&self, channel: &str, principal: &ChannelPrincipal) -> bool {
         let Some(config) = self.configs.get(channel) else {
             return false;
@@ -326,13 +333,23 @@ impl ChannelManager {
         if config.allowed_users.is_empty() && config.allowed_chats.is_empty() {
             return false;
         }
-        if config.allowed_users.is_empty() {
-            return true;
+        if !config.allowed_users.is_empty()
+            && !config
+                .allowed_users
+                .iter()
+                .any(|entry| entry == &principal.sender_id)
+        {
+            return false;
         }
-        config
-            .allowed_users
-            .iter()
-            .any(|entry| entry == &principal.sender_id)
+        if !config.allowed_chats.is_empty() {
+            let Some(chat_id) = principal.chat_id.as_deref() else {
+                return false;
+            };
+            if !config.allowed_chats.iter().any(|entry| entry == chat_id) {
+                return false;
+            }
+        }
+        true
     }
 
     pub fn should_answer(&self, channel: &str, message: &InboundMessage) -> bool {
@@ -350,6 +367,7 @@ impl ChannelManager {
                 display_name: message.sender_name.clone(),
                 principal_id: None,
                 is_bot: false,
+                chat_id: Some(message.chat_id.clone()),
             },
         ) {
             return false;
@@ -625,6 +643,7 @@ mod tests {
             display_name: None,
             principal_id: None,
             is_bot: false,
+            chat_id: None,
         };
         assert!(manager.is_allowed("fake", &principal));
     }
@@ -638,6 +657,7 @@ mod tests {
             display_name: None,
             principal_id: None,
             is_bot: false,
+            chat_id: None,
         };
         assert!(!manager.is_allowed("fake", &principal));
     }
@@ -660,11 +680,111 @@ mod tests {
             display_name: None,
             principal_id: None,
             is_bot: false,
+            chat_id: None,
         };
         assert!(
             !manager.is_allowed("fake", &principal),
             "a chat-only allowlist has no chat identity to match and must fail closed"
         );
+    }
+
+    fn chat_only_manager() -> ChannelManager {
+        let mut manager = manager();
+        manager.register(
+            Arc::new(FakeAdapter),
+            ChannelConfig {
+                enabled: true,
+                allowed_users: Vec::new(),
+                allowed_chats: vec!["c1".into()],
+                ..ChannelConfig::default()
+            },
+        );
+        manager
+    }
+
+    #[test]
+    fn a_chat_only_allowlist_admits_a_sender_in_the_listed_chat() {
+        let manager = chat_only_manager();
+        let principal = ChannelPrincipal {
+            channel: "fake".into(),
+            sender_id: "anyone".into(),
+            display_name: None,
+            principal_id: None,
+            is_bot: false,
+            chat_id: Some("c1".into()),
+        };
+        assert!(manager.is_allowed("fake", &principal));
+    }
+
+    #[test]
+    fn a_chat_only_allowlist_refuses_a_sender_in_another_chat() {
+        let manager = chat_only_manager();
+        let principal = ChannelPrincipal {
+            channel: "fake".into(),
+            sender_id: "anyone".into(),
+            display_name: None,
+            principal_id: None,
+            is_bot: false,
+            chat_id: Some("c2".into()),
+        };
+        assert!(!manager.is_allowed("fake", &principal));
+    }
+
+    #[test]
+    fn a_listed_sender_in_an_unlisted_chat_is_refused() {
+        let mut manager = manager();
+        manager.register(
+            Arc::new(FakeAdapter),
+            ChannelConfig {
+                enabled: true,
+                allowed_users: vec!["u1".into()],
+                allowed_chats: vec!["c1".into()],
+                ..ChannelConfig::default()
+            },
+        );
+        let principal = ChannelPrincipal {
+            channel: "fake".into(),
+            sender_id: "u1".into(),
+            display_name: None,
+            principal_id: None,
+            is_bot: false,
+            chat_id: Some("c2".into()),
+        };
+        assert!(!manager.is_allowed("fake", &principal));
+    }
+
+    #[test]
+    fn an_unlisted_sender_in_a_listed_chat_is_refused() {
+        let mut manager = manager();
+        manager.register(
+            Arc::new(FakeAdapter),
+            ChannelConfig {
+                enabled: true,
+                allowed_users: vec!["u1".into()],
+                allowed_chats: vec!["c1".into()],
+                ..ChannelConfig::default()
+            },
+        );
+        let principal = ChannelPrincipal {
+            channel: "fake".into(),
+            sender_id: "stranger".into(),
+            display_name: None,
+            principal_id: None,
+            is_bot: false,
+            chat_id: Some("c1".into()),
+        };
+        assert!(!manager.is_allowed("fake", &principal));
+    }
+
+    #[test]
+    fn should_answer_enforces_the_chat_allowlist() {
+        let manager = chat_only_manager();
+        assert!(manager.should_answer("fake", &inbound("anyone", true, false)));
+        let elsewhere = InboundMessage {
+            chat_id: "c2".into(),
+            ..inbound("anyone", true, false)
+        };
+        assert!(!manager.should_answer("fake", &elsewhere));
     }
 
     #[test]
@@ -676,6 +796,7 @@ mod tests {
             display_name: None,
             principal_id: None,
             is_bot: false,
+            chat_id: None,
         };
         assert!(manager.is_allowed("fake", &principal));
         manager.register(
@@ -716,6 +837,7 @@ mod tests {
             display_name: None,
             principal_id: None,
             is_bot: false,
+            chat_id: None,
         };
         assert!(!manager.is_allowed("fake", &principal));
     }
@@ -748,6 +870,7 @@ mod tests {
             display_name: None,
             principal_id: None,
             is_bot: false,
+            chat_id: None,
         };
         assert!(!manager.is_allowed("fake", &principal));
     }

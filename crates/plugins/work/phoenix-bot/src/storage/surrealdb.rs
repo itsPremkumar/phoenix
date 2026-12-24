@@ -189,6 +189,24 @@ impl SurrealBotStore {
 #[async_trait]
 impl BotProfileRepository for SurrealBotStore {
 
+    fn scoped_to(&self, owner_id: &str) -> Arc<dyn BotProfileRepository> {
+        Arc::new(SurrealBotStore {
+            core_repo: self.core_repo.scoped_to(owner_id),
+            config_repo: self
+                .config_repo
+                .as_ref()
+                .map(|repository| repository.scoped_to(owner_id)),
+            messages: self
+                .messages
+                .as_ref()
+                .map(|repository| repository.scoped_to(owner_id)),
+            roster: self
+                .roster
+                .as_ref()
+                .map(|repository| repository.scoped_to(owner_id)),
+        })
+    }
+
     async fn get_bot(&self, id_or_name: &str) -> Result<Option<BotProfile>, String> {
         let row = self
             .core_repo

@@ -1411,7 +1411,7 @@ async fn bind_channel_bot(
         "allowed_users": live.allowed_users,
         "allowed_chats": live.allowed_chats,
         "note": if accepts_anything {
-            "the channel answers the listed users and chats"
+            "the channel answers only senders and chats on its allowlists; when both are set, both must match"
         } else {
             "the channel has no allowlist, so it answers nobody; add `allowed_users` or `allowed_chats`"
         },

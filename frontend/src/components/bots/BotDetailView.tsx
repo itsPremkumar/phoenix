@@ -61,12 +61,15 @@ import {
 import { loadBotDetail } from "./bot-detail-loader";
 import { Btn, Modal } from "@/components/ui";
 import { followVisibility } from "@/lib/visibility";
+import { pluginCatalogueIds, type HubRead } from "@/lib/bot-hub-reads";
+import { fetchPluginInventory } from "@/lib/integration";
 import {
   CountRow,
   GroupHeading,
   InfoDisclosure,
   ListState,
   Notice,
+  OwnedResource,
   Row,
   Section,
   SmokeBadge,
@@ -79,7 +82,9 @@ import {
   AgentHubHeader,
   AgentHubSummary,
   AgentHubTabs,
+  OwnershipCard,
   SECTION_TITLES,
+  SwarmMembershipCard,
   TAB_SOURCES,
   buildAgentSummary,
   readableTimestamp,
@@ -192,6 +197,18 @@ type KanbanState =
   | { state: "ok"; tasks: KanbanTask[] };
 
 /**
+ * Why the page cannot address one bot.
+ *
+ * `not-found` is the existence read's 404: the read answered and the handle
+ * names nothing. `unreadable` is an answer that parsed but cannot be used (a
+ * malformed profile, a rejected existence read): the bot may well exist, so
+ * the header must not borrow the 404's "bot not found" word for it.
+ */
+type ProfileFailure =
+  | { kind: "not-found"; reason: string }
+  | { kind: "unreadable"; reason: string };
+
+/**
  * The fleet-summary keys this build renders, typed as `keyof FleetHealthSummary`
  * so a state the Gateway adds is a compile error here rather than a silently
  * dropped row.
@@ -245,30 +262,6 @@ function TimestampText({ value }: { value: string | number | null | undefined })
     <span className="text-muted-foreground" title={raw ?? undefined}>
       {readable ?? raw ?? "no timestamp"}
     </span>
-  );
-}
-
-/**
- * One row of the ownership card: the resource, its measured value (or
- * "not reported") and the read that answers it.
- */
-function OwnedResource({
-  resource,
-  value,
-  source,
-}: {
-  resource: string;
-  value: string | null;
-  source: string;
-}) {
-  return (
-    <div className="min-w-0 border-b border-border/40 pb-1.5">
-      <dt className="text-xs text-muted-foreground">{resource}</dt>
-      <dd className="break-words text-sm">
-        {value ?? <span className="italic text-muted-foreground">not reported</span>}
-      </dd>
-      <dd className="text-xs text-muted-foreground/80">{source}</dd>
-    </div>
   );
 }
 
@@ -386,7 +379,7 @@ function BotDetailContent({ name }: { name: string }) {
   // section panels are not mounted at all - each of them would probe a bot
   // that is not there, which is exactly the duplicated 404 storm this page
   // used to produce before it resolved the bot first.
-  const [missing, setMissing] = useState<string | null>(null);
+  const [missing, setMissing] = useState<ProfileFailure | null>(null);
   // The board is fleet-wide and lives behind its own client, so it is its own
   // read with its own failure — never folded into `fetchBotDetail`, where a
   // board outage would take the profile down with it.
@@ -416,6 +409,13 @@ function BotDetailContent({ name }: { name: string }) {
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<HubTabId>("overview");
+  // The installation's plugin catalogue, read once from the real route. A
+  // failed read is kept as a failure and handed to the Plugins panel, which
+  // must not render it as "no plugins exist".
+  const [pluginCatalogue, setPluginCatalogue] = useState<HubRead<string[]>>({ state: "loading" });
+  // The live event poll's own failure. It is shown beside the event list
+  // instead of being swallowed: a poll that cannot read is not an idle bot.
+  const [eventPollError, setEventPollError] = useState<string | null>(null);
   const navigate = useNavigate();
 
   // A read issued for one bot must never paint another bot's page. `load`
@@ -425,6 +425,9 @@ function BotDetailContent({ name }: { name: string }) {
 
   const load = useCallback(async (alive: () => boolean = () => true) => {
     const token = ++generation.current;
+    // A re-read starts a new generation: the previous poll failure belonged to
+    // the superseded read and must not be attributed to this one.
+    setEventPollError(null);
     const fresh = () => alive() && generation.current === token;
     void fetchKanbanTasks()
       .then((tasks) => {
@@ -435,12 +438,21 @@ function BotDetailContent({ name }: { name: string }) {
         if (!fresh()) return;
         setKanban({ state: "error", reason: errText(err) });
       });
-    const result = await loadBotDetail(name, fresh);
+    // A malformed profile answer rejects from the loader: land it in the same
+    // honest failure state a 404 uses, and mount no section panel over a bot
+    // whose profile could not be read.
+    const result = await loadBotDetail(name, fresh).catch((err: unknown) => {
+      if (!fresh()) return null;
+      setMissing({ kind: "unreadable", reason: errText(err) });
+      setBundle(null);
+      setLoading(false);
+      return null;
+    });
     if (result === null) return;
     if (result.state === "unknown") {
       // The handle names no bot: keep the honest unknown state and mount no
       // section panel, so nothing probes the missing bot.
-      setMissing(result.reason);
+      setMissing({ kind: "not-found", reason: result.reason });
       setBundle(null);
     } else {
       setMissing(null);
@@ -529,12 +541,35 @@ function BotDetailContent({ name }: { name: string }) {
     };
   }, [load]);
 
+  // The installation-wide plugin catalogue, read once from `GET /plugins`.
+  // It is a separate read with its own failure: a dead catalogue must not
+  // blank the per-bot plugin settings, and it must never render as an empty
+  // catalogue ("no plugins exist").
+  useEffect(() => {
+    let live = true;
+    void fetchPluginInventory().then(
+      (inventory) => {
+        if (live) setPluginCatalogue({ state: "ok", value: pluginCatalogueIds(inventory.plugins) });
+      },
+      (err: unknown) => {
+        if (live) setPluginCatalogue({ state: "error", reason: errText(err) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
   // The org-event log is the bot's run history, so it is polled on its own:
   // a live log must not depend on re-running the whole 14-read fan-out. A
-  // failed poll keeps the last good log; the next tick retries.
+  // failed poll keeps the last good log AND reports the failure beside it -
+  // silence would read as "nothing happened".
   useEffect(() => {
     // Nothing to poll for a handle that names no bot.
     if (missing !== null) return;
+    // The notice is scoped to the bot that produced it: a changed handle or a
+    // re-run of the effect clears the previous failure before the next tick.
+    setEventPollError(null);
     const tick = () => {
       const token = generation.current;
       fetchBotEvents(name)
@@ -542,12 +577,15 @@ function BotDetailContent({ name }: { name: string }) {
           // The log belongs to the bot that owned this tick; a route change
           // bumps the generation through `load()` before the new page reads.
           if (generation.current !== token) return;
+          setEventPollError(null);
           setBundle((current) =>
             current ? { ...current, events: { state: "ok", value: events } } : current,
           );
         })
-        .catch(() => {
-          // Keep the last good log.
+        .catch((err: unknown) => {
+          // Keep the last good log, but never hide that the poll failed.
+          if (generation.current !== token) return;
+          setEventPollError(errText(err));
         });
     };
     // The event log is only useful on screen: the poll is cleared in a hidden
@@ -570,14 +608,14 @@ function BotDetailContent({ name }: { name: string }) {
   const bot: BotProfile | null = profile?.state === "ok" ? profile.value : null;
   const key = name.trim().toLowerCase();
 
-  // Catalogues offered to the per-bot settings panels. Every name is a Gateway
-  // read this page already holds — the bot's own profile lists. This view loads
-  // no installation-wide plugin catalogue, so plugins are passed empty and the
-  // panel renders its honest "nothing offered" state rather than an invented
-  // one. A failed profile read yields no catalogue at all, never a guessed one.
+  // Catalogues offered to the per-bot settings panels. The bot's own lists
+  // come from the profile read; the plugin catalogue is the installation-wide
+  // `GET /plugins` read above. A failed catalogue read yields no names but its
+  // failure is handed to the panel, which says so instead of claiming the
+  // catalogue is empty.
   const availableToolsets = bot?.toolsets ?? [];
   const availableSkills = bot?.skills ?? [];
-  const availablePlugins: string[] = [];
+  const availablePlugins = pluginCatalogue.state === "ok" ? pluginCatalogue.value : [];
 
   const settingsSlots = {
     tools: (
@@ -587,7 +625,14 @@ function BotDetailContent({ name }: { name: string }) {
         availableSkills={availableSkills}
       />
     ),
-    plugins: <PluginsPanel name={name} availablePlugins={availablePlugins} />,
+    plugins: (
+      <PluginsPanel
+        name={name}
+        availablePlugins={availablePlugins}
+        catalogueLoading={pluginCatalogue.state === "loading"}
+        catalogueError={pluginCatalogue.state === "error" ? pluginCatalogue.reason : null}
+      />
+    ),
     providers: <ProvidersKeysPanel name={name} />,
     safety: <SafetyApprovalsPanel name={name} />,
   };
@@ -640,11 +685,16 @@ function BotDetailContent({ name }: { name: string }) {
       name={name}
       bot={bot}
       smokeBadge={
-        // A 404 is "no such bot", not "the profile read failed": the read
-        // answered, and it said the handle names nothing. The verification
-        // vocabulary must not borrow the failure sentence for it.
+        // A 404 is "no such bot": the read answered, and it said the handle
+        // names nothing. The verification vocabulary must not borrow the
+        // failure sentence for it - and a malformed answer must not borrow the
+        // 404's "bot not found" word, because that bot may exist.
         missing !== null ? (
-          <VerbatimBadge value="bot not found" empty="bot not found" />
+          missing.kind === "not-found" ? (
+            <VerbatimBadge value="bot not found" empty="bot not found" />
+          ) : (
+            <VerbatimBadge value="profile unreadable" empty="profile unreadable" />
+          )
         ) : (
           <SmokeBadge badge={botSmokeBadge(bot)} />
         )
@@ -669,20 +719,24 @@ function BotDetailContent({ name }: { name: string }) {
     />
   );
 
-  // The existence read answered 404: the handle names no bot. Say so once and
-  // stop - mounting the tab panels would probe every sub-resource of a bot
-  // that is not there, which is the duplicated 404 storm this page fixes.
+  // The existence read could not be used: a 404 means the handle names no bot,
+  // anything else (a malformed profile, a refused read) means the profile is
+  // unreadable and the bot may still exist. Either way, say so once and stop -
+  // mounting the tab panels would probe every sub-resource of a bot this page
+  // cannot address, which is the duplicated 404 storm this page fixes.
   if (missing !== null) {
     return (
       <main className="mx-auto w-full max-w-[1180px] space-y-6 px-4 py-6 sm:px-6">
         {header}
         {/* No summary strip: every tile would read "not reported" over a bot
-            that does not exist, which is noise dressed as a measurement. */}
+            that does not exist or cannot be read, which is noise dressed as a
+            measurement. */}
         <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
           <p className="text-sm font-medium text-destructive">The bot profile could not be loaded.</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Gateway said: <span className="font-mono">{missing}</span>. The identity rows below are unknown,
-            not empty.
+            {missing.kind === "not-found" ? "The bot was not found" : "The profile answer was unreadable"}.
+            Gateway said: <span className="font-mono">{missing.reason}</span>. The identity rows below are
+            unknown, not empty.
           </p>
         </div>
       </main>
@@ -1008,42 +1062,14 @@ function BotDetailContent({ name }: { name: string }) {
           </AgentHubCard>
 
           <GroupHeading>What this bot owns</GroupHeading>
-          <AgentHubCard title={SECTION_TITLES.ownership} span>
-            <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
-              <OwnedResource
-                resource="Profile record"
-                value={bundle?.bot_limits?.id ?? null}
-                source="GET /api/bots/{name}"
-              />
-              <OwnedResource
-                resource="Memory scope"
-                value={memoryOwnership(memoryRead?.state === "ok" ? memoryRead.value : null)}
-                source="GET /api/bots/{name}/memory"
-              />
-              <OwnedResource
-                resource="Skills selection"
-                value={skillsOwnership(skillsRead?.state === "ok" ? skillsRead.value : null)}
-                source="GET /api/bots/{name}/skills"
-              />
-              <OwnedResource
-                resource="MCP servers"
-                value={mcpOwnership(bundle?.capabilities?.state === "ok" ? bundle.capabilities.value : null)}
-                source="GET /api/bots/{name}/capabilities"
-              />
-              <OwnedResource
-                resource="Delegation caps"
-                value={budgetOwnership(bundle?.bot_limits ?? null)}
-                source="GET /api/bots/{name} (max_concurrency, budget)"
-              />
-              <OwnedResource resource="Sandbox policy" value={null} source="no per-bot route is exposed (see Access)" />
-              <OwnedResource resource="Channel bindings" value={null} source="read per channel in Access" />
-              <OwnedResource resource="Learning ledger" value={null} source="read in Learning" />
-            </dl>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Every row is this bot&apos;s own scope or a disclosed cap. &ldquo;not reported&rdquo; means the Gateway
-              sent no value for it - it is never an empty or zero default.
-            </p>
-          </AgentHubCard>
+          <OwnershipCard
+            title={SECTION_TITLES.ownership}
+            profileId={bundle?.bot_limits?.id ?? null}
+            memory={memoryOwnership(memoryRead?.state === "ok" ? memoryRead.value : null)}
+            skills={skillsOwnership(skillsRead?.state === "ok" ? skillsRead.value : null)}
+            mcpServers={mcpOwnership(bundle?.capabilities?.state === "ok" ? bundle.capabilities.value : null)}
+            delegation={budgetOwnership(bundle?.bot_limits ?? null)}
+          />
         </div>
       </TabPanel>
 
@@ -1521,19 +1547,21 @@ function BotDetailContent({ name }: { name: string }) {
 
           {/* Swarms */}
           <div className="lg:col-span-2">
-            <AgentHubCard title={SECTION_TITLES.swarms}>
-              <Row label="Swarm membership" value={null} />
-              <p className="mt-1 text-xs text-muted-foreground">
-                The Gateway lists swarms (<span className="font-mono">GET /api/swarms</span>) without their members;
-                a swarm&apos;s membership is answered only by{" "}
-                <span className="font-mono">GET /api/swarms/&#123;id&#125;</span>. This page does not fan out over
-                every swarm, so it reports no membership instead of guessing one.
-              </p>
-            </AgentHubCard>
+            <SwarmMembershipCard title={SECTION_TITLES.swarms} />
           </div>
 
           {/* Organization events */}
           <div className="lg:col-span-2">
+            {eventPollError !== null && (
+              <div className="mb-3">
+                <Notice tone="warn">
+                  The live event poll failed: <span className="font-mono">{eventPollError}</span>.{" "}
+                  {bundle?.events?.state === "ok"
+                    ? "The list below is the last successful read, not current."
+                    : "No event list has been read, so the audit trail is unknown."}
+                </Notice>
+              </div>
+            )}
             <Section title={SECTION_TITLES.organizationEvents} state={bundle?.events ?? { state: "loading" }}>
               {(e) => (
                 <div className="space-y-3">
