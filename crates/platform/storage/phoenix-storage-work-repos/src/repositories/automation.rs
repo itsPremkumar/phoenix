@@ -665,34 +665,219 @@ impl AutomationRepository for SurrealAutomationRepository {
                 vec![("now", value(now)), ("limit", value(limit))],
             )
             .await
-            .map_err(Self::storage_error)?;
-        if due.is_empty() {
-            return Ok(Vec::new());
-        }
-        let ids: Vec<RecordId> = due.into_iter().map(|job| job.id).collect();
-        // One set-based claim for the whole due batch instead of one UPDATE
-        // per job; the per-row guard is kept in the WHERE clause.
-        let mut claimed: Vec<AutomationRecord> = self
+            .map_err(storage_error)?;
+        Ok(due.into_iter().map(Self::automation_row).collect())
+    }
+
+    async fn claim_automation_occurrence(
+        &self,
+        request: AutomationClaimRequest<'_>,
+    ) -> Result<Option<AutomationClaim>> {
+        let plan = ClaimPlan {
+            job_key: Self::id("automation", request.job_id),
+            job_id: request.job_id.to_string(),
+            trigger: request.trigger.to_string(),
+            now: Self::datetime(request.now).map_err(storage_error)?,
+            next: request
+                .next_run_at
+                .map(Self::datetime)
+                .transpose()
+                .map_err(storage_error)?,
+            due_only: request.due_only,
+            lease: Duration::seconds(request.lease_seconds.max(1)),
+        };
+        self.engine
+            .transaction_with_retry(move || {
+                let plan = plan.clone();
+                move |transaction| {
+                    Box::pin(async move { Self::claim_step(transaction, &plan).await })
+                }
+            })
+            .await
+            .map_err(storage_error)
+    }
+
+    async fn recover_automation_occurrences(
+        &self,
+        now: &str,
+        older_than: &str,
+        limit: usize,
+    ) -> Result<Vec<ClaimedAutomationOccurrence>> {
+        let now = Self::datetime(now).map_err(storage_error)?;
+        let cutoff = Self::datetime(older_than).map_err(storage_error)?;
+        let limit = limit.clamp(1, 64) as i64;
+        let abandoned: Vec<AutomationReceiptRecord> = self
             .engine
             .query_with(
-                "UPDATE automation SET next_run_at = NONE \
-                 WHERE id IN $ids AND enabled = true AND next_run_at != NONE AND next_run_at <= $now \
-                 RETURN BEFORE;",
-                vec![
-                    ("ids", value(ids.clone())),
-                    ("now", value(now)),
-                ],
+                "SELECT * FROM automation_receipt WHERE status = 'started' AND updated_at <= $cutoff \
+                 ORDER BY updated_at ASC LIMIT $limit;",
+                vec![("cutoff", value(cutoff)), ("limit", value(limit))],
             )
             .await
-            .map_err(Self::storage_error)?;
-        // Preserve the previous due-order (next_run_at ASC, record_id ASC).
-        let mut ordered = Vec::with_capacity(claimed.len());
-        for id in &ids {
-            if let Some(position) = claimed.iter().position(|row| &row.id == id) {
-                ordered.push(claimed.remove(position));
+            .map_err(storage_error)?;
+        let mut recovered = Vec::with_capacity(abandoned.len());
+        for receipt in abandoned {
+            let claim = self
+                .engine
+                .transaction_with_retry(move || {
+                    let receipt = receipt.clone();
+                    move |transaction| {
+                        Box::pin(
+                            async move { Self::recover_step(transaction, &receipt, &now).await },
+                        )
+                    }
+                })
+                .await
+                .map_err(storage_error)?;
+            if let Some(claim) = claim {
+                recovered.push(claim);
             }
         }
-        Ok(ordered.into_iter().map(Self::automation_row).collect())
+        Ok(recovered)
+    }
+
+    async fn renew_automation_occurrence(
+        &self,
+        run_id: &str,
+        receipt_id: &str,
+        fence: &str,
+        now: &str,
+    ) -> Result<bool> {
+        let now = Self::datetime(now).map_err(storage_error)?;
+        let fence = Self::datetime(fence).map_err(storage_error)?;
+        let run_key = Self::id("automation_run", run_id);
+        let receipt_key = Self::id("automation_receipt", receipt_id);
+        self.engine
+            .transaction_with_retry(move || {
+                let run_key = run_key.clone();
+                let receipt_key = receipt_key.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        let run =
+                            Self::tx_read::<AutomationRunRecord>(transaction, &run_key).await?;
+                        let Some(run) = run else {
+                            return Ok(false);
+                        };
+                        if run.status != "running" || run.started_at != fence {
+                            return Ok(false);
+                        }
+                        let renewed: Vec<AutomationReceiptRecord> = Self::tx_rows(
+                            transaction,
+                            "UPDATE $id SET updated_at = $now \
+                                 WHERE status = 'started' RETURN AFTER;",
+                            vec![("id", value(receipt_key)), ("now", value(now))],
+                        )
+                        .await?;
+                        Ok(!renewed.is_empty())
+                    })
+                }
+            })
+            .await
+            .map_err(storage_error)
+    }
+
+    async fn complete_automation_occurrence(
+        &self,
+        completion: &AutomationRunCompletion,
+    ) -> Result<bool> {
+        let run_key = Self::id("automation_run", &completion.run_id);
+        let receipt_key = Self::id("automation_receipt", &completion.receipt_id);
+        let fence = Self::datetime(&completion.fence).map_err(storage_error)?;
+        let finished = Self::datetime(&completion.finished_at).map_err(storage_error)?;
+        let status = completion.status.clone();
+        // A failed execution is terminal for the attempt but is deliberately
+        // not "completed": history must distinguish it from a delivered run.
+        let receipt_status = if matches!(status.as_str(), "ok" | "skipped") {
+            "completed"
+        } else {
+            "failed"
+        };
+        let duration = completion.duration_ms;
+        let output = completion.output.clone();
+        let error = completion.error.clone();
+        let silent = completion.silent;
+        self.engine
+            .transaction_with_retry(move || {
+                let run_key = run_key.clone();
+                let receipt_key = receipt_key.clone();
+                let status = status.clone();
+                let receipt_status = receipt_status.to_string();
+                let output = output.clone();
+                let error = error.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        let updated: Vec<AutomationRunRecord> = Self::tx_rows(
+                            transaction,
+                            "UPDATE $id SET status = $status, finished_at = $finished, \
+                                 duration_ms = $duration, output = $output, error = $error, \
+                                 silent = $silent WHERE status = 'running' AND started_at = $fence \
+                                 RETURN AFTER;",
+                            vec![
+                                ("id", value(run_key)),
+                                ("status", value(status)),
+                                ("finished", value(finished)),
+                                ("duration", value(duration)),
+                                ("output", optional(output)),
+                                ("error", optional(error)),
+                                ("silent", value(silent)),
+                                ("fence", value(fence)),
+                            ],
+                        )
+                        .await?;
+                        if updated.is_empty() {
+                            // The attempt was superseded; never close its successor's receipt.
+                            return Ok(false);
+                        }
+                        let receipts: Vec<AutomationReceiptRecord> = Self::tx_rows(
+                            transaction,
+                            "UPDATE $id SET status = $status, updated_at = $now \
+                                 WHERE status = 'started' RETURN AFTER;",
+                            vec![
+                                ("id", value(receipt_key)),
+                                ("status", value(receipt_status)),
+                                ("now", value(finished)),
+                            ],
+                        )
+                        .await?;
+                        if receipts.is_empty() {
+                            return Err(SurrealError::Query(
+                                "the automation occurrence is no longer claimed".into(),
+                            ));
+                        }
+                        Ok(true)
+                    })
+                }
+            })
+            .await
+            .map_err(storage_error)
+    }
+
+    async fn find_in_flight_automation_run(
+        &self,
+        job_id: &str,
+    ) -> Result<Option<AutomationRunRow>> {
+        let receipts: Vec<AutomationReceiptRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM automation_receipt WHERE job_id = $job AND status = 'started' \
+                 ORDER BY updated_at DESC LIMIT 1;",
+                vec![("job", value(Self::id("automation", job_id)))],
+            )
+            .await
+            .map_err(storage_error)?;
+        let Some(receipt) = receipts.into_iter().next() else {
+            return Ok(None);
+        };
+        let run_key = Self::id(
+            "automation_run",
+            &Self::reserved_run_id(job_id, &receipt.occurrence_at.to_string()),
+        );
+        self.engine
+            .db()
+            .select(run_key)
+            .await
+            .map_err(|error| storage_error(SurrealError::Query(error.to_string())))
+            .map(|run: Option<AutomationRunRecord>| run.map(Self::run_row))
     }
 
     async fn insert_automation_run(&self, run: &AutomationRunRow) -> Result<()> {
