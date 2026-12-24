@@ -39,8 +39,11 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 Set-Location $root
 
-$node = Get-Command node -ErrorAction SilentlyContinue
-if (-not $node) {
+$node = $null
+try {
+    $node = Get-Command node -ErrorAction Stop
+}
+catch {
     throw "node is required but was not found on PATH. Install Node.js to run the DB migration gate."
 }
 
