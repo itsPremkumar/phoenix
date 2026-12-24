@@ -121,23 +121,21 @@ $moduleReady = $false
 if ($pinnedVersion) {
     $available = @(Get-Module -ListAvailable -Name PSScriptAnalyzer | Where-Object { [string]$_.Version -eq $pinnedVersion })
     if ($available.Count -eq 0) {
-        Write-Host "PSScriptAnalyzer $pinnedVersion not installed; attempting pinned install for current user..."
-        try {
-            # Ensure NuGet provider exists for Install-Module; Install-PackageProvider can be noisy but must not be masked.
-            $nuget = @(Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction Stop | Where-Object { $_.Version -ge [version]'2.8.5.201' })
-            if ($nuget.Count -eq 0) {
-                $null = Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction Stop
+        $isCi = $false
+        if ($env:CI -or $env:GITHUB_ACTIONS) { $isCi = $true }
+        if ($isCi) {
+            Write-Host "PSScriptAnalyzer $pinnedVersion not installed; attempting pinned CI install for current user..."
+            try {
+                Install-Module -Name PSScriptAnalyzer -RequiredVersion $pinnedVersion -Scope CurrentUser -Force -ErrorAction Stop
             }
-            $gallery = Get-PSRepository -Name PSGallery -ErrorAction Stop
-            if ($gallery.InstallationPolicy -ne 'Trusted') {
-                Set-PSRepository -Name PSGallery -InstallationPolicy Trusted -ErrorAction Stop
+            catch {
+                Add-Failure "PSScriptAnalyzer $pinnedVersion is not available and pinned CI install failed: $($_.Exception.Message)"
             }
-            Install-Module -Name PSScriptAnalyzer -RequiredVersion $pinnedVersion -Scope CurrentUser -Force -SkipPublisherCheck -ErrorAction Stop
+            $available = @(Get-Module -ListAvailable -Name PSScriptAnalyzer | Where-Object { [string]$_.Version -eq $pinnedVersion })
         }
-        catch {
-            Add-Failure "PSScriptAnalyzer $pinnedVersion is not available and pinned install failed: $($_.Exception.Message)"
+        else {
+            Add-Failure "PSScriptAnalyzer $pinnedVersion is not installed. Install it with: Install-Module -Name PSScriptAnalyzer -RequiredVersion $pinnedVersion -Scope CurrentUser"
         }
-        $available = @(Get-Module -ListAvailable -Name PSScriptAnalyzer | Where-Object { [string]$_.Version -eq $pinnedVersion })
     }
 
     if ($available.Count -gt 0) {
@@ -150,7 +148,7 @@ if ($pinnedVersion) {
             Add-Failure "failed to import PSScriptAnalyzer ${pinnedVersion}: $($_.Exception.Message)"
         }
     }
-    elseif (-not ($failures | Where-Object { $_ -match 'not available and pinned install failed' })) {
+    elseif (-not ($failures | Where-Object { $_ -match 'pinned CI install failed|is not installed\. Install it with:' })) {
         Add-Failure "PSScriptAnalyzer $pinnedVersion is not installed"
     }
 }

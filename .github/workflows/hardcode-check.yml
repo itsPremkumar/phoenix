@@ -80,7 +80,7 @@ jobs:
         # PSScriptAnalyzer with a checked-in settings file and a dated ratchet
         # baseline. New/high-severity violations fail; existing debt is baselined.
         shell: pwsh
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File ./powershell/qa/gates/check-powershell-lint.ps1
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./powershell/qa/gates/check-powershell-lint.ps1
 
       - uses: actions/setup-node@v4
         with:
