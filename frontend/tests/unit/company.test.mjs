@@ -47,18 +47,14 @@ function fixture(respond) {
   return { calls, company: load(sources.company, { "./http": http }) };
 }
 
-// The shared client reads failure text via `response.clone().json()`, so the
-// fixture must be cloneable or the server's `detail` is silently dropped.
-const json = (body, status = 200) => {
-  const response = {
-    ok: status >= 200 && status < 300,
+// The transport reads a bounded response body stream on failures and parses
+// successful JSON through text(). Use the platform Response so both paths
+// exercise the same stream and clone behavior as fetch.
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), {
     status,
-    headers: new Map([["content-type", "application/json"]]),
-    json: async () => body,
-    text: async () => JSON.stringify(body),
-  };
-  return { ...response, clone: () => response };
-};
+    headers: { "content-type": "application/json" },
+  });
 
 const COMPANY = {
   company_id: "co-abc123",
