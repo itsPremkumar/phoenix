@@ -503,7 +503,10 @@ impl Store {
         &self,
         update: crate::WorkflowRunUpdate<'_>,
     ) -> phoenix_core::Result<bool> {
-        self.repositories.workflows.update_workflow_run(update).await
+        self.repositories
+            .workflows
+            .update_workflow_run(update)
+            .await
     }
 
     pub async fn bind_run_project(&self, id: &str, project_id: &str) -> phoenix_core::Result<bool> {
@@ -1110,6 +1113,17 @@ impl crate::WorkflowRepository for Store {
         self.repositories
             .workflows
             .list_workflow_triggers(workflow_id)
+            .await
+    }
+    async fn list_workflow_triggers_page(
+        &self,
+        workflow_ids: Option<&[String]>,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> phoenix_core::Result<crate::WorkflowTriggerPage> {
+        self.repositories
+            .workflows
+            .list_workflow_triggers_page(workflow_ids, cursor, limit)
             .await
     }
     async fn get_workflow_trigger(

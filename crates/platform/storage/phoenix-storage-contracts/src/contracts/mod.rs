@@ -291,7 +291,7 @@ pub use self::workflow::{
 };
 pub use self::workflow_repository::{
     WorkflowApprovalCommit, WorkflowApprovalCommitOutcome, WorkflowPlanApprovalOutcome,
-    WorkflowRepository, WorkflowRunUpdate,
+    WorkflowRepository, WorkflowRunUpdate, WorkflowTriggerPage, WORKFLOW_TRIGGER_PAGE_MAX,
 };
 pub use self::workforce::{
     AgentMessageRow, BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow,

@@ -3,16 +3,8 @@
 //! The standup mode renders one project's open cards from a board snapshot:
 //! in-flight counts, cards stuck in review, blocked cards, and cards due
 //! soon. The status mode renders Summary, In flight, Blocked, Due soon and
-//! Risks sections (Risk list empty until the risk assessment lands). The
-//! remaining modes share the standup body under their own header until
-//! Task 13 gives them dedicated rendering.
-//!
-//! The standup mode renders one project's open cards from a board snapshot:
-//! in-flight counts, cards stuck in review, blocked cards, and cards due
-//! soon. The status mode renders Summary, In flight, Blocked, Due soon and
-//! Risks sections (Risk list empty until the risk assessment lands). The
-//! remaining modes share the standup body under their own header until
-//! Task 13 gives them dedicated rendering.
+//! Risks. Planning, retrospective and release modes use their matching card
+//! fields and risk assessment rather than inventing history or test data.
 
 use std::collections::BTreeMap;
 
@@ -21,9 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::BoardCard;
 use crate::board_signals::deadline::parse_deadline;
+pub use crate::board_signals::risk::{ProjectRisk, RiskKind};
 use crate::brief::{Brief, BriefKind};
 use crate::policy::{parse_hhmm, ProactiveConfig};
-use crate::signal::Severity;
 
 /// The canonical `CardStatus::as_str` name of the done column.
 const DONE_STATUS: &str = "done";
@@ -37,6 +29,8 @@ const BLOCKED_STATUS: &str = "blocked";
 /// How far into the day after midnight a previous local day's standup slot
 /// may still be caught up (the midnight-wrap case in `project_standup_due`).
 const MIDNIGHT_CATCH_UP_MINUTES: u32 = 60;
+const RETRO_WINDOW_DAYS: i64 = 14;
+const COMPLETE_PROGRESS: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -81,39 +75,6 @@ impl ProjectBriefMode {
             ProjectBriefMode::Planning => "Project planning",
             ProjectBriefMode::Retro => "Project retro",
             ProjectBriefMode::Release => "Project release readiness",
-        }
-    }
-}
-
-/// One delivery risk found on a project card.
-///
-/// Minimal definition for this task; the risk assessment that produces
-/// these (and any extra fields it needs) is owned by the later risk task.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectRisk {
-    pub card_id: String,
-    pub kind: RiskKind,
-    pub detail: String,
-    pub severity: Severity,
-}
-
-/// What kind of delivery risk a [`ProjectRisk`] describes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RiskKind {
-    DeadlineMiss,
-    Stalled,
-    DependencyBlocked,
-    OverCapacity,
-}
-
-impl RiskKind {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            RiskKind::DeadlineMiss => "deadline_miss",
-            RiskKind::Stalled => "stalled",
-            RiskKind::DependencyBlocked => "dependency_blocked",
-            RiskKind::OverCapacity => "over_capacity",
         }
     }
 }
@@ -241,23 +202,17 @@ pub fn render(inputs: &ProjectBriefInputs) -> Brief {
     // --- Mode-specific additions (Task 13) ---
     if inputs.mode == ProjectBriefMode::Planning {
         // Sort open cards by (priority desc, deadline asc, updated_at asc)
-        let mut sorted: Vec<&&BoardCard> = open.iter().collect();
+        let mut sorted = open.clone();
         sorted.sort_by(|a, b| {
-            b.priority.cmp(&a.priority) // desc
-                .then_with(|| {
-                    a.deadline
-                        .as_deref()
-                        .cmp(b.deadline.as_deref()) // asc (None < Some)
-                })
-                .then_with(|| {
-                    a.updated_at
-                        .cmp(&b.updated_at) // asc
-                });
+            priority_rank(&a.priority)
+                .cmp(&priority_rank(&b.priority))
+                .then_with(|| compare_deadlines(a, b))
+                .then_with(|| compare_updated_at(a, b))
+                .then_with(|| a.id.cmp(&b.id))
         });
-        // Capacity: max_items_per_day from config (no per-column WIP limits yet)
-        let capacity = usize::from(thresholds.max_items_per_day);
-        let selected: Vec<&&BoardCard> = sorted.iter().take(capacity).collect();
-        let overflow = sorted.iter().skip(capacity).count();
+        let capacity = usize::try_from(thresholds.max_items_per_day).unwrap_or(usize::MAX);
+        let selected = sorted.iter().take(capacity).copied().collect::<Vec<_>>();
+        let overflow = sorted.len().saturating_sub(selected.len());
         sections.push(format!(
             "### Proposed for the next cycle ({})\n",
             selected.len()
@@ -273,119 +228,118 @@ pub fn render(inputs: &ProjectBriefInputs) -> Brief {
             sections.push(format!("Over capacity: {overflow}"));
         }
     } else if inputs.mode == ProjectBriefMode::Retro {
-        let retro_window = chrono::Duration::days(14);
-        let retro_cards: Vec<&&BoardCard> = open
+        let retro_window = chrono::Duration::days(RETRO_WINDOW_DAYS);
+        let retro_cards = inputs
+            .cards
             .iter()
-            .filter(|card| age_of(card, inputs.now).map_or(false, |age| age <= retro_window))
-            .collect();
-        // Count statuses within window
-        let mut status_counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for card in &retro_cards {
-            *status_counts.entry(card.status.as_str()).or_default() += 1;
-        }
-        let created = retro_cards
+            .filter(|card| is_within_window(age_of(card, inputs.now), retro_window))
+            .collect::<Vec<_>>();
+        let created = inputs
+            .cards
             .iter()
-            .filter(|c| c.status.as_str() == "created")
+            .filter(|card| {
+                is_within_window(timestamp_age(&card.created_at, inputs.now), retro_window)
+            })
             .count();
         let completed = retro_cards
             .iter()
-            .filter(|c| c.status.as_str() == "completed")
+            .filter(|card| card.status.as_str() == DONE_STATUS)
             .count();
         let blocked = retro_cards
             .iter()
-            .filter(|c| c.status.as_str() == BLOCKED_STATUS)
+            .filter(|card| card.status.as_str() == BLOCKED_STATUS)
             .count();
-        let open = retro_cards
+        let open_count = retro_cards
             .iter()
-            .filter(|c| !["created", "completed", BLOCKED_STATUS].contains(&c.status.as_str()))
+            .filter(|card| {
+                card.status.as_str() != DONE_STATUS && card.status.as_str() != BLOCKED_STATUS
+            })
             .count();
-        sections.push(format!("### Retrospective (window 14d)\n"));
-        sections.push(format!("- Created: {}\n", created));
-        sections.push(format!("- Completed: {}\n", completed));
-        sections.push(format!("- Blocked: {}\n", blocked));
-        sections.push(format!("- Open: {}\n", open));
-        // Top blocked reasons
+        sections.push(format!(
+            "### Retrospective (window {}d)\n",
+            RETRO_WINDOW_DAYS
+        ));
+        sections.push(format!("- Created: {created}\n"));
+        sections.push(format!("- Done cards updated in window: {completed}\n"));
+        sections.push(format!("- Blocked: {blocked}\n"));
+        sections.push(format!("- Open: {open_count}\n"));
+
         let mut reason_counts: BTreeMap<&str, usize> = BTreeMap::new();
         for card in &retro_cards {
-            if let Some(reason) = card.blocked_reason.as_deref() {
-                if !reason.starts_with("Blocked:") {
+            if card.status.as_str() == BLOCKED_STATUS {
+                if let Some(reason) = card
+                    .blocked_reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|reason| !reason.is_empty())
+                {
                     *reason_counts.entry(reason).or_default() += 1;
-                }
-            }
-            // Also scan history entries starting with "Blocked:"
-            for entry in &card.history {
-                if entry.starts_with("Blocked:") {
-                    let key = &entry[8..]; // strip "Blocked:"
-                    *reason_counts.entry(key).or_default() += 1;
                 }
             }
         }
         let mut top_reasons: Vec<(&str, usize)> = reason_counts.into_iter().collect();
-        top_reasons.sort_by(|a, b| b.1.cmp(&a.1));
-        let top_n = top_reasons.iter().take(3).collect::<Vec<(&str, usize)>>();
-        if !top_n.is_empty() {
+        top_reasons.sort_by(|(left_reason, left_count), (right_reason, right_count)| {
+            right_count
+                .cmp(left_count)
+                .then_with(|| left_reason.cmp(right_reason))
+        });
+        if !top_reasons.is_empty() {
             sections.push("### Top blocked reasons\n".to_string());
-            for (reason, count) in &top_n {
+            for (reason, count) in top_reasons.iter().take(3) {
                 sections.push(format!("- {} x{}\n", reason, count));
             }
         }
-        // Actions
         sections.push("### Actions\n".to_string());
-        // "split <card> (blocked N times)" for cards with multiple blocks
-        let mut blocked_counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for card in &retro_cards {
-            if card.status.as_str() == BLOCKED_STATUS {
-                let key = &card.id;
-                *blocked_counts.entry(key).or_default() += 1;
-            }
-        }
-        for (card_id, count) in &blocked_counts {
-            if *count > 1 {
-                sections.push(format!("split {} (blocked {})\n", card_id, count));
-            }
-        }
-        // "review stale <card>" for stale in_progress/review cards
         let stale_threshold = chrono::Duration::hours(i64::from(thresholds.board_stale_hours));
-        for card in &retro_cards {
-            if card.status.as_str() != "completed"
-                && card.status.as_str() != BLOCKED_STATUS
-                && age_of(card, inputs.now).map_or(false, |age| age > stale_threshold)
+        for card in &inputs.cards {
+            if is_active_status(&card.status)
+                && age_of(card, inputs.now).is_some_and(|age| age > stale_threshold)
             {
                 sections.push(format!("review stale {}\n", card.id));
             }
         }
     } else if inputs.mode == ProjectBriefMode::Release {
-        // NOT READY when any done card has no evidence/acceptance,
-        // any card is blocked, any card sits in Testing/Approval,
-        // or any card has a non-empty tests field that is not a pass marker.
         let mut issues: Vec<String> = Vec::new();
-        // Done cards without evidence/acceptance
+        if inputs.cards.is_empty() {
+            issues.push("project has no cards to verify".to_string());
+        }
         for card in &inputs.cards {
-            if card.status.as_str() == DONE_STATUS {
-                let has_evidence = card.evidence.is_some();
-                let has_acceptance = card.progress.as_deref() == Some("accepted");
-                if !has_evidence || !has_acceptance {
-                    issues.push(format!("done card {} missing evidence/acceptance", card.id));
-                }
+            if card.status.as_str() != DONE_STATUS {
+                issues.push(format!("card {} is not done", card.id));
+                continue;
+            }
+            let has_evidence = card
+                .evidence
+                .as_deref()
+                .is_some_and(|evidence| !evidence.trim().is_empty());
+            let has_acceptance = card
+                .progress
+                .is_some_and(|progress| progress.is_finite() && progress >= COMPLETE_PROGRESS);
+            if !has_evidence || !has_acceptance {
+                issues.push(format!(
+                    "done card {} missing evidence or full progress",
+                    card.id
+                ));
             }
         }
-        // Any card is blocked
-        for card in &inputs.cards {
-            if card.status.as_str() == BLOCKED_STATUS {
-                issues.push(format!("card {} is blocked", card.id));
-            }
+        for risk in &inputs.risks {
+            issues.push(format!(
+                "card {} has {} risk: {}",
+                risk.card_id,
+                risk.kind.as_str(),
+                risk.detail
+            ));
         }
-        // Any card sits in Testing/Approval
-        for card in &inputs.cards {
-            let status = card.status.as_str();
-            if status == "testing" || status == "approval" {
-                issues.push(format!("card {} sits in {}", card.id, status));
-            }
-        }
-        // Any card has non-empty tests field that is not a pass marker
-        for card in &inputs.cards {
-            if !card.tests.is_empty() && card.tests.iter().any(|t| t != "pass") {
-                issues.push(format!("card {} has non-pass tests", card.id));
+        if !inputs.risks.is_empty() {
+            sections.push(format!("### Risks ({})\n", inputs.risks.len()));
+            for risk in &inputs.risks {
+                sections.push(format!(
+                    "- `{}` {} ({}) — {}\n",
+                    risk.card_id,
+                    risk.kind.as_str(),
+                    risk.severity.as_str(),
+                    risk.detail
+                ));
             }
         }
         if !issues.is_empty() {
@@ -511,9 +465,59 @@ fn render_status(
     }
 }
 
+fn priority_rank(priority: &str) -> u8 {
+    match priority.trim().to_ascii_lowercase().as_str() {
+        "urgent" | "critical" => 0,
+        "high" => 1,
+        "medium" => 2,
+        "low" => 3,
+        _ => 4,
+    }
+}
+
+fn is_active_status(status: &str) -> bool {
+    matches!(status, "in_progress" | "review" | "testing" | "approval")
+}
+
+fn compare_deadlines(left: &BoardCard, right: &BoardCard) -> std::cmp::Ordering {
+    let left_deadline = left.deadline.as_deref().and_then(parse_deadline);
+    let right_deadline = right.deadline.as_deref().and_then(parse_deadline);
+    match (left_deadline, right_deadline) {
+        (Some(left), Some(right)) => left.cmp(&right),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
+fn compare_updated_at(left: &BoardCard, right: &BoardCard) -> std::cmp::Ordering {
+    let left_updated_at = parse_timestamp(&left.updated_at);
+    let right_updated_at = parse_timestamp(&right.updated_at);
+    match (left_updated_at, right_updated_at) {
+        (Some(left), Some(right)) => left.cmp(&right),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
+fn is_within_window(age: Option<chrono::Duration>, window: chrono::Duration) -> bool {
+    age.is_some_and(|age| age >= chrono::Duration::zero() && age <= window)
+}
+
 fn age_of(card: &BoardCard, now: DateTime<Utc>) -> Option<chrono::Duration> {
-    let updated_at = DateTime::parse_from_rfc3339(&card.updated_at).ok()?;
-    Some(now.signed_duration_since(updated_at.with_timezone(&Utc)))
+    timestamp_age(&card.updated_at, now)
+}
+
+fn timestamp_age(value: &str, now: DateTime<Utc>) -> Option<chrono::Duration> {
+    let updated_at = parse_timestamp(value)?;
+    Some(now.signed_duration_since(updated_at))
+}
+
+fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|timestamp| timestamp.with_timezone(&Utc))
 }
 
 /// Resolve an IANA timezone name the same way the scheduler cron engine
@@ -688,40 +692,170 @@ mod tests {
     }
 
     #[test]
+    fn planning_orders_cards_by_priority_then_deadline() {
+        let now = Utc::now();
+        let mut urgent = base_card("urgent", "todo", now);
+        urgent.priority = "urgent".to_string();
+        let mut high = base_card("high", "todo", now);
+        high.priority = "high".to_string();
+        let mut medium = base_card("medium", "todo", now);
+        medium.priority = "medium".to_string();
+        medium.deadline = Some((now + chrono::Duration::days(2)).to_rfc3339());
+        let mut low_later = base_card("low-later", "todo", now);
+        low_later.priority = "low".to_string();
+        low_later.deadline = Some((now + chrono::Duration::days(3)).to_rfc3339());
+        let mut low_sooner = base_card("low-sooner", "todo", now);
+        low_sooner.priority = "low".to_string();
+        low_sooner.deadline = Some((now + chrono::Duration::days(1)).to_rfc3339());
+        let inputs = ProjectBriefInputs {
+            mode: ProjectBriefMode::Planning,
+            project_id: "p1".into(),
+            project_name: "p1".into(),
+            cards: vec![low_later, medium, low_sooner, high, urgent],
+            risks: Vec::new(),
+            now,
+        };
+
+        let text = render(&inputs).text;
+        let proposal = text.split_once("### Proposed for the next cycle");
+        assert!(
+            proposal.is_some(),
+            "the planning section is present: {text}"
+        );
+        if let Some((_, proposal)) = proposal {
+            let urgent_position = proposal.find("(`urgent`)");
+            let high_position = proposal.find("(`high`)");
+            let medium_position = proposal.find("(`medium`)");
+            let low_position = proposal.find("(`low-sooner`)");
+            assert!(matches!(
+                (urgent_position, high_position, medium_position, low_position),
+                (Some(urgent), Some(high), Some(medium), Some(low))
+                    if urgent < high && high < medium && medium < low
+            ));
+            assert!(!proposal.contains("(`low-later`)"));
+            assert!(proposal.contains("Over capacity: 1"));
+        }
+    }
+
+    #[test]
+    fn retrospective_counts_canonical_statuses_and_real_timestamps() {
+        let now = Utc::now();
+        let mut created = base_card("created", "todo", now - chrono::Duration::hours(1));
+        let mut completed = base_card("completed", "done", now - chrono::Duration::hours(2));
+        completed.created_at = (now - chrono::Duration::days(20)).to_rfc3339();
+        let mut blocked = base_card("blocked", "blocked", now - chrono::Duration::hours(3));
+        blocked.created_at = (now - chrono::Duration::days(20)).to_rfc3339();
+        blocked.blocked_reason = Some("waiting on vendor".to_string());
+        let old = base_card("old", "in_progress", now - chrono::Duration::days(20));
+        created.created_at = (now - chrono::Duration::hours(1)).to_rfc3339();
+        let inputs = ProjectBriefInputs {
+            mode: ProjectBriefMode::Retro,
+            project_id: "p1".into(),
+            project_name: "p1".into(),
+            cards: vec![created, completed, blocked, old],
+            risks: Vec::new(),
+            now,
+        };
+
+        let text = render(&inputs).text;
+        assert!(text.contains("- Created: 1"));
+        assert!(text.contains("- Done cards updated in window: 1"));
+        assert!(text.contains("- Blocked: 1"));
+        assert!(text.contains("- Open: 1"));
+        assert!(text.contains("waiting on vendor x1"));
+        assert!(text.contains("review stale old"));
+    }
+
+    #[test]
+    fn release_readiness_requires_done_cards_with_evidence_and_full_progress() {
+        let now = Utc::now();
+        let todo = base_card("todo", "todo", now);
+        let todo_inputs = ProjectBriefInputs {
+            mode: ProjectBriefMode::Release,
+            project_id: "p1".into(),
+            project_name: "p1".into(),
+            cards: vec![todo],
+            risks: Vec::new(),
+            now,
+        };
+        assert!(render(&todo_inputs).text.contains("card todo is not done"));
+
+        let mut done = base_card("done", "done", now);
+        done.evidence = Some("reviewed acceptance evidence".to_string());
+        done.progress = Some(1.0);
+        let ready_inputs = ProjectBriefInputs {
+            mode: ProjectBriefMode::Release,
+            project_id: "p1".into(),
+            project_name: "p1".into(),
+            cards: vec![done.clone()],
+            risks: Vec::new(),
+            now,
+        };
+        assert!(render(&ready_inputs).text.contains("READY"));
+
+        let risk_inputs = ProjectBriefInputs {
+            mode: ProjectBriefMode::Release,
+            project_id: "p1".into(),
+            project_name: "p1".into(),
+            cards: vec![done],
+            risks: vec![ProjectRisk {
+                card_id: "done".to_string(),
+                kind: RiskKind::Stalled,
+                detail: "unresolved risk".to_string(),
+                severity: crate::signal::Severity::Notable,
+            }],
+            now,
+        };
+        let text = render(&risk_inputs).text;
+        assert!(text.contains("NOT READY"));
+        assert!(text.contains("unresolved risk"));
+    }
+
+    #[test]
     fn an_empty_project_standup_says_so_instead_of_inventing_work() {
         let brief = render(&empty_project(ProjectBriefMode::Standup));
         assert!(brief.text.contains("No open cards."));
     }
 
     #[test]
-    fn project_standup_is_due_once_per_local_day() {
-        let at = |h: u32, m: u32| Utc.with_ymd_and_hms(2026, 12, 23, h, m, 0).unwrap();
-        assert!(!project_standup_due(at(8, 59), "09:00", "UTC", None));
-        assert!(project_standup_due(at(9, 0), "09:00", "UTC", None));
+    fn project_standup_is_due_once_per_local_day() -> Result<(), &'static str> {
+        let at = |h: u32, m: u32| {
+            Utc.with_ymd_and_hms(2026, 12, 23, h, m, 0)
+                .single()
+                .ok_or("invalid test timestamp")
+        };
+        assert!(!project_standup_due(at(8, 59)?, "09:00", "UTC", None));
+        assert!(project_standup_due(at(9, 0)?, "09:00", "UTC", None));
         assert!(!project_standup_due(
-            at(9, 30),
+            at(9, 30)?,
             "09:00",
             "UTC",
             Some("2026-12-23")
         ));
         assert!(project_standup_due(
-            at(0, 10),
+            at(0, 10)?,
             "09:00",
             "UTC",
             Some("2026-12-22")
         ));
+        Ok(())
     }
 
     #[test]
-    fn a_midnight_wrap_time_is_not_missed() {
-        let at = |h: u32, m: u32| Utc.with_ymd_and_hms(2026, 12, 23, h, m, 0).unwrap();
-        assert!(project_standup_due(at(23, 31), "23:30", "UTC", None));
+    fn a_midnight_wrap_time_is_not_missed() -> Result<(), &'static str> {
+        let at = |h: u32, m: u32| {
+            Utc.with_ymd_and_hms(2026, 12, 23, h, m, 0)
+                .single()
+                .ok_or("invalid test timestamp")
+        };
+        assert!(project_standup_due(at(23, 31)?, "23:30", "UTC", None));
         assert!(project_standup_due(
-            at(0, 5),
+            at(0, 5)?,
             "23:30",
             "UTC",
             Some("2026-12-22")
         ));
+        Ok(())
     }
 
     #[test]

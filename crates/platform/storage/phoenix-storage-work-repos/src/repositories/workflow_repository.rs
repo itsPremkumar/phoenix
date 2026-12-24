@@ -1,7 +1,8 @@
 use crate::{
     WorkflowApprovalCommit, WorkflowApprovalCommitOutcome, WorkflowPlanApprovalOutcome,
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRepository, WorkflowRow, WorkflowRunEventRow,
-    WorkflowRunRow, WorkflowRunUpdate, WorkflowTriggerRow, WorkflowWorktreeRow,
+    WorkflowRunRow, WorkflowRunUpdate, WorkflowTriggerPage, WorkflowTriggerRow,
+    WorkflowWorktreeRow, WORKFLOW_TRIGGER_PAGE_MAX,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -73,12 +74,35 @@ pub struct SurrealWorkflowRepository {
 }
 
 impl SurrealWorkflowRepository {
+    const TRIGGER_CURSOR_SEPARATOR: char = '\u{1f}';
+
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
     }
 
     fn query_error(error: impl std::fmt::Display) -> crate::SurrealError {
         crate::SurrealError::Query(error.to_string())
+    }
+
+    fn trigger_page_cursor(created_at: &str, record_id: &str) -> String {
+        format!("{created_at}{}{record_id}", Self::TRIGGER_CURSOR_SEPARATOR)
+    }
+
+    fn parse_trigger_page_cursor(raw: &str) -> Result<(String, String)> {
+        if raw.len() > 2048 {
+            return Err(PhoenixError::Invalid(
+                "workflow trigger cursor exceeds the supported length".to_owned(),
+            ));
+        }
+        let (created_at, record_id) = raw
+            .split_once(Self::TRIGGER_CURSOR_SEPARATOR)
+            .ok_or_else(|| PhoenixError::Invalid("invalid workflow trigger cursor".to_owned()))?;
+        if created_at.is_empty() || record_id.is_empty() {
+            return Err(PhoenixError::Invalid(
+                "invalid workflow trigger cursor".to_owned(),
+            ));
+        }
+        Ok((created_at.to_owned(), record_id.to_owned()))
     }
 
     fn storage(error: SurrealError) -> PhoenixError {
@@ -753,12 +777,97 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         .await
     }
     async fn list_workflow_triggers(&self, id: Option<&str>) -> Result<Vec<WorkflowTriggerRow>> {
-        self.list(
-            "phoenix_workflow_trigger",
-            "($workflow = NONE OR workflow_id = $workflow) ORDER BY created_at ASC, record_id ASC",
-            vec![("workflow", crate::engine::optional(id.map(str::to_owned)))],
-        )
-        .await
+        let mut triggers = Vec::new();
+        let mut cursor = None;
+        let workflow_ids = id.map(|workflow_id| vec![workflow_id.to_owned()]);
+        loop {
+            let page = self
+                .list_workflow_triggers_page(
+                    workflow_ids.as_deref(),
+                    cursor.as_deref(),
+                    WORKFLOW_TRIGGER_PAGE_MAX,
+                )
+                .await?;
+            triggers.extend(page.triggers);
+            let Some(next_cursor) = page.next_cursor else {
+                return Ok(triggers);
+            };
+            if cursor.as_deref() == Some(next_cursor.as_str()) {
+                return Err(PhoenixError::Storage(
+                    "workflow trigger pagination returned a repeated cursor".to_owned(),
+                ));
+            }
+            cursor = Some(next_cursor);
+        }
+    }
+
+    async fn list_workflow_triggers_page(
+        &self,
+        workflow_ids: Option<&[String]>,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<WorkflowTriggerPage> {
+        let limit = limit.clamp(1, WORKFLOW_TRIGGER_PAGE_MAX);
+        let fetch = i64::try_from(limit.saturating_add(1)).map_err(|_| {
+            PhoenixError::Invalid("workflow trigger page limit is too large".to_owned())
+        })?;
+        let mut filters = Vec::new();
+        let mut bindings = vec![("limit", value(fetch))];
+        if let Some(workflow_ids) = workflow_ids {
+            filters.push("workflow_id IN $workflows");
+            bindings.push(("workflows", value(workflow_ids.to_vec())));
+        }
+        if let Some(cursor) = cursor {
+            let (created_at, record_id) = Self::parse_trigger_page_cursor(cursor)?;
+            filters.push(
+                "(created_at > $cursor_created OR \
+                 (created_at = $cursor_created AND record_id > $cursor_id))",
+            );
+            bindings.push(("cursor_created", value(created_at)));
+            bindings.push(("cursor_id", value(record_id)));
+        }
+        let where_clause = if filters.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", filters.join(" AND "))
+        };
+        let statement = format!(
+            "SELECT * FROM phoenix_workflow_trigger{where_clause} \
+             ORDER BY created_at ASC, record_id ASC LIMIT $limit;"
+        );
+        let mut records: Vec<Envelope> = self
+            .engine
+            .query_with(&statement, bindings)
+            .await
+            .map_err(Self::storage)?;
+        let next_cursor = if records.len() > limit {
+            records.truncate(limit);
+            let last = records.last().ok_or_else(|| {
+                PhoenixError::Storage(
+                    "workflow trigger page lost its cursor row after truncation".to_owned(),
+                )
+            })?;
+            let created_at = last.created_at.as_deref().ok_or_else(|| {
+                PhoenixError::Storage(format!(
+                    "workflow trigger `{}` is missing its ordering timestamp",
+                    last.record_id
+                ))
+            })?;
+            Some(Self::trigger_page_cursor(created_at, &last.record_id))
+        } else {
+            None
+        };
+        let triggers = records
+            .into_iter()
+            .map(|record| {
+                serde_json::from_str(&record.payload)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+            .collect::<Result<Vec<WorkflowTriggerRow>>>()?;
+        Ok(WorkflowTriggerPage {
+            triggers,
+            next_cursor,
+        })
     }
     async fn get_workflow_trigger(&self, id: &str) -> Result<Option<WorkflowTriggerRow>> {
         self.one("phoenix_workflow_trigger", id).await
@@ -1298,6 +1407,79 @@ mod tests {
         ));
 
         assert!(matches!(&error, PhoenixError::Storage(_)));
+    }
+
+    #[test]
+    fn workflow_trigger_cursors_reject_malformed_or_oversized_values() {
+        assert!(SurrealWorkflowRepository::parse_trigger_page_cursor("missing-separator").is_err());
+        assert!(SurrealWorkflowRepository::parse_trigger_page_cursor("\u{1f}record").is_err());
+        assert!(SurrealWorkflowRepository::parse_trigger_page_cursor("time\u{1f}").is_err());
+        assert!(SurrealWorkflowRepository::parse_trigger_page_cursor(&"x".repeat(2049)).is_err());
+    }
+
+    #[tokio::test]
+    async fn workflow_trigger_pages_are_bounded_complete_and_owner_filtered(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let engine = SurrealEngine::open_isolated().await?;
+        let repository = SurrealWorkflowRepository::new(engine);
+        for index in 0..205 {
+            let trigger = WorkflowTriggerRow {
+                id: format!("trigger-{index:03}"),
+                workflow_id: if index % 2 == 0 {
+                    "workflow-a".to_owned()
+                } else {
+                    "workflow-b".to_owned()
+                },
+                kind: "manual".to_owned(),
+                pattern: "".to_owned(),
+                enabled: true,
+                due_at: None,
+                last_fired_at: None,
+                state: "armed".to_owned(),
+                payload: "{}".to_owned(),
+                created_at: "2026-12-24T00:00:00Z".to_owned(),
+            };
+            repository.insert_workflow_trigger(&trigger).await?;
+        }
+
+        let no_workflows = Vec::new();
+        let empty_page = repository
+            .list_workflow_triggers_page(Some(no_workflows.as_slice()), None, 17)
+            .await?;
+        assert!(empty_page.triggers.is_empty());
+        assert!(empty_page.next_cursor.is_none());
+
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        let mut page_count = 0;
+        let workflow_ids = vec!["workflow-a".to_owned()];
+        loop {
+            let page = repository
+                .list_workflow_triggers_page(Some(workflow_ids.as_slice()), cursor.as_deref(), 17)
+                .await?;
+            assert!(page.triggers.len() <= 17);
+            assert!(page
+                .triggers
+                .iter()
+                .all(|trigger| trigger.workflow_id == "workflow-a"));
+            seen.extend(page.triggers.into_iter().map(|trigger| trigger.id));
+            page_count += 1;
+            let Some(next_cursor) = page.next_cursor else {
+                break;
+            };
+            assert_ne!(cursor.as_deref(), Some(next_cursor.as_str()));
+            cursor = Some(next_cursor);
+        }
+
+        assert_eq!(page_count, 7, "103 rows at 17 per page require seven pages");
+        assert_eq!(seen.len(), 103);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 103, "the cursor must not repeat a trigger");
+        let compatibility_list = repository
+            .list_workflow_triggers(Some("workflow-a"))
+            .await?;
+        assert_eq!(compatibility_list.len(), 103);
+        Ok(())
     }
 
     /// An exhausted conflict budget surfaces as a typed conflict, not as a

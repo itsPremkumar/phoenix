@@ -1,5 +1,4 @@
 use chrono::Duration;
-use chrono::Utc;
 
 use crate::board::BoardCard;
 use crate::board_signals::dependencies::analyze;
@@ -32,7 +31,6 @@ pub struct ProjectRisk {
 
 /// Assess delivery risks over the given cards using the config thresholds and
 /// the current time.
-///
 /// The algorithm mirrors the brief's intent:
 /// - **DeadlineMiss**: card has a deadline inside `board_deadline_hours` (or
 ///   overdue), and the card is not done; detail includes the projection
@@ -43,7 +41,7 @@ pub struct ProjectRisk {
 ///   from the slice (the `dependencies::analyze` output feeds this).
 /// - **OverCapacity**: any column whose WIP count exceeds its limit (reuses the
 ///   existing WIP breach detector's counts).
-pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: Utc) -> Vec<ProjectRisk> {
+pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: chrono::DateTime<chrono::Utc>) -> Vec<ProjectRisk> {
     let mut risks: Vec<ProjectRisk> = Vec::new();
     let dep_analysis = analyze(cards);
 
@@ -55,7 +53,7 @@ pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: Utc) -> Vec<Pr
         .collect();
 
     // Helper: a card's deadline is inside the window (inclusive boundary)
-    fn deadline_inside_window(card: &BoardCard, config: &ProactiveConfig, now: Utc) -> bool {
+    fn deadline_inside_window(card: &BoardCard, config: &ProactiveConfig, now: chrono::DateTime<chrono::Utc>) -> bool {
         let Some(raw) = card.deadline.as_deref() else {
             return false;
         };
@@ -69,13 +67,25 @@ pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: Utc) -> Vec<Pr
     }
 
     // Helper: card is stale (updated_at older than board_stale_hours)
-    fn is_stale(card: &BoardCard, config: &ProactiveConfig, now: Utc) -> bool {
-        // We rely on the same parse/deadline logic used by other detectors;
-        // for stale we just check the age of updated_at via the shared utility.
-        // Since BoardCard updated_at is an RFC3339 string, parse it and compare.
-        let age = now - card.updated_at;
+    fn is_stale(card: &BoardCard, config: &ProactiveConfig, now: chrono::DateTime<chrono::Utc>) -> bool {
+        // Parse the updated_at RFC3339 string and compute age
+        let updated = match chrono::DateTime::parse_from_rfc3339(&card.updated_at) {
+            Ok(dt) => dt.with_timezone(&chrono::Utc),
+            Err(_) => return false,
+        };
+        let age = now - updated;
         let stale_threshold = chrono::Duration::hours(i64::from(config.board_stale_hours));
         age > stale_threshold
+    }
+
+    fn parse_deadline(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+        let value = value.trim();
+        if let Ok(timestamp) = chrono::DateTime::parse_from_rfc3339(value) {
+            return Some(timestamp.with_timezone(&chrono::Utc));
+        }
+        let date = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
+        let end_of_day = date.and_hms_opt(23, 59, 59)?;
+        Some(chrono::DateTime::from_naive_utc_and_offset(end_of_day, chrono::Utc))
     }
 
     for card in cards {
@@ -181,16 +191,6 @@ pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: Utc) -> Vec<Pr
     risks
 }
 
-fn parse_deadline(value: &str) -> Option<chrono::DateTime<Utc>> {
-    let value = value.trim();
-    if let Ok(timestamp) = chrono::DateTime::parse_from_rfc3339(value) {
-        return Some(timestamp.with_timezone(&Utc));
-    }
-    let date = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
-    let end_of_day = date.and_hms_opt(23, 59, 59)?;
-    Some(chrono::DateTime::from_naive_utc_and_offset(end_of_day, Utc))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,35 +223,78 @@ mod tests {
         let config = ProactiveConfig::default();
         let cards = vec![
             // DeadlineMiss: card with deadline within window, not done
-            card(
-                "d1",
-                "in_progress",
-                Some(
-                    (now + chrono::Duration::hours(24)).to_rfc3339(),
-                ),
-                &[],
-            ),
+            crate::board::BoardCard {
+                id: "d1".to_string(),
+                board_id: "default".to_string(),
+                title: "d1".to_string(),
+                status: "in_progress".to_string(),
+                assignee: None,
+                priority: "medium".to_string(),
+                project_id: None,
+                company_id: None,
+                dependencies: vec![],
+                deadline: Some((now + chrono::Duration::hours(24)).to_rfc3339()),
+                blocked_reason: None,
+                evidence: None,
+                progress: None,
+                created_at: "2026-12-20T00:00:00+00:00".to_string(),
+                updated_at: "2026-12-20T00:00:00+00:00".to_string(),
+            },
             // Stalled: card in_progress older than stale threshold
-            card(
-                "d2",
-                "in_progress",
-                None,
-                &[],
-            ),
+            crate::board::BoardCard {
+                id: "d2".to_string(),
+                board_id: "default".to_string(),
+                title: "d2".to_string(),
+                status: "in_progress".to_string(),
+                assignee: None,
+                priority: "medium".to_string(),
+                project_id: None,
+                company_id: None,
+                dependencies: vec![],
+                deadline: None,
+                blocked_reason: None,
+                evidence: None,
+                progress: None,
+                created_at: "2026-12-20T00:00:00+00:00".to_string(),
+                updated_at: Utc::now() - chrono::Duration::hours(48),
+                ..Default::default()
+            },
             // DependencyBlocked: card depends on a card that is not done
-            card(
-                "d3",
-                "in_progress",
-                None,
-                &["other-card"],
-            ),
+            crate::board::BoardCard {
+                id: "d3".to_string(),
+                board_id: "default".to_string(),
+                title: "d3".to_string(),
+                status: "in_progress".to_string(),
+                assignee: None,
+                priority: "medium".to_string(),
+                project_id: None,
+                company_id: None,
+                dependencies: vec!["other-card".to_string()],
+                deadline: None,
+                blocked_reason: None,
+                evidence: None,
+                progress: None,
+                created_at: "2026-12-20T00:00:00+00:00".to_string(),
+                updated_at: "2026-12-20T00:00:00+00:00".to_string(),
+            },
             // OverCapacity: will be verified that the module compiles and runs
-            card(
-                "d4",
-                "in_progress",
-                None,
-                &[],
-            ),
+            crate::board::BoardCard {
+                id: "d4".to_string(),
+                board_id: "default".to_string(),
+                title: "d4".to_string(),
+                status: "in_progress".to_string(),
+                assignee: None,
+                priority: "medium".to_string(),
+                project_id: None,
+                company_id: None,
+                dependencies: vec![],
+                deadline: None,
+                blocked_reason: None,
+                evidence: None,
+                progress: None,
+                created_at: "2026-12-20T00:00:00+00:00".to_string(),
+                updated_at: "2026-12-20T00:00:00+00:00".to_string(),
+            },
         ];
         let risks = assess(&cards, &config, now);
         for kind in [
@@ -272,19 +315,30 @@ mod tests {
         let now = Utc::now();
         let config = ProactiveConfig::default();
         // Deadline exactly at the boundary should signal
-        let mut card = card(
-            "d5",
-            "in_progress",
-            Some((now + chrono::Duration::hours(i64::from(config.board_deadline_hours))).to_rfc3339()),
-            &[],
-        );
+        let mut card = crate::board::BoardCard {
+            id: "d5".to_string(),
+            board_id: "default".to_string(),
+            title: "d5".to_string(),
+            status: "in_progress".to_string(),
+            assignee: None,
+            priority: "medium".to_string(),
+            project_id: None,
+            company_id: None,
+            dependencies: vec![],
+            deadline: Some((now + chrono::Duration::hours(i64::from(config.board_deadline_hours))).to_rfc3339()),
+            blocked_reason: None,
+            evidence: None,
+            progress: None,
+            created_at: "2026-12-20T00:00:00+00:00".to_string(),
+            updated_at: "2026-12-20T00:00:00+00:00".to_string(),
+        };
         let risks = assess(&[card], &config, now);
         assert!(
             risks.iter().any(|r| r.kind == RiskKind::DeadlineMiss),
             "DeadlineMiss should fire for boundary deadline"
         );
         // done card with same deadline should NOT fire
-        card.status = "done";
+        card.status = "done".to_string();
         let risks = assess(&[card], &config, now);
         assert!(
             !risks.iter().any(|r| r.kind == RiskKind::DeadlineMiss),
@@ -297,9 +351,57 @@ mod tests {
         let now = Utc::now();
         let config = ProactiveConfig::default();
         let cards = vec![
-            card("owner", "in_progress", None, &["dep-not-done"]),
-            card("dep-not-done", "in_progress", None, &[]),
-            card("dep-done", "done", None, &[]),
+            crate::board::BoardCard {
+                id: "owner".to_string(),
+                board_id: "default".to_string(),
+                title: "owner".to_string(),
+                status: "in_progress".to_string(),
+                assignee: None,
+                priority: "medium".to_string(),
+                project_id: None,
+                company_id: None,
+                dependencies: vec!["dep-not-done".to_string()],
+                deadline: None,
+                blocked_reason: None,
+                evidence: None,
+                progress: None,
+                created_at: "2026-12-20T00:00:00+00:00".to_string(),
+                updated_at: "2026-12-20T00:00:00+00:00".to_string(),
+            },
+            crate::board::BoardCard {
+                id: "dep-not-done".to_string(),
+                board_id: "default".to_string(),
+                title: "dep-not-done".to_string(),
+                status: "in_progress".to_string(),
+                assignee: None,
+                priority: "medium".to_string(),
+                project_id: None,
+                company_id: None,
+                dependencies: vec![],
+                deadline: None,
+                blocked_reason: None,
+                evidence: None,
+                progress: None,
+                created_at: "2026-12-20T00:00:00+00:00".to_string(),
+                updated_at: "2026-12-20T00:00:00+00:00".to_string(),
+            },
+            crate::board::BoardCard {
+                id: "dep-done".to_string(),
+                board_id: "default".to_string(),
+                title: "dep-done".to_string(),
+                status: "done".to_string(),
+                assignee: None,
+                priority: "medium".to_string(),
+                project_id: None,
+                company_id: None,
+                dependencies: vec![],
+                deadline: None,
+                blocked_reason: None,
+                evidence: None,
+                progress: None,
+                created_at: "2026-12-20T00:00:00+00:00".to_string(),
+                updated_at: "2026-12-20T00:00:00+00:00".to_string(),
+            },
         ];
         let risks = assess(&cards, &config, now);
         assert!(
@@ -308,8 +410,40 @@ mod tests {
         );
         // If all deps are done, should not fire
         let cards2 = vec![
-            card("owner2", "in_progress", None, &["dep-done"]),
-            card("dep-done2", "done", None, &[]),
+            crate::board::BoardCard {
+                id: "owner2".to_string(),
+                board_id: "default".to_string(),
+                title: "owner2".to_string(),
+                status: "in_progress".to_string(),
+                assignee: None,
+                priority: "medium".to_string(),
+                project_id: None,
+                company_id: None,
+                dependencies: vec!["dep-done".to_string()],
+                deadline: None,
+                blocked_reason: None,
+                evidence: None,
+                progress: None,
+                created_at: "2026-12-20T00:00:00+00:00".to_string(),
+                updated_at: "2026-12-20T00:00:00+00:00".to_string(),
+            },
+            crate::board::BoardCard {
+                id: "dep-done2".to_string(),
+                board_id: "default".to_string(),
+                title: "dep-done2".to_string(),
+                status: "done".to_string(),
+                assignee: None,
+                priority: "medium".to_string(),
+                project_id: None,
+                company_id: None,
+                dependencies: vec![],
+                deadline: None,
+                blocked_reason: None,
+                evidence: None,
+                progress: None,
+                created_at: "2026-12-20T00:00:00+00:00".to_string(),
+                updated_at: "2026-12-20T00:00:00+00:00".to_string(),
+            },
         ];
         let risks2 = assess(&cards2, &config, now);
         assert!(
@@ -323,8 +457,40 @@ mod tests {
         let now = Utc::now();
         let config = ProactiveConfig::default();
         let cards = vec![
-            card("z-card", "in_progress", None, &[]),
-            card("a-card", "in_progress", None, &[]),
+            crate::board::BoardCard {
+                id: "z-card".to_string(),
+                board_id: "default".to_string(),
+                title: "z-card".to_string(),
+                status: "in_progress".to_string(),
+                assignee: None,
+                priority: "medium".to_string(),
+                project_id: None,
+                company_id: None,
+                dependencies: vec![],
+                deadline: None,
+                blocked_reason: None,
+                evidence: None,
+                progress: None,
+                created_at: "2026-12-20T00:00:00+00:00".to_string(),
+                updated_at: "2026-12-20T00:00:00+00:00".to_string(),
+            },
+            crate::board::BoardCard {
+                id: "a-card".to_string(),
+                board_id: "default".to_string(),
+                title: "a-card".to_string(),
+                status: "in_progress".to_string(),
+                assignee: None,
+                priority: "medium".to_string(),
+                project_id: None,
+                company_id: None,
+                dependencies: vec![],
+                deadline: None,
+                blocked_reason: None,
+                evidence: None,
+                progress: None,
+                created_at: "2026-12-20T00:00:00+00:00".to_string(),
+                updated_at: "2026-12-20T00:00:00+00:00".to_string(),
+            },
         ];
         let risks = assess(&cards, &config, now);
         assert_eq!(risks[0].card_id, "a-card");
