@@ -31,12 +31,14 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--repo") {
-      args.repo = argv[i + 1] ?? null;
+      if (i + 1 >= argv.length) throw new Error("--repo requires a value");
+      args.repo = argv[i + 1];
       i += 1;
     } else if (arg.startsWith("--repo=")) {
       args.repo = arg.slice("--repo=".length);
     } else if (arg === "--branch") {
-      args.branch = argv[i + 1] ?? "main";
+      if (i + 1 >= argv.length) throw new Error("--branch requires a value");
+      args.branch = argv[i + 1];
       i += 1;
     } else if (arg.startsWith("--branch=")) {
       args.branch = arg.slice("--branch=".length);
@@ -54,22 +56,45 @@ function normalizeName(name) {
 }
 
 export function extractRequiredChecks(protectionPayload) {
-  if (!protectionPayload || typeof protectionPayload !== "object") {
-    return null;
+  if (!protectionPayload || typeof protectionPayload !== "object" || Array.isArray(protectionPayload)) {
+    return { status: "unreadable", checks: null, reason: "branch protection response is not a JSON object" };
   }
-  const contexts = protectionPayload?.required_status_checks?.contexts;
+  if (!Object.prototype.hasOwnProperty.call(protectionPayload, "required_status_checks")) {
+    // Protection exists but no required status checks are configured: verifiable gap.
+    return { status: "ok", checks: [] };
+  }
+  const requiredStatusChecks = protectionPayload.required_status_checks;
+  if (requiredStatusChecks === null) {
+    return { status: "ok", checks: [] };
+  }
+  if (!requiredStatusChecks || typeof requiredStatusChecks !== "object" || Array.isArray(requiredStatusChecks)) {
+    return { status: "unreadable", checks: null, reason: "required_status_checks is malformed" };
+  }
+  const contexts = requiredStatusChecks.contexts;
   if (Array.isArray(contexts)) {
-    return contexts.map(normalizeName).filter(Boolean);
+    const invalid = contexts.find((name) => typeof name !== "string");
+    if (invalid !== undefined) {
+      return { status: "unreadable", checks: null, reason: "required_status_checks.contexts contains a non-string value" };
+    }
+    return { status: "ok", checks: contexts.map(normalizeName).filter(Boolean) };
   }
-  const checks = protectionPayload?.required_status_checks?.checks;
+  const checks = requiredStatusChecks.checks;
   if (Array.isArray(checks)) {
-    return checks
-      .map((entry) => (entry && typeof entry === "object" ? entry.context : null))
-      .filter((name) => typeof name === "string")
-      .map(normalizeName)
-      .filter(Boolean);
+    const names = [];
+    for (const entry of checks) {
+      if (!entry || typeof entry !== "object" || typeof entry.context !== "string") {
+        return { status: "unreadable", checks: null, reason: "required_status_checks.checks contains an invalid entry" };
+      }
+      const normalized = normalizeName(entry.context);
+      if (normalized) names.push(normalized);
+    }
+    return { status: "ok", checks: names };
   }
-  return null;
+  if (Object.prototype.hasOwnProperty.call(requiredStatusChecks, "contexts") || Object.prototype.hasOwnProperty.call(requiredStatusChecks, "checks")) {
+    return { status: "unreadable", checks: null, reason: "required_status_checks contexts/checks is malformed" };
+  }
+  // Present but no contexts/checks array: treat as no required checks configured.
+  return { status: "ok", checks: [] };
 }
 
 export function compareChecks(expected, actual) {
@@ -107,12 +132,12 @@ function classifyGhError(error) {
   return `gh api call failed: ${text.trim().split(/\r?\n/)[0]}`;
 }
 
-export function main(argv = process.argv.slice(2)) {
+export function main(argv = process.argv.slice(2), { fetchProtection = fetchBranchProtection } = {}) {
   let args;
   try {
     args = parseArgs(argv);
   } catch (error) {
-    console.error(`ERROR: ${error.message}`);
+    printNotVerified(error.message);
     return 2;
   }
   if (args.help) {
@@ -120,25 +145,29 @@ export function main(argv = process.argv.slice(2)) {
     return 0;
   }
   if (!args.repo || !/^[^/\s]+\/[^/\s]+$/.test(args.repo)) {
-    console.error("ERROR: --repo owner/name is required");
+    printNotVerified("--repo owner/name is required");
+    return 2;
+  }
+  if (typeof args.branch !== "string" || args.branch.trim() === "") {
+    printNotVerified("--branch must be a non-empty value");
     return 2;
   }
 
   let protection;
   try {
-    protection = fetchBranchProtection(args.repo, args.branch);
+    protection = fetchProtection(args.repo, args.branch);
   } catch (error) {
     printNotVerified(classifyGhError(error));
     return 2;
   }
 
-  const actual = extractRequiredChecks(protection);
-  if (!actual) {
-    printNotVerified("branch protection response did not contain required_status_checks");
+  const extracted = extractRequiredChecks(protection);
+  if (extracted.status !== "ok") {
+    printNotVerified(extracted.reason ?? "branch protection response was not readable");
     return 2;
   }
 
-  const result = compareChecks(REQUIRED_CHECKS, actual);
+  const result = compareChecks(REQUIRED_CHECKS, extracted.checks);
   if (result.ok) {
     console.log(`OK: required checks match (${REQUIRED_CHECKS.length}) for ${args.repo}@${args.branch}`);
     return 0;

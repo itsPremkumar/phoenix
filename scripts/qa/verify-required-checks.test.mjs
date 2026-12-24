@@ -40,11 +40,32 @@ test("parseArgs accepts repo and branch", () => {
   assert.deepEqual(parseArgs(["--repo=owner/name"]), { repo: "owner/name", branch: "main" });
 });
 
+test("parseArgs rejects missing flag values", () => {
+  assert.throws(() => parseArgs(["--repo"]), /--repo requires a value/);
+  assert.throws(() => parseArgs(["--branch"]), /--branch requires a value/);
+});
+
 test("extractRequiredChecks reads contexts from branch protection payload", () => {
-  const names = extractRequiredChecks({
+  const result = extractRequiredChecks({
     required_status_checks: { contexts: ["Secret leak scan", "CodeQL (JavaScript/TypeScript)"] },
   });
-  assert.deepEqual(names, ["Secret leak scan", "CodeQL (JavaScript/TypeScript)"]);
+  assert.deepEqual(result, { status: "ok", checks: ["Secret leak scan", "CodeQL (JavaScript/TypeScript)"] });
+});
+
+test("extractRequiredChecks treats missing required_status_checks as verifiable empty (no checks configured)", () => {
+  const result = extractRequiredChecks({ enforce_admins: { enabled: true } });
+  assert.deepEqual(result, { status: "ok", checks: [] });
+});
+
+test("extractRequiredChecks treats null required_status_checks as verifiable empty", () => {
+  const result = extractRequiredChecks({ required_status_checks: null });
+  assert.deepEqual(result, { status: "ok", checks: [] });
+});
+
+test("extractRequiredChecks marks malformed payloads as unreadable", () => {
+  assert.equal(extractRequiredChecks(null).status, "unreadable");
+  assert.equal(extractRequiredChecks({ required_status_checks: { contexts: "nope" } }).status, "unreadable");
+  assert.equal(extractRequiredChecks({ required_status_checks: { checks: [{ nope: true }] } }).status, "unreadable");
 });
 
 test("compareChecks reports missing and unexpected checks", () => {
@@ -54,7 +75,7 @@ test("compareChecks reports missing and unexpected checks", () => {
   assert.deepEqual(result.extra, ["c"]);
 });
 
-test("main returns 2 when repo is missing (not verified / usage error)", () => {
+test("main returns 2 when repo is missing (not verified)", () => {
   const messages = [];
   const originalError = console.error;
   console.error = (msg) => messages.push(String(msg));
@@ -63,7 +84,64 @@ test("main returns 2 when repo is missing (not verified / usage error)", () => {
   } finally {
     console.error = originalError;
   }
+  assert.ok(messages.some((line) => line.includes("NOT VERIFIED")));
   assert.ok(messages.some((line) => line.includes("--repo")));
+});
+
+test("main returns 1 when required status checks are not configured (verifiable mismatch)", () => {
+  const errors = [];
+  const logs = [];
+  const originalError = console.error;
+  const originalLog = console.log;
+  console.error = (msg) => errors.push(String(msg));
+  console.log = (msg) => logs.push(String(msg));
+  try {
+    const code = main(["--repo", "owner/name", "--branch", "main"], {
+      fetchProtection: () => ({ enforce_admins: { enabled: true } }),
+    });
+    assert.equal(code, 1);
+  } finally {
+    console.error = originalError;
+    console.log = originalLog;
+  }
+  assert.ok(errors.some((line) => line.includes("MISMATCH")));
+  assert.ok(errors.some((line) => line.includes("Secret leak scan")));
+  assert.equal(logs.length, 0);
+});
+
+test("main returns 0 when required checks match exactly", () => {
+  const errors = [];
+  const logs = [];
+  const originalError = console.error;
+  const originalLog = console.log;
+  console.error = (msg) => errors.push(String(msg));
+  console.log = (msg) => logs.push(String(msg));
+  try {
+    const code = main(["--repo", "owner/name", "--branch", "main"], {
+      fetchProtection: () => ({ required_status_checks: { contexts: [...REQUIRED_CHECKS] } }),
+    });
+    assert.equal(code, 0);
+  } finally {
+    console.error = originalError;
+    console.log = originalLog;
+  }
+  assert.deepEqual(errors, []);
+  assert.ok(logs.some((line) => line.includes("OK: required checks match")));
+});
+
+test("main returns 2 when protection payload is malformed (not verified)", () => {
+  const errors = [];
+  const originalError = console.error;
+  console.error = (msg) => errors.push(String(msg));
+  try {
+    const code = main(["--repo", "owner/name", "--branch", "main"], {
+      fetchProtection: () => ({ required_status_checks: { contexts: "nope" } }),
+    });
+    assert.equal(code, 2);
+  } finally {
+    console.error = originalError;
+  }
+  assert.ok(errors.some((line) => line.includes("NOT VERIFIED")));
 });
 
 test("CLI reports not verified when gh is unavailable", () => {
