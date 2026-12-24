@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-events"
+publish = false
 description = "The durable event log, the live stream contract and the security audit trail"
 version.workspace = true
 edition.workspace = true

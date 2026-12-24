@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-subagents"
+publish = false
 description = "Shared subagent budgets, lifecycle, lineage and plugin extension contracts"
 version.workspace = true
 edition.workspace = true

@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-verification-harness"
+publish = false
 description = "Verification Harness for Phoenix"
 version.workspace = true
 edition = "2021"

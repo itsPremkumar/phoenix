@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-channels"
+publish = false
 description = "Messaging channels: the manager, the adapters and the delivery outbox"
 version.workspace = true
 edition.workspace = true

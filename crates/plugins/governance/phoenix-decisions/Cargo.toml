@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-decisions"
+publish = false
 description = "Exact-decision reuse: a ring of decisions the runtime already made"
 version.workspace = true
 edition.workspace = true

@@ -9,16 +9,29 @@ all-features = true
 
 [advisories]
 version = 2
-# Known vulnerability advisories. The ignore list is intentionally empty.
-ignore = []
+# Known vulnerability advisories remain denied (zero CVE ignores).
+# Only non-vulnerability transitive `unmaintained` notices are listed below.
+ignore = [
+    { id = "RUSTSEC-2024-0384", reason = "unmaintained notice (not a vulnerability): transitive `instant` crate" },
+    { id = "RUSTSEC-2024-0449", reason = "unmaintained notice (not a vulnerability): transitive `unsafe-libyaml` crate" },
+    { id = "RUSTSEC-2025-0012", reason = "unmaintained notice (not a vulnerability): transitive `backoff` crate" },
+    { id = "RUSTSEC-2026-0192", reason = "unmaintained notice (not a vulnerability): transitive `ttf-parser` crate" },
+    { id = "RUSTSEC-2026-0370", reason = "unmaintained notice (not a vulnerability): transitive `zvariant` crate" },
+    { id = "RUSTSEC-2026-0371", reason = "unmaintained notice (not a vulnerability): transitive `zbus_names` crate" },
+    { id = "RUSTSEC-2026-0372", reason = "unmaintained notice (not a vulnerability): transitive `zvariant_derive` crate" },
+    { id = "RUSTSEC-2026-0542", reason = "unmaintained notice (not a vulnerability): transitive `humantime` crate" },
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained notice (not a vulnerability): `chrono` workspace datetime dependency" },
+    { id = "RUSTSEC-2026-0555", reason = "unmaintained notice (not a vulnerability): `chrono-tz` workspace timezone dependency" },
+]
 # A yanked crate must be upgraded, never silently tolerated.
 yanked = "deny"
 
 [bans]
 multiple-versions = "warn"
-# A `*` version requirement is never acceptable in a manifest.
-# NOTE: currently fails because workspace path dependencies omit `version`.
+# A `*` version requirement is never acceptable for external dependencies,
+# while local workspace path dependencies inherit the workspace version via path.
 wildcards = "deny"
+allow-wildcard-paths = true
 highlight = "all"
 
 [licenses]
@@ -56,6 +69,10 @@ crate = "surrealdb"
 expression = "BUSL-1.1"
 license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
 [[licenses.clarify]]
+crate = "surrealdb-cbor"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+[[licenses.clarify]]
 crate = "surrealdb-cnf"
 expression = "BUSL-1.1"
 license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
@@ -96,6 +113,9 @@ license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
 crate = "surrealdb"
 allow = ["BUSL-1.1"]
 [[licenses.exceptions]]
+crate = "surrealdb-cbor"
+allow = ["BUSL-1.1"]
+[[licenses.exceptions]]
 crate = "surrealdb-cnf"
 allow = ["BUSL-1.1"]
 [[licenses.exceptions]]
@@ -122,6 +142,11 @@ allow = ["BUSL-1.1"]
 [[licenses.exceptions]]
 crate = "surrealdb-types-derive"
 allow = ["BUSL-1.1"]
+
+# Permissive bzip2 license used by libbz2-rs-sys (via bzip2 -> zip -> calamine).
+[[licenses.exceptions]]
+crate = "libbz2-rs-sys"
+allow = ["bzip2-1.0.6"]
 
 # CA trust-store data crates; CDLA-Permissive-2.0 covers the certificate data.
 [[licenses.exceptions]]

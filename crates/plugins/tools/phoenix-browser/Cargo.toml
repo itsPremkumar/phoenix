@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-browser"
+publish = false
 description = "Browser automation over the Chrome DevTools Protocol (Obscura default engine, Chromium fallback)"
 version.workspace = true
 edition.workspace = true

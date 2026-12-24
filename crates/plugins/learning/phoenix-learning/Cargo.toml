@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-learning"
+publish = false
 description = "The learning loop: nudges, skill authoring, curation, ledger and the learning graph"
 version.workspace = true
 edition.workspace = true

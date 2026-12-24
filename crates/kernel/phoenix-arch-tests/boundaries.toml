@@ -587,6 +587,12 @@ depends_on = [
     "phoenix-core",
 ]
 
+[crates.phoenix-computer-use]
+depends_on = [
+    "phoenix-core",
+    "phoenix-plugin-sdk",
+]
+
 [crates.phoenix-config]
 depends_on = [
     "phoenix-core",
@@ -822,10 +828,12 @@ depends_on = [
     "phoenix-channels",
     "phoenix-company",
     "phoenix-company-workspace",
+    "phoenix-computer-use",
     "phoenix-config",
     "phoenix-core",
     "phoenix-decisions",
     "phoenix-desktop-control",
+    "phoenix-desktop-hud",
     "phoenix-desktop-native",
     "phoenix-desktop-types",
     "phoenix-evolution",
@@ -833,6 +841,7 @@ depends_on = [
     "phoenix-goals-core",
     "phoenix-governance",
     "phoenix-graph-engine",
+    "phoenix-grounding",
     "phoenix-groupchat",
     "phoenix-kanban",
     "phoenix-learning",

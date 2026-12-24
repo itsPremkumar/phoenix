@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-security"
+publish = false
 description = "Permission policy, secret handling, path jails and egress guards, plus trust classes, credential plans, OS keyring, principals/identity, the execpolicy rules engine, process hardening and the bwrap sandbox launcher (the former phoenix-trust, phoenix-secrets, phoenix-keyring-store, phoenix-identity, phoenix-execpolicy, phoenix-process-hardening and phoenix-bwrap crates)"
 version.workspace = true
 edition.workspace = true
@@ -8,6 +9,7 @@ license.workspace = true
 
 [[bin]]
 name = "bwrap"
+publish = false
 path = "./src/bin/bwrap.rs"
 
 # `harness = false` so `main` runs on the initial thread: the environment
@@ -16,6 +18,7 @@ path = "./src/bin/bwrap.rs"
 # a green run on Windows is not coverage.
 [[test]]
 name = "premain_hardening_unix"
+publish = false
 path = "tests/premain_hardening.rs"
 harness = false
 

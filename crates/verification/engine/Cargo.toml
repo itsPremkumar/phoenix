@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-verification-engine"
+publish = false
 description = "Formal Verification Engine for Phoenix"
 version.workspace = true
 edition = "2021"

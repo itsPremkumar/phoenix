@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-plugin-sdk"
+publish = false
 description = "Lightweight contracts for Phoenix's linked Rust plugins"
 version.workspace = true
 edition.workspace = true

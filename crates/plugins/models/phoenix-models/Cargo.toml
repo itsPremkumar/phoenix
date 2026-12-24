@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-models"
+publish = false
 description = "Provider-independent LLM abstraction, adapters, routing and usage accounting, plus the live model catalog and the provider adapter suite (the former phoenix-model-catalog and phoenix-providers crates)"
 version.workspace = true
 edition.workspace = true
@@ -76,8 +77,10 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [[example]]
 name = "streaming"
+publish = false
 required-features = ["rustls-tls"]
 
 [[example]]
 name = "openai_live"
+publish = false
 required-features = ["live-websocket", "rustls-tls"]

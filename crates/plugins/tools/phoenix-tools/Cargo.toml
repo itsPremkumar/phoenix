@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-tools"
+publish = false
 description = "Typed tool registry, permission enforcement and builtin tools"
 version.workspace = true
 edition.workspace = true

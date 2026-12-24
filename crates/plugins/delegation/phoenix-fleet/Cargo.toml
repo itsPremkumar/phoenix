@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-fleet"
+publish = false
 description = "Subagent fleet fan-out, barrier synchronization, hierarchical supervisor trees, and delegation"
 version.workspace = true
 edition.workspace = true

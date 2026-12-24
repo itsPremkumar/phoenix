@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-swarm"
+publish = false
 description = "Secure worker identity, fenced task leases, peer messaging, shared context, self-organizing planning, operator telemetry, and the swarms multi-agent orchestration surface (agents, structures, workflows) for Phoenix swarms"
 version.workspace = true
 edition.workspace = true

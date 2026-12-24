@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-desktop-control"
+publish = false
 description = "Desktop control session owner, safety gates and local review for Phoenix"
 version.workspace = true
 edition.workspace = true

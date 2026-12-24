@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-company-workspace"
+publish = false
 description = "Multi-company workspace: companies, bots, projects, boards and rooms in one scoped model"
 version.workspace = true
 edition.workspace = true

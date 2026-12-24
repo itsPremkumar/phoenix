@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-plugins"
+publish = false
 description = "Composable, lifecycle-managed extensions for Phoenix"
 version.workspace = true
 edition.workspace = true

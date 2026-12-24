@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-orchestrator"
+publish = false
 description = "Goal decomposition, dependency scheduling, subagents and synthesis"
 version.workspace = true
 edition.workspace = true
@@ -40,8 +41,10 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [[test]]
 name = "surreal_task_scheduler"
+publish = false
 path = "../../../../tests/crates/phoenix-orchestrator/surreal_task_scheduler.rs"
 
 [[test]]
 name = "surreal_agent_executor"
+publish = false
 path = "../../../../tests/crates/phoenix-orchestrator/surreal_agent_executor.rs"

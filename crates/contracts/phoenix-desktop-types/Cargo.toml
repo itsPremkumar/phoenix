@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-desktop-types"
+publish = false
 description = "Platform-independent desktop embodiment contracts for Phoenix"
 version.workspace = true
 edition.workspace = true

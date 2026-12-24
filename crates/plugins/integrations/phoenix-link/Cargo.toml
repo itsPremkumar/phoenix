@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-link"
+publish = false
 description = "Phoenix Link - worldwide end-to-end-encrypted agent-to-agent messaging over public relays"
 version.workspace = true
 edition.workspace = true

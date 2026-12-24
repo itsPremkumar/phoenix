@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-verification-specifications"
+publish = false
 description = "Specification Generator for Phoenix Rust code"
 version.workspace = true
 edition = "2021"

@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-apply-patch"
+publish = false
 description = "Lenient parser and sequential applier for the apply_patch text format"
 version.workspace = true
 edition.workspace = true

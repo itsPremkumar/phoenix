@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-verification-evidence"
+publish = false
 description = "Verification Evidence Manager for Phoenix"
 version.workspace = true
 edition = "2021"

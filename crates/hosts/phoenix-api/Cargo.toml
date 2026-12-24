@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-api"
+publish = false
 description = "HTTP/SSE transport for the Phoenix runtime"
 version.workspace = true
 edition.workspace = true
@@ -112,98 +113,122 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [[test]]
 name = "estop_authority"
+publish = false
 path = "../../../tests/crates/phoenix-api/estop_authority.rs"
 
 [[test]]
 name = "input_polish"
+publish = false
 path = "../../../tests/crates/phoenix-api/input_polish.rs"
 
 [[test]]
 name = "surreal_agent_memory_routes"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_agent_memory_routes.rs"
 
 [[test]]
 name = "surreal_approvals"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_approvals.rs"
 
 [[test]]
 name = "surreal_assistants"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_assistants.rs"
 
 [[test]]
 name = "surreal_audit"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_audit.rs"
 
 [[test]]
 name = "surreal_conversations"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_conversations.rs"
 
 [[test]]
 name = "surreal_cron"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_cron.rs"
 
 [[test]]
 name = "surreal_evolution"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_evolution.rs"
 
 [[test]]
 name = "surreal_group_graph"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_group_graph.rs"
 
 [[test]]
 name = "surreal_learning"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_learning.rs"
 
 [[test]]
 name = "surreal_mod_kernel"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_mod_kernel.rs"
 
 [[test]]
 name = "surreal_operations"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_operations.rs"
 
 [[test]]
 name = "surreal_peers"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_peers.rs"
 
 [[test]]
 name = "surreal_projects"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_projects.rs"
 
 [[test]]
 name = "surreal_queue"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_queue.rs"
 
 [[test]]
 name = "surreal_repair"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_repair.rs"
 
 [[test]]
 name = "surreal_run_messages"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_run_messages.rs"
 
 [[test]]
 name = "surreal_scheduled_jobs"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_scheduled_jobs.rs"
 
 [[test]]
 name = "surreal_session_search"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_session_search.rs"
 
 [[test]]
 name = "surreal_skills"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_skills.rs"
 
 [[test]]
 name = "surreal_thread_run_inspection"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_thread_run_inspection.rs"
 
 [[test]]
 name = "surreal_workflows"
+publish = false
 path = "../../../tests/crates/phoenix-api/surreal_workflows.rs"
 
 [[test]]
 name = "workforce"
+publish = false
 path = "../../../tests/crates/phoenix-api/workforce.rs"
 
 

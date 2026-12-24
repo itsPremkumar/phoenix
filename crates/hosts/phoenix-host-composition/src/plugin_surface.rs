@@ -27,9 +27,17 @@ pub(crate) const DESKTOP_NATIVE_PLUGIN_ID: &str = "phoenix.desktop.native";
 #[cfg(feature = "desktop")]
 pub(crate) const DESKTOP_CONTROL_PLUGIN_ID: &str = "phoenix.desktop.control";
 #[cfg(feature = "desktop")]
+pub(crate) const DESKTOP_GROUNDING_PLUGIN_ID: &str = "phoenix.grounding";
+#[cfg(feature = "desktop")]
+pub(crate) const COMPUTER_USE_PLUGIN_ID: &str = "phoenix.computer_use.core";
+#[cfg(feature = "desktop")]
 pub(crate) const DESKTOP_DRIVER_SERVICE: &str = "phoenix.desktop.driver";
 #[cfg(feature = "desktop")]
 pub(crate) const DESKTOP_CONTROL_SERVICE: &str = "phoenix.desktop.control";
+#[cfg(feature = "desktop")]
+pub(crate) const DESKTOP_GROUNDING_SERVICE: &str = "phoenix.grounding";
+#[cfg(feature = "desktop")]
+pub(crate) const COMPUTER_USE_PLUGIN_ROUTE: &str = "/api/plugins/phoenix.computer_use.core/v1";
 
 pub(crate) const DELEGATION_REGISTRY_PLUGIN_ID: &str = "phoenix.subagents.provider_registry";
 pub(crate) const DELEGATION_REGISTRY_SERVICE: &str = "phoenix.subagents.provider_registry";
@@ -77,6 +85,20 @@ pub(crate) const SURFACE: &[(&str, &str, &str, bool)] = &[
         DESKTOP_CONTROL_PLUGIN_ID,
         DESKTOP_CONTROL_SERVICE,
         "service",
+        false,
+    ),
+    #[cfg(feature = "desktop")]
+    (
+        DESKTOP_GROUNDING_PLUGIN_ID,
+        DESKTOP_GROUNDING_SERVICE,
+        "service",
+        false,
+    ),
+    #[cfg(feature = "desktop")]
+    (
+        COMPUTER_USE_PLUGIN_ID,
+        COMPUTER_USE_PLUGIN_ROUTE,
+        "route",
         false,
     ),
     (

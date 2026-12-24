@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-contracts"
+publish = false
 description = "The contract shapes the operator UI reads, and the rules that produce them"
 version.workspace = true
 edition.workspace = true

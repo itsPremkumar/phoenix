@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-governance"
+publish = false
 description = "Safety governance, immutable audit trail, side-effect journal, e-stop and automated self-repair plugin"
 version.workspace = true
 edition.workspace = true

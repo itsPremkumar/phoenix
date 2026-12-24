@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-scheduler"
+publish = false
 description = "Scheduled jobs: durable storage, at-most-once dispatch and the scheduler loop, plus the cron tool/plugin and the automations engine (the former phoenix-cron and phoenix-automations crates)"
 version.workspace = true
 edition.workspace = true

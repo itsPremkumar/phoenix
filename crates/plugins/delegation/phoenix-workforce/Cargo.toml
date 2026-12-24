@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-workforce"
+publish = false
 description = "Autonomous agent workforce roster, emergency war rooms, and specialist councils"
 version.workspace = true
 edition.workspace = true

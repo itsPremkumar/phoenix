@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-groupchat"
+publish = false
 description = "Multi-agent group chat and peer message exchange plugin for Phoenix"
 version.workspace = true
 edition.workspace = true

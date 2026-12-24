@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-bot"
+publish = false
 description = "Autonomous specialist bot profiles, capabilities, health monitoring, and workforce plugin"
 version.workspace = true
 edition.workspace = true

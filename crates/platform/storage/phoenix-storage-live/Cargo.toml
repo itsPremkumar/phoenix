@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-storage-live"
+publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true

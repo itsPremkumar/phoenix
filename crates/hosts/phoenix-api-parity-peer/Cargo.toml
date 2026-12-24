@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-api-parity-peer"
+publish = false
 description = "Peer-to-peer parity HTTP routes extracted from phoenix-api"
 version.workspace = true
 edition.workspace = true

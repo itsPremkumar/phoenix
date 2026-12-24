@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-projects"
+publish = false
 description = "Enterprise Project OS, Multi-Agent Collaboration, Crew Operations, and Living Specs Plugin"
 version.workspace = true
 edition.workspace = true

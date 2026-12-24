@@ -1,5 +1,6 @@
-﻿[package]
+[package]
 name = "phoenix-proactive"
+publish = false
 description = "The proactive agent engine: signals, judgment, watch rules, briefs and approval-gated actions"
 version.workspace = true
 edition.workspace = true

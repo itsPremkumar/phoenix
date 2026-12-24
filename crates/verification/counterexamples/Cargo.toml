@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-verification-counterexamples"
+publish = false
 description = "Counterexample Manager for Phoenix Formal Verification"
 version.workspace = true
 edition = "2021"

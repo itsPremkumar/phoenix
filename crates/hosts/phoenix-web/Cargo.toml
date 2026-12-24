@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-web"
+publish = false
 description = "Keyless live web: multi-backend search, page extraction, crawling, feeds and archives"
 version.workspace = true
 edition.workspace = true

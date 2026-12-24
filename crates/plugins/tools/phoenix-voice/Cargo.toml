@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-voice"
+publish = false
 description = "Speech to text and text to speech, with a fallback chain"
 version.workspace = true
 edition.workspace = true

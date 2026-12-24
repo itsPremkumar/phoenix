@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-sandbox"
+publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +11,7 @@ description = "OS-enforced process sandboxing: policy, backend detection and pla
 
 [[bin]]
 name = "phoenix-sandbox-run"
+publish = false
 path = "./src/bin/phoenix-sandbox-run.rs"
 
 [dependencies]

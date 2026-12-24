@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-evals"
+publish = false
 description = "Evaluation harnesses: compaction recall, trajectory compression, batch runs and more"
 version.workspace = true
 edition.workspace = true

@@ -1857,6 +1857,36 @@ fn compose_desktop_plugins(
             .or_default()
             .order = 1;
     }
+    let grounding_composed = config
+        .plugins
+        .get(phoenix_grounding::PLUGIN_ID)
+        .is_none_or(|activation| activation.enabled);
+    if grounding_composed {
+        add_builtin_plugin(
+            plugins,
+            plugin_config,
+            phoenix_grounding::GroundingPlugin::default(),
+        )?;
+        plugin_config
+            .entry(phoenix_grounding::PLUGIN_ID.to_string())
+            .or_default()
+            .order = 1;
+    }
+    if config
+        .plugins
+        .get(phoenix_computer_use::plugin::PLUGIN_ID)
+        .is_none_or(|activation| activation.enabled)
+    {
+        add_builtin_plugin(
+            plugins,
+            plugin_config,
+            phoenix_computer_use::ComputerUsePlugin::new(),
+        )?;
+        plugin_config
+            .entry(phoenix_computer_use::plugin::PLUGIN_ID.to_string())
+            .or_default()
+            .order = 1;
+    }
     add_builtin_plugin(
         plugins,
         plugin_config,
@@ -1872,6 +1902,11 @@ fn compose_desktop_plugins(
         activation
             .accessible_services
             .insert(phoenix_desktop_hud::HUD_SERVICE.to_string());
+    }
+    if grounding_composed {
+        activation
+            .accessible_services
+            .insert(phoenix_grounding::GROUNDING_SERVICE.to_string());
     }
     // The storage runtime's owner-scoped desktop repository is registered by
     // the host (see `register_desktop_repository_service`); the control

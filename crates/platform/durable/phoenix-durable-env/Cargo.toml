@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-durable-env"
+publish = false
 description = "Execution environments for Phoenix Durable: the ProcessEnv implementation of the ExecutionEnv contract"
 version.workspace = true
 edition.workspace = true

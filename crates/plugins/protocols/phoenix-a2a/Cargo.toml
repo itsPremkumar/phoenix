@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-a2a"
+publish = false
 description = "Agent-to-Agent compatibility surface (agent card + JSON-RPC subset)"
 version.workspace = true
 edition.workspace = true

@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-session-format"
+publish = false
 description = "Versioned session document format with adjacent generation migrations"
 version.workspace = true
 edition.workspace = true

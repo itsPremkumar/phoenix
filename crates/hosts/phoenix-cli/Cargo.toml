@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-cli"
+publish = false
 description = "Phoenix command line interface"
 version.workspace = true
 edition.workspace = true
@@ -8,12 +9,14 @@ license.workspace = true
 
 [[bin]]
 name = "phoenix"
+publish = false
 path = "./src/main.rs"
 
 # The same runtime entry point under a separate opt-in filename. On Windows a
 # running phoenix.exe is locked; isolated validation must not overwrite or stop it.
 [[bin]]
 name = "phoenix-verification"
+publish = false
 path = "./src/verification_main.rs"
 required-features = ["verification-runtime"]
 

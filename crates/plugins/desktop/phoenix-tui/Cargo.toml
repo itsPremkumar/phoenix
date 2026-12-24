@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-tui"
+publish = false
 description = "Phoenix terminal UI: style/theme, renderer, permission prompts, session picker, usage overlay, visual debug, terminal detection, tool display, terminal workspace, ANSI helpers and the palette (the former phoenix-tui-* , phoenix-terminal-* , phoenix-ansi-escape and phoenix-palette crates)"
 version.workspace = true
 edition = "2024"

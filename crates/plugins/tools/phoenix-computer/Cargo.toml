@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-computer"
+publish = false
 description = "OS GUI automation, desktop control, and screenshot plugin for Phoenix"
 version.workspace = true
 edition.workspace = true

@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-code-mode"
+publish = false
 description = "Sandboxed JavaScript runtime for Code Mode tool orchestration"
 version.workspace = true
 edition.workspace = true

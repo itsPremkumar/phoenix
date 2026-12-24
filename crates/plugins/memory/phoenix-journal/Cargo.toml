@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-journal"
+publish = false
 description = "Agent work journal, task receipts, and audit log plugin for Phoenix"
 version.workspace = true
 edition.workspace = true

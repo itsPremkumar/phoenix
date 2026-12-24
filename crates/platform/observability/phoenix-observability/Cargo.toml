@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-observability"
+publish = false
 description = "Structured logging, metrics and event fan-out"
 version.workspace = true
 edition.workspace = true
