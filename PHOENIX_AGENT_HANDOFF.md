@@ -1104,3 +1104,21 @@ Revision: worktree at `a540789e` plus uncommitted startup-recovery changes (no c
   store. Then run the workspace check/Clippy/doc matrix, relevant frontend
   verification, and the integrated journey on main. Record actual test counts
   and exit codes before treating any family as verified.
+
+## 2026-12-24 project brief compile repair
+
+- After integration, the isolated command
+  `cargo test --locked -p phoenix-api-evolution --test bot_learning_routes -j 1`
+  failed with exit 101 before running tests. Compilation found malformed branch
+  delimiters in `crates/plugins/proactive/phoenix-proactive/src/brief_project.rs`.
+- Repaired the Planning/Retro/Release branch delimiters. `rustfmt --edition
+  2024 --check crates/plugins/proactive/phoenix-proactive/src/brief_project.rs`
+  and `git diff --check` both exited 0. Committed the fix on `main` as
+  `6ecaafb55a4bbd6e976731fec002f67252995c54`. The isolated test has not yet
+  been rerun against this revision.
+- Keep the independent run
+  `cargo test -p phoenix-api --test bot_isolation_suite -j 1 --
+  bot_settings_are_owner_scoped --exact --nocapture` (PID 21896; child rustc
+  PID 4404 at the last check) untouched. Wait for it to exit before starting
+  another Cargo command. Then rerun the isolated learning-route test above and
+  record its actual test count and exit code.
