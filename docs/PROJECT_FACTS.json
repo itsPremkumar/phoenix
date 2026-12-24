@@ -30,10 +30,10 @@
     "authority": "config/versions.json"
   },
   "workspace": {
-    "crate_manifests_under_crates": 176,
-    "phoenix_crates": 174,
+    "crate_manifests_under_crates": 182,
+    "phoenix_crates": 180,
     "vendored_crates": 2,
-    "explicit_members": 158,
+    "explicit_members": 160,
     "effective_members": 168,
     "kernel_crates": 7,
     "contracts_crates": 11,
