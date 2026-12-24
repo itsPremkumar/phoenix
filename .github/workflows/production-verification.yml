@@ -54,6 +54,7 @@ jobs:
         with:
           bun-version: ${{ steps.versions.outputs.bun }}
       - name: Install the tested Rust toolchain
+        shell: pwsh
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
         run: |
@@ -360,6 +361,7 @@ jobs:
         with:
           bun-version: ${{ steps.versions.outputs.bun }}
       - name: Install the tested Rust toolchain
+        shell: pwsh
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
         run: |

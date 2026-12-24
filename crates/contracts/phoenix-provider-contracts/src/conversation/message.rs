@@ -715,8 +715,7 @@ impl From<ContentBlock> for MessageContentBlock {
             }
             ContentBlock::Audio(audio) => MessageContentBlock::text(format!(
                 "[[PHOENIX_AUDIO:{}:{}]]",
-                audio.mime_type,
-                audio.data
+                audio.mime_type, audio.data
             )),
             _ => MessageContentBlock::text("[Unsupported content]"),
         }
@@ -742,8 +741,7 @@ impl From<PromptMessage> for Message {
             }
             ContentBlock::Audio(audio) => MessageContentBlock::text(format!(
                 "[[PHOENIX_AUDIO:{}:{}]]",
-                audio.mime_type,
-                audio.data
+                audio.mime_type, audio.data
             )),
             _ => MessageContentBlock::text("[Unsupported content]"),
         };
