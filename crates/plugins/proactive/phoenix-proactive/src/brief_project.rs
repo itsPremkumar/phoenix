@@ -268,18 +268,15 @@ pub fn render(inputs: &ProjectBriefInputs) -> Brief {
                 "- **{}** (`{}`) — priority {} deadline {raw}\n",
                 card.title, card.id, card.priority
             ));
-        });
+        }
         if overflow > 0 {
             sections.push(format!("Over capacity: {overflow}"));
         }
-    else if inputs.mode == ProjectBriefMode::Retro {
+    } else if inputs.mode == ProjectBriefMode::Retro {
         let retro_window = chrono::Duration::days(14);
         let retro_cards: Vec<&&BoardCard> = open
             .iter()
-            .filter(|card| {
-                age_of(card, inputs.now)
-                    .map_or(false, |age| age <= retro_window)
-            })
+            .filter(|card| age_of(card, inputs.now).map_or(false, |age| age <= retro_window))
             .collect();
         // Count statuses within window
         let mut status_counts: BTreeMap<&str, usize> = BTreeMap::new();
@@ -298,7 +295,10 @@ pub fn render(inputs: &ProjectBriefInputs) -> Brief {
             .iter()
             .filter(|c| c.status.as_str() == BLOCKED_STATUS)
             .count();
-        let open = retro_cards.iter().filter(|c| !["created", "completed", BLOCKED_STATUS].contains(&c.status.as_str())).count();
+        let open = retro_cards
+            .iter()
+            .filter(|c| !["created", "completed", BLOCKED_STATUS].contains(&c.status.as_str()))
+            .count();
         sections.push(format!("### Retrospective (window 14d)\n"));
         sections.push(format!("- Created: {}\n", created));
         sections.push(format!("- Completed: {}\n", completed));
@@ -349,13 +349,12 @@ pub fn render(inputs: &ProjectBriefInputs) -> Brief {
         for card in &retro_cards {
             if card.status.as_str() != "completed"
                 && card.status.as_str() != BLOCKED_STATUS
-                && age_of(card, inputs.now)
-                    .map_or(false, |age| age > stale_threshold)
+                && age_of(card, inputs.now).map_or(false, |age| age > stale_threshold)
             {
                 sections.push(format!("review stale {}\n", card.id));
             }
         }
-    else if inputs.mode == ProjectBriefMode::Release {
+    } else if inputs.mode == ProjectBriefMode::Release {
         // NOT READY when any done card has no evidence/acceptance,
         // any card is blocked, any card sits in Testing/Approval,
         // or any card has a non-empty tests field that is not a pass marker.
@@ -366,10 +365,7 @@ pub fn render(inputs: &ProjectBriefInputs) -> Brief {
                 let has_evidence = card.evidence.is_some();
                 let has_acceptance = card.progress.as_deref() == Some("accepted");
                 if !has_evidence || !has_acceptance {
-                    issues.push(format!(
-                        "done card {} missing evidence/acceptance",
-                        card.id
-                    ));
+                    issues.push(format!("done card {} missing evidence/acceptance", card.id));
                 }
             }
         }
@@ -389,10 +385,7 @@ pub fn render(inputs: &ProjectBriefInputs) -> Brief {
         // Any card has non-empty tests field that is not a pass marker
         for card in &inputs.cards {
             if !card.tests.is_empty() && card.tests.iter().any(|t| t != "pass") {
-                issues.push(format!(
-                    "card {} has non-pass tests",
-                    card.id
-                ));
+                issues.push(format!("card {} has non-pass tests", card.id));
             }
         }
         if !issues.is_empty() {
