@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   hardcode-check:
-    name: Secret/PII sweep, drift report and frontend types
+    name: Repository safety and type checks
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -70,6 +70,12 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File powershell/qa/gates/qa-plugin-format.ps1
 
+      - name: PowerShell contract tests (blocking)
+        # The plain-assertion suites exercise scripts without starting Phoenix
+        # or connecting to any configured database endpoint.
+        shell: pwsh
+        run: ./powershell/tests/Run-PowerShellTests.ps1
+
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ steps.versions.outputs.node }}
@@ -102,19 +108,20 @@ jobs:
         # logic is duplicated inside CI and no Rust build is needed here.
         run: node scripts/config-schema-check.mjs
 
-      - name: Model config TOML authority check (blocking)
-        # Single gate for the I1-I10 invariants in
-        # docs/ARCHITECTURE.md §§6 and 8: check-model-config.mjs
-        # validates the TOML authority, generate-model-config.mjs --check enforces
-        # that generated JSON is byte-reproducible, generate-model-rules.mjs --check
-        # proves the checked-in Rust constants still match the invariant spec, and
-        # the node test suite covers the gate's positive and negative controls.
-        # E_PRICE_KEY_COLLISION stays advisory here until operator sign-off.
-        # No -ReportOnly / no continue-on-error: any command failing fails this job.
-        run: |
-          node scripts/model-config/check-model-config.mjs
-          node scripts/model-config/model-config.mjs check
-          node --test tests/qa-gates/model-config.test.mjs
+      - name: Validate model config TOML authority (blocking)
+        run: node scripts/model-config/check-model-config.mjs
+
+      - name: Check generated model config artifacts (blocking)
+        run: node scripts/model-config/generate-model-config.mjs --check
+
+      - name: Check model config invariants (blocking)
+        run: node scripts/model-config/model-config.mjs check
+
+      - name: Check generated model rules (blocking)
+        run: node scripts/model-config/generate-model-rules.mjs --check
+
+      - name: Test model config gate positive and negative controls (blocking)
+        run: node --test tests/qa-gates/model-config.test.mjs
 
       - name: Endpoint and version centralization check (blocking)
         # Classifies every host/port and toolchain-version literal against the

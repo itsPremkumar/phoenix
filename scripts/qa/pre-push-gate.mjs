@@ -313,6 +313,28 @@ export function buildSteps(plan, root) {
     cwd: root,
     kind: "check",
   });
+  steps.push({
+    id: "rust-workspace-clippy",
+    program: "cargo",
+    args: ["clippy", "--workspace", "--all-targets", "--locked", "-j", "1", "--", "-D", "warnings"],
+    cwd: root,
+    kind: "check",
+  });
+  steps.push({
+    id: "rust-workspace-docs",
+    program: "cargo",
+    args: ["doc", "--workspace", "--no-deps", "--locked", "-j", "1"],
+    cwd: root,
+    kind: "check",
+    environment: { RUSTDOCFLAGS: "-D warnings" },
+  });
+  steps.push({
+    id: "rust-cli-no-default-features",
+    program: "cargo",
+    args: ["check", "-p", "phoenix-cli", "--no-default-features", "--locked", "-j", "1"],
+    cwd: root,
+    kind: "check",
+  });
   if (plan.workspaceWide) {
     steps.push(testCommand(root, null, true));
   }
@@ -371,7 +393,7 @@ async function runGate({ refsInput, remoteName }) {
           console.log(`[pre-push] Running ${commandLabel(step)}`);
           const result = await runStep(step, logDirectory, {
             timeoutSeconds,
-            environment,
+            environment: { ...environment, ...step.environment },
           });
           const total = result.test_totals;
           const noTests = step.kind === "test" && (!total || total.passed + total.failed === 0);

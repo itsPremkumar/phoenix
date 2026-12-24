@@ -56,6 +56,16 @@ test("push diff uses the remote commit and selects the owning Rust package", (t)
   assert.deepEqual(steps.find((step) => step.id === "rust-workspace-check").args, [
     "check", "--workspace", "--all-targets", "--locked", "-j", "1",
   ]);
+  assert.deepEqual(steps.find((step) => step.id === "rust-workspace-clippy").args, [
+    "clippy", "--workspace", "--all-targets", "--locked", "-j", "1", "--", "-D", "warnings",
+  ]);
+  assert.deepEqual(steps.find((step) => step.id === "rust-workspace-docs").args, [
+    "doc", "--workspace", "--no-deps", "--locked", "-j", "1",
+  ]);
+  assert.deepEqual(steps.find((step) => step.id === "rust-workspace-docs").environment, { RUSTDOCFLAGS: "-D warnings" });
+  assert.deepEqual(steps.find((step) => step.id === "rust-cli-no-default-features").args, [
+    "check", "-p", "phoenix-cli", "--no-default-features", "--locked", "-j", "1",
+  ]);
   const packageTests = steps.find((step) => step.kind === "test");
   assert.ok(packageTests.args.includes("powershell/tests/Run-IsolatedDbTests.ps1"));
   assert.equal(packageTests.args.at(-1), "cargo test --manifest-path crates/sample/Cargo.toml --locked -j 1");
@@ -101,11 +111,24 @@ test("installed pre-push config consumes Git refs and keeps backend checks one-s
   const hook = readFileSync(path("lefthook.yml"), "utf8");
   const packageJson = JSON.parse(readFileSync(path("frontend/package.json"), "utf8"));
   const workflow = readFileSync(path(".github/workflows/production-verification.yml"), "utf8");
+  const hardcodeWorkflow = readFileSync(path(".github/workflows/hardcode-check.yml"), "utf8");
+  const docsWorkflow = readFileSync(path(".github/workflows/docs-check.yml"), "utf8");
 
   assert.match(hook, /name: changed-scope-rust[\s\S]*?use_stdin: true/);
+  assert.match(hook, /name: architecture-boundaries[\s\S]*?bun x depcruise src/);
+  assert.match(hook, /name: powershell-contract-tests[\s\S]*?Run-PowerShellTests\.ps1/);
+  assert.match(hook, /name: surrealql-static-validation[\s\S]*?check-surrealql\.ps1/);
+  assert.match(hook, /name: generated-documentation-facts[\s\S]*?generate-facts\.mjs --check/);
+  assert.match(packageJson.scripts["verify:pre-push"], /bun run test:vitest/);
+  assert.match(packageJson.scripts["verify:pre-push"], /bun run check:bundle/);
+  assert.doesNotMatch(packageJson.scripts["verify:pre-push"], /check:backend/);
   assert.doesNotMatch(hook, /name: backend-failure-codes/);
   assert.match(packageJson.scripts["check:backend"], /pwsh .* -Mode check -Once/);
   assert.match(packageJson.scripts.verify, /bun run check:backend/);
+  assert.match(workflow, /Enforce frontend architecture boundaries/);
+  assert.match(hardcodeWorkflow, /PowerShell contract tests \(blocking\)/);
+  assert.match(hardcodeWorkflow, /Check generated model config artifacts \(blocking\)/);
+  assert.doesNotMatch(docsWorkflow, /paths:/);
   assert.match(workflow, /scripts\/qa\/pre-push-gate\.test\.mjs/);
   assert.match(workflow, /run: bun run verify/);
 });

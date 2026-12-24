@@ -150,7 +150,7 @@ function rewrite(code) {
     ['from "@/components/patterns"', `from "${patternsUrl}"`],
     ['from "@/components/primitives/overlays/ConfirmDialog"', `from "${confirmUrl}"`],
     ['from "@/components/groups/MentionComposer"', `from "${mentionUrl}"`],
-    ['from "@/components/sections/ArenaPanel"', `from "${arenaUrl}"`],
+    ['from "@/components/teamops/arena-panel"', `from "${arenaUrl}"`],
   ]) {
     code = code.replaceAll(from, to);
   }

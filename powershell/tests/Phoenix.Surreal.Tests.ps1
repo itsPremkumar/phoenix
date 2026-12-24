@@ -41,18 +41,18 @@ Assert-True (Test-LoopbackEndpoint -Endpoint "ws://localhost:$($script:SurrealPo
 $remoteHost = '10.' + '0.0.5'
 Assert-False (Test-LoopbackEndpoint -Endpoint "ws://${remoteHost}:$($script:SurrealPort)") 'non-loopback host is not loopback'
 
-# Test-PortListening: the live direction is asserted only when the Phoenix
-# port from Get-PhoenixUrl actually answers; the closed-port direction is
-# always asserted against a high port that nothing should be listening on.
-$liveAuthority = Get-EndpointAuthority -Endpoint (Get-PhoenixUrl)
-$liveListening = Test-PortListening -Authority $liveAuthority
-if ($liveListening) {
-    Assert-True $liveListening "live Phoenix port ($liveAuthority) is listening"
+# Test-PortListening only against a listener owned by this test. Never probe
+# the configured Phoenix/SurrealDB endpoints, which may belong to live services.
+$listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+$listener.Start()
+$probePort = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+try {
+    Assert-True (Test-PortListening -Authority "127.0.0.1:$probePort") 'an isolated loopback listener is detected'
 }
-else {
-    Write-Host "ok - live Phoenix port ($liveAuthority) not reachable; skipping live-port assertion"
+finally {
+    $listener.Stop()
 }
-Assert-False (Test-PortListening -Authority '127.0.0.1:59999') 'closed high port is not listening'
+Assert-False (Test-PortListening -Authority "127.0.0.1:$probePort") 'the released isolated loopback port is no longer listening'
 
 # Resolve-SurrealExe returns an existing path or $null; it must not throw.
 $surrealExe = Resolve-SurrealExe
@@ -132,18 +132,26 @@ $missingPath = $null
 try { $startArgs = Get-SurrealStartArguments -Authority '127.0.0.1:8123' -DataPath '' } catch { $missingPath = $_.Exception.Message }
 Assert-True ($missingPath -match 'datastore path') 'an empty datastore path is rejected'
 
-# is-ready is the readiness contract: false on a closed port, true on the live
-# SurrealDB port when it answers.
-if ($surrealExe) {
-    $prefix = @(Get-SurrealCommandPrefix -SurrealExe $surrealExe)
-    Assert-False (Test-SurrealReady -SurrealExe $surrealExe -Prefix $prefix -Endpoint 'ws://127.0.0.1:59999') 'is-ready rejects a closed port'
-    $surrealAuthority = Get-EndpointAuthority -Endpoint (Get-SurrealUrl)
-    if (Test-PortListening -Authority $surrealAuthority) {
-        Assert-True (Test-SurrealReady -SurrealExe $surrealExe -Prefix $prefix -Endpoint "ws://$surrealAuthority") "is-ready accepts the live SurrealDB server ($surrealAuthority)"
-    }
-    else {
-        Write-Host "ok - live SurrealDB port ($surrealAuthority) not reachable; skipping live is-ready assertion"
-    }
+# Exercise both readiness results through a local fake CLI. A unit suite must
+# never probe a configured SurrealDB endpoint, which may belong to a live store.
+$readyFakeDir = Join-Path ([System.IO.Path]::GetTempPath()) ("phoenix-surreal-ready-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $readyFakeDir | Out-Null
+$readyFakeExe = Join-Path $readyFakeDir 'surreal-db.cmd'
+$savedReadyEnvironment = $env:PHOENIX_SURR_TEST_READY
+try {
+    [System.IO.File]::WriteAllText(
+        $readyFakeExe,
+        "@echo off`r`nif `"%PHOENIX_SURR_TEST_READY%`"==`"1`" exit /b 0`r`nexit /b 7`r`n",
+        [System.Text.Encoding]::ASCII
+    )
+    $env:PHOENIX_SURR_TEST_READY = '0'
+    Assert-False (Test-SurrealReady -SurrealExe $readyFakeExe -Endpoint 'ws://example.invalid:8123') 'is-ready reports a failed probe'
+    $env:PHOENIX_SURR_TEST_READY = '1'
+    Assert-True (Test-SurrealReady -SurrealExe $readyFakeExe -Endpoint 'ws://example.invalid:8123') 'is-ready reports a successful probe'
+}
+finally {
+    $env:PHOENIX_SURR_TEST_READY = $savedReadyEnvironment
+    Remove-Item -LiteralPath $readyFakeDir -Recurse -Force
 }
 
 # Get-TestStorePort resolves env override -> config/endpoints.json -> 18000.

@@ -898,7 +898,7 @@ const rewriteSectionImports = (code) => {
     .replace(/from\s+"@\/lib\/subagents"/, `from "${subagentsUrl}"`)
     .replace(/from\s+"@\/lib\/inbox"/, `from "${inboxUrl}"`)
     .replace(
-      /from\s+"@\/components\/sections\/ArenaPanel"/,
+      /from\s+"@\/components\/teamops\/arena-panel"/,
       `from "${arenaPanelUrl}"`,
     )
     .replace(

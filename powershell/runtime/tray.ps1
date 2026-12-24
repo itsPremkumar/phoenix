@@ -36,6 +36,42 @@ $pidPath = Join-Path $StateDir 'tray.pid'
 $heartbeatPath = Join-Path $StateDir 'tray.heartbeat'
 $staleAfterSeconds = 60
 
+function Get-PhoenixStateFileContent {
+    param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Description)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    try {
+        return [System.IO.File]::ReadAllText($Path)
+    }
+    catch {
+        Write-Warning ("The {0} could not be read: {1}" -f $Description, $_.Exception.Message)
+        return $null
+    }
+}
+
+function Remove-PhoenixStateFileIfOwned {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$OwnerMarker,
+        [Parameter(Mandatory = $true)][string]$Description,
+        [switch]$ExactMatch
+    )
+    $contents = Get-PhoenixStateFileContent -Path $Path -Description $Description
+    if ($null -eq $contents) { return }
+    $owned = if ($ExactMatch) {
+        $contents.Trim() -eq $OwnerMarker
+    } else {
+        $pattern = '(?:^|\s)' + [regex]::Escape($OwnerMarker) + '(?:\s|$)'
+        $contents -match $pattern
+    }
+    if (-not $owned) { return }
+    try {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+    }
+    catch {
+        Write-Warning ("The owned {0} could not be removed: {1}" -f $Description, $_.Exception.Message)
+    }
+}
+
 # Registration is deliberately independent of the mutex, the icon and the
 # message loop: a host that is alive must always be visible to `phoenix tray
 # --status` and to the takeover logic, even if a later startup step blocks.
@@ -193,14 +229,28 @@ Write-Output ("Phoenix tray host starting: pid={0} script={1} exe={2} port={3} u
 # so a takeover decision never mistakes our own fresh state for the
 # predecessor's.
 $recordedPid = 0
-try { $recordedPid = [int]((Get-Content -LiteralPath $pidPath -Raw).Trim()) } catch { }
+$recordedPidText = Get-PhoenixStateFileContent -Path $pidPath -Description 'previous tray pid file'
+if ($recordedPidText) {
+    $parsedPid = 0
+    if ([int]::TryParse($recordedPidText.Trim(), [ref]$parsedPid) -and $parsedPid -gt 0) {
+        $recordedPid = $parsedPid
+    } else {
+        Write-Warning 'The previous tray pid file contains an invalid process id.'
+    }
+}
 $recordedAge = $null
-try {
-    $stamp = [long]((Get-Content -LiteralPath $heartbeatPath -Raw).Trim().Split(' ')[0])
-    $recordedAge = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $stamp
-} catch { }
+$heartbeatText = Get-PhoenixStateFileContent -Path $heartbeatPath -Description 'previous tray heartbeat'
+if ($heartbeatText) {
+    $stampText = ($heartbeatText.Trim() -split '\s+', 2)[0]
+    $stamp = 0L
+    if ([long]::TryParse($stampText, [ref]$stamp)) {
+        $recordedAge = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $stamp
+    } else {
+        Write-Warning 'The previous tray heartbeat contains an invalid timestamp.'
+    }
+}
 $recordedProcess = if ($recordedPid -gt 0) {
-    Get-CimInstance Win32_Process -Filter "ProcessId=$recordedPid" -ErrorAction SilentlyContinue
+    Get-CimInstance Win32_Process -Filter "ProcessId=$recordedPid"
 } else { $null }
 # A reused pid is never killed: the command line must prove this is the host.
 $recordedIsTrayHost = [bool]($recordedProcess -and $recordedProcess.CommandLine -match 'tray\.ps1')
@@ -219,7 +269,17 @@ Write-PhoenixHeartbeat
 # never consults the heartbeat) must replace that record deterministically.
 if ($recordedIsStale) {
     Write-Output ("the running Phoenix tray host (pid {0}) is wedged: no heartbeat for {1}s; replacing it" -f $recordedPid, $recordedAge)
-    Stop-Process -Id $recordedPid -Force -ErrorAction SilentlyContinue
+    try {
+        Stop-Process -Id $recordedPid -Force -ErrorAction Stop
+    }
+    catch {
+        $stopError = $_.Exception.Message
+        $remainingProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$recordedPid"
+        if ($remainingProcess -and $remainingProcess.CommandLine -match 'tray\.ps1') {
+            throw "Could not stop the stale Phoenix tray host (pid $recordedPid): $stopError"
+        }
+        Write-Output ("the stale Phoenix tray host (pid {0}) exited during takeover" -f $recordedPid)
+    }
 }
 
 # One tray per desktop session. A named mutex is the cheapest reliable guard:
@@ -238,14 +298,8 @@ if (-not $created) {
         # This process never became the host: withdraw its registration so a
         # dead pid is never reported as a running tray, but never delete a
         # record another host has already written.
-        $recorded = Get-Content -LiteralPath $pidPath -Raw -ErrorAction SilentlyContinue
-        if ($recorded -and $recorded.Trim() -eq $PID.ToString()) {
-            Remove-Item -LiteralPath $pidPath -ErrorAction SilentlyContinue
-        }
-        $beat = Get-Content -LiteralPath $heartbeatPath -Raw -ErrorAction SilentlyContinue
-        if ($beat -and $beat -match ("pid={0}\b" -f $PID)) {
-            Remove-Item -LiteralPath $heartbeatPath -ErrorAction SilentlyContinue
-        }
+        Remove-PhoenixStateFileIfOwned -Path $pidPath -OwnerMarker $PID.ToString() -Description 'tray pid file' -ExactMatch
+        Remove-PhoenixStateFileIfOwned -Path $heartbeatPath -OwnerMarker "pid=$PID" -Description 'tray heartbeat'
         Write-Output ("the Phoenix tray host is already running (pid {0})." -f $recordedPid)
         exit 0
     }
@@ -452,7 +506,13 @@ $quitItem = $context.Items.Add('Quit tray')
 $quitItem.add_Click({
     # A quit is a sanctioned stop: the watchdog must not bring the icon straight
     # back. The next explicit `phoenix tray` (including the login entry) clears it.
-    Set-Content -LiteralPath (Join-Path $StateDir 'tray.stop') -Value (Get-Date -Format o) -ErrorAction SilentlyContinue
+    try {
+        Set-Content -LiteralPath (Join-Path $StateDir 'tray.stop') -Value (Get-Date -Format o) -ErrorAction Stop
+    }
+    catch {
+        [Console]::Error.WriteLine(("the tray quit marker could not be written: {0}" -f $_.Exception.Message))
+        return
+    }
     $script:tray.Visible = $false
     [System.Windows.Forms.Application]::Exit()
 })
@@ -595,10 +655,8 @@ try {
     $context.Dispose()
     $iconActive.Dispose()
     $iconIdle.Dispose()
-    Remove-Item -LiteralPath $heartbeatPath -ErrorAction SilentlyContinue
-    if ((Get-Content -LiteralPath $pidPath -ErrorAction SilentlyContinue) -eq $PID.ToString()) {
-        Remove-Item -LiteralPath $pidPath -ErrorAction SilentlyContinue
-    }
+    Remove-PhoenixStateFileIfOwned -Path $heartbeatPath -OwnerMarker "pid=$PID" -Description 'tray heartbeat'
+    Remove-PhoenixStateFileIfOwned -Path $pidPath -OwnerMarker $PID.ToString() -Description 'tray pid file' -ExactMatch
     [void]$mutex.ReleaseMutex()
     $mutex.Dispose()
     Write-Output ("Phoenix tray host stopped: pid={0}" -f $PID)

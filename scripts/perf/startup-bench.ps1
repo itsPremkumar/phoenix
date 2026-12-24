@@ -11,7 +11,7 @@
     .tmp/startup-bench.json with the measured binary's identity, one object
     per run plus per-phase medians.
 
-    The production store (ws://127.0.0.1:8000) is never a target: the script
+    The configured production store is never a target: the script
     refuses to run when the resolved store endpoint is the production one.
 
     Dot-sourcing this file defines its functions (notably Get-StartupMetrics)

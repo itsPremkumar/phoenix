@@ -49,7 +49,7 @@ const families = [
   ["components/sections/ProactiveSection.tsx", "raw", "stampOr(value, \"raw\")"],
   ["components/sections/ReliabilitySection.tsx", "raw", "stampOr(iso, \"raw\")"],
   ["components/sections/UtilitiesSection.tsx", "raw", "stampOr(value, \"raw\")"],
-  ["components/sections/ProjectOverviewPanel.tsx", "raw", "stampOr(props.value, \"raw\")"],
+  ["components/projects/project-overview-panel.tsx", "raw", "stampOr(props.value, \"raw\")"],
   ["components/ConversationGoalPanel.tsx", null, "stampOr(value)"],
   ["components/sections/RunReplayControls.tsx", "raw", "stampOr(value, \"raw\")"],
 ];
@@ -74,7 +74,7 @@ test("each family's original absent-value sentence is preserved", () => {
     ["components/sections/ProactiveSection.tsx", ['return "not reported"']],
     ["components/sections/ReliabilitySection.tsx", ["return NOT_REPORTED"]],
     ["components/sections/UtilitiesSection.tsx", ['return "not reported"']],
-    ["components/sections/ProjectOverviewPanel.tsx", ["time not reported</span>"]],
+    ["components/projects/project-overview-panel.tsx", ["time not reported</span>"]],
     ["components/ConversationGoalPanel.tsx", ['return "Not reported"', "return null"]],
     ["components/sections/RunReplayControls.tsx", ['return ""']],
   ];

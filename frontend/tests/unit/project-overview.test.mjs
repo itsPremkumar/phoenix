@@ -20,7 +20,7 @@ const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf
 const projectsSection = read("../../src/components/sections/ProjectsSection.tsx");
 const projectDetailPanel = read("../../src/components/projects/project-detail-panel.tsx");
 const projectConversationRows = read("../../src/components/projects/project-conversations.tsx");
-const overviewPanel = read("../../src/components/sections/ProjectOverviewPanel.tsx");
+const overviewPanel = read("../../src/components/projects/project-overview-panel.tsx");
 const workforce = read("../../src/components/sections/WorkforceSection.tsx");
 const chatView = [
   read("../../src/components/ChatView.tsx"),
@@ -30,7 +30,7 @@ const chatView = [
 test("the detail panel is actually rendered inside an expanded project card", () => {
   // A client module nothing imports is dead code. The panel has to be mounted by
   // the section the operator reaches from the project list.
-  assert.match(projectDetailPanel, /import\s*\{[^}]*ProjectOverviewPanel[^}]*\}\s*from\s*"@\/components\/sections\/ProjectOverviewPanel"/);
+  assert.match(projectDetailPanel, /import\s*\{[^}]*ProjectOverviewPanel[^}]*\}\s*from\s*"@\/components\/projects\/project-overview-panel"/);
   assert.match(projectDetailPanel, /<ProjectOverviewPanel[\s\S]{0,200}projectId=\{p\.id\}/);
 });
 
