@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * Runs actionlint with the version pinned in config/versions.json.
  *
@@ -144,11 +144,8 @@ export async function ensureActionlint(version = readPinnedVersion()) {
 export async function main(argv = process.argv.slice(2)) {
   const version = readPinnedVersion();
   const exe = await ensureActionlint(version);
+  // Default: -color; actionlint auto-discovers .github/workflows from cwd (ROOT).
   const args = argv.length > 0 ? argv : ["-color"];
-  // Default: lint all workflow files from repo root.
-  if (argv.length === 0) {
-    // actionlint auto-discovers .github/workflows when run from repo root.
-  }
   const result = spawnSync(exe, args, { stdio: "inherit", cwd: ROOT, shell: false });
   if (result.error) throw result.error;
   return result.status ?? 1;

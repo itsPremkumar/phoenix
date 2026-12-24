@@ -1,4 +1,4 @@
-﻿name: Actionlint
+name: Actionlint
 
 on:
   pull_request:
@@ -33,6 +33,4 @@ jobs:
 
       - name: Run actionlint (pinned, checksum-verified)
         shell: bash
-        env:
-          ACTIONLINT_VERSION: ${{ steps.versions.outputs.actionlint }}
         run: node scripts/qa/run-actionlint.mjs -color
