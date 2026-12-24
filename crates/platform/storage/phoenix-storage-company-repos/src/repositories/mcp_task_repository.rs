@@ -197,7 +197,7 @@ impl SurrealMcpTaskRepository {
             .engine
             .query_with(&statement, bindings)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let next = if rows.len() > limit {
             rows.truncate(limit);
             rows.last().map(|row| row.owner_id.clone())
