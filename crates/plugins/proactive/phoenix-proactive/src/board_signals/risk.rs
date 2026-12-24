@@ -1,9 +1,6 @@
-use chrono::Duration;
-
 use crate::board::BoardCard;
-use crate::board_signals::dependencies::analyze;
 use crate::policy::ProactiveConfig;
-use crate::signal::{Severity, Signal, SignalKind};
+use crate::signal::Severity;
 
 /// Kinds of delivery risk that can be assessed for a board card.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +15,18 @@ pub enum RiskKind {
     /// A board column exceeds its WIP limit (reuse the wip counts from the
     /// existing WIP breach detector).
     OverCapacity,
+}
+
+impl RiskKind {
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::DeadlineMiss => "deadline_miss",
+            Self::Stalled => "stalled",
+            Self::DependencyBlocked => "dependency_blocked",
+            Self::OverCapacity => "over_capacity",
+        }
+    }
 }
 
 /// One assessed delivery risk attached to a card.
@@ -43,7 +52,6 @@ pub struct ProjectRisk {
 ///   existing WIP breach detector's counts).
 pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: chrono::DateTime<chrono::Utc>) -> Vec<ProjectRisk> {
     let mut risks: Vec<ProjectRisk> = Vec::new();
-    let dep_analysis = analyze(cards);
 
     // Build a set of done card ids for quick check
     let done_ids: std::collections::HashSet<String> = cards
@@ -141,7 +149,7 @@ pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: chrono::DateTi
         let deps_not_done: Vec<&str> = card
             .dependencies
             .iter()
-            .filter(|dep| !done_ids.contains(dep))
+            .filter(|dep| !done_ids.contains(dep.as_str()))
             .map(|s| s.as_str())
             .collect();
         if !deps_not_done.is_empty() {
@@ -162,23 +170,8 @@ pub fn assess(cards: &[BoardCard], config: &ProactiveConfig, now: chrono::DateTi
         }
 
         // 4) OverCapacity
-        // Reuse the WIP breach logic: count cards per column status, compare to limits
-        let column_counts: std::collections::HashMap<String, usize> = cards
-            .iter()
-            .fold(std::collections::HashMap::new(), |mut acc, card| {
-                let status = card.status.as_str();
-                *acc.entry(status.to_string()).or_insert(0) += 1;
-                acc
-            });
-        for (column_id, count) in &column_counts {
-            if let Some(limit) = config.wip_limit_per_column() {
-                // wip_limit_per_column is not a real config field yet;
-                // OverCapacity is a placeholder until Task 13 adds the WIP field.
-                // For now, skip this risk kind or emit a no-op signal.
-                // TODO: wire real WIP limits when available.
-                continue;
-            }
-        }
+        // WIP-limit-overage is detected by the dedicated WIP breach signal.
+        // This risk kind is reserved; no per-column limit is configured here.
     }
 
     // Sort by severity then card id
