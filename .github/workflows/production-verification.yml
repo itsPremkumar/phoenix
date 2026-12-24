@@ -329,15 +329,9 @@ jobs:
           } else {
             ./powershell/qa/gates/check-rust-format.ps1 -Changed
           }
-      - name: Report legacy workspace formatting drift without changing files
+      - name: Enforce workspace formatting
         shell: pwsh
-        run: |
-          ./powershell/qa/gates/check-rust-format.ps1 -All *> $env:TEMP\phoenix-rustfmt.log
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "Workspace formatting needs follow-up; see the full diff below."
-            Get-Content $env:TEMP\phoenix-rustfmt.log
-            exit 0
-          }
+        run: ./powershell/qa/gates/check-rust-format.ps1 -All
 
   windows-package:
     name: Windows release package
