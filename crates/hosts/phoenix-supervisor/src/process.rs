@@ -4,6 +4,10 @@ use std::time::{Duration, Instant};
 
 use tokio::process::Command;
 
+// A successful force-kill should be reaped quickly; keep a stubborn child
+// from wedging the supervisor indefinitely.
+const FORCE_KILL_WAIT: Duration = Duration::from_secs(10);
+
 #[derive(Debug, Clone, Default)]
 pub struct CommandSpec {
     pub program: PathBuf,
@@ -113,25 +117,67 @@ impl ManagedChild {
     }
 
     pub async fn stop(&mut self, grace: Duration) -> std::io::Result<Exit> {
-        if let Some(pid) = self.pid {
-            let _ = request_stop(pid);
-        }
-        let deadline = Instant::now() + grace;
+        let graceful_stop_requested = match self.pid {
+            Some(pid) => match request_stop(pid) {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(pid, %error, "the child did not accept a graceful stop signal");
+                    false
+                }
+            },
+            None => false,
+        };
+        let deadline = Instant::now()
+            + if graceful_stop_requested {
+                grace
+            } else {
+                Duration::ZERO
+            };
         loop {
-            if let Some(status) = self.child.try_wait()? {
-                return Ok(Exit {
-                    code: status.code(),
-                    signal: exit_signal_of(&status),
-                    ran: self.started_at.elapsed(),
-                });
+            match self.child.try_wait() {
+                Ok(Some(status)) => {
+                    return Ok(Exit {
+                        code: status.code(),
+                        signal: exit_signal_of(&status),
+                        ran: self.started_at.elapsed(),
+                    });
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(pid = ?self.pid, %error, "the child exit state could not be read; escalating to force kill");
+                    break;
+                }
             }
             if Instant::now() >= deadline {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let _ = self.child.start_kill();
-        let status = self.child.wait().await?;
+        if let Err(kill_error) = self.child.start_kill() {
+            return match self.child.try_wait() {
+                Ok(Some(status)) => Ok(Exit {
+                    code: status.code(),
+                    signal: exit_signal_of(&status),
+                    ran: self.started_at.elapsed(),
+                }),
+                Ok(None) => Err(kill_error),
+                Err(wait_error) => {
+                    tracing::warn!(%kill_error, %wait_error, "the child kill failed and its exit state could not be read");
+                    Err(wait_error)
+                }
+            };
+        }
+        let status = tokio::time::timeout(FORCE_KILL_WAIT, self.child.wait())
+            .await
+            .map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "the child did not exit within {} seconds after force kill",
+                        FORCE_KILL_WAIT.as_secs()
+                    ),
+                )
+            })??;
         Ok(Exit {
             code: status.code(),
             signal: exit_signal_of(&status),
@@ -332,5 +378,68 @@ mod windows_tests {
     fn the_console_signal_reports_an_error_for_an_invalid_process_group() {
         let error = request_stop(u32::MAX).expect_err("u32::MAX is not a process group");
         assert!(error.raw_os_error().is_some(), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+
+    const CHILD_FIXTURE_ENV: &str = "PHOENIX_MANAGED_CHILD_FIXTURE";
+
+    #[test]
+    fn managed_child_fixture() -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(marker) = std::env::var_os(CHILD_FIXTURE_ENV) {
+            std::fs::write(marker, b"ready")?;
+            std::thread::sleep(Duration::from_secs(60));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_graceful_signal_escalates_without_waiting_the_grace_period(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let marker = dir.path().join("child-ready");
+        let stdout = std::fs::File::create(dir.path().join("child.stdout"))?;
+        let stderr = std::fs::File::create(dir.path().join("child.stderr"))?;
+        let current_exe = std::env::current_exe()?;
+        let marker_text = marker.to_string_lossy().to_string();
+        let spec = CommandSpec::new(
+            current_exe,
+            vec![
+                "--exact".to_string(),
+                "process::stop_tests::managed_child_fixture".to_string(),
+                "--nocapture".to_string(),
+            ],
+        )
+        .env(CHILD_FIXTURE_ENV, &marker_text);
+        let mut child = ManagedChild::spawn(&spec, &stdout, &stderr)?;
+        let ready_deadline = Instant::now() + Duration::from_secs(5);
+        while !marker.is_file() {
+            if Instant::now() >= ready_deadline {
+                if let Err(error) = child.stop(Duration::ZERO).await {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        format!("the child fixture timed out and cleanup failed: {error}"),
+                    )
+                    .into());
+                }
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the child fixture did not publish its ready marker",
+                )
+                .into());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        child.pid = Some(u32::MAX);
+        let started = Instant::now();
+        let exit = child.stop(Duration::from_secs(60)).await?;
+
+        assert!(started.elapsed() < FORCE_KILL_WAIT);
+        assert!(exit.code.is_some() || exit.signal.is_some());
+        Ok(())
     }
 }

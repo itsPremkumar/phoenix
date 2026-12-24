@@ -825,7 +825,7 @@ fn install_watchdog(config: &Config, program: &std::path::Path, system: bool) ->
 }
 
 fn uninstall(system: bool, with_tray: bool) -> Result<i32> {
-    let config = Config::load().unwrap_or_default();
+    let config = Config::load().context("cannot load Phoenix configuration")?;
     let paths = service_paths(&config);
     let system = system || persisted_system(&config, &paths);
     let registration = registration(&config, system)?;
@@ -868,18 +868,37 @@ fn uninstall(system: bool, with_tray: bool) -> Result<i32> {
 }
 
 async fn start() -> Result<i32> {
-    let config = Config::load().unwrap_or_default();
+    let config = Config::load().context("cannot load Phoenix configuration")?;
     if !activation_allowed(&config, "start") {
         return Ok(1);
     }
     let paths = service_paths(&config);
     let source = std::env::current_exe().context("the Phoenix program could not be located")?;
     let target = installed_path(&paths);
-    let (record, _) = PidRecord::load(&paths.pid_file);
-    let supervisor_running = record
-        .as_ref()
-        .is_some_and(|record| process_is_alive(record.pid));
-    let program = program_for_start(&source, &target, supervisor_running)?;
+    let (record, record_error) = PidRecord::load(&paths.pid_file);
+    let (lock_pid, lock_error) = match read_lock_pid(&paths.lock_file) {
+        Ok(pid) => (pid, None),
+        Err(error) => {
+            tracing::warn!(%error, "the supervisor lock could not be used to check service state");
+            (None, Some(error.to_string()))
+        }
+    };
+    let service_running = service_process_running(record.as_ref(), lock_pid, process_is_alive);
+    if let Some(error) = record_error {
+        if !service_running {
+            anyhow::bail!(
+                "{error}; refusing to replace or start Phoenix because service state is unknown"
+            );
+        }
+        tracing::warn!(%error, "the supervisor PID record is unreadable; a live lock owner or server child was found");
+    }
+    if let Some(error) = lock_error {
+        if !service_running {
+            anyhow::bail!("the supervisor lock is unreadable and no live service process could be confirmed: {error}");
+        }
+        tracing::warn!(%error, "the supervisor lock is unreadable; a live PID record or server child was found");
+    }
+    let program = program_for_start(&source, &target, service_running)?;
     let mut system = persisted_system(&config, &paths);
     let (spec, registration) = registration_for(&config, system, program.clone())?;
     write_task_launcher(&spec)?;
@@ -907,6 +926,11 @@ async fn start() -> Result<i32> {
             .context("the fallback service scope could not be persisted")?;
         activate(&fallback_registration, true)?;
     }
+    if activation_starts_service(registration.manager) {
+        start_supervisor(&paths, hung_threshold(&config))
+            .await
+            .context("the service activation did not produce a ready supervisor")?;
+    }
     if cfg!(windows) {
         // Refresh existing launchers too: their environment captures state and
         // operator-config paths. Otherwise watchdog repair can start Phoenix
@@ -915,28 +939,53 @@ async fn start() -> Result<i32> {
             eprintln!("warning: the watchdog task could not be registered: {error}");
         }
     }
-    println!("{}", activation_summary(registration.manager));
+    if activation_starts_service(registration.manager) {
+        println!("the service is registered and running");
+    } else {
+        println!("{}", activation_summary(registration.manager));
+    }
     Ok(0)
 }
 
 async fn stop() -> Result<i32> {
-    let config = Config::load().unwrap_or_default();
+    let config = Config::load().context("cannot load Phoenix configuration")?;
     let paths = service_paths(&config);
-    let (record, _) = PidRecord::load(&paths.pid_file);
+    let (record, record_error) = PidRecord::load(&paths.pid_file);
+    if let Some(error) = &record_error {
+        tracing::warn!(%error, "the supervisor PID record could not be read; shutdown will use the lock owner when available");
+    }
     // The PID record and lock file are published independently. A failed
     // restart can leave a stale PID record beside a live lock; stopping from
     // the record alone then strands the lock holder and its server child.
-    let supervisor_pid = select_live_supervisor_pid(
-        record.as_ref().map(|record| record.pid),
-        std::fs::read_to_string(&paths.lock_file)
-            .ok()
-            .and_then(|contents| contents.trim().parse::<u32>().ok()),
-        |pid| !process_is_stale(pid),
-    );
+    let (lock_pid, lock_error) = match read_lock_pid(&paths.lock_file) {
+        Ok(pid) => (pid, None),
+        Err(error) => {
+            tracing::warn!(%error, "the supervisor lock could not be used to identify a process");
+            (None, Some(error.to_string()))
+        }
+    };
+    let supervisor_pid =
+        select_live_supervisor_pid(record.as_ref().map(|record| record.pid), lock_pid, |pid| {
+            !process_is_stale(pid)
+        });
     let Some(supervisor_pid) = supervisor_pid else {
+        if let Some(error) = record_error {
+            eprintln!(
+                "the service state is unreadable, so shutdown could not be confirmed: {error}"
+            );
+            return Ok(1);
+        }
+        if let Some(error) = lock_error {
+            eprintln!(
+                "the service lock is unreadable, so shutdown could not be confirmed: {error}"
+            );
+            return Ok(1);
+        }
+        ensure_server_stopped(&paths)?;
         if record.is_some() {
-            println!("the service is not running; the stale pid file was left alone");
-            PidRecord::remove(&paths.pid_file);
+            PidRecord::remove(&paths.pid_file)
+                .context("the stale supervisor PID record could not be removed")?;
+            println!("the service is not running; the stale pid file was removed after child shutdown was confirmed");
         } else {
             println!("the service is not running");
         }
@@ -944,25 +993,45 @@ async fn stop() -> Result<i32> {
     };
     // SL-15: the request names the supervisor that wrote it and carries a
     // timestamp, so a died-mid-stop supervisor cannot latch a permanent stop.
-    request_stop(&paths, Some(supervisor_pid)).context("the stop request could not be written")?;
     let registration = registration(&config, persisted_system(&config, &paths))?;
-    stop_registration(&registration);
+    request_stop(&paths, Some(supervisor_pid)).context("the stop request could not be written")?;
+    if let Err(error) = stop_registration(&registration) {
+        tracing::warn!(%error, "the service manager could not stop Phoenix; waiting for its direct stop request");
+    }
     let deadline = std::time::Instant::now() + Duration::from_secs(45);
     while std::time::Instant::now() < deadline {
         if process_is_stale(supervisor_pid) {
+            ensure_server_stopped(&paths).context(
+                "the supervisor exited, but Phoenix child shutdown could not be confirmed",
+            )?;
             println!("the service stopped");
             return Ok(0);
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     eprintln!("the service did not stop in time; asking the operating system to stop it");
-    stop_registration(&registration);
-    if process_is_phoenix(supervisor_pid)
-        && phoenix_supervisor::process::force_kill_pid(supervisor_pid).is_ok()
-        && wait_for_exit(supervisor_pid, Duration::from_secs(10)).await
-    {
-        println!("the service was force-stopped after its grace period");
-        return Ok(0);
+    if let Err(error) = stop_registration(&registration) {
+        tracing::warn!(%error, "the service manager could not force-stop Phoenix");
+    }
+    if process_is_phoenix(supervisor_pid) {
+        match phoenix_supervisor::process::force_kill_pid(supervisor_pid) {
+            Ok(()) => {
+                if wait_for_exit(supervisor_pid, Duration::from_secs(10)).await {
+                    ensure_server_stopped(&paths).context(
+                        "the supervisor was force-stopped, but Phoenix child shutdown could not be confirmed",
+                    )?;
+                    println!("the service was force-stopped after its grace period");
+                    return Ok(0);
+                }
+                tracing::error!(
+                    pid = supervisor_pid,
+                    "the Phoenix supervisor did not exit after the force-stop request"
+                );
+            }
+            Err(error) => {
+                tracing::error!(pid = supervisor_pid, %error, "the Phoenix supervisor could not be force-stopped")
+            }
+        }
     }
     eprintln!(
         "the service at pid {} is still running; its state is unknown",
@@ -971,18 +1040,77 @@ async fn stop() -> Result<i32> {
     Ok(1)
 }
 
+fn read_lock_pid(path: &Path) -> Result<Option<u32>> {
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("the lock file at {} could not be read", path.display()))
+        }
+    };
+    let trimmed = contents.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!(
+            "the lock file at {} is empty, so its supervisor owner cannot be determined",
+            path.display()
+        );
+    }
+    let pid = trimmed.parse::<u32>().with_context(|| {
+        format!(
+            "the lock file at {} does not contain a valid process ID",
+            path.display()
+        )
+    })?;
+    if pid == 0 {
+        anyhow::bail!(
+            "the lock file at {} contains invalid process ID 0",
+            path.display()
+        );
+    }
+    Ok(Some(pid))
+}
+
+fn live_server_pid(record: Option<&PidRecord>, is_alive: impl Fn(u32) -> bool) -> Option<u32> {
+    record
+        .and_then(|record| record.server_pid)
+        .filter(|pid| is_alive(*pid))
+}
+
+fn ensure_server_stopped(paths: &ServicePaths) -> Result<()> {
+    let (record, error) = PidRecord::load(&paths.pid_file);
+    if let Some(error) = error {
+        anyhow::bail!("the server child state could not be read: {error}");
+    }
+    if let Some(pid) = live_server_pid(record.as_ref(), process_is_alive) {
+        anyhow::bail!(
+            "the supervisor exited but Phoenix server child pid {pid} is still alive; the stop request did not complete"
+        );
+    }
+    Ok(())
+}
+
 fn select_live_supervisor_pid(
     record_pid: Option<u32>,
     lock_pid: Option<u32>,
     is_alive: impl Fn(u32) -> bool,
 ) -> Option<u32> {
-    record_pid
+    lock_pid
         .filter(|pid| is_alive(*pid))
-        .or_else(|| lock_pid.filter(|pid| is_alive(*pid)))
+        .or_else(|| record_pid.filter(|pid| is_alive(*pid)))
+}
+
+fn service_process_running(
+    record: Option<&PidRecord>,
+    lock_pid: Option<u32>,
+    is_alive: impl Fn(u32) -> bool,
+) -> bool {
+    select_live_supervisor_pid(record.map(|record| record.pid), lock_pid, &is_alive).is_some()
+        || live_server_pid(record, is_alive).is_some()
 }
 
 async fn status(json: bool) -> Result<i32> {
-    let config = Config::load().unwrap_or_default();
+    let config = Config::load().context("cannot load Phoenix configuration")?;
     let paths = service_paths(&config);
     let mut report = ServiceReport::read(&paths, config.service.autostart);
     if cfg!(windows) {
@@ -1063,7 +1191,7 @@ fn status_exit_code(state: &ServiceState, hung: bool, health: Option<&HealthRepo
 }
 
 fn logs(lines: usize) -> Result<i32> {
-    let config = Config::load().unwrap_or_default();
+    let config = Config::load().context("cannot load Phoenix configuration")?;
     let paths = service_paths(&config);
     let files = phoenix_supervisor::logs::list_logs(&paths.log_dir);
     if files.is_empty() {
@@ -1166,100 +1294,121 @@ async fn ensure() -> Result<i32> {
     }
 
     if supervisor_repair {
-        let (record, _) = PidRecord::load(&paths.pid_file);
-        let running = record
-            .as_ref()
-            .filter(|record| process_is_alive(record.pid));
+        let (record, record_error) = PidRecord::load(&paths.pid_file);
+        if let Some(error) = record_error {
+            tracing::warn!(%error, "the supervisor PID record could not be read; checking the lock owner");
+        }
+        let (lock_pid, lock_error) = match read_lock_pid(&paths.lock_file) {
+            Ok(pid) => (pid, None),
+            Err(error) => {
+                tracing::error!(%error, "the supervisor lock could not be read by the watchdog");
+                (None, Some(error.to_string()))
+            }
+        };
+        let running = select_live_supervisor_pid(
+            record.as_ref().map(|record| record.pid),
+            lock_pid,
+            process_is_alive,
+        );
         match running {
-            Some(record) => {
+            Some(supervisor_pid) => {
                 if heartbeat_is_stale(&paths, hung_threshold(&config)) {
-                    match process_identity(record.pid) {
+                    match process_identity(supervisor_pid) {
                         ProcessIdentity::Phoenix => {
                             tracing::warn!(
-                                pid = record.pid,
+                                pid = supervisor_pid,
                                 "the supervisor is alive but stopped refreshing its heartbeat; restarting it"
                             );
                         }
                         _ => {
                             tracing::error!(
-                                pid = record.pid,
+                                pid = supervisor_pid,
                                 "the supervisor stopped refreshing its heartbeat but could not be identified; it was left alone"
                             );
                             return Ok(1);
                         }
                     }
-                    let _ = request_stop(&paths, Some(record.pid));
-                    let grace = Duration::from_secs(
-                        config
-                            .service
-                            .shutdown_grace_seconds
-                            .max(5)
-                            .saturating_add(10),
-                    );
-                    if !wait_for_exit(record.pid, grace).await {
-                        if !process_is_phoenix(record.pid) {
+                    let grace = match request_stop(&paths, Some(supervisor_pid)) {
+                        Ok(()) => Duration::from_secs(
+                            config
+                                .service
+                                .shutdown_grace_seconds
+                                .max(5)
+                                .saturating_add(10),
+                        ),
+                        Err(error) => {
+                            tracing::warn!(
+                                %error,
+                                pid = supervisor_pid,
+                                "the supervisor stop request could not be recorded; checking for exit before force kill"
+                            );
+                            Duration::ZERO
+                        }
+                    };
+                    if !wait_for_exit(supervisor_pid, grace).await {
+                        if !process_is_phoenix(supervisor_pid) {
                             tracing::info!(
-                                pid = record.pid,
+                                pid = supervisor_pid,
                                 "the hung supervisor exited before it had to be killed"
                             );
                         } else {
                             tracing::warn!(
-                                pid = record.pid,
+                                pid = supervisor_pid,
                                 "the supervisor did not stop within its grace period; killing it"
                             );
                             if let Err(error) =
-                                phoenix_supervisor::process::force_kill_pid(record.pid)
+                                phoenix_supervisor::process::force_kill_pid(supervisor_pid)
                             {
                                 tracing::error!(
                                     %error,
-                                    pid = record.pid,
+                                    pid = supervisor_pid,
                                     "the hung supervisor could not be killed"
                                 );
                                 return Ok(1);
                             }
-                            if !wait_for_exit(record.pid, Duration::from_secs(10)).await {
+                            if !wait_for_exit(supervisor_pid, Duration::from_secs(10)).await {
                                 tracing::error!(
-                                    pid = record.pid,
+                                    pid = supervisor_pid,
                                     "the hung supervisor is still running"
                                 );
                                 return Ok(1);
                             }
                         }
                     }
-                    clear_heartbeat(&paths);
-                    if let Err(error) = start_supervisor() {
+                    if let Err(error) = clear_heartbeat(&paths) {
+                        tracing::warn!(%error, "the stale supervisor heartbeat could not be cleared before restart");
+                    }
+                    if let Err(error) = start_supervisor(&paths, hung_threshold(&config)).await {
                         tracing::error!(%error, "the supervisor could not be started");
                         return Ok(1);
                     }
-                    tracing::info!("the supervisor was restarted");
+                    tracing::info!("the supervisor is running after watchdog recovery");
                 }
             }
             None => {
-                let lock_holder = std::fs::read_to_string(&paths.lock_file)
-                    .ok()
-                    .and_then(|raw| raw.trim().parse::<u32>().ok())
-                    .filter(|pid| process_is_alive(*pid));
-                if lock_holder.is_none() {
-                    let recorded_server = record
-                        .as_ref()
-                        .and_then(|record| record.server_pid)
-                        .is_some_and(process_is_alive);
-                    if !recorded_server && server_answering(&config).await {
-                        tracing::info!(
-                            "the server is answering but no supervisor is running; leaving it alone"
-                        );
+                if let Some(error) = lock_error {
+                    tracing::error!(%error, "the watchdog cannot safely determine whether a supervisor is running");
+                    return Ok(1);
+                }
+                let recorded_server = record
+                    .as_ref()
+                    .and_then(|record| record.server_pid)
+                    .is_some_and(process_is_alive);
+                if !recorded_server && server_answering(&config).await {
+                    tracing::info!(
+                        "the server is answering but no supervisor is running; leaving it alone"
+                    );
+                } else {
+                    if record.is_some() {
+                        tracing::info!("the supervisor is not running; starting it");
                     } else {
-                        if record.is_some() {
-                            tracing::info!("the supervisor is not running; starting it");
-                        } else {
-                            tracing::info!("no supervisor is running; starting one");
-                        }
-                        if let Err(error) = start_supervisor() {
-                            tracing::error!(%error, "the supervisor could not be started");
-                            return Ok(1);
-                        }
-                        tracing::info!("the supervisor was started");
+                        tracing::info!("no supervisor is running; starting one");
                     }
+                    if let Err(error) = start_supervisor(&paths, hung_threshold(&config)).await {
+                        tracing::error!(%error, "the supervisor could not be started");
+                        return Ok(1);
+                    }
+                    tracing::info!("the supervisor is running");
                 }
             }
         }
@@ -1301,22 +1450,142 @@ async fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
     }
 }
 
-fn start_supervisor() -> Result<()> {
-    if cfg!(windows) && run_tool("schtasks", &["/Run", "/TN", SUPERVISOR_TASK]).is_ok() {
+// The supervisor publishes its first heartbeat before it starts the server.
+// This bounds task-dispatch and process-start delay without waiting through
+// the server's separate startup grace period.
+const SUPERVISOR_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const SUPERVISOR_STARTUP_POLL: Duration = Duration::from_millis(100);
+
+async fn start_supervisor(paths: &ServicePaths, heartbeat_max_age: Duration) -> Result<()> {
+    let previous_heartbeat = read_heartbeat_stamp(paths)?;
+    if supervisor_startup_confirmed(paths, previous_heartbeat, heartbeat_max_age)? {
         return Ok(());
     }
-    let exe = std::env::current_exe().context("the Phoenix program could not be located")?;
-    let working_dir =
-        std::env::current_dir().context("the Phoenix workspace could not be located")?;
-    let args = vec!["service".to_string(), "run".to_string()];
-    crate::server::tray::spawn_detached_with_env(
-        &exe.to_string_lossy(),
-        &args,
-        &working_dir,
-        &config_environment(),
-    )
-    .context("the supervisor could not be started")?;
+    let scheduled = if cfg!(windows) {
+        match run_tool("schtasks", &["/Run", "/TN", SUPERVISOR_TASK]) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, "the scheduled supervisor could not be started; trying a direct launch");
+                false
+            }
+        }
+    } else {
+        false
+    };
+    if !scheduled {
+        let exe = std::env::current_exe().context("the Phoenix program could not be located")?;
+        let working_dir =
+            std::env::current_dir().context("the Phoenix workspace could not be located")?;
+        let args = vec!["service".to_string(), "run".to_string()];
+        crate::server::tray::spawn_detached_with_env(
+            &exe.to_string_lossy(),
+            &args,
+            &working_dir,
+            &config_environment(),
+        )
+        .context("the supervisor launcher could not be started")?;
+    }
+
+    let ready = wait_until_ready(SUPERVISOR_STARTUP_TIMEOUT, SUPERVISOR_STARTUP_POLL, || {
+        supervisor_startup_confirmed(paths, previous_heartbeat, heartbeat_max_age)
+    })
+    .await?;
+    if !ready {
+        anyhow::bail!(
+            "the supervisor did not publish a live process lock and fresh heartbeat within {} seconds",
+            SUPERVISOR_STARTUP_TIMEOUT.as_secs()
+        );
+    }
     Ok(())
+}
+
+fn read_heartbeat_stamp(paths: &ServicePaths) -> Result<Option<i64>> {
+    let raw = match std::fs::read_to_string(&paths.heartbeat_file) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!(
+                    "the supervisor heartbeat could not be read from {}",
+                    paths.heartbeat_file.display()
+                )
+            });
+        }
+    };
+    match raw.trim().parse::<i64>() {
+        Ok(stamp) => Ok(Some(stamp)),
+        Err(error) => {
+            tracing::warn!(
+                path = %paths.heartbeat_file.display(),
+                %error,
+                "the supervisor heartbeat had an invalid timestamp"
+            );
+            Ok(None)
+        }
+    }
+}
+
+fn supervisor_startup_confirmed(
+    paths: &ServicePaths,
+    after_heartbeat: Option<i64>,
+    heartbeat_max_age: Duration,
+) -> Result<bool> {
+    let raw_pid = match std::fs::read_to_string(&paths.lock_file) {
+        Ok(raw_pid) => raw_pid,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!(
+                    "the supervisor lock could not be read from {}",
+                    paths.lock_file.display()
+                )
+            });
+        }
+    };
+    let pid = match raw_pid.trim().parse::<u32>() {
+        Ok(pid) => pid,
+        Err(error) => {
+            tracing::warn!(path = %paths.lock_file.display(), %error, "the supervisor lock has an invalid PID");
+            return Ok(false);
+        }
+    };
+    if !process_is_alive(pid) {
+        return Ok(false);
+    }
+    if process_identity(pid) != ProcessIdentity::Phoenix {
+        return Ok(false);
+    }
+    let Some(heartbeat_stamp) = read_heartbeat_stamp(paths)? else {
+        return Ok(false);
+    };
+    let age_millis = chrono::Utc::now()
+        .timestamp_millis()
+        .saturating_sub(heartbeat_stamp);
+    let Ok(age_millis) = u64::try_from(age_millis) else {
+        return Ok(false);
+    };
+    if Duration::from_millis(age_millis) > heartbeat_max_age {
+        return Ok(false);
+    }
+    Ok(after_heartbeat.is_none_or(|previous| heartbeat_stamp > previous) && process_is_alive(pid))
+}
+
+async fn wait_until_ready(
+    timeout: Duration,
+    poll_interval: Duration,
+    mut ready: impl FnMut() -> Result<bool>,
+) -> Result<bool> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if ready()? {
+            return Ok(true);
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Ok(false);
+        }
+        tokio::time::sleep(remaining.min(poll_interval)).await;
+    }
 }
 
 fn ensure_tray() -> Result<()> {
@@ -1481,21 +1750,15 @@ fn activate(registration: &Registration, start: bool) -> Result<()> {
     Ok(())
 }
 
-fn stop_registration(registration: &Registration) {
+fn stop_registration(registration: &Registration) -> Result<()> {
     match registration.manager {
-        ServiceManager::SystemdUser => {
-            let _ = run_tool("systemctl", &["--user", "stop", "phoenix"]);
-        }
-        ServiceManager::SystemdSystem => {
-            let _ = run_tool("systemctl", &["stop", "phoenix"]);
-        }
-        ServiceManager::Launchd => {
-            let _ = run_tool("launchctl", &["stop", "com.phoenix.agent"]);
-        }
+        ServiceManager::SystemdUser => run_tool("systemctl", &["--user", "stop", "phoenix"]),
+        ServiceManager::SystemdSystem => run_tool("systemctl", &["stop", "phoenix"]),
+        ServiceManager::Launchd => run_tool("launchctl", &["stop", "com.phoenix.agent"]),
         ServiceManager::WindowsTaskScheduler | ServiceManager::WindowsOnStartTask => {
-            let _ = run_tool("schtasks", &["/End", "/TN", SUPERVISOR_TASK]);
+            run_tool("schtasks", &["/End", "/TN", SUPERVISOR_TASK])
         }
-        ServiceManager::Container | ServiceManager::Manual => {}
+        ServiceManager::Container | ServiceManager::Manual => Ok(()),
     }
 }
 
@@ -1611,6 +1874,49 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn supervisor_startup_wait_requires_readiness_and_stops_at_deadline(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut observations = 0;
+        let ready = wait_until_ready(Duration::from_secs(1), Duration::from_millis(1), || {
+            observations += 1;
+            Ok(observations == 3)
+        })
+        .await?;
+        assert!(ready);
+        assert_eq!(observations, 3);
+        let ready =
+            wait_until_ready(Duration::ZERO, Duration::from_millis(1), || Ok(false)).await?;
+        assert!(
+            !ready,
+            "a launcher must not be considered ready without a readiness signal"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn startup_readiness_rejects_a_heartbeat_at_its_baseline() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let paths = ServicePaths::new(directory.path().to_path_buf());
+        paths.ensure_directories()?;
+        let pid = std::process::id();
+        std::fs::write(&paths.lock_file, format!("{pid}\n"))?;
+        let previous = chrono::Utc::now().timestamp_millis();
+        std::fs::write(&paths.heartbeat_file, format!("{previous}\n"))?;
+
+        assert!(!supervisor_startup_confirmed(
+            &paths,
+            Some(previous),
+            Duration::from_secs(30)
+        )?);
+        assert!(supervisor_startup_confirmed(
+            &paths,
+            Some(previous.saturating_sub(1)),
+            Duration::from_secs(30)
+        )?);
+        Ok(())
+    }
+
     #[test]
     fn a_running_service_with_an_unhealthy_api_fails_status() {
         assert_eq!(
@@ -1700,11 +2006,35 @@ mod tests {
     }
 
     #[test]
-    fn stopping_prefers_a_live_pid_record_over_a_different_lock_owner() {
+    fn stopping_prefers_the_live_lock_owner_over_a_stale_pid_record() {
         assert_eq!(
             select_live_supervisor_pid(Some(10), Some(20), |pid| pid == 10 || pid == 20),
-            Some(10)
+            Some(20)
         );
+    }
+
+    #[test]
+    fn start_preserves_the_installed_binary_for_a_live_lock_or_server_child(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("new-phoenix.exe");
+        let target = directory.path().join("phoenix.exe");
+        std::fs::write(&source, "new")?;
+        std::fs::write(&target, "running")?;
+        let record = PidRecord {
+            pid: 10,
+            started_at: chrono::Utc::now(),
+            version: "test".to_string(),
+            server_pid: Some(30),
+        };
+
+        assert!(service_process_running(Some(&record), Some(20), |pid| pid == 20));
+        assert!(service_process_running(Some(&record), None, |pid| pid == 30));
+        let program = program_for_start(&source, &target, true)?;
+
+        assert_eq!(program, target);
+        assert_eq!(std::fs::read_to_string(&program)?, "running");
+        Ok(())
     }
 
     #[test]
@@ -1713,6 +2043,59 @@ mod tests {
             select_live_supervisor_pid(Some(10), Some(20), |_| false),
             None
         );
+    }
+
+    #[test]
+    fn stopping_checks_the_recorded_server_child_before_reporting_success() {
+        let record = PidRecord {
+            pid: 10,
+            started_at: chrono::Utc::now(),
+            version: "test".to_string(),
+            server_pid: Some(20),
+        };
+        assert_eq!(
+            live_server_pid(Some(&record), |pid| pid == 20),
+            Some(20),
+            "a live child must prevent a successful stop result"
+        );
+        assert_eq!(live_server_pid(Some(&record), |_| false), None);
+        assert_eq!(live_server_pid(None, |_| true), None);
+    }
+
+    #[test]
+    fn stop_confirmation_rejects_a_live_child_and_damaged_state(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let paths = ServicePaths::new(directory.path().to_path_buf());
+        paths.ensure_directories()?;
+        let record = PidRecord {
+            pid: u32::MAX,
+            started_at: chrono::Utc::now(),
+            version: "test".to_string(),
+            server_pid: Some(std::process::id()),
+        };
+        record.save(&paths.pid_file)?;
+        assert!(ensure_server_stopped(&paths).is_err());
+
+        std::fs::write(&paths.pid_file, "damaged")?;
+        assert!(ensure_server_stopped(&paths).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn stopping_reads_and_validates_the_lock_owner() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let lock_path = directory.path().join("supervisor.lock");
+        assert_eq!(read_lock_pid(&lock_path)?, None);
+        std::fs::write(&lock_path, "2468\n")?;
+        assert_eq!(read_lock_pid(&lock_path)?, Some(2468));
+        std::fs::write(&lock_path, "\n")?;
+        assert!(read_lock_pid(&lock_path).is_err());
+        std::fs::write(&lock_path, "not-a-pid")?;
+        assert!(read_lock_pid(&lock_path).is_err());
+        std::fs::write(&lock_path, "0")?;
+        assert!(read_lock_pid(&lock_path).is_err());
+        Ok(())
     }
 
     #[test]
@@ -1736,36 +2119,41 @@ mod tests {
     }
 
     #[test]
-    fn installing_keeps_the_canonical_path_and_the_previous_binary() {
-        let dir = tempfile::tempdir().expect("a temporary directory");
+    fn installing_keeps_the_canonical_path_and_the_previous_binary(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
         let bin = dir.path().join("bin");
-        std::fs::create_dir_all(&bin).expect("bin");
+        std::fs::create_dir_all(&bin)?;
         let target = bin.join("phoenix");
         let source = dir.path().join("source");
-        std::fs::write(&target, "old").expect("old binary");
-        std::fs::write(&source, "new").expect("new binary");
+        std::fs::write(&target, "old")?;
+        std::fs::write(&source, "new")?;
         let extra = bin.join("phoenix_alt");
-        std::fs::write(&extra, "unrelated").expect("unrelated binary");
+        std::fs::write(&extra, "unrelated")?;
 
-        let installed = install_binary(&source, &target).expect("install");
+        let installed = install_binary(&source, &target)?;
         assert_eq!(
             installed.as_path(),
             target.as_path(),
             "tasks must keep pointing at one path"
         );
-        assert_eq!(std::fs::read_to_string(&target).expect("read"), "new");
+        assert_eq!(std::fs::read_to_string(&target)?, "new");
         assert_eq!(
-            std::fs::read_to_string(bin.join("phoenix.previous")).expect("previous"),
+            std::fs::read_to_string(bin.join(format!(
+                "phoenix.previous{}",
+                if cfg!(windows) { ".exe" } else { "" }
+            )))?,
             "old"
         );
         assert!(extra.is_file(), "unrelated phoenix files must be preserved");
+        let entries = std::fs::read_dir(&bin)?.collect::<Result<Vec<_>, _>>()?;
         assert!(
-            std::fs::read_dir(&bin)
-                .expect("entries")
-                .flatten()
+            entries
+                .iter()
                 .all(|entry| !entry.file_name().to_string_lossy().starts_with("phoenix-")),
             "the staged copy was renamed, not left behind"
         );
+        Ok(())
     }
 
     #[test]
@@ -1843,16 +2231,18 @@ mod tests {
     }
 
     #[test]
-    fn validation_explains_a_disabled_service_and_the_override() {
+    fn validation_explains_a_disabled_service_and_the_override(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut config = Config::default();
         config.service.enabled = false;
         let explanation = config
             .service
             .lifecycle_explanation()
-            .expect("the disabled gate must be explained");
+            .ok_or("the disabled gate must be explained")?;
         assert!(explanation.contains("service.autostart=false"));
         assert!(explanation.contains("PHOENIX_SERVICE_FORCE=1"));
-        assert!(config.validate().is_empty());
+        assert!(config.service.validate().is_empty());
+        Ok(())
     }
 
     #[test]

@@ -253,7 +253,7 @@ pub const SIDECAR_PID_FILE: &str = "surreal-sidecar.pid";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SupervisorError {
-    #[error("the service directories could not be prepared: {0}")]
+    #[error("a supervisor I/O operation failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("{0}")]
     Probe(String),
@@ -352,12 +352,18 @@ impl Supervisor {
         // Capture the store handle before `config` moves into the struct.
         let store = config.store.clone();
         let loaded = SupervisorJournal::load(&paths.journal_file);
-        let probe = HealthProbe::new(
-            &config.health_base_url,
-            probe_timeout(config.service.health_check_timeout_seconds),
-            config.api_token.clone(),
-        )
-        .ok();
+        let probe = if config.health_base_url.trim().is_empty() {
+            None
+        } else {
+            Some(
+                HealthProbe::new(
+                    &config.health_base_url,
+                    probe_timeout(config.service.health_check_timeout_seconds),
+                    config.api_token.clone(),
+                )
+                .map_err(SupervisorError::Probe)?,
+            )
+        };
         let mut recovery = Recovery::new(
             config.store.clone(),
             paths.log_dir.clone(),
@@ -406,9 +412,9 @@ impl Supervisor {
     ) -> Result<SupervisorOutcome, SupervisorError> {
         self.paths.ensure_directories()?;
         let _lock = InstanceLock::acquire(&self.paths.lock_file)?;
-        crate::state::clear_stop_request(&self.paths);
-        self.beat();
-        self.recover_orphan_server();
+        crate::state::clear_stop_request(&self.paths)?;
+        self.recover_orphan_server().await?;
+        crate::state::write_heartbeat(&self.paths)?;
         // AUTO-03: a switch engaged by a previous generation must not stay
         // orphaned just because this journal has no record of it.
         self.reconcile_kill_switch().await;
@@ -416,13 +422,44 @@ impl Supervisor {
             tracing::warn!(%note, "the supervisor journal needed attention");
         }
         let outcome = self.loop_until_stopped(&shutdown).await;
-        PidRecord::remove(&self.paths.pid_file);
-        crate::state::clear_heartbeat(&self.paths);
+        let pid_cleanup = if outcome.is_ok() {
+            PidRecord::remove(&self.paths.pid_file)
+        } else {
+            tracing::error!(
+                pid_file = %self.paths.pid_file.display(),
+                "the supervisor is retaining its child record so watchdog recovery can reconcile it"
+            );
+            Ok(())
+        };
+        if let Err(error) = &pid_cleanup {
+            tracing::error!(
+                pid_file = %self.paths.pid_file.display(),
+                %error,
+                "the supervisor PID record could not be removed after shutdown"
+            );
+        }
+        let heartbeat_cleanup = crate::state::clear_heartbeat(&self.paths);
+        if let Err(error) = &heartbeat_cleanup {
+            tracing::error!(
+                heartbeat_file = %self.paths.heartbeat_file.display(),
+                %error,
+                "the supervisor heartbeat could not be removed after shutdown"
+            );
+        }
         self.save_journal();
-        Ok(outcome)
+        match outcome {
+            Ok(outcome) => pid_cleanup
+                .and(heartbeat_cleanup)
+                .map(|()| outcome)
+                .map_err(SupervisorError::Io),
+            Err(error) => Err(error),
+        }
     }
 
-    async fn loop_until_stopped(&mut self, shutdown: &CancellationToken) -> SupervisorOutcome {
+    async fn loop_until_stopped(
+        &mut self,
+        shutdown: &CancellationToken,
+    ) -> Result<SupervisorOutcome, SupervisorError> {
         let mut attempt: u32 = 0;
         let mut unhealthy_streak: u32;
         let mut healthy_streak: u32 = 0;
@@ -442,18 +479,18 @@ impl Supervisor {
                     summary = %crash_loop.summary,
                     "the server is still inside a terminal restart-loop cooldown; it is not being started"
                 );
-                return SupervisorOutcome::CrashLoop {
+                return Ok(SupervisorOutcome::CrashLoop {
                     crash_loop,
                     starts: self.journal.total_starts,
-                };
+                });
             }
         }
         loop {
             if shutdown.is_cancelled() {
-                return SupervisorOutcome::Stopped {
+                return Ok(SupervisorOutcome::Stopped {
                     reason: "the service was asked to stop".to_string(),
                     starts: self.journal.total_starts,
-                };
+                });
             }
             attempt = attempt.saturating_add(1);
             // A new process gets a fresh failure streak. Without this, one
@@ -472,20 +509,20 @@ impl Supervisor {
                 Ok(file) => file,
                 Err(error) => {
                     tracing::error!(%error, "the server log could not be opened");
-                    return SupervisorOutcome::Stopped {
+                    return Ok(SupervisorOutcome::Stopped {
                         reason: format!("the server log could not be opened: {error}"),
                         starts: self.journal.total_starts,
-                    };
+                    });
                 }
             };
             let stderr = match stdout.try_clone() {
                 Ok(file) => file,
                 Err(error) => {
                     tracing::error!(%error, "the server log could not be duplicated");
-                    return SupervisorOutcome::Stopped {
+                    return Ok(SupervisorOutcome::Stopped {
                         reason: format!("the server log could not be duplicated: {error}"),
                         starts: self.journal.total_starts,
-                    };
+                    });
                 }
             };
             let mut child = match ManagedChild::spawn(&spec, &stdout, &stderr) {
@@ -502,7 +539,7 @@ impl Supervisor {
                     };
                     self.journal.record_exit(record.clone());
                     self.save_journal();
-                    return SupervisorOutcome::PolicyRefused {
+                    return Ok(SupervisorOutcome::PolicyRefused {
                         reason: format!(
                             "the server could not be started at all: {error}; check that {} exists",
                             spec.program.display()
@@ -513,7 +550,7 @@ impl Supervisor {
                             ran: Duration::ZERO,
                         },
                         starts: self.journal.total_starts,
-                    };
+                    });
                 }
             };
             let pid = child.pid();
@@ -601,26 +638,6 @@ impl Supervisor {
                                             self.save_journal();
                                         }
                                         self.maybe_release_kill_switch(healthy_streak).await;
-                                    } else if self.probe.is_none() {
-                                        // No health endpoint could be configured, so no
-                                        // healthy probe will ever call the release path.
-                                        // A child that stayed alive for the whole TTL is
-                                        // the only honest health signal available here;
-                                        // without it a crash-loop kill switch stands down
-                                        // autopilot forever.
-                                        let now = Utc::now();
-                                        if self.journal.clear_crash_loop_if_expired(
-                                            now,
-                                            self.crash_loop_cooldown().as_secs(),
-                                        ) {
-                                            self.save_journal();
-                                        }
-                                        if started_at.elapsed() >= self.kill_switch_ttl() {
-                                            self.maybe_release_kill_switch(
-                                                self.kill_switch_healthy_streak_target(),
-                                            )
-                                            .await;
-                                        }
                                     } else {
                                         unhealthy_streak =
                                             unhealthy_streak_after_probe(unhealthy_streak, false);
@@ -637,6 +654,8 @@ impl Supervisor {
                                             break WatchEvent::Unhealthy(report);
                                         }
                                     }
+                                } else {
+                                    self.recover_without_health_probe(started_at).await;
                                 }
                             }
                             last_health = Instant::now();
@@ -659,11 +678,10 @@ impl Supervisor {
                             self.config.service.shutdown_grace_seconds,
                         ))
                         .await
-                        .unwrap_or(Exit {
-                            code: None,
-                            signal: None,
-                            ran: started_at.elapsed(),
-                        });
+                        .map_err(|error| {
+                            tracing::error!(%error, pid = ?child.pid(), "the server stop could not be confirmed");
+                            error
+                        })?;
                     self.journal.record_exit(ExitRecord {
                         at: chrono::Utc::now(),
                         attempt,
@@ -673,10 +691,10 @@ impl Supervisor {
                         ran_seconds: exit.ran.as_secs(),
                     });
                     self.save_journal();
-                    return SupervisorOutcome::Stopped {
+                    return Ok(SupervisorOutcome::Stopped {
                         reason: "the service was asked to stop".to_string(),
                         starts: self.journal.total_starts,
-                    };
+                    });
                 }
                 WatchEvent::Unhealthy(report) => {
                     tracing::error!(
@@ -688,11 +706,10 @@ impl Supervisor {
                             self.config.service.shutdown_grace_seconds,
                         ))
                         .await
-                        .unwrap_or(Exit {
-                            code: None,
-                            signal: None,
-                            ran: started_at.elapsed(),
-                        });
+                        .map_err(|error| {
+                            tracing::error!(%error, pid = ?child.pid(), "the unhealthy server stop could not be confirmed");
+                            error
+                        })?;
                     self.journal.record_exit(ExitRecord {
                         at: chrono::Utc::now(),
                         attempt,
@@ -706,11 +723,11 @@ impl Supervisor {
                     });
                     self.save_journal();
                     if !self.unhealthy_restart_allowed() {
-                        return SupervisorOutcome::PolicyRefused {
+                        return Ok(SupervisorOutcome::PolicyRefused {
                             reason: "the restart policy does not allow a restart".to_string(),
                             exit,
                             starts: self.journal.total_starts,
-                        };
+                        });
                     }
                     // A server that stays up but keeps failing health probes
                     // must be subject to the same bounds as one that exits;
@@ -721,7 +738,7 @@ impl Supervisor {
                             failures,
                             "the server kept failing its health probe",
                         );
-                        return self.escalate_restart_loop(crash_loop).await;
+                        return Ok(self.escalate_restart_loop(crash_loop).await);
                     }
                     if let Some(crash_loop) = self.journal.detect_crash_loop(
                         Utc::now(),
@@ -729,7 +746,7 @@ impl Supervisor {
                         self.config.service.restart_window_seconds,
                         self.crash_loop_cooldown().as_secs(),
                     ) {
-                        return self.escalate_restart_loop(crash_loop).await;
+                        return Ok(self.escalate_restart_loop(crash_loop).await);
                     }
                     self.wait_before_restart(attempt, shutdown).await;
                 }
@@ -759,7 +776,7 @@ impl Supervisor {
                     );
                     log_restart_decision(&decision, &self.config.program);
                     if !decision.restart {
-                        return SupervisorOutcome::PolicyRefused {
+                        return Ok(SupervisorOutcome::PolicyRefused {
                             reason: if decision.terminal {
                                 format!(
                                     "{reason}; the database schema is incompatible with this \
@@ -770,7 +787,7 @@ impl Supervisor {
                             },
                             exit,
                             starts: self.journal.total_starts,
-                        };
+                        });
                     }
                     if exit.is_clean() {
                         failure_streak.reset();
@@ -781,7 +798,7 @@ impl Supervisor {
                                 failures,
                                 &format!("last exit: {}", exit.describe()),
                             );
-                            return self.escalate_restart_loop(crash_loop).await;
+                            return Ok(self.escalate_restart_loop(crash_loop).await);
                         }
                     }
                     if let Some(crash_loop) = self.journal.detect_crash_loop(
@@ -790,7 +807,7 @@ impl Supervisor {
                         self.config.service.restart_window_seconds,
                         self.crash_loop_cooldown().as_secs(),
                     ) {
-                        return self.escalate_restart_loop(crash_loop).await;
+                        return Ok(self.escalate_restart_loop(crash_loop).await);
                     }
                     self.wait_before_restart(attempt, shutdown).await;
                 }
@@ -1042,6 +1059,24 @@ impl Supervisor {
         }
     }
 
+    /// When no health endpoint is configured, a child that remains alive for
+    /// the full kill-switch TTL is the only available recovery signal. This
+    /// path is deliberately separate from HTTP probe handling so it can run
+    /// when `probe` is `None`.
+    async fn recover_without_health_probe(&mut self, started_at: Instant) {
+        let now = Utc::now();
+        if self
+            .journal
+            .clear_crash_loop_if_expired(now, self.crash_loop_cooldown().as_secs())
+        {
+            self.save_journal();
+        }
+        if started_at.elapsed() >= self.kill_switch_ttl() {
+            self.maybe_release_kill_switch(self.kill_switch_healthy_streak_target())
+                .await;
+        }
+    }
+
     /// Whether this generation still has recent failures: an unexpired
     /// persisted crash-loop marker or more exits in the restart window than
     /// the restart budget allows. Persisted exits from the previous
@@ -1250,48 +1285,115 @@ impl Supervisor {
         }
     }
 
-    fn recover_orphan_server(&self) {
+    async fn recover_orphan_server(&self) -> Result<(), SupervisorError> {
         let (record, note) = PidRecord::load(&self.paths.pid_file);
         if let Some(note) = note {
-            tracing::warn!(%note, "the pid file needed attention");
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, note).into());
         }
         let Some(record) = record else {
-            return;
+            return Ok(());
         };
         if record.pid == std::process::id() {
-            return;
+            return Ok(());
         }
-        if crate::state::process_is_alive(record.pid) {
-            return;
+        match crate::state::process_identity(record.pid) {
+            crate::state::ProcessIdentity::Gone | crate::state::ProcessIdentity::Other => {}
+            crate::state::ProcessIdentity::Phoenix | crate::state::ProcessIdentity::Unknown => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!(
+                        "the recorded supervisor process {} is still alive; refusing to start another server",
+                        record.pid
+                    ),
+                )
+                .into());
+            }
         }
         let Some(server_pid) = record.server_pid else {
-            PidRecord::remove(&self.paths.pid_file);
-            return;
+            PidRecord::remove(&self.paths.pid_file)?;
+            return Ok(());
         };
         match crate::state::process_identity(server_pid) {
             crate::state::ProcessIdentity::Gone => {
-                PidRecord::remove(&self.paths.pid_file);
-                return;
+                PidRecord::remove(&self.paths.pid_file)?;
+                return Ok(());
             }
             crate::state::ProcessIdentity::Phoenix => {}
-            crate::state::ProcessIdentity::Other | crate::state::ProcessIdentity::Unknown => {
+            crate::state::ProcessIdentity::Other => {
                 tracing::warn!(
                     pid = server_pid,
-                    "the recorded server process could not be confirmed as Phoenix; it was left alone"
+                    "the recorded server PID belongs to another process; it was left alone"
                 );
-                PidRecord::remove(&self.paths.pid_file);
-                return;
+                PidRecord::remove(&self.paths.pid_file)?;
+                return Ok(());
+            }
+            crate::state::ProcessIdentity::Unknown => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!(
+                        "the recorded server process {server_pid} could not be identified; it was left alone"
+                    ),
+                )
+                .into());
             }
         }
         tracing::warn!(
             pid = server_pid,
             "a server from an earlier supervisor is still running and is being stopped"
         );
-        if let Err(error) = crate::process::terminate_pid(server_pid) {
-            tracing::warn!(%error, pid = server_pid, "the orphaned server could not be stopped");
+        let graceful_requested = match crate::process::terminate_pid(server_pid) {
+            Ok(()) => true,
+            Err(error) if !crate::state::process_is_alive(server_pid) => {
+                tracing::debug!(%error, pid = server_pid, "the orphaned server exited during the graceful termination request");
+                false
+            }
+            Err(error) => {
+                tracing::warn!(%error, pid = server_pid, "the orphaned server rejected graceful termination; force-stopping it");
+                false
+            }
+        };
+        let graceful_timeout =
+            Duration::from_secs(self.config.service.shutdown_grace_seconds.max(1));
+        let exited = if graceful_requested {
+            wait_for_pid_exit(server_pid, graceful_timeout).await
+        } else {
+            !crate::state::process_is_alive(server_pid)
+        };
+        if !exited {
+            tracing::warn!(
+                pid = server_pid,
+                "the orphaned server is still running; force-stopping it"
+            );
+            crate::process::force_kill_pid(server_pid)?;
+            if !wait_for_pid_exit(server_pid, ORPHAN_SERVER_FORCE_KILL_TIMEOUT).await {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "the orphaned server process {server_pid} did not exit within {} seconds after force kill",
+                        ORPHAN_SERVER_FORCE_KILL_TIMEOUT.as_secs()
+                    ),
+                )
+                .into());
+            }
         }
-        PidRecord::remove(&self.paths.pid_file);
+        PidRecord::remove(&self.paths.pid_file)?;
+        Ok(())
     }
+}
+
+const ORPHAN_SERVER_FORCE_KILL_TIMEOUT: Duration = Duration::from_secs(10);
+const ORPHAN_SERVER_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+async fn wait_for_pid_exit(pid: u32, timeout: Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    while crate::state::process_is_alive(pid) {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        tokio::time::sleep(remaining.min(ORPHAN_SERVER_EXIT_POLL_INTERVAL)).await;
+    }
+    true
 }
 
 enum WatchEvent {
@@ -1408,6 +1510,84 @@ fn kill_switch_release_ready(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn orphan_exit_wait_requires_observed_exit_and_is_bounded() {
+        assert!(
+            !wait_for_pid_exit(std::process::id(), Duration::from_millis(1)).await,
+            "a live process must not be treated as a completed orphan cleanup"
+        );
+        assert!(wait_for_pid_exit(u32::MAX, Duration::ZERO).await);
+    }
+
+    #[test]
+    fn orphan_recovery_child_fixture() {
+        if std::env::var_os("PHOENIX_ORPHAN_RECOVERY_FIXTURE").is_some() {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    #[tokio::test]
+    async fn orphan_recovery_waits_for_child_exit_before_removing_record(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let home = directory.path();
+        let executable = std::env::current_exe()?;
+        let mut child = tokio::process::Command::new(executable)
+            .args([
+                "--exact",
+                "supervisor::tests::orphan_recovery_child_fixture",
+                "--nocapture",
+            ])
+            .env("PHOENIX_ORPHAN_RECOVERY_FIXTURE", "1")
+            .kill_on_drop(true)
+            .spawn()?;
+        let child_pid = child.id().ok_or("the orphan fixture has no process ID")?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !crate::state::process_is_phoenix(child_pid) && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(crate::state::process_is_phoenix(child_pid));
+        let wait_task = tokio::spawn(async move { child.wait().await });
+
+        let paths = ServicePaths::with_log_dir(home.to_path_buf(), home.join("logs"));
+        paths.ensure_directories()?;
+        let record = PidRecord {
+            pid: u32::MAX,
+            started_at: Utc::now(),
+            version: "test".to_string(),
+            server_pid: Some(child_pid),
+        };
+        record.save(&paths.pid_file)?;
+        let mut config = supervisor_config(home, None);
+        config.service.shutdown_grace_seconds = 1;
+        let supervisor = Supervisor::new(config)?;
+
+        supervisor.recover_orphan_server().await?;
+
+        assert!(!crate::state::process_is_alive(child_pid));
+        assert!(PidRecord::load(&paths.pid_file).0.is_none());
+        wait_task.await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn orphan_recovery_reports_a_damaged_pid_record() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let directory = tempfile::tempdir()?;
+        let home = directory.path();
+        let paths = ServicePaths::with_log_dir(home.to_path_buf(), home.join("logs"));
+        paths.ensure_directories()?;
+        std::fs::write(&paths.pid_file, "damaged")?;
+        let supervisor = Supervisor::new(supervisor_config(home, None))?;
+
+        assert!(matches!(
+            supervisor.recover_orphan_server().await,
+            Err(SupervisorError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidData
+        ));
+        assert!(paths.pid_file.is_file());
+        Ok(())
+    }
 
     fn engagement(pinned: bool) -> crate::journal::KillSwitchEngagement {
         let now = Utc::now();
@@ -1861,6 +2041,45 @@ mod tests {
             state_home: home.to_path_buf(),
             store,
         }
+    }
+
+    #[test]
+    fn supervisor_propagates_invalid_health_endpoint_configuration(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut config = supervisor_config(dir.path(), None);
+        config.health_base_url = "not an endpoint".to_string();
+
+        assert!(matches!(
+            Supervisor::new(config),
+            Err(SupervisorError::Probe(_))
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_live_child_without_a_health_url_releases_an_expired_switch(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path();
+        let paths = ServicePaths::with_log_dir(home.to_path_buf(), home.join("logs"));
+        paths.ensure_directories()?;
+
+        let mut supervisor = Supervisor::new(supervisor_config(home, None))?;
+        assert!(supervisor.probe.is_none());
+
+        let now = Utc::now();
+        let mut switch = engagement(false);
+        switch.release_after = now - chrono::Duration::seconds(1);
+        supervisor.journal.kill_switch = Some(switch);
+        supervisor.autopilot_suppressed = true;
+
+        let stable_since = Instant::now() - supervisor.kill_switch_ttl() - Duration::from_secs(1);
+        supervisor.recover_without_health_probe(stable_since).await;
+
+        assert!(supervisor.journal.kill_switch.is_none());
+        assert!(!supervisor.autopilot_suppressed);
+        Ok(())
     }
 
     #[tokio::test]

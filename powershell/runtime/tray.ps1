@@ -41,10 +41,12 @@ $staleAfterSeconds = 60
 # --status` and to the takeover logic, even if a later startup step blocks.
 # A failed write is reported but never stops the host.
 $script:iconPresent = $false
+$script:hostReady = $false
 function Write-PhoenixHeartbeat {
     $state = if ($script:iconPresent) { 'present' } else { 'missing' }
+    $ready = if ($script:hostReady) { '1' } else { '0' }
     try {
-        [System.IO.File]::WriteAllText($heartbeatPath, ("{0} pid={1} icon={2}" -f [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(), $PID, $state))
+        [System.IO.File]::WriteAllText($heartbeatPath, ("{0} pid={1} icon={2} ready={3}" -f [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(), $PID, $state, $ready))
     } catch {
         # Event-handler output is not part of the host pipeline, so warnings
         # there are routed to stderr explicitly.
@@ -480,7 +482,7 @@ if (Test-PhoenixIcon) {
     Write-Output 'the tray icon is not visible to the shell yet; it will be verified and re-added every 5 seconds.'
 }
 
-$refresh = {
+$script:refresh = {
     # Liveness is refreshed on every tick, before any health work: a slow or
     # unreachable backend must never make this host look wedged, and the
     # heartbeat stays honest even while the icon is missing.
@@ -519,14 +521,17 @@ $refresh = {
     }
 }
 
-& $refresh
+& $script:refresh
 
 # Rust makes the one-shot startup decision. The host never starts a duplicate
 # server just because a readiness request is slow or still pending.
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
-$timer.add_Tick($refresh)
+$timer.add_Tick({
+    $script:hostReady = $true
+    & $script:refresh
+})
 $timer.Start()
 
 # Verify the shell still holds the icon and re-add it when it was dropped (a

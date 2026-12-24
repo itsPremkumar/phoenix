@@ -58,6 +58,17 @@ pub struct HealthProbe {
 
 impl HealthProbe {
     pub fn new(base_url: &str, timeout: Duration, token: Option<String>) -> Result<Self, String> {
+        let base_url = base_url.trim().trim_end_matches('/');
+        let parsed_url = reqwest::Url::parse(base_url)
+            .map_err(|error| format!("the health probe base URL is invalid: {error}"))?;
+        if !matches!(parsed_url.scheme(), "http" | "https") {
+            return Err("the health probe base URL must use HTTP or HTTPS".to_string());
+        }
+        if parsed_url.query().is_some() || parsed_url.fragment().is_some() {
+            return Err(
+                "the health probe base URL must not contain a query or fragment".to_string(),
+            );
+        }
         let client = reqwest::Client::builder()
             .no_proxy()
             .timeout(timeout)
@@ -66,7 +77,7 @@ impl HealthProbe {
             .map_err(|error| format!("the health probe could not be built: {error}"))?;
         Ok(Self {
             client,
-            base_url: base_url.trim_end_matches('/').to_string(),
+            base_url: base_url.to_string(),
             token,
         })
     }
@@ -139,6 +150,25 @@ impl HealthProbe {
                 detail: error.to_string(),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_probe_rejects_invalid_or_non_http_endpoints() {
+        assert!(HealthProbe::new("not an endpoint", Duration::from_secs(1), None).is_err());
+        assert!(HealthProbe::new("ftp://localhost", Duration::from_secs(1), None).is_err());
+        assert!(HealthProbe::new(
+            "http://localhost:8000?token=hidden",
+            Duration::from_secs(1),
+            None
+        )
+        .is_err());
+        assert!(HealthProbe::new("http://localhost:8000", Duration::from_secs(1), None).is_ok());
+        assert!(HealthProbe::new(" http://localhost:8000/ ", Duration::from_secs(1), None).is_ok());
     }
 }
 

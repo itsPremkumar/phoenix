@@ -18,6 +18,8 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 /// wedged. The host writes one every few seconds; a minute tolerates a
 /// suspended machine or a slow shell without treating a hung host as healthy.
 const HOST_STALE_AFTER: Duration = Duration::from_secs(60);
+const HOST_STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
+const HOST_STARTUP_POLL: Duration = Duration::from_millis(250);
 const SCRIPT: &str = include_str!("../../../../../powershell/runtime/tray.ps1");
 const ICON: &[u8] = include_bytes!("../../../../../assets/icons/phoenix.ico");
 
@@ -275,7 +277,11 @@ fn config_environment() -> Vec<(String, String)> {
 }
 
 fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
-    let _ = std::fs::remove_file(stop_marker());
+    match std::fs::remove_file(stop_marker()) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).context("the tray stop marker could not be cleared"),
+    }
     let agent_started = ensure_agent(exe, port);
     launch_host(exe, port, quiet)?;
     if agent_started && !quiet {
@@ -347,6 +353,7 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
 
     spawn_detached("powershell", &host_args, &working_dir)
         .context("the PowerShell tray host could not be started")?;
+    wait_for_host_ready(HOST_STARTUP_TIMEOUT)?;
 
     if !quiet {
         println!(
@@ -359,6 +366,36 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
         println!("  right-click the icon for status, server control and startup options");
     }
     Ok(())
+}
+
+fn wait_for_host_ready(timeout: Duration) -> Result<()> {
+    if wait_until_ready(timeout, HOST_STARTUP_POLL, tray_host_ready) {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "the Phoenix tray host did not become ready within {} seconds; inspect {} and {}",
+        timeout.as_secs(),
+        tray_dir().join("stdout.log").display(),
+        tray_dir().join("stderr.log").display()
+    )
+}
+
+fn wait_until_ready(
+    timeout: Duration,
+    poll_interval: Duration,
+    mut is_ready: impl FnMut() -> bool,
+) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if is_ready() {
+            return true;
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep(poll_interval.min(deadline.saturating_duration_since(now)));
+    }
 }
 
 pub(crate) fn launcher_path() -> PathBuf {
@@ -380,7 +417,13 @@ fn launcher_contents(exe: &std::path::Path) -> Result<String> {
         "Set-Location -LiteralPath {}\n",
         ps_quote(&workspace.to_string_lossy())
     ));
-    script.push_str(&format!("& {} tray\n", ps_quote(&exe.to_string_lossy())));
+    script.push_str(&format!(
+        "& {} tray >> {} 2>> {}\n",
+        ps_quote(&exe.to_string_lossy()),
+        ps_quote(&tray_dir().join("stdout.log").to_string_lossy()),
+        ps_quote(&tray_dir().join("stderr.log").to_string_lossy())
+    ));
+    script.push_str("exit $LASTEXITCODE\n");
     Ok(script)
 }
 
@@ -420,21 +463,46 @@ pub(crate) fn uninstall_autostart() -> Result<()> {
         .stderr(Stdio::null())
         .status()
         .context("reg.exe could not be run")?;
-    let _ = std::fs::remove_file(launcher_path());
     if !status.success() {
-        return Ok(());
+        anyhow::bail!(
+            "the startup registration could not be removed by reg.exe (exit {status}); the launcher was retained"
+        );
+    }
+    let launcher = launcher_path();
+    match std::fs::remove_file(&launcher) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!(
+                    "the startup launcher {} could not be removed",
+                    launcher.display()
+                )
+            });
+        }
     }
     Ok(())
 }
 
+#[cfg(windows)]
 pub(crate) fn autostart_installed() -> bool {
-    Command::new("reg")
+    match Command::new("reg")
         .args(["query", RUN_KEY, "/v", RUN_VALUE])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+    {
+        Ok(status) => status.success(),
+        Err(error) => {
+            tracing::warn!(%error, "reg.exe could not be run while checking tray startup");
+            false
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn autostart_installed() -> bool {
+    false
 }
 
 /// The tray host pid recorded by the running (or last) host.
@@ -480,14 +548,58 @@ fn parse_heartbeat(raw: &str) -> Option<u64> {
     raw.split_whitespace().next()?.parse().ok()
 }
 
-fn heartbeat_age() -> Option<Duration> {
-    let raw = std::fs::read_to_string(tray_dir().join("tray.heartbeat")).ok()?;
-    let stamp = parse_heartbeat(&raw)?;
+fn parse_heartbeat_pid(raw: &str) -> Option<u32> {
+    raw.split_whitespace().find_map(|field| {
+        field
+            .strip_prefix("pid=")
+            .and_then(|value| value.parse().ok())
+    })
+}
+
+fn heartbeat_is_ready(raw: &str) -> bool {
+    if parse_heartbeat(raw).is_none() || parse_heartbeat_pid(raw).is_none() {
+        return false;
+    }
+    match raw
+        .split_whitespace()
+        .find_map(|field| field.strip_prefix("ready="))
+    {
+        Some("1") => true,
+        Some(_) => false,
+        // Older tray hosts wrote a heartbeat only from their message-loop
+        // timer. Keep accepting that format while installed binaries update.
+        None => true,
+    }
+}
+
+fn heartbeat_age_from(raw: &str) -> Option<Duration> {
+    let stamp = parse_heartbeat(raw)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
         .as_secs();
     Some(Duration::from_secs(now.saturating_sub(stamp)))
+}
+
+fn heartbeat_age() -> Option<Duration> {
+    let raw = std::fs::read_to_string(tray_dir().join("tray.heartbeat")).ok()?;
+    heartbeat_age_from(&raw)
+}
+
+fn tray_host_ready() -> bool {
+    let Some(pid) = host_pid() else {
+        return false;
+    };
+    let Ok(raw) = std::fs::read_to_string(tray_dir().join("tray.heartbeat")) else {
+        return false;
+    };
+    let Some(age) = heartbeat_age_from(&raw) else {
+        return false;
+    };
+    parse_heartbeat_pid(&raw) == Some(pid)
+        && heartbeat_is_ready(&raw)
+        && age <= HOST_STALE_AFTER
+        && process_is_tray_host(pid)
 }
 
 /// Whether a heartbeat age means the host's message loop stopped.
@@ -549,12 +661,21 @@ fn tray_state() -> String {
     if !host_process_alive() {
         return "not running".to_string();
     }
-    match heartbeat_age() {
-        Some(age) if heartbeat_is_stale(Some(age)) => {
-            format!("running but unresponsive (last heartbeat {}s ago)", age.as_secs())
-        }
-        Some(age) => format!("running (heartbeat {}s ago)", age.as_secs()),
-        None => "running (no heartbeat yet)".to_string(),
+    match std::fs::read_to_string(tray_dir().join("tray.heartbeat")) {
+        Ok(raw) => match heartbeat_age_from(&raw) {
+            Some(age) if heartbeat_is_stale(Some(age)) => {
+                format!(
+                    "running but unresponsive (last heartbeat {}s ago)",
+                    age.as_secs()
+                )
+            }
+            Some(age) if !heartbeat_is_ready(&raw) => {
+                format!("starting (heartbeat {}s ago)", age.as_secs())
+            }
+            Some(age) => format!("running (heartbeat {}s ago)", age.as_secs()),
+            None => "running (invalid heartbeat)".to_string(),
+        },
+        Err(_) => "running (no heartbeat yet)".to_string(),
     }
 }
 
@@ -575,12 +696,30 @@ fn replace_wedged_host() {
     if decision != HostTakeover::Stale {
         return;
     }
-    tracing::info!(pid, "the tray host stopped sending heartbeats; replacing it");
-    let _ = Command::new("taskkill")
+    tracing::info!(
+        pid,
+        "the tray host stopped sending heartbeats; replacing it"
+    );
+    let result = Command::new("taskkill")
         .args(["/PID", &pid.to_string(), "/F"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+    match result {
+        Ok(status) if status.success() => {}
+        Ok(_) if !process_is_tray_host(pid) => {}
+        Ok(status) => tracing::warn!(
+            pid,
+            %status,
+            "taskkill did not stop the stale tray host; the new host will verify mutex takeover"
+        ),
+        Err(_) if !process_is_tray_host(pid) => {}
+        Err(error) => tracing::warn!(
+            pid,
+            %error,
+            "taskkill could not stop the stale tray host; the new host will verify mutex takeover"
+        ),
+    }
 }
 
 fn health_summary(port: u16) -> String {
@@ -594,18 +733,25 @@ fn health_summary(port: u16) -> String {
     else {
         return "not reachable".to_string();
     };
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
+    if let Err(error) = stream.set_read_timeout(Some(std::time::Duration::from_secs(2))) {
+        return format!("health probe read timeout could not be set: {error}");
+    }
+    if let Err(error) = stream.set_write_timeout(Some(std::time::Duration::from_secs(2))) {
+        return format!("health probe write timeout could not be set: {error}");
+    }
     let request = format!(
         "GET /api/ready HTTP/1.1\r\nHost: {}:{port}\r\nConnection: close\r\n\r\n",
         phoenix_config::ports::host()
     );
-    if stream.write_all(request.as_bytes()).is_err() {
-        return "not reachable".to_string();
+    if let Err(error) = stream.write_all(request.as_bytes()) {
+        return format!("not reachable: {error}");
     }
     let mut reader = BufReader::new(stream);
     let mut status_line = String::new();
-    if reader.read_line(&mut status_line).is_err() || status_line.is_empty() {
+    if let Err(error) = reader.read_line(&mut status_line) {
+        return format!("no response: {error}");
+    }
+    if status_line.is_empty() {
         return "no response".to_string();
     }
     if status_line.contains(" 200") {
@@ -698,6 +844,17 @@ mod tests {
     }
 
     #[test]
+    fn hidden_login_launcher_preserves_startup_diagnostics(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let contents = launcher_contents(std::path::Path::new("phoenix-test.exe"))?;
+        assert!(contents.contains("stdout.log"));
+        assert!(contents.contains("stderr.log"));
+        assert!(contents.contains("2>>"));
+        assert!(contents.contains("exit $LASTEXITCODE"));
+        Ok(())
+    }
+
+    #[test]
     fn only_local_non_api_frontends_need_preparation() -> Result<(), Box<dyn std::error::Error>> {
         let server_port = phoenix_config::ports::phoenix_port();
         let host = phoenix_config::ports::host();
@@ -732,7 +889,12 @@ mod tests {
         );
         // A fresh heartbeat is a working host: leave it alone.
         assert_eq!(
-            takeover_decision(Some(9700), Some(Duration::from_secs(5)), true, HOST_STALE_AFTER),
+            takeover_decision(
+                Some(9700),
+                Some(Duration::from_secs(5)),
+                true,
+                HOST_STALE_AFTER
+            ),
             HostTakeover::Alive
         );
         // No heartbeat yet is a just-started host, not proof of a wedge.
@@ -768,5 +930,45 @@ mod tests {
         );
         assert_eq!(parse_heartbeat("  \r\n"), None);
         assert_eq!(parse_heartbeat("garbage"), None);
+    }
+
+    #[test]
+    fn startup_readiness_requires_a_matching_heartbeat_and_message_loop_tick() {
+        assert!(heartbeat_is_ready(
+            "1765900000 pid=9700 icon=present ready=1"
+        ));
+        assert!(!heartbeat_is_ready(
+            "1765900000 pid=9700 icon=missing ready=0"
+        ));
+        assert!(heartbeat_is_ready("1765900000 pid=9700 icon=present"));
+        assert!(!heartbeat_is_ready("1765900000 icon=present ready=1"));
+        assert_eq!(
+            parse_heartbeat_pid("1765900000 pid=9700 icon=present ready=1"),
+            Some(9700)
+        );
+        assert_eq!(parse_heartbeat_pid("1765900000 icon=present"), None);
+
+        let timer_tick = SCRIPT.find("$timer.add_Tick({");
+        let ready_mark = SCRIPT.find("$script:hostReady = $true");
+        assert!(matches!((timer_tick, ready_mark), (Some(tick), Some(ready)) if ready > tick));
+    }
+
+    #[test]
+    fn startup_wait_succeeds_on_readiness_and_stops_at_its_deadline() {
+        let mut observations = 0;
+        assert!(wait_until_ready(
+            Duration::from_secs(1),
+            Duration::from_millis(1),
+            || {
+                observations += 1;
+                observations == 3
+            }
+        ));
+        assert_eq!(observations, 3);
+        assert!(!wait_until_ready(
+            Duration::ZERO,
+            Duration::from_millis(1),
+            || false
+        ));
     }
 }
