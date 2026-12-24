@@ -39,6 +39,8 @@ All run on pull requests and pushes to `main` unless noted. The **Required check
 | `Rust formatting checks` | Production foundation checks / Rust formatting checks | `.github/workflows/production-verification.yml` | Changed-scope fmt enforcement + workspace `cargo fmt --all --check` |
 | `Secret leak scan` | Security scan / Secret leak scan | `.github/workflows/security-scan.yml` | Committed secret leaks (full history scan) |
 | `CodeQL (JavaScript/TypeScript)` | Security scan / CodeQL (JavaScript/TypeScript) | `.github/workflows/security-scan.yml` | JavaScript/TypeScript code scanning alerts |
+| `Actionlint / workflow lint` | Actionlint / workflow lint | `.github/workflows/actionlint.yml` | GitHub workflow YAML/action expression correctness |
+| `Dependency review` | Dependency review / Dependency review | `.github/workflows/dependency-review.yml` | PR dependency vulnerability/license policy |
 
 ## Release checks
 

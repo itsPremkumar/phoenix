@@ -24,6 +24,8 @@ export const REQUIRED_CHECKS = [
   "Rust formatting checks",
   "Secret leak scan",
   "CodeQL (JavaScript/TypeScript)",
+  "Actionlint / workflow lint",
+  "Dependency review",
 ];
 
 export function parseArgs(argv) {

@@ -19,6 +19,11 @@ test("required check list includes security scan jobs", () => {
   assert.ok(REQUIRED_CHECKS.includes("CodeQL (JavaScript/TypeScript)"));
 });
 
+test("required check list includes workflow and dependency review gates", () => {
+  assert.ok(REQUIRED_CHECKS.includes("Actionlint / workflow lint"));
+  assert.ok(REQUIRED_CHECKS.includes("Dependency review"));
+});
+
 test("required check list includes existing blocking workflow jobs", () => {
   for (const name of [
     "Repository safety and type checks",
