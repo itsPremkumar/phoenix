@@ -1,6 +1,6 @@
 # Phoenix development progress
 
-Living record. Updated 2026-12-23 at `main` `06d4ab2` (working tree has uncommitted stability slices).
+Living record. Updated 2026-12-24 for integration candidate `6f360f3`; Cargo and integrated runtime gates remain pending.
 Authorities: [PHOENIX_PRODUCTION_MASTER_PLAN.md](PHOENIX_PRODUCTION_MASTER_PLAN.md) (roadmap),
 [PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md](PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md) (architecture),
 [AGENTS.md](AGENTS.md) (policy), [docs/STATUS.md](docs/STATUS.md) (generated inventory).
@@ -9,12 +9,12 @@ Authorities: [PHOENIX_PRODUCTION_MASTER_PLAN.md](PHOENIX_PRODUCTION_MASTER_PLAN.
 
 | Phase | Status | Evidence |
 |---|---|---|
-| 0. Reproducible baseline and P0 containment | IN PROGRESS | Inventory regenerated at `3268f55b` (34 capabilities x 4 profiles, 1592 routes); F18 fixed (22 browser tests discovered); F06 README pin corrected; storage/live fixes merged (`7127c1bb`); F14/F03/F12/F13/F15 containment lanes in flight; runtime smoke receipts NOT yet captured |
+| 0. Reproducible baseline and P0 containment | IN PROGRESS | Inventory regenerated at `3268f55b` (34 capabilities x 4 profiles, 1592 routes); F18 fixed (22 browser tests discovered); F06 README pin corrected; storage/live fixes merged (`7127c1bb`); startup recovery and readiness slices are integrated at candidate `6f360f3`, with Cargo verification pending; runtime smoke receipts NOT yet captured |
 | 1. Shared agent and permission foundations | IN PROGRESS | F01 runner-parity inventory prepared (20 sites, 12 bug candidates); ACP session cancellation is implemented pending Rust verification |
-| 2. Workspace and collaboration | NOT STARTED | - |
+| 2. Workspace and collaboration | IN PROGRESS | Bot ownership, modes, workspace views and project/board integration are included in candidate `6f360f3`; package and isolated-store verification remain pending |
 | 3. Durable automation and multi-agent | NOT STARTED | F02 plan-pinning traced, brief staged |
-| 4. Memory and proactive assistance | IN PROGRESS | F04 graph-community and memory no-op polling removed from the CLI server's 15-second worker loop; the memory consumer effect and full-pass owner remain undefined. Compile and runtime verification remain blocked by concurrent Cargo jobs. Other F04 durable-ledger gaps remain open. |
-| 5. Evaluated self-improvement | NOT STARTED | - |
+| 4. Memory and proactive assistance | IN PROGRESS | F04 graph-community and memory no-op polling removed from the CLI server's 15-second worker loop; project/board signals and durable dispatch recovery are included in candidate `6f360f3`. The memory consumer effect and full-pass owner remain undefined; Cargo and integrated runtime verification are pending. Other F04 durable-ledger gaps remain open. |
+| 5. Evaluated self-improvement | IN PROGRESS | Owner-scoped bot learning proposals, durable revisions, evaluation, promotion and rollback are included in candidate `6f360f3`; isolated SurrealDB verification and the held-out improvement journey remain pending |
 | 6. Feature closure and release | NOT STARTED | - |
 
 ## Distinction between implemented and verified
@@ -697,3 +697,20 @@ See [PHOENIX_LIVE_TEST_RESULTS.md](PHOENIX_LIVE_TEST_RESULTS.md) for what actual
   regression rejects an unchanged heartbeat and accepts a later one.
 - Rust formatting and whitespace checks pass. Run this CLI regression together
   with the pending service tests after the independent Cargo jobs finish.
+
+## 2026-12-24 worktree integration candidate
+
+- Integrated the uncommitted bot-mode, proactive project/board and startup
+  recovery/performance worktree changes at `6f360f31147f90aaae2283b517eabf9c7b85bc09`.
+  Their earlier worktree commits were already ancestors of `main`; generated
+  diagnostic output was excluded, and the conflicting bot migration was
+  assigned the next shared migration number (`0126`).
+- The endpoint manifest check passes at 1,618 endpoints / 1,607 distinct
+  method+path pairs. `git diff --check` and focused `rustfmt` for the corrected
+  bot-learning route test pass. The commit hook completed Biome and oxlint;
+  each reported warnings, recorded in the handoff.
+- This integration has not passed a Cargo gate or the integrated journey.
+  DB-backed learning and proactive tests must use
+  `powershell/tests/Run-IsolatedDbTests.ps1`. Runtime, migration, frontend unit
+  and full release verification are still pending; no production store or
+  deployment was used in this integration.

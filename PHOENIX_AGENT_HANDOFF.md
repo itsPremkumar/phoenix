@@ -1066,3 +1066,41 @@ Revision: worktree at `a540789e` plus uncommitted startup-recovery changes (no c
   supervisor is reconciling an orphan server. Added a regression for unchanged
   versus newer timestamps. Formatting and whitespace checks pass; the CLI
   Cargo test is pending.
+
+## 2026-12-24 worktree integration into main
+
+- Integrated the dirty bot-mode, proactive project/board, and startup
+  recovery/performance worktrees on `codex/merge-worktree-code` in code commit
+  `6f360f31147f90aaae2283b517eabf9c7b85bc09`. Their worktree base commits were
+  already ancestors of local `main` at `bb759184d0d0d6c10a4496b142e9d3941b352d06`.
+  The `ActiveBotPicker.tsx` deletion was carried over. The bot worktree's
+  colliding `0124_bot_learning.surql` was integrated as migration `0126` after
+  proactive migrations `0124` and `0125`. Generated diagnostic output was
+  excluded.
+- The code commit's pre-commit hook exited 0: Biome and oxlint both passed,
+  with warnings. Biome reported `noArrayIndexKey` in
+  `frontend/src/components/bots/BotEvolutionPanel.tsx` at both proposal lists.
+  Oxlint reported `react(set-state-in-effect)` in
+  `frontend/src/components/bots/BotDetailView.tsx` at lines 538 and 572.
+- Static checks on the integrated candidate: `git diff --check` exit 0;
+  `node scripts/api/endpoint-manifest.mjs --check` exit 0 (1,618 endpoints,
+  1,607 distinct method+path pairs); and
+  `rustfmt --edition 2024 --check
+  crates/hosts/phoenix-api-evolution/tests/bot_learning_routes.rs` exit 0.
+  The learning-route tests were corrected to propagate errors and return
+  `Ok(())`; they have not been compiled or run.
+- No integrated Cargo check, Clippy, doc, package test, frontend unit test or
+  full product journey has run. At the latest snapshot, PID 16184 was running
+  `cargo test -p phoenix-api --test bot_isolation_suite bot_settings_are_owner_scoped -- --exact -j 1 --nocapture`
+  against shared target `C:\phx-t`, with about 458 MB free. Leave that run alone
+  and do not start another Cargo command until it exits. An earlier bot-logs
+  output file showed 3 passed tests, but its exit code and source revision were
+  not collected, so it is not candidate verification. The proactive
+  `project_standup` process exited without a collected result.
+- Next: after the shared Cargo slot is clear, run affected Rust checks one at a
+  time with `CARGO_TARGET_DIR=C:\phx-t` and `-j 1`. Run DB-backed
+  `bot_learning_routes`, proactive durable-authority and storage-repository
+  tests through `powershell/tests/Run-IsolatedDbTests.ps1`; never use the live
+  store. Then run the workspace check/Clippy/doc matrix, relevant frontend
+  verification, and the integrated journey on main. Record actual test counts
+  and exit codes before treating any family as verified.
