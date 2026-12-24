@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { buildSteps, collectPushedChanges, frontendGateProblem, packageFromManifest, parsePushInput, planRustChecks } from "./pre-push-gate.mjs";
+import { buildSteps, cargoProcessProblem, collectPushedChanges, frontendGateProblem, packageFromManifest, parsePushInput, planRustChecks } from "./pre-push-gate.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "phoenix-pre-push-test-"));
@@ -36,6 +36,12 @@ test("pre-push input accepts multiple refs and ignores deletions", () => {
     { localRef: "refs/heads/old", localOid: zero, remoteRef: "refs/heads/old", remoteOid: head },
   ]);
   assert.throws(() => parsePushInput("refs/heads/main invalid refs/heads/main 0000"), /object ID/);
+});
+
+test("an existing Cargo process is reported before the gate starts another run", () => {
+  assert.equal(cargoProcessProblem([]), null);
+  assert.match(cargoProcessProblem(["20484", "10364", "20484"]), /10364, 20484/);
+  assert.equal(cargoProcessProblem(["not-a-pid", ""]), null);
 });
 
 test("push diff uses the remote commit and selects the owning Rust package", (t) => {
@@ -109,6 +115,7 @@ test("installed pre-push config consumes Git refs and keeps backend checks one-s
   const root = new URL("../../", import.meta.url);
   const path = (file) => new URL(file, root);
   const hook = readFileSync(path("lefthook.yml"), "utf8");
+  const prePushGate = readFileSync(path("scripts/qa/pre-push-gate.mjs"), "utf8");
   const packageJson = JSON.parse(readFileSync(path("frontend/package.json"), "utf8"));
   const workflow = readFileSync(path(".github/workflows/production-verification.yml"), "utf8");
   const hardcodeWorkflow = readFileSync(path(".github/workflows/hardcode-check.yml"), "utf8");
@@ -119,6 +126,7 @@ test("installed pre-push config consumes Git refs and keeps backend checks one-s
   assert.match(hook, /name: powershell-contract-tests[\s\S]*?Run-PowerShellTests\.ps1/);
   assert.match(hook, /name: surrealql-static-validation[\s\S]*?check-surrealql\.ps1/);
   assert.match(hook, /name: generated-documentation-facts[\s\S]*?generate-facts\.mjs --check/);
+  assert.match(prePushGate, /cargoProcessProblem\(activeCargoPids\(\)\)/);
   assert.match(packageJson.scripts["verify:pre-push"], /bun run test:vitest/);
   assert.match(packageJson.scripts["verify:pre-push"], /bun run check:bundle/);
   assert.doesNotMatch(packageJson.scripts["verify:pre-push"], /check:backend/);
