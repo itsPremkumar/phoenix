@@ -106,6 +106,12 @@ jobs:
         shell: pwsh
         run: ./powershell/qa/gates/check-surrealql.ps1
 
+      - name: DB migration destructive-statement lint (blocking)
+        # Ratchet: existing reviewed destructive migration statements are
+        # allowlisted in config/db-migration-lint-allowlist.json. New
+        # unreviewed DROP/REMOVE/DELETE/TRUNCATE statements fail the job.
+        run: node scripts/qa/db-migration-smoke.mjs --lint --migrations-dir crates/platform/storage/phoenix-storage-schema/migrations --allowlist config/db-migration-lint-allowlist.json
+
       - name: Validate checked-in config files against the generated schema (blocking)
         # The validation rules live in phoenix-config (Rust) and are emitted to
         # qa/config-schema.json; the checked-in artifact is verified by
