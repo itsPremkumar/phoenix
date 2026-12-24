@@ -1,4 +1,4 @@
-﻿//! Wire-only checkpoint adapters and the workflow store's durable projection.
+//! Wire-only checkpoint adapters and the workflow store's durable projection.
 //!
 //! Persistence owns only the workflow checkpoint DTO, the tagged `CheckpointRow`
 //! adapter and the runtime keys/queries. The git-artifact checkpoint store is
@@ -656,4 +656,3 @@ mod tests {
         );
     }
 }
-
